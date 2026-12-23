@@ -1,0 +1,179 @@
+namespace openai
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ReasoningContext {
+    @std.Json(rename: "auto")
+    Auto,
+    @std.Json(rename: "current_turn")
+    CurrentTurn,
+    @std.Json(rename: "all_turns")
+    AllTurns,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ReasoningSummary {
+    @std.Json(rename: "auto")
+    Auto,
+    @std.Json(rename: "concise")
+    Concise,
+    @std.Json(rename: "detailed")
+    Detailed,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ReasoningDeadline {
+    @std.Json(rename: "24h")
+    Hours24,
+}
+
+pub enum ReasoningMode {
+    Standard,
+    Pro,
+    Other { value: str },
+}
+
+pub fn ParseReasoningMode(value: str) -> ReasoningMode {
+    match value {
+        "standard" => .Standard,
+        "pro" => .Pro,
+        _ => .Other { value: value.clone() },
+    }
+}
+
+pub fn ReasoningMode.Wire(value: ReasoningMode) -> str {
+    match value {
+        .Standard => "standard",
+        .Pro => "pro",
+        .Other(text) => text.clone(),
+    }
+}
+
+impl std.Json for ReasoningMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.Wire().to_json(mut out,mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails {std.json.Bad} { ReasoningMode.from_json_at(bytes,mut at,0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails {std.json.Bad} {
+        ParseReasoningMode(std.json.decode<str>(std.json.raw_value_at(bytes,mut at,depth)?)?)
+    }
+    fn absent() -> Self fails {std.json.Bad} { fail std.json.Bad {at:0,expected:"reasoning mode",found:.Missing} }
+}
+
+@derive(std.Json, Copy)
+pub struct ReasoningPersistent {
+    pub deadline: ReasoningDeadline
+}
+
+@derive(std.Json, Copy)
+pub struct ReasoningExperimental {
+    pub persistent: Option<ReasoningPersistent> = .None
+}
+
+@derive(std.Json)
+pub struct Reasoning {
+    pub context: Option<ReasoningContext> = .None
+    pub effort: Option<ChatReasoningEffort> = .None
+    pub experimental: Option<ReasoningExperimental> = .None
+    @std.Json(rename: "generate_summary")
+    pub generateSummary: Option<ReasoningSummary> = .None
+    pub mode: Option<ReasoningMode> = .None
+    pub summary: Option<ReasoningSummary> = .None
+}
+
+@derive(Copy)
+pub struct ReasoningExperimentalParams {
+    pub persistent: Option<ReasoningPersistent> = .None
+}
+
+pub struct ReasoningParams {
+    pub context: DataOptionalField<ReasoningContext> = .Missing
+    pub effort: DataOptionalField<ChatReasoningEffort> = .Missing
+    pub experimental: Option<ReasoningExperimentalParams> = .None
+    pub generateSummary: DataOptionalField<ReasoningSummary> = .Missing
+    pub mode: Option<ReasoningMode> = .None
+    pub summary: DataOptionalField<ReasoningSummary> = .Missing
+}
+
+@derive(std.Json, Copy)
+priv struct ReasoningExperimentalWire {
+    @std.Json(omit_empty)
+    priv persistent: Option<ReasoningPersistent> = .None
+}
+
+@derive(std.Json)
+priv struct ReasoningParamsWire {
+    @std.Json(omit_empty)
+    priv context: Option<Option<ReasoningContext>> = .None
+    @std.Json(omit_empty)
+    priv effort: Option<Option<ChatReasoningEffort>> = .None
+    @std.Json(omit_empty)
+    priv experimental: Option<ReasoningExperimentalParams> = .None
+    @std.Json(rename:"generate_summary", omit_empty)
+    priv generateSummary: Option<Option<ReasoningSummary>> = .None
+    @std.Json(omit_empty)
+    priv mode: Option<ReasoningMode> = .None
+    @std.Json(omit_empty)
+    priv summary: Option<Option<ReasoningSummary>> = .None
+}
+
+priv fn ReadReasoningObject(bytes: [u8], mut at: u64, depth: u64) -> std.json.Value fails {std.json.Bad} {
+    let start=at
+    let raw=std.json.raw_value_at(bytes,mut at,depth)?
+    let value=std.json.decode<std.json.Value>(raw)?
+    if !(value is .Object { .. }) { fail std.json.Bad {at:start, expected:"reasoning object",found:.Other} }
+    value
+}
+
+priv fn ReadReasoningNonNull<T: std.Json>(obj: std.json.Value,key: str) -> Option<T> fails {std.json.Bad} {
+    let field=ReadDataField<T>(obj,key)?
+    match move field {
+        .Missing => .None,
+        .Null => fail std.json.Bad {at:0,field:.Some(key.clone()),expected:"optional non-null field",found:.Null},
+        .Value(value) => .Some(move value),
+    }
+}
+
+impl std.Json for ReasoningExperimentalParams {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        ReasoningExperimentalWire {persistent:x.persistent}.to_json(mut out,mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails {std.json.Bad} { ReasoningExperimentalParams.from_json_at(bytes,mut at,0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails {std.json.Bad} {
+        let object=ReadReasoningObject(bytes,mut at,depth)?
+        ReasoningExperimentalParams {persistent:ReadReasoningNonNull<ReasoningPersistent>(object,"persistent")?}
+    }
+    fn absent() -> Self fails {std.json.Bad} { fail std.json.Bad {at:0,expected:"experimental reasoning parameters",found:.Missing} }
+}
+
+impl std.Json for ReasoningParams {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire=ReasoningParamsWire {
+            context:EncodeDataField(x.context),
+            effort:EncodeDataField(x.effort),
+            experimental:x.experimental,
+            generateSummary:EncodeDataField(x.generateSummary),
+            mode:x.mode.clone(),
+            summary:EncodeDataField(x.summary),
+        }
+        wire.to_json(mut out,mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails {std.json.Bad} { ReasoningParams.from_json_at(bytes,mut at,0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails {std.json.Bad} {
+        let object=ReadReasoningObject(bytes,mut at,depth)?
+        ReasoningParams {
+            context:ReadDataField<ReasoningContext>(object,"context")?,
+            effort:ReadDataField<ChatReasoningEffort>(object,"effort")?,
+            experimental:ReadReasoningNonNull<ReasoningExperimentalParams>(object,"experimental")?,
+            generateSummary:ReadDataField<ReasoningSummary>(object,"generate_summary")?,
+            mode:ReadReasoningNonNull<ReasoningMode>(object,"mode")?,
+            summary:ReadDataField<ReasoningSummary>(object,"summary")?,
+        }
+    }
+    fn absent() -> Self fails {std.json.Bad} { fail std.json.Bad {at:0,expected:"reasoning parameters",found:.Missing} }
+}
+
+pub fn EncodeReasoningParams(params: ReasoningParams) -> std.json.Value fails {SdkError} {
+    try { std.json.decode<std.json.Value>(std.json.encode(params))? } catch { std.json.Bad { .. } => fail SdkError.InvalidRequest }
+}
+
+pub fn DecodeReasoningModel(body: str) -> Reasoning fails {SdkError} {
+    try { std.json.decode<Reasoning>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+}

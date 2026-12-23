@@ -12,6 +12,7 @@ pub struct PreparedRequest<T> {
     pub maxResponseBytes: Option<u64> = .None
     pub omitDefaultHeaders: Vec<str> = []
     pub omitDefaultQuery: Vec<str> = []
+    pub replaceQueryRoots: Vec<str> = []
 }
 
 /// Per-request, immutable-copy overrides. No host, authentication, retry, or redirect overrides.
@@ -49,6 +50,7 @@ pub struct APIStatusError {
     pub param: Option<str>
     pub errorType: Option<str>
     pub body: APIErrorBody
+    pub responseHeaders: http.ClientHeaders = http.ClientHeaders.new()
 }
 
 /// No variant includes the request, authorization, URL, or request headers.
@@ -123,6 +125,7 @@ priv fn PreparedStatus(status: u16, headers: http.ClientHeaders, bytes: Vec<u8>)
     APIStatusError {
         statusCode: status, kind: ClassifyAPIStatus(status), requestId: headers.get("x-request-id"),
         message: move message, code: move code, param: move param, errorType: move kind, body: move body,
+        responseHeaders: RedactedResponseHeaders(headers),
     }
 }
 
@@ -207,15 +210,17 @@ pub fn PreparedRequest.WithOptions<T>(op: PreparedRequest<T>, options: RequestOp
         maxResponseBytes: if options.maxResponseBytes is .Some(v) { .Some(v) } else { op.maxResponseBytes },
         omitDefaultHeaders: MergePreparedOmissions(op.omitDefaultHeaders,options.omitDefaultHeaders,true)?,
         omitDefaultQuery: MergePreparedOmissions(op.omitDefaultQuery,options.omitDefaultQuery,false)?,
+        replaceQueryRoots: op.replaceQueryRoots.clone(),
     }
 }
 
 priv fn BuildPreparedRequest<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.ClientRequest fails { SdkError } {
     let omittedHeaders = MergePreparedOmissions([],op.omitDefaultHeaders,true)?
     let omittedQuery = MergePreparedOmissions([],op.omitDefaultQuery,false)?
+    for root in op.replaceQueryRoots { if root.is_empty() { fail .InvalidRequest }; let _ = EncodeQueryComponent(root)? }
     let effective = config.clone()
     effective.defaultHeaders = OmitPreparedDefaults(config.defaultHeaders,omittedHeaders,true)
-    effective.defaultQuery = OmitPreparedDefaults(config.defaultQuery,omittedQuery,false)
+    effective.defaultQuery = OmitQueryRoots(OmitPreparedDefaults(config.defaultQuery,omittedQuery,false),op.replaceQueryRoots)
     let request = BuildHttpRequestWithHeaders(effective, op.method, op.path, op.query, op.body, op.contentType, op.headers)?
     if op.timeout is .Some(timeout) { request = request.with_timeout(timeout) }
     if op.maxResponseBytes is .Some(limit) { request = request.with_max_response_bytes(limit) }

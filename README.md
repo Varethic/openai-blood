@@ -72,14 +72,19 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification (v0.11.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
-2,380/2,380 native offline SDK tests and 12/12 independent external consumer
-tests. Check and lint exited 0; lint reports 116 SDK and 28 dependency advice
+Verification (v0.12.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
+2,565/2,565 native offline SDK tests (all fresh, exact-name shards) and
+2/2 independent external consumer tests. Check and lint exited 0; lint reports 116 SDK and 28 dependency advice
 items, no warnings/errors. Type-specific fixtures and committed-source coverage
 are not live service compatibility tests. A one-off Responses smoke used an
 external certificate-validating HTTPS test adapter; this is not a shipped
 transport and does not verify native Blood TLS or other live API operations.
 Native Windows execution remains unverified. See [Compatibility.md](docs/Compatibility.md).
+
+New typed [response metadata and query options](docs/ClientMetadata.md),
+[shared model types](docs/CommonSharedTypes.md), [Responses environment models](docs/ResponseTypedEnvironment.md),
+[advanced public shapes](docs/AdvancedPublicShapes.md), [media input](docs/MediaInputs.md) and
+[managed downloads](docs/MediaDownloads.md) extend these offline-tested interfaces.
 
 ## Security and limitations
 
@@ -106,7 +111,7 @@ when needed. This SDK does not imply that API usage is free.
 - Model mapping: [advanced canonical models](docs/AdvancedModels.json),
   [Responses shapes](docs/ResponseShapeCatalog.md), and
   [common AI public type crosswalk](docs/CommonAITypeCoverage.md).
-  Counts measure mapped names/definitions, not field-level equivalence. The updated [type audit](docs/TypeCoverage.md) identifies 978 direct named mapped references, 154 additional documented alternate representations and 120 unreconciled references (not necessarily absent), from 1,252 pinned references. The exact direct mapping can be checked with `pwsh ./tools/CheckTypeBindings.ps1 -Ref HEAD`.
+  Counts measure mapped names/definitions, not field-level equivalence. The updated [type audit](docs/TypeCoverage.md) identifies 1,021 direct named mapped references, 152 additional documented alternate representations and 79 unreconciled references (not necessarily absent), from 1,252 pinned references. The exact direct mapping can be checked with `pwsh ./tools/CheckTypeBindings.ps1 -Ref HEAD`.
 
 Remaining: exhaustive nested field/union presence and omission behavior, all
 Python-specific async/context-manager/reflection/stream lifecycle semantics,

@@ -1,0 +1,72 @@
+namespace openai
+
+test "ResponseTypedEnvironmentNestedPolicySkillAndClosedLiteral" {
+    let raw = std.json.decode<std.json.Value>(r#"{"type":"container_auto","file_ids":["file_fixture"],"memory_limit":"16g","network_policy":{"type":"allowlist","allowed_domains":["example.test"],"domain_secrets":[{"domain":"example.test","name":"fixture","value":"fixture"}]},"skills":[{"type":"skill_reference","skill_id":"skill_fixture","version":"1"},{"type":"inline","description":"fixture","name":"inline_fixture","source":{"type":"base64","media_type":"application/zip","data":"YQ=="}}]}"#)?
+    let model = DecodeTypedResponseValue<ResponseTypedBetaContainerAuto>(raw)?
+    assert model.memoryLimit == .Some(ResponseTypedBetaContainerAutoMemoryLimit.Value16g)
+    let policy = model.networkPolicy ?? fail SdkError.InvalidResponse
+    if policy is .BetaContainerNetworkPolicyAllowlist(data) {
+        assert data.allowedDomains == ["example.test"]
+        let secrets = data.domainSecrets ?? []
+        assert secrets.len()==1 && secrets[0].name=="fixture"
+    } else { assert false }
+    let skills = model.skills ?? []
+    assert skills.len()==2
+    if skills[0] is .BetaSkillReference(reference) {
+        assert reference.skillId=="skill_fixture"
+    } else { assert false }
+    if skills[1] is .BetaInlineSkill(inline) {
+        assert inline.source.mediaType is .ApplicationZip
+        assert inline.name=="inline_fixture"
+    } else { assert false }
+    let encoded = EncodeTypedResponseValue(model)?
+    assert DecodeTypedResponseValue<ResponseTypedBetaContainerAuto>(encoded)?.skills.is_some()
+    let invalid = std.json.decode<std.json.Value>(r#"{"type":"container_auto","network_policy":{"type":"unrecognized"}}"#)?
+    assert (try DecodeTypedResponseValue<ResponseTypedBetaContainerAuto>(invalid)) is .Err(SdkError.InvalidResponse)
+    let missing = std.json.decode<std.json.Value>(r#"{"type":"container_auto","network_policy":{"type":"allowlist"}}"#)?
+    assert (try DecodeTypedResponseValue<ResponseTypedBetaContainerAuto>(missing)) is .Err(SdkError.InvalidResponse)
+    let badSkill = std.json.decode<std.json.Value>(r#"{"type":"container_auto","skills":[{"type":"inline","description":"fixture","name":"fixture","source":{"type":"base64","media_type":"text/plain","data":"YQ=="}}]}"#)?
+    assert (try DecodeTypedResponseValue<ResponseTypedBetaContainerAuto>(badSkill)) is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponseTypedToolReferencesAndNamespaceToolAreNativeUnions" {
+    let raw = std.json.decode<std.json.Value>(r#"{"type":"namespace","name":"fixture","description":"fixture","tools":[{"type":"function","name":"find","allowed_callers":["direct"],"async":true,"strict":false},{"type":"custom","name":"format","format":{"type":"grammar","syntax":"regex","definition":"a+"}}]}"#)?
+    let ns = DecodeTypedResponseValue<ResponseTypedBetaToolSearchOutputNamespaceTool>(raw)?
+    assert ns.tools.len()==2
+    if ns.tools[0] is .ToolFunction(tool) {
+        assert tool.name=="find" && tool.async==.Some(true)
+    } else { assert false }
+    if ns.tools[1] is .BetaCustomTool(tool) {
+        let format=tool.format ?? fail SdkError.InvalidResponse
+        if format is .FormatGrammar(grammar) {
+            assert grammar.syntax is .Regex
+            assert grammar.definition=="a+"
+        } else { assert false }
+    } else { assert false }
+    let ref = DecodeTypedResponseValue<ResponseTypedBetaToolReference>(std.json.decode<std.json.Value>(r#"{"type":"mcp","server_label":"fixture","name":"lookup"}"#)?)?
+    if ref is .BetaMcpToolReference(tool) {
+        assert tool.serverLabel=="fixture" && tool.name==.Some("lookup")
+    } else { assert false }
+    let refs = std.json.decode<Vec<ResponseTypedBetaToolReference>>(r#"[{"type":"function","name":"lookup"},{"type":"namespace","name":"fixture"},{"type":"web_search_2025_08_26"}]"#)?
+    assert refs.len()==3 && refs[2] is .BetaHostedToolReference(_)
+    let invalid = std.json.decode<std.json.Value>(r#"{"type":"mcp","name":"lookup"}"#)?
+    assert (try DecodeTypedResponseValue<ResponseTypedBetaToolReference>(invalid)) is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponseTypedAllowedChoiceUsesActualBetaHttpRoute" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl:"https://example.test/v1", apiKey:"fixture" }
+        let choice=std.json.decode<ResponseTypedBetaToolChoiceAllowed>(r#"{"mode":"required","tools":[{"type":"function","name":"lookup"}],"type":"allowed_tools"}"#)?
+        let wire=EncodeTypedResponseValue(choice)?
+        let params = BetaResponseCreateParams { request:ResponseCreateParams { model:.Some("example"), toolChoice:.Some(wire.clone()) } }
+        http.ClientStubCtrl.on(http.Method.Post,.Target {target:"/v1/responses?beta=true"},200,r#"{"object":"response","id":"resp_fixture","model":"example","output":[]}"#)
+        let response=CreateBetaResponseWithParams(config,params,[])?
+        assert response.get("id")?.as_str()==.Some("resp_fixture")
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==1
+        if requests[0].body is .Json {data} {
+            let body=std.json.decode<std.json.Value>(data)?
+            assert std.json.encode(body.get("tool_choice")?)==std.json.encode(wire)
+        } else { assert false }
+    }
+}

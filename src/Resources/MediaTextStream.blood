@@ -1,0 +1,143 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum MediaUtf8Policy { Strict, ReplaceInvalid }
+@derive(Copy)
+pub struct MediaTextOptions {
+    pub read: MediaReadOptions = MediaReadOptions {}
+    pub utf8: MediaUtf8Policy = .Strict
+    pub maxLineBytes: u64 = 1048576
+}
+
+pub struct MediaUtf8Decoder {
+    priv pending: Vec<u8> = []
+    priv policy: MediaUtf8Policy
+    priv finished: bool = false
+}
+pub fn NewMediaUtf8Decoder(policy:MediaUtf8Policy = .Strict) -> MediaUtf8Decoder {
+    MediaUtf8Decoder {policy}
+}
+
+priv fn MediaUtf8Width(b:u8) -> u64 {
+    if b<128 {return 1}
+    if b>=194 && b<=223 {return 2}
+    if b>=224 && b<=239 {return 3}
+    if b>=240 && b<=244 {return 4}
+    0
+}
+priv fn MediaContinuation(first:u8,b:u8,j:u64)->bool {
+    if b<128 || b>191 {return false}
+    if j!=1 {return true}
+    if first==224 {return b>=160}
+    if first==237 {return b<=159}
+    if first==240 {return b>=144}
+    if first==244 {return b<=143}
+    true
+}
+priv fn MediaInvalidUtf8(mut decoder:MediaUtf8Decoder,mut out:std.bytes.Bytes) fails {SdkError} {
+    if decoder.policy is .Strict {decoder.finished=true;fail SdkError.InvalidResponse}
+    out.push_str("�")
+}
+
+// Retain at most three incomplete UTF-8 bytes, never splitting a scalar at a callback boundary.
+pub fn MediaUtf8Decoder.Feed(mut decoder:MediaUtf8Decoder,input:[u8],final:bool=false) -> str fails {SdkError} {
+    if decoder.finished {fail .InvalidRequest}
+    let bytes=std.mem.take(mut decoder.pending)
+    for b in input {bytes.push(b)}
+    let output=std.bytes.Bytes.new()
+    let i:u64=0
+    while i<bytes.len() {
+        let first=bytes[i]
+        let width=MediaUtf8Width(first)
+        if width==1 {output.push_byte(first);i+=1;continue}
+        if width==0 {MediaInvalidUtf8(mut decoder,mut output)?;i+=1;continue}
+        let j:u64=1
+        while j<width && i+j<bytes.len() && MediaContinuation(first,bytes[i+j],j) {j+=1}
+        if j==width {
+            for offset in 0..width {output.push_byte(bytes[i+offset])}
+            i+=width
+            continue
+        }
+        if i+j==bytes.len() && !final {
+            for offset in i..bytes.len() {decoder.pending.push(bytes[offset])}
+            break
+        }
+        // The malformed prefix consumes only its valid leading bytes. Reprocess the offending byte.
+        MediaInvalidUtf8(mut decoder,mut output)?
+        i+=j
+    }
+    decoder.finished=final
+    try {output.to_str()?} catch {_=>fail SdkError.InvalidResponse}
+}
+
+pub fn VisitMediaText(move opened:http.OpenedResponse,onText:|str| -> bool,options:MediaTextOptions=MediaTextOptions {}) -> MediaReadResult needs {http.Client} fails {SdkError} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    CheckMediaDownload(status,options.read)?
+    let decoder=NewMediaUtf8Decoder(options.utf8)
+    let read:u64=0
+    loop {
+        let chunk=ReadMediaDownloadChunk(mut handle,options.read,read)?
+        read+=chunk.data.len()
+        let text=decoder.Feed(chunk.data.view_of(),chunk.done)?
+        if !text.is_empty() && !onText(text) {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Cancelled}}
+        if chunk.done {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Complete}}
+    }
+}
+
+priv struct MediaLineState {
+    priv data:Vec<u8>=[]
+    priv skipLf:bool=false
+}
+priv fn MediaLineBreak(text:str,offset:u64) -> u64 {
+    let b=text.byte(offset)
+    if b==10 || b==11 || b==12 || b==13 || (b>=28 && b<=30) {return 1}
+    if b==194 && offset+1<text.len() && text.byte(offset+1)==133 {return 2}
+    if b==226 && offset+2<text.len() && text.byte(offset+1)==128 && (text.byte(offset+2)==168 || text.byte(offset+2)==169) {return 3}
+    0
+}
+priv fn EmitMediaLine(mut state:MediaLineState,onLine:|str|->bool) -> bool fails {SdkError} {
+    let text=try {std.text.from_utf8_slice(state.data)?} catch {_=>fail SdkError.InvalidResponse}
+    state.data.clear()
+    onLine(text)
+}
+
+priv fn ReadMediaLinesChunk(mut state:MediaLineState,text:str,final:bool,maxLineBytes:u64,onLine:|str|->bool) -> bool fails {SdkError} {
+    let offset:u64=0
+    while offset<text.len() {
+        let b=text.byte(offset)
+        if state.skipLf {
+            state.skipLf=false
+            if b==10 {offset+=1;continue}
+        }
+        let separator=MediaLineBreak(text,offset)
+        if separator>0 {
+            state.skipLf=b==13
+            if !EmitMediaLine(mut state,onLine)? {return false}
+            offset+=separator
+        } else {
+            if state.data.len()>=maxLineBytes {fail SdkError.InvalidResponse}
+            state.data.push(b)
+            offset+=1
+        }
+    }
+    if final && !state.data.is_empty() {return EmitMediaLine(mut state,onLine)?}
+    true
+}
+
+pub fn VisitMediaLines(move opened:http.OpenedResponse,onLine:|str| -> bool,options:MediaTextOptions=MediaTextOptions {}) -> MediaReadResult needs {http.Client} fails {SdkError} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    CheckMediaDownload(status,options.read)?
+    if options.maxLineBytes==0 {fail SdkError.InvalidRequest}
+    let decoder=NewMediaUtf8Decoder(options.utf8)
+    let lines=MediaLineState {}
+    let read:u64=0
+    loop {
+        let chunk=ReadMediaDownloadChunk(mut handle,options.read,read)?
+        read+=chunk.data.len()
+        let text=decoder.Feed(chunk.data.view_of(),chunk.done)?
+        if !ReadMediaLinesChunk(mut lines,text,chunk.done,options.maxLineBytes,onLine)? {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Cancelled}}
+        if chunk.done {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Complete}}
+    }
+}

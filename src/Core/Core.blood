@@ -8,6 +8,7 @@ pub struct SdkConfig {
     pub timeout: Option<http.ClientTimeout> = .None,
     pub defaultHeaders: Vec<QueryParam> = [],
     pub defaultQuery: Vec<QueryParam> = [],
+    pub allowCustomHeaders: bool = false,
 }
 
 @derive(std.Eq, Copy)
@@ -105,6 +106,7 @@ priv fn BuildUrl(config: SdkConfig, path: str, query: Vec<QueryParam>) -> str fa
     for offset in 0..base.len() {
         if base.byte(offset) <= 32 || base.byte(offset) == 127 { fail .InvalidConfig }
     }
+    let _ = try { http.parse_url(base)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
     ValidateRelativePath(path)?
     let url = base.clone()
     if base.ends_with("/") { url.push(path[1..path.len()]) } else { url.push(path) }
@@ -134,7 +136,7 @@ pub fn BuildHttpRequest(config: SdkConfig, method: http.Method, path: str, query
         request = try { request.with_header("OpenAI-Project", value)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
     }
     if config.timeout is .Some(timeout) { request = request.with_timeout(timeout) }
-    request = try { ApplySafeHeaders(move request, config.defaultHeaders)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    request = try { ApplySafeHeaders(move request, config.defaultHeaders, config.allowCustomHeaders)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
     let populated = match body {
         .Empty => move request,
         .Text { data } => request.with_text_body(data),
@@ -151,10 +153,22 @@ priv fn IsSafeHeaderOverrideName(name: str) -> bool {
     name == "openai-beta" || name == "accept" || name == "idempotency-key" || name == "x-client-request-id" || name == "openai-organization" || name == "openai-project" || name == "x-stainless-poll-helper" || name == "x-stainless-custom-poll-interval" || name == "user-agent"
 }
 
-priv fn ApplySafeHeaders(move request: http.ClientRequest, headers: Vec<QueryParam>) -> http.ClientRequest fails { SdkError } {
+priv fn IsCustomHeaderOverrideName(name: str) -> bool {
+    if !http.is_valid_header(name, "x") { return false }
+    if name.starts_with("proxy-") || name.starts_with("sec-websocket-") || name.starts_with("x-forwarded-") { return false }
+    for blocked in [
+        "authorization","api-key","x-api-key","openai-api-key","openai-admin-key",
+        "x-amz-security-token","host","forwarded","cookie","set-cookie","content-type",
+        "content-length","transfer-encoding","connection","upgrade","te","trailer","expect",
+        "x-http-method-override","x-method-override","x-original-url","x-rewrite-url",
+    ] { if blocked == name { return false } }
+    true
+}
+
+priv fn ApplySafeHeaders(move request: http.ClientRequest, headers: Vec<QueryParam>, allowCustom: bool = false) -> http.ClientRequest fails { SdkError } {
     for header in headers {
         let name = std.text.ascii_lower_str(header.name)
-        if !IsSafeHeaderOverrideName(name) {
+        if !IsSafeHeaderOverrideName(name) && !(allowCustom && IsCustomHeaderOverrideName(name)) {
             fail .InvalidRequest
         }
         if name == "x-stainless-poll-helper" && header.value != "true" { fail .InvalidRequest }
@@ -173,7 +187,7 @@ priv fn ApplySafeHeaders(move request: http.ClientRequest, headers: Vec<QueryPar
 }
 
 pub fn BuildHttpRequestWithHeaders(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>, headers: Vec<QueryParam>) -> http.ClientRequest fails { SdkError } {
-    ApplySafeHeaders(BuildHttpRequest(config, method, path, query, body, contentType)?, headers)?
+    ApplySafeHeaders(BuildHttpRequest(config, method, path, query, body, contentType)?, headers, config.allowCustomHeaders)?
 }
 
 pub fn BuildRequest(config: SdkConfig, path: str, body: str) -> http.ClientRequest fails { SdkError } {

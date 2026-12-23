@@ -1,0 +1,106 @@
+namespace openai
+
+@derive(std.Json)
+priv struct DocumentFixture { pub id:str }
+priv fn MediaDownloadFixture(data:Vec<u8>,status:u16=200) -> http.ClientStubConfig {
+    let headers=http.ClientHeaders.new()
+    headers.set("x-request-id","fixture-media") ?? ()
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Any,status,move headers,data.clone())).with_chunk_size(2)
+}
+
+test "BinaryVisitorPreservesBytesStatusHeadersAndClosesOnCompletionCancellationOrLimit" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    provide {http.Client.Stub(MediaDownloadFixture([0,255,128,1,2]))} {
+        let observed:Vec<u8>=[]
+        let r=VisitMediaBytes(OpenFileContent(cfg,"f")?,|chunk:Vec<u8>|->bool {for b in chunk {observed.push(b)};true},MediaReadOptions {chunkSize:2,maxBytes:5})?
+        assert observed==[0u8,255u8,128u8,1u8,2u8] && r.bytesRead==5 && r.end==MediaReadEnd.Complete
+        assert r.status==200 && r.headers.get("x-request-id")==.Some("fixture-media") && http.ClientStubCtrl.open_body_count()==0
+        let cancelled=VisitMediaBytes(OpenFileContent(cfg,"f")?,|chunk:Vec<u8>|->bool {assert chunk==[0u8,255u8];false},MediaReadOptions {chunkSize:2})?
+        assert cancelled.end==MediaReadEnd.Cancelled && cancelled.bytesRead==2 && http.ClientStubCtrl.open_body_count()==0
+        let invalid=try {let _=VisitMediaBytes(OpenFileContent(cfg,"f")?,|c:Vec<u8>|->bool {assert c.len()<=2;true},MediaReadOptions {chunkSize:2,maxBytes:2})?;false} catch {e=>e is SdkError.InvalidResponse}
+        assert invalid && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "BufferAndJsonExposeExactlyTheOriginalSuccessBodyAndSupportSafeDiskSave" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    let json=r#"{"id":"fixture"}"#
+    provide {http.Client.Stub(MediaDownloadFixture(std.bytes.of_str(json))),std.sys.MemFs} {
+        let buffered=BufferMediaBody(OpenFileContent(cfg,"f")?)?
+        assert buffered.Text()?==json && buffered.Json<DocumentFixture>()?.id=="fixture"
+        assert buffered.headers.get("x-request-id")==.Some("fixture-media")
+        assert SaveBufferedMedia(buffered,"/body.json")?==json.len() && std.sys.Fs.read("/body.json")?==std.bytes.of_str(json)
+        let again=try {let _=SaveBufferedMedia(buffered,"/body.json")?;false} catch {std.sys.IoError {kind:.Exists,..}=>true,other=>fail other}
+        let tooBig=try {let _=SaveBufferedMedia(buffered,"/too-big",1)?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert again && tooBig && !std.sys.Fs.exists("/too-big")? && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "DescriptorDownloadBorrowsOutputAndLeavesCallerInControl" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    provide {http.Client.Stub(MediaDownloadFixture([0,255,1,2,3])),std.sys.MemFs} {
+        let fd=std.sys.Fs.open("/out.bin",.CreateNew)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let written=WriteMediaBodyToDescriptor(OpenFileContent(cfg,"f")?,fd,MediaReadOptions {chunkSize:2,maxBytes:5})?
+        assert written.bytesRead==5 && written.end==MediaReadEnd.Complete
+        std.sys.Fs.write_all(fd,[4,5])?
+        assert std.sys.Fs.read("/out.bin")?==[0u8,255u8,1u8,2u8,3u8,4u8,5u8] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Utf8DecoderHandlesSplitMultibyteScalarAndTerminalMalformedPrefix" {
+    let bytes=std.bytes.of_str("a€😊")
+    let decoder=NewMediaUtf8Decoder()
+    assert decoder.Feed(bytes[0..2])?=="a"
+    assert decoder.Feed(bytes[2..6])?=="€"
+    assert decoder.Feed(bytes[6..bytes.len()],true)?=="😊"
+    let after=try decoder.Feed([],true)
+    assert after is .Err(SdkError.InvalidRequest)
+    let truncated=NewMediaUtf8Decoder()
+    assert truncated.Feed([226,130])?==""
+    let rejected=try truncated.Feed([],true)
+    assert rejected is .Err(SdkError.InvalidResponse)
+    assert (try truncated.Feed([65],true)) is .Err(SdkError.InvalidRequest)
+    let replace=NewMediaUtf8Decoder(.ReplaceInvalid)
+    assert replace.Feed([226,130])?==""
+    assert replace.Feed([65,237,160,128,192,175,240,159],true)?=="�A������"
+}
+test "TextVisitorRetainsSplitUnicodeAndReplacementPolicyAndClosesOnDecodeFailure" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    let unicode="a€😊Z"
+    provide {http.Client.Stub(MediaDownloadFixture(std.bytes.of_str(unicode)))} {
+        let seen:str=""
+        let r=VisitMediaText(OpenFileContent(cfg,"f")?,|t:str|->bool {seen.push(t);true},MediaTextOptions {read:MediaReadOptions {chunkSize:1}})?
+        assert seen==unicode && r.bytesRead==unicode.len() && r.end==MediaReadEnd.Complete && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(MediaDownloadFixture([97,255,98,226,130]))} {
+        let failed=try VisitMediaText(OpenFileContent(cfg,"f")?,|t:str|->bool {let _=t;true})
+        assert failed is .Err(SdkError.InvalidResponse) && http.ClientStubCtrl.open_body_count()==0
+        let seen:str=""
+        let r=VisitMediaText(OpenFileContent(cfg,"f")?,|t:str|->bool {seen.push(t);true},MediaTextOptions {utf8:.ReplaceInvalid})?
+        assert seen=="a�b�" && r.end==MediaReadEnd.Complete && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "LineVisitorUsesUniversalSeparatorsAcrossChunkBoundariesWithoutTrailingPhantomLine" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    let raw:Vec<u8>=[97,13,10,13,98,11,99,12,100,28,101,29,102,30,103,194,133,104,226,128,168,106,226,128,169,10,122]
+    provide {http.Client.Stub(MediaDownloadFixture(raw))} {
+        let lines:Vec<str>=[]
+        let r=VisitMediaLines(OpenFileContent(cfg,"f")?,|line:str|->bool {lines.push(line.clone());true},MediaTextOptions {read:MediaReadOptions {chunkSize:1}})?
+        assert lines==["a","","b","c","d","e","f","g","h","j","","z"]
+        assert r.end==MediaReadEnd.Complete && r.bytesRead==raw.len() && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(MediaDownloadFixture(std.bytes.of_str("first\r\nsecond\n")))} {
+        let seen:Vec<str>=[]
+        let r=VisitMediaLines(OpenFileContent(cfg,"f")?,|l:str|->bool {seen.push(l.clone());true})?
+        assert seen==["first","second"] && r.end==MediaReadEnd.Complete
+        let cancelled=VisitMediaLines(OpenFileContent(cfg,"f")?,|l:str|->bool {assert l=="first";false})?
+        assert cancelled.end==MediaReadEnd.Cancelled && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "OverlimitLineAndInvalidReadOptionsFailAndCloseOpenedBody" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    provide {http.Client.Stub(MediaDownloadFixture(std.bytes.of_str("excess\n")))} {
+        let tooLong=try VisitMediaLines(OpenFileContent(cfg,"f")?,|l:str|->bool {let _=l;assert false;true},MediaTextOptions {maxLineBytes:3})
+        assert tooLong is .Err(SdkError.InvalidResponse) && http.ClientStubCtrl.open_body_count()==0
+        let zero=try BufferMediaBody(OpenFileContent(cfg,"f")?,MediaReadOptions {chunkSize:0})
+        assert zero is .Err(SdkError.InvalidRequest) && http.ClientStubCtrl.open_body_count()==0
+    }
+}

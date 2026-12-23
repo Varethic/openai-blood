@@ -1,0 +1,106 @@
+namespace openai
+
+@derive(std.Json)
+priv struct ParsedMetadataFixture { pub id: str }
+
+priv fn MetadataConfig() -> SdkConfig { SdkConfig {apiKey:"fixture-token",baseUrl:"https://example.test/v1"} }
+
+priv fn MetadataHeaders() -> http.ClientHeaders fails { http.InvalidHeader } {
+    let h = http.ClientHeaders.new()
+    h.set("X-Request-ID","req-fixture")?
+    h.set("x-ratelimit-limit-requests","100")?
+    h.set("x-ratelimit-limit-tokens","2000")?
+    h.set("x-ratelimit-remaining-requests","0")?
+    h.set("x-ratelimit-remaining-tokens","19")?
+    h.set("x-ratelimit-reset-requests","1s")?
+    h.set("x-ratelimit-reset-tokens","3m1s")?
+    h.set("Retry-After","1.25")?
+    h.set("Retry-After-Ms","250")?
+    h.set("X-Should-Retry","false")?
+    h.set("Authorization","server-echo-placeholder")?
+    h.set("Set-Cookie","fixture-cookie")?
+    h.append("X-Provider-Note","first")?
+    h.append("X-Provider-Note","second")?
+    h
+}
+
+test "ParsedResponseMetadataRetainsRateLimitAndRedactsSensitiveHeaders" {
+    let op = PreparedRequest<ParsedMetadataFixture> {method:.Get,path:"/models"}
+    let route = http.StubRoute.ok(.Get,.Any,200,MetadataHeaders()?,std.bytes.of_str(r#"{"id":"m"}"#))
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let result = op.SendParsed(MetadataConfig())?
+        assert result.value.id == "m" && result.metadata.statusCode == 200
+        assert result.metadata.requestId == .Some("req-fixture")
+        assert !result.metadata.headers.contains("authorization") && !result.metadata.headers.contains("Set-Cookie")
+        assert result.metadata.headers.get_all("x-provider-note").len() == 2
+        let rate = result.metadata.RateLimits()
+        assert rate.limitRequests == .Some(100u64) && rate.limitTokens == .Some(2000u64)
+        assert rate.remainingRequests == .Some(0u64) && rate.remainingTokens == .Some(19u64)
+        assert rate.resetRequests == .Some("1s") && rate.resetTokens == .Some("3m1s")
+        assert rate.retryAfter == .Some("1.25") && rate.retryAfterMs == .Some("250") && rate.shouldRetry == .Some(false)
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "StatusErrorsExposeSafeMetadataAcrossBufferedAndOpenedFailures" {
+    let op = PreparedRequest<ParsedMetadataFixture> {method:.Get,path:"/models"}
+    let route = http.StubRoute.ok(.Get,.Any,429,MetadataHeaders()?,std.bytes.of_str(r#"{"error":{"message":"limit","code":"rate_limit_exceeded","type":"rate_limit_error"}}"#))
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let got = try op.SendParsed(MetadataConfig())
+        if got is .Err(.Status {error}) {
+            assert error.kind == .RateLimit && error.code == .Some("rate_limit_exceeded")
+            assert error.Metadata().RateLimits().remainingRequests == .Some(0u64)
+            assert error.Metadata().Header("retry-after") == .Some("1.25")
+            assert !error.responseHeaders.contains("Authorization") && !error.responseHeaders.contains("Set-Cookie")
+        } else { assert false }
+        let status = try {
+            let opened = op.OpenDetailed(MetadataConfig())?
+            http.OpenedResponse.close_quiet(move opened)
+            false
+        } catch { PreparedFailure.Status {error} => error.Metadata().RateLimits().remainingTokens == .Some(19u64), other => fail other }
+        assert status && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "MalformedRateLimitHeaderDoesNotChangeResponseOrLoseRawValue" {
+    let h = http.ClientHeaders.new()
+    h.set("x-ratelimit-limit-requests","not-integer")?
+    h.set("x-ratelimit-remaining-tokens","-3")?
+    h.set("x-should-retry","maybe")?
+    let m = MakeResponseMetadata(200,h)
+    assert m.RateLimits().limitRequests.is_none() && m.RateLimits().remainingTokens.is_none()
+    assert m.RateLimits().shouldRetry.is_none() && m.Header("x-ratelimit-limit-requests") == .Some("not-integer")
+}
+
+test "CustomHeadersRequireOptInAndRejectAuthRoutingFramingAndControls" {
+    let op = PreparedRequest<ParsedMetadataFixture> {method:.Get,path:"/models",headers:[QueryParam {name:"X-Integration-Fixture",value:"safe-value"}]}
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"id":"m"}"#))) } {
+        assert (try op.SendDetailed(MetadataConfig())) is .Err(.InvalidRequest)
+        let config = MetadataConfig()
+        config.allowCustomHeaders = true
+        config.defaultHeaders = [QueryParam {name:"X-Default-Fixture",value:"default"}]
+        assert op.SendDetailed(config)?.id == "m"
+        let req = http.ClientStubCtrl.requests()[0]
+        assert req.headers.get("x-integration-fixture") == .Some("safe-value") && req.headers.get("x-default-fixture") == .Some("default")
+        assert req.headers.get("authorization") == .Some("Bearer fixture-token")
+        for bad in ["Authorization","Proxy-Authorization","Host","Cookie","X-API-Key","Content-Length","Transfer-Encoding","X-Forwarded-Host","X-HTTP-Method-Override","X-Rewrite-URL","Upgrade","Content-Type","bad header"] {
+            let adjusted = op.WithOptions(RequestOptions {headers:[QueryParam {name:bad.clone(),value:"x"}]})?
+            assert (try adjusted.SendDetailed(config)) is .Err(.InvalidRequest)
+        }
+        let injected = op.WithOptions(RequestOptions {headers:[QueryParam {name:"X-Integration-Fixture",value:"a\r\nb"}]})?
+        assert (try injected.SendDetailed(config)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "MalformedHttpsAuthorityIsRejectedBeforeDispatch" {
+    let op = PreparedRequest<ParsedMetadataFixture> {method:.Get,path:"/models"}
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for base in ["https://host:0/v1","https://host:99999/v1","https://[]/","https://host:abc/","https://@host/v1"] {
+            let config = MetadataConfig()
+            config.baseUrl = base.clone()
+            assert (try op.SendDetailed(config)) is .Err(.InvalidConfig)
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

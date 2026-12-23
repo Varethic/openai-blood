@@ -1,0 +1,116 @@
+namespace openai
+
+@derive(Copy)
+pub enum QueryArrayFormat { Brackets, Repeat, Indices, Comma }
+
+@derive(Copy)
+pub enum QueryNestedFormat { Brackets, Dots }
+
+@derive(Copy)
+pub struct StructuredQueryOptions {
+    pub arrayFormat: QueryArrayFormat = .Brackets
+    pub nestedFormat: QueryNestedFormat = .Brackets
+}
+
+priv fn QueryPrimitive(value: std.json.Value) -> str fails { SdkError } {
+    match value {
+        .Str {value:text} => text.clone(),
+        .Bool {..} | .Number {..} => std.json.encode(value),
+        _ => fail .InvalidRequest,
+    }
+}
+
+priv fn AddStructuredQuery(name: str, value: str, mut out: Vec<QueryParam>, mut bytes: u64) fails { SdkError } {
+    if name.is_empty() || name.len() > 4096 || out.len() >= 4096 || value.len() > 32768 { fail .InvalidRequest }
+    let _ = EncodeQueryComponent(name)?
+    let _ = EncodeQueryComponent(value)?
+    bytes = std.u64.saturating_add(bytes, std.u64.saturating_add(name.len(),value.len()))
+    if bytes > 1_048_576 { fail .InvalidRequest }
+    out.push(QueryParam {name:name.clone(),value:value.clone()})
+}
+
+priv fn FlattenStructuredQuery(value: std.json.Value, name: str, options: StructuredQueryOptions, depth: u64, mut nodes: u64, mut bytes: u64, mut out: Vec<QueryParam>) fails { SdkError } {
+    nodes += 1
+    if depth > 32 || nodes > 16384 || name.len() > 4096 { fail .InvalidRequest }
+    match value {
+        .Null => (),
+        .Object {keys,values} => {
+            if keys.len() != values.len() || keys.len() > 16384 { fail .InvalidRequest }
+            for i in 0..keys.len() {
+                if keys[i].is_empty() { fail .InvalidRequest }
+                let child = if name.is_empty() { keys[i].clone() } else if options.nestedFormat is .Dots { "${name}.${keys[i]}" } else { "${name}[${keys[i]}]" }
+                FlattenStructuredQuery(values[i],child,options,depth+1,mut nodes,mut bytes,mut out)?
+            }
+        },
+        .List {items} => {
+            if items.len() > 16384 { fail .InvalidRequest }
+            if options.arrayFormat is .Comma {
+                let joined: str = ""
+                let first = true
+                for i in 0..items.len() {
+                    let item = items[i]
+                    nodes += 1
+                    if nodes > 16384 { fail .InvalidRequest }
+                    if item is .Null { continue }
+                    if !first { joined.push(",") }
+                    joined.push(QueryPrimitive(item)?)
+                    if joined.len() > 32768 { fail .InvalidRequest }
+                    first = false
+                }
+                AddStructuredQuery(name,joined,mut out,mut bytes)?
+            } else {
+                for i in 0..items.len() {
+                    if options.arrayFormat is .Repeat {
+                        FlattenStructuredQuery(items[i],name,options,depth+1,mut nodes,mut bytes,mut out)?
+                    } else {
+                        let child = if options.arrayFormat is .Brackets { "${name}[]" } else { "${name}[$i]" }
+                        FlattenStructuredQuery(items[i],child,options,depth+1,mut nodes,mut bytes,mut out)?
+                    }
+                }
+            }
+        },
+        _ => AddStructuredQuery(name,QueryPrimitive(value)?,mut out,mut bytes)?,
+    }
+}
+
+pub fn EncodeStructuredQuery(value: std.json.Value, options: StructuredQueryOptions = StructuredQueryOptions {}) -> Vec<QueryParam> fails { SdkError } {
+    if !(value is .Object {..}) { fail .InvalidRequest }
+    let nodes: u64 = 0
+    let bytes: u64 = 0
+    let out: Vec<QueryParam> = []
+    FlattenStructuredQuery(value,"",options,0,mut nodes,mut bytes,mut out)?
+    out
+}
+
+pub fn MergeStructuredQuery(defaults: std.json.Value, overrides: std.json.Value, options: StructuredQueryOptions = StructuredQueryOptions {}) -> Vec<QueryParam> fails { SdkError } {
+    let .Object {keys,values} = defaults else { fail .InvalidRequest }
+    let .Object {keys:addKeys,values:addValues} = overrides else { fail .InvalidRequest }
+    if keys.len() != values.len() || addKeys.len() != addValues.len() { fail .InvalidRequest }
+    let merged = std.json.object()
+    for i in 0..keys.len() { if overrides.get_view(keys[i]) is .None { merged.push(keys[i],values[i]) } }
+    for i in 0..addKeys.len() { merged.push(addKeys[i],addValues[i]) }
+    EncodeStructuredQuery(std.json.ObjectBuilder.finish(move merged),options)?
+}
+
+priv fn OmitQueryRoots(values: Vec<QueryParam>, roots: Vec<str>) -> Vec<QueryParam> {
+    let out: Vec<QueryParam> = []
+    for entry in values {
+        let removed = for root in roots {
+            if entry.name == root || entry.name.starts_with("${root}[") || entry.name.starts_with("${root}.") { break true }
+        } else { false }
+        if !removed { out.push(entry.clone()) }
+    }
+    out
+}
+
+pub fn PreparedRequest.WithStructuredQuery<T>(op: PreparedRequest<T>, overrides: std.json.Value, options: StructuredQueryOptions = StructuredQueryOptions {}) -> PreparedRequest<T> fails { SdkError } {
+    let .Object {keys,..} = overrides else { fail .InvalidRequest }
+    let incoming = EncodeStructuredQuery(overrides,options)?
+    let roots: Vec<str> = []
+    for i in 0..keys.len() { roots.push(keys[i].clone()) }
+    let updated = op.clone()
+    updated.query = OmitQueryRoots(op.query,roots)
+    for value in incoming { updated.query.push(value.clone()) }
+    updated.replaceQueryRoots = MergePreparedOmissions(op.replaceQueryRoots,roots,false)?
+    updated
+}

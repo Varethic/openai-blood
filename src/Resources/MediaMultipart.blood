@@ -4,6 +4,9 @@ pub struct MediaFile {
     pub filename: str,
     pub data: Vec<u8>,
     pub contentType: str = "application/octet-stream",
+    pub omitFilename: bool = false,
+    pub omitContentType: bool = false,
+    pub headers: Vec<QueryParam> = [],
 }
 
 pub enum MediaPart {
@@ -50,6 +53,51 @@ priv fn MediaMime(value: str) -> bool {
     slash == 1
 }
 
+priv fn MediaHeaderToken(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !MediaTokenByte(b) && b != 33 && b != 35 && b != 36 && b != 37 && b != 38 && b != 39 && b != 42 && b != 43 && b != 94 && b != 96 && b != 124 && b != 126 { return false }
+    }
+    true
+}
+
+priv fn MediaHeaderValue(value: str) -> bool {
+    if value.len() > 8192 || value.trim() != value { return false }
+    for i in 0..value.len() { let b = value.byte(i); if b < 32 || b == 127 { return false } }
+    true
+}
+
+// MIME parameters are opaque to the SDK, but cannot introduce another header.
+priv fn MediaPartMime(value: str) -> bool {
+    if !MediaHeaderValue(value) { return false }
+    let base = value.split(";")[0].trim()
+    let pair = base.split("/")
+    pair.len() == 2 && MediaHeaderToken(pair[0]) && MediaHeaderToken(pair[1])
+}
+
+priv fn CheckMediaFile(file: MediaFile) fails { SdkError } {
+    if !file.omitFilename && !MediaFilename(file.filename) { fail .InvalidRequest }
+    if !file.omitContentType && !MediaPartMime(file.contentType) { fail .InvalidRequest }
+    if file.headers.len() > 128 { fail .InvalidRequest }
+    let seen: Set<str> = Set.new()
+    for header in file.headers {
+        if !MediaHeaderToken(header.name) || !MediaHeaderValue(header.value) { fail SdkError.InvalidRequest }
+        let lower = std.text.ascii_lower_str(header.name)
+        if !seen.insert_str_view(lower) { fail SdkError.InvalidRequest }
+        if lower == "content-type" || lower == "content-disposition" || lower == "content-length" || lower == "content-transfer-encoding" || lower == "transfer-encoding" || lower == "authorization" || lower == "proxy-authorization" || lower == "api-key" || lower == "host" || lower == "connection" || lower == "upgrade" || lower == "expect" || lower == "cookie" || lower == "set-cookie" || lower == "trailer" || lower == "te" { fail SdkError.InvalidRequest }
+    }
+}
+
+priv fn MediaFileBoundaryCollision(file: MediaFile, candidate: str) -> bool {
+    if !file.omitFilename && file.filename.contains(candidate) { return true }
+    if !file.omitContentType && file.contentType.contains(candidate) { return true }
+    for header in file.headers {
+        if header.name.contains(candidate) || header.value.contains(candidate) { return true }
+    }
+    MediaContainsBytes(file.data, candidate)
+}
+
 priv fn MediaContainsBytes(data: [u8], needle: str) -> bool {
     if needle.is_empty() || data.len() < needle.len() { return false }
     for start in 0..=(data.len() - needle.len()) {
@@ -71,11 +119,12 @@ pub fn EncodeMediaMultipart(parts: Vec<MediaPart>) -> MediaMultipart fails { Sdk
             match part {
                 .Field { name, value } => {
                     if !MediaFieldName(name) { fail SdkError.InvalidRequest }
-                    if value.contains(candidate) { collision = true }
+                    if name.contains(candidate) || value.contains(candidate) { collision = true }
                 }
                 .File { name, file } => {
-                    if !MediaFieldName(name) || !MediaFilename(file.filename) || !MediaMime(file.contentType) { fail SdkError.InvalidRequest }
-                    if MediaContainsBytes(file.data, candidate) { collision = true }
+                    if !MediaFieldName(name) { fail SdkError.InvalidRequest }
+                    CheckMediaFile(file)?
+                    if name.contains(candidate) || MediaFileBoundaryCollision(file, candidate) { collision = true }
                 }
             }
         }
@@ -91,8 +140,12 @@ pub fn EncodeMediaMultipart(parts: Vec<MediaPart>) -> MediaMultipart fails { Sdk
                 body.push_str(value)
             }
             .File { name, file } => {
-                body.push_str("Content-Disposition: form-data; name=\"$name\"; filename=\"${file.filename}\"\r\n")
-                body.push_str("Content-Type: ${file.contentType}\r\n\r\n")
+                body.push_str("Content-Disposition: form-data; name=\"$name\"")
+                if !file.omitFilename { body.push_str("; filename=\"${file.filename}\"") }
+                body.push_str("\r\n")
+                if !file.omitContentType { body.push_str("Content-Type: ${file.contentType}\r\n") }
+                for header in file.headers { body.push_str("${header.name}: ${header.value}\r\n") }
+                body.push_str("\r\n")
                 body.push_bytes(file.data)
             }
         }

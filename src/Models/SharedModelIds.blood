@@ -1,0 +1,83 @@
+namespace openai
+
+pub enum AllModels {
+    Chat { model: ChatModel },
+    ResponsesOnly { model: ResponsesOnlyModel },
+    Other { value: str },
+}
+
+pub fn ParseAllModels(value: str) -> AllModels {
+    if ParseChatModel(value) is .Some(model) { return .Chat { model } }
+    if ParseResponsesOnlyModel(value) is .Some(model) { return .ResponsesOnly { model } }
+    .Other { value: value.clone() }
+}
+
+pub fn ParseResponsesModel(value: str) -> AllModels {
+    ParseAllModels(value)
+}
+
+pub fn AllModels.Wire(model: AllModels) -> str {
+    match model {
+        .Chat(value) => value.Wire(),
+        .ResponsesOnly(value) => value.Wire(),
+        .Other(value) => value.clone(),
+    }
+}
+
+impl std.Json for AllModels {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.Wire().to_json(mut out,mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails {std.json.Bad} { AllModels.from_json_at(bytes,mut at,0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails {std.json.Bad} {
+        ParseAllModels(std.json.decode<str>(std.json.raw_value_at(bytes,mut at,depth)?)?)
+    }
+    fn absent() -> Self fails {std.json.Bad} { fail std.json.Bad {at:0,expected:"model name",found:.Missing} }
+}
+
+pub enum OAuthErrorCode {
+    InvalidGrant,
+    InvalidSubjectToken,
+    Other { value: str },
+}
+
+pub fn ParseOAuthErrorCode(value: str) -> OAuthErrorCode {
+    match value {
+        "invalid_grant" => .InvalidGrant,
+        "invalid_subject_token" => .InvalidSubjectToken,
+        _ => .Other { value: value.clone() },
+    }
+}
+
+pub fn OAuthErrorCode.Wire(code: OAuthErrorCode) -> str {
+    match code {
+        .InvalidGrant => "invalid_grant",
+        .InvalidSubjectToken => "invalid_subject_token",
+        .Other(value) => value.clone(),
+    }
+}
+
+impl std.Json for OAuthErrorCode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { x.Wire().to_json(mut out,mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails {std.json.Bad} { OAuthErrorCode.from_json_at(bytes,mut at,0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails {std.json.Bad} {
+        ParseOAuthErrorCode(std.json.decode<str>(std.json.raw_value_at(bytes,mut at,depth)?)?)
+    }
+    fn absent() -> Self fails {std.json.Bad} { fail std.json.Bad {at:0,expected:"OAuth error code",found:.Missing} }
+}
+
+pub fn ChatCompletionParams.WithKnownModel(params: ChatCompletionParams, model: ChatModel) -> ChatCompletionParams {
+    let result = params.clone()
+    result.model = model.Wire()
+    result
+}
+
+pub fn EmbeddingRequest.WithKnownModel(request: EmbeddingRequest, model: EmbeddingModel) -> EmbeddingRequest {
+    let result = request.clone()
+    result.model = model.Wire()
+    result
+}
+
+pub fn ModerationRequest.WithKnownModel(request: ModerationRequest, model: ModerationModel) -> ModerationRequest {
+    let result = request.clone()
+    result.model = .Some(model.Wire())
+    result
+}

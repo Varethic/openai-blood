@@ -1,0 +1,137 @@
+namespace openai
+
+pub enum MediaFilenameMode {
+    Default,
+    Named { value: str },
+    Omit,
+}
+pub enum MediaContentTypeMode {
+    Infer,
+    Explicit { value: str },
+    Omit,
+}
+pub struct MediaInputOptions {
+    pub filename: MediaFilenameMode = .Default
+    pub contentType: MediaContentTypeMode = .Infer
+    pub headers: Vec<QueryParam> = []
+    pub maxBytes: u64 = 536870912
+    pub readSize: u64 = 65536
+}
+
+// A read ending at EOF may contain bytes. An empty nonterminal read is an error.
+pub struct MediaInputChunk {
+    pub data: Vec<u8>
+    pub done: bool
+}
+pub shareable service MediaInputReader {
+    fn read(maxBytes: u64) -> MediaInputChunk fails { SdkError };
+}
+
+// Deterministic common media/document MIME inference; callers can explicitly override or omit it.
+pub fn InferMediaContentType(filename: str) -> str {
+    let segments = std.text.ascii_lower_str(filename).split(".")
+    if segments.len() < 2 { return "application/octet-stream" }
+    match segments[segments.len()-1] {
+        "txt" | "log" => "text/plain",
+        "csv" => "text/csv",
+        "tsv" => "text/tab-separated-values",
+        "md" | "markdown" => "text/markdown",
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "jsonl" | "ndjson" => "application/x-ndjson",
+        "pdf" => "application/pdf",
+        "xml" => "application/xml",
+        "zip" => "application/zip",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "bmp" => "image/bmp",
+        "tif" | "tiff" => "image/tiff",
+        "heic" => "image/heic",
+        "avif" => "image/avif",
+        "wav" => "audio/wav",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "opus" => "audio/opus",
+        "flac" => "audio/flac",
+        "aac" => "audio/aac",
+        "m4a" => "audio/mp4",
+        "mp4" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "avi" => "video/x-msvideo",
+        _ => "application/octet-stream",
+    }
+}
+
+priv fn MediaInputTemplate(defaultFilename: str, options: MediaInputOptions) -> MediaFile fails { SdkError } {
+    if options.readSize == 0 || options.readSize > 16777216 { fail .InvalidRequest }
+    let filename = match options.filename {
+        .Default => defaultFilename.clone(),
+        .Named { value } => value.clone(),
+        .Omit => "upload",
+    }
+    let contentType = match options.contentType {
+        .Infer => InferMediaContentType(filename),
+        .Explicit { value } => value.clone(),
+        .Omit => "application/octet-stream",
+    }
+    let file = MediaFile { filename, contentType, data: [], omitFilename: options.filename is .Omit, omitContentType: options.contentType is .Omit || (options.contentType is .Infer && options.filename is .Omit), headers: options.headers.clone() }
+    CheckMediaFile(file)?
+    file
+}
+
+pub fn MediaFileFromBytes(move data: Vec<u8>, options: MediaInputOptions = MediaInputOptions {}) -> MediaFile fails { SdkError } {
+    if data.len() > options.maxBytes { fail .InvalidRequest }
+    let file = MediaInputTemplate("upload", options)?
+    file.data = move data
+    file
+}
+
+// Borrow a regular file descriptor without closing it or changing its position. Offset/length
+// are explicit; for descriptor ownership, caller handles close. Read size and total stay bounded.
+pub fn MediaFileFromDescriptor(descriptor: std.os.Fd, defaultFilename: str, offset: u64 = 0, length: Option<u64> = .None, options: MediaInputOptions = MediaInputOptions {}) -> MediaFile
+    needs { std.sys.Fs } fails { SdkError, std.sys.IoError } {
+    let file = MediaInputTemplate(defaultFilename, options)?
+    let before = std.sys.Fs.stat_fd(descriptor)?
+    if !(before.kind is .File) || offset > before.len { fail SdkError.InvalidRequest }
+    let size = length ?? (before.len-offset)
+    if size > before.len-offset || size > options.maxBytes { fail SdkError.InvalidRequest }
+    let read: u64 = 0
+    while read < size {
+        let count = std.num.min<u64>(options.readSize,size-read)
+        let bytes = std.sys.Fs.read_exact_at(descriptor, offset+read, count)?
+        for byte in bytes { file.data.push(byte) }
+        read += count
+    }
+    let after = std.sys.Fs.stat_fd(descriptor)?
+    if after.len != before.len || after.modified.ns != before.modified.ns { fail SdkError.InvalidRequest }
+    file
+}
+
+pub fn MediaFileFromPath(path: str, options: MediaInputOptions = MediaInputOptions {}) -> MediaFile needs { std.sys.Fs } fails { SdkError, std.sys.IoError } {
+    let basename = try { std.path.file_name(path)? } catch { _ => fail SdkError.InvalidRequest }
+    let descriptor = std.sys.Fs.open(path,.ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move descriptor)
+    MediaFileFromDescriptor(descriptor,basename,0,.None,options)?
+}
+
+// The caller owns the injected reader lifecycle. Requests are bounded and no network is needed
+// until the resulting MediaFile is passed to one of the SDK's HTTP methods.
+pub fn MediaFileFromReader(defaultFilename: str = "upload", options: MediaInputOptions = MediaInputOptions {}) -> MediaFile needs { MediaInputReader } fails { SdkError } {
+    let file = MediaInputTemplate(defaultFilename, options)?
+    loop {
+        let remaining = options.maxBytes - file.data.len()
+        let ask = std.num.min<u64>(options.readSize,std.u64.saturating_add(remaining,1))
+        let part = MediaInputReader.read(ask)?
+        if part.data.len() > remaining || part.data.len() > ask { fail SdkError.InvalidRequest }
+        for byte in part.data { file.data.push(byte) }
+        if part.done { return file }
+        if part.data.is_empty() { fail SdkError.InvalidRequest }
+    }
+}

@@ -110,3 +110,12 @@ headers and explicit values. Named nested Responses codecs and source-mapped
 Data aliases are validated through wire fixtures. The optional offline field
 auditor compares the pinned Python source attributes' serialized aliases,
 not merely same-named members.
+
+### v0.12.0 response metadata and input lifecycles
+
+Prepared requests may return typed values alongside redacted response metadata
+and rate-limit fields. Logical nested query replacement/encoding and opt-in
+custom headers retain the same authenticated HTTPS boundary. Separate generated
+source-mapped environment/public/common models provide stricter wire codecs.
+The media input and download facades bound byte/descriptor/reader operations,
+respect body ownership and do not clobber destination files.

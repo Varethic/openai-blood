@@ -1,0 +1,54 @@
+namespace openai
+
+@derive(std.Json)
+priv struct StructuredQueryFixture { pub id: str }
+
+test "StructuredQueryMatchesBracketDotRepeatIndexAndCommaFormats" {
+    let value = std.json.decode<std.json.Value>(r#"{"include":["a",null,"b"],"filter":{"active":true,"num":1.25,"text":"a b","none":null},"unused":null,"empty":[]}"#)?
+    let bracket = EncodeStructuredQuery(value)?
+    assert bracket.len() == 5
+    assert bracket[0].name == "include[]" && bracket[1].value == "b"
+    assert bracket[2].name == "filter[active]" && bracket[2].value == "true"
+    assert bracket[3].name == "filter[num]" && bracket[3].value == "1.25"
+    assert bracket[4].name == "filter[text]" && bracket[4].value == "a b"
+    let repeat = EncodeStructuredQuery(value,StructuredQueryOptions {arrayFormat:.Repeat,nestedFormat:.Dots})?
+    assert repeat[0].name == "include" && repeat[1].name == "include" && repeat[2].name == "filter.active"
+    let indexed = EncodeStructuredQuery(value,StructuredQueryOptions {arrayFormat:.Indices})?
+    assert indexed[0].name == "include[0]" && indexed[1].name == "include[2]"
+    let comma = EncodeStructuredQuery(value,StructuredQueryOptions {arrayFormat:.Comma})?
+    assert comma[0].name == "include" && comma[0].value == "a,b" && comma[4].name == "empty" && comma[4].value == ""
+}
+
+test "StructuredQueryOverridesLogicalRootsAndKeepsExplicitValuesWithoutMutatingBase" {
+    let before = std.json.decode<std.json.Value>(r#"{"include":["old"],"f":{"a":1},"keep":true}"#)?
+    let after = std.json.decode<std.json.Value>(r#"{"include":["new"],"f":null}"#)?
+    let merged = MergeStructuredQuery(before,after)?
+    assert merged.len() == 2 && merged[0].name == "keep" && merged[1].name == "include[]"
+    let cfg = SdkConfig {
+        apiKey:"fixture",baseUrl:"https://example.test/v1",
+        defaultQuery:[QueryParam {name:"filter[old]",value:"x"},QueryParam {name:"filter.sibling",value:"y"},QueryParam {name:"keep",value:"retained"}],
+    }
+    let op = PreparedRequest<StructuredQueryFixture> {method:.Get,path:"/models",query:[QueryParam {name:"filter[current]",value:"old"},QueryParam {name:"unchanged",value:"yes"}]}
+    let changed = op.WithStructuredQuery(std.json.decode<std.json.Value>(r#"{"filter":{"new":"a b"},"list":[1,2]}"#)?)?
+    let route = http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/models?keep=retained&unchanged=yes&filter%5Bnew%5D=a%20b&list%5B%5D=1&list%5B%5D=2"},200,r#"{"id":"m"}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        assert changed.SendDetailed(cfg)?.id == "m"
+        assert op.query.len() == 2 && cfg.defaultQuery.len() == 3
+        let erased = changed.WithStructuredQuery(std.json.decode<std.json.Value>(r#"{"filter":null}"#)?)?
+        assert erased.query.len() == 3 && erased.replaceQueryRoots.len() == 2
+    }
+}
+
+test "StructuredQueryRejectsInvalidObjectKeysControlsAndBounds" {
+    for raw in ["null","[]","123",r#"{"":"value"}"#,r#"{"a":"line\nfeed"}"#] {
+        let value = std.json.decode<std.json.Value>(raw)?
+        assert (try EncodeStructuredQuery(value)) is .Err(SdkError.InvalidRequest)
+    }
+    let nested = std.json.decode<std.json.Value>(r#"{"a":[{"x":1}]}"#)?
+    assert (try EncodeStructuredQuery(nested,StructuredQueryOptions {arrayFormat:.Comma})) is .Err(SdkError.InvalidRequest)
+    let large: str = "{\"x\":["
+    for i in 0..4097u64 { if i>0 {large.push(",")}; large.push("1") }
+    large.push("]}")
+    let value = std.json.decode<std.json.Value>(large)?
+    assert (try EncodeStructuredQuery(value)) is .Err(SdkError.InvalidRequest)
+}

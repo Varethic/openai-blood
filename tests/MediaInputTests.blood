@@ -1,0 +1,136 @@
+namespace openai
+
+priv fn InputBody(file: MediaFile) -> MediaMultipart fails { SdkError } {
+    EncodeMediaMultipart([MediaPart.File { name:"file", file:file.clone() }])?
+}
+
+test "MediaBytesTupleAndAnonymousAttachmentsPreserveBinaryAndMetadata" {
+    let plain = MediaFileFromBytes([0,128,255])?
+    assert plain.filename=="upload" && plain.contentType=="application/octet-stream" && !plain.omitFilename && !plain.omitContentType
+    let explicit = MediaFileFromBytes(std.bytes.of_str("a,b\n"),MediaInputOptions {
+        filename:.Named {value:"รายงาน.CSV"},
+        contentType:.Explicit {value:"text/csv; charset=utf-8"},
+        headers:[QueryParam{name:"Content-ID",value:"fixture-1"},QueryParam{name:"X-Part-Metadata",value:"example"}],
+    })?
+    let body=InputBody(explicit)?
+    assert body.data==std.bytes.of_str("--BloodSdkBoundary0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"รายงาน.CSV\"\r\nContent-Type: text/csv; charset=utf-8\r\nContent-ID: fixture-1\r\nX-Part-Metadata: example\r\n\r\na,b\n\r\n--BloodSdkBoundary0--\r\n")
+    let anonymous = MediaFileFromBytes(std.bytes.of_str("field-byte-value"),MediaInputOptions {filename:.Omit})?
+    assert anonymous.omitFilename && anonymous.omitContentType
+    assert InputBody(anonymous)?.data==std.bytes.of_str("--BloodSdkBoundary0\r\nContent-Disposition: form-data; name=\"file\"\r\n\r\nfield-byte-value\r\n--BloodSdkBoundary0--\r\n")
+    let anonymousTyped = MediaFileFromBytes(std.bytes.of_str("data"),MediaInputOptions {filename:.Omit,contentType:.Explicit {value:"application/json"}})?
+    let encoded=std.text.from_utf8_slice(InputBody(anonymousTyped)?.data)?
+    assert !encoded.contains("filename=") && encoded.contains("Content-Type: application/json")
+    assert InferMediaContentType("track.MP3")=="audio/mpeg" && InferMediaContentType("résumé.pdf")=="application/pdf" && InferMediaContentType("unknown")=="application/octet-stream"
+}
+
+test "MultipartMetadataRejectsAuthFramingCredentialsAndHeaderInjection" {
+    for name in ["AUTHORIZATION","Content-Disposition","CONTENT-LENGTH","Proxy-Authorization","API-Key","Host","Cookie","Transfer-Encoding","Content-Transfer-Encoding","Connection","X-Inject\r\nHost"] {
+        let opts=MediaInputOptions {headers:[QueryParam {name:name.clone(),value:"fixture"}]}
+        let invalid=try {let _=MediaFileFromBytes([1],opts)?;false} catch {err=>err is SdkError.InvalidRequest}
+        assert invalid
+    }
+    let duplicate=MediaInputOptions {headers:[QueryParam {name:"X-Part-Name",value:"a"},QueryParam {name:"x-part-name",value:"b"}]}
+    let repeated=try {let _=MediaFileFromBytes([],duplicate)?;false} catch {err=>err is SdkError.InvalidRequest}
+    assert repeated
+    let badVal=MediaInputOptions {headers:[QueryParam {name:"Content-ID",value:"ok\r\nHost: bad"}]}
+    let injected=try {let _=MediaFileFromBytes([],badVal)?;false} catch {err=>err is SdkError.InvalidRequest}
+    assert injected
+    let badType=MediaInputOptions {contentType:.Explicit {value:"text/plain\r\nAuthorization: nope"}}
+    let invalidType=try {let _=MediaFileFromBytes([],badType)?;false} catch {err=>err is SdkError.InvalidRequest}
+    assert invalidType
+    let unsafeDirect=MediaFile {filename:"a",data:[],headers:[QueryParam{name:"Host",value:"bad"}]}
+    let rejected=try {let _=InputBody(unsafeDirect)?;false} catch {err=>err is SdkError.InvalidRequest}
+    assert rejected
+}
+
+test "MultipartAvoidsBoundaryCollisionsInFilenameHeaderAndFieldMetadata" {
+    let file=MediaFileFromBytes([1],MediaInputOptions { filename:.Named {value:"BloodSdkBoundary0.csv"},headers:[QueryParam {name:"X-Note",value:"BloodSdkBoundary1"}] })?
+    let parts:Vec<MediaPart>=[.Field { name:"BloodSdkBoundary2",value:"v" },.File {name:"file",file:move file}]
+    assert EncodeMediaMultipart(parts)?.contentType=="multipart/form-data; boundary=BloodSdkBoundary3"
+}
+
+test "PathAndBorrowedDescriptorInputsRetainBytesInferredTypeAndSliceWithoutClosingDescriptor" {
+    provide {std.sys.MemFs} {
+        std.sys.Fs.write("/sample.wav",[0,255,2,3,4])?
+        let file=MediaFileFromPath("/sample.wav",MediaInputOptions {maxBytes:5,readSize:2})?
+        assert file.filename=="sample.wav" && file.contentType=="audio/wav" && file.data==[0u8,255u8,2u8,3u8,4u8]
+        let fd=std.sys.Fs.open("/sample.wav",.ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let sliced=MediaFileFromDescriptor(fd,"sample.wav",1,.Some(3),MediaInputOptions {filename:.Named {value:"copy.flac"},readSize:1})?
+        assert sliced.filename=="copy.flac" && sliced.contentType=="audio/flac" && sliced.data==[255u8,2u8,3u8]
+        assert std.sys.Fs.read_exact_at(fd,0,1)?==[0u8]
+        let empty=MediaFileFromDescriptor(fd,"sample.wav",5,.None,MediaInputOptions {maxBytes:0})?
+        assert empty.data.is_empty()
+    }
+}
+
+test "FileInputLimitsAndInvalidRangesAreRejectedBeforeMultipartOrNetwork" {
+    provide {std.sys.MemFs,http.Client.Stub(http.ClientStubConfig.empty())} {
+        std.sys.Fs.write("/sample.bin",[1,2,3])?
+        let opts=MediaInputOptions {maxBytes:2}
+        let oversized=try {let _=MediaFileFromPath("/sample.bin",opts)?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert oversized
+        let fd=std.sys.Fs.open("/sample.bin",.ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let range=try {let _=MediaFileFromDescriptor(fd,"file",2,.Some(2))?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert range
+        let badOffset=try {let _=MediaFileFromDescriptor(fd,"file",4)?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert badOffset && http.ClientStubCtrl.request_count()==0
+        let tooMany=try {let _=MediaFileFromBytes([1,2,3],opts)?;false} catch {err=>err is SdkError.InvalidRequest}
+        assert tooMany
+    }
+}
+
+priv shareable service ReaderRecord {fn asks() -> Vec<u64>;}
+priv layer InputReaderFixture(move chunks:Vec<MediaInputChunk>): MediaInputReader,ReaderRecord {
+    let demand:std.sync.Shared<std.sync.Mutex<Vec<u64>>> = std.sync.Shared.new_mutex<Vec<u64>>([])
+    fn read(maxBytes:u64) -> MediaInputChunk fails {SdkError} {
+        let i=demand.with_mutex(|mut values:Vec<u64>| -> u64 {let count=values.len();values.push(maxBytes);count})
+        if i>=chunks.len() {fail .InvalidRequest}
+        chunks[i].clone()
+    }
+    fn asks() -> Vec<u64> {demand.with_mutex(|mut values:Vec<u64>| -> Vec<u64> {values.clone()})}
+}
+
+test "MediaReaderBoundedChunkReadsRetainBinaryAndDetectExactLimitAtEnd" {
+    let chunks:Vec<MediaInputChunk>=[MediaInputChunk {data:[0,255],done:false},MediaInputChunk {data:[5],done:false},MediaInputChunk {data:[],done:true}]
+    provide {InputReaderFixture(move chunks)} {
+        let file=MediaFileFromReader("synthetic.mp4",MediaInputOptions {maxBytes:3,readSize:2})?
+        assert file.data==[0u8,255u8,5u8] && file.contentType=="video/mp4"
+        assert ReaderRecord.asks()==[2u64,2u64,1u64]
+    }
+}
+
+test "MediaReaderRejectsOverdeliveryOrStalledReadsAndPropagatesErrors" {
+    let tooMuch:Vec<MediaInputChunk>=[MediaInputChunk {data:[1,2,3],done:true}]
+    provide {InputReaderFixture(move tooMuch)} {
+        let invalid=try {let _=MediaFileFromReader("f",MediaInputOptions {maxBytes:5,readSize:2})?;false} catch {err=>err is SdkError.InvalidRequest}
+        assert invalid && ReaderRecord.asks()==[2u64]
+    }
+    let stalled:Vec<MediaInputChunk>=[MediaInputChunk {data:[],done:false}]
+    provide {InputReaderFixture(move stalled)} {
+        let invalid=try {let _=MediaFileFromReader()?;false} catch {err=>err is SdkError.InvalidRequest}
+        assert invalid && ReaderRecord.asks().len()==1
+    }
+    provide {InputReaderFixture([])} {
+        let failed=try {let _=MediaFileFromReader()?;false} catch {err=>err is SdkError.InvalidRequest}
+        assert failed && ReaderRecord.asks().len()==1
+    }
+}
+
+test "PathTupleAndReaderAttachmentsReachActualFileEndpointWithExactMultipartMetadata" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    provide {std.sys.MemFs,http.Client.Stub(http.ClientStubConfig.empty())} {
+        std.sys.Fs.write("/sample.json",[0,255])?
+        http.ClientStubCtrl.on_post("/v1/files",200,r#"{"id":"file-mock","bytes":2,"created_at":1,"filename":"sample.json","object":"file","purpose":"user_data","status":"processed"}"#)
+        let file=MediaFileFromPath("/sample.json",MediaInputOptions {headers:[QueryParam{name:"Content-ID",value:"fixture-x"}]})?
+        let plan=PrepareCreateFile(file.clone(),"user_data")?
+        let expected=BuildMediaCall(cfg,plan)?
+        let actual=CreateFile(cfg,file,"user_data")?
+        assert actual.id=="file-mock"
+        let seen=http.ClientStubCtrl.requests()
+        let .Bytes {data:got}=seen[0].body else {assert false;return}
+        let .Bytes {data:want}=expected.body else {assert false;return}
+        assert got==want && MediaContainsBytes(got,"Content-ID: fixture-x") && MediaContainsBytes(got,"Content-Type: application/json")
+    }
+}

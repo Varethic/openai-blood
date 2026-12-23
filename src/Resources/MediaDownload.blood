@@ -1,0 +1,90 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum MediaReadEnd { Complete, Cancelled }
+@derive(Copy)
+pub struct MediaReadOptions {
+    pub chunkSize: u64 = 65536
+    pub maxBytes: u64 = 536870912
+}
+pub struct MediaReadResult {
+    pub status: u16
+    pub headers: http.ClientHeaders
+    pub bytesRead: u64
+    pub end: MediaReadEnd
+}
+pub struct MediaBufferedBody {
+    pub status: u16
+    pub headers: http.ClientHeaders
+    pub data: Vec<u8>
+}
+
+priv fn CheckMediaDownload(status:u16, options:MediaReadOptions) fails {SdkError} {
+    if status<200 || status>=300 { fail SdkError.HttpStatus { status } }
+    if options.chunkSize==0 || options.chunkSize>16777216 { fail SdkError.InvalidRequest }
+}
+
+priv fn ReadMediaDownloadChunk(mut handle:http.BodyHandle, options:MediaReadOptions, bytesRead:u64) -> http.ClientBodyChunk needs {http.Client} fails {SdkError} {
+    let remaining=options.maxBytes-bytesRead
+    let ask=std.num.min<u64>(options.chunkSize,std.u64.saturating_add(remaining,1))
+    let chunk=try {http.Client.read_body(mut handle,ask)?} catch {_=>fail SdkError.Transport}
+    if chunk.data.len()>remaining || chunk.data.len()>ask {fail SdkError.InvalidResponse}
+    if chunk.data.is_empty() && !chunk.done {fail SdkError.Transport}
+    chunk
+}
+
+pub fn VisitMediaBytes(move opened:http.OpenedResponse,onChunk:|Vec<u8>| -> bool,options:MediaReadOptions=MediaReadOptions {}) -> MediaReadResult needs {http.Client} fails {SdkError} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    CheckMediaDownload(status,options)?
+    let read:u64=0
+    loop {
+        let chunk=ReadMediaDownloadChunk(mut handle,options,read)?
+        read+=chunk.data.len()
+        if !chunk.data.is_empty() && !onChunk(chunk.data) {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Cancelled}}
+        if chunk.done {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Complete}}
+    }
+}
+
+pub fn BufferMediaBody(move opened:http.OpenedResponse,options:MediaReadOptions=MediaReadOptions {}) -> MediaBufferedBody needs {http.Client} fails {SdkError} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    CheckMediaDownload(status,options)?
+    let data:Vec<u8>=[]
+    loop {
+        let chunk=ReadMediaDownloadChunk(mut handle,options,data.len())?
+        for b in chunk.data {data.push(b)}
+        if chunk.done {return MediaBufferedBody {status,headers:move headers,data:move data}}
+    }
+}
+pub fn MediaBufferedBody.Text(body:MediaBufferedBody) -> str fails {SdkError} {
+    try {std.text.from_utf8_slice(body.data)?} catch {_=>fail SdkError.InvalidResponse}
+}
+pub fn MediaBufferedBody.Json<T:std.Json>(body:MediaBufferedBody) -> T fails {SdkError} {
+    DecodeMediaJson<T>(body.Text()?)?
+}
+
+// A borrowed descriptor remains open; partial output is caller-owned if a read or write fails.
+pub fn WriteMediaBodyToDescriptor(move opened:http.OpenedResponse,descriptor:std.os.Fd,options:MediaReadOptions=MediaReadOptions {}) -> MediaReadResult needs {http.Client,std.sys.Fs} fails {SdkError,std.sys.IoError} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    CheckMediaDownload(status,options)?
+    let read:u64=0
+    loop {
+        let chunk=ReadMediaDownloadChunk(mut handle,options,read)?
+        if !chunk.data.is_empty() {std.sys.Fs.write_all(descriptor,chunk.data.view_of())?}
+        read+=chunk.data.len()
+        if chunk.done {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Complete}}
+    }
+}
+
+// Buffered write is deliberately no-clobber, like SaveMediaBody.
+pub fn SaveBufferedMedia(body:MediaBufferedBody,path:str,maxBytes:u64=536870912) -> u64 needs {std.sys.Fs} fails {SdkError,std.sys.IoError} {
+    CheckMediaDownload(body.status,MediaReadOptions {})?
+    if path.is_empty() || body.data.len()>maxBytes {fail SdkError.InvalidRequest}
+    let descriptor=std.sys.Fs.open(path,.CreateNew)?
+    errdefer {let _=(try std.sys.Fs.remove(path)).ok()}
+    defer std.sys.Fs.close_quiet(move descriptor)
+    std.sys.Fs.write_all(descriptor,body.data.view_of())?
+    body.data.len()
+}

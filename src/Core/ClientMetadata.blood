@@ -1,0 +1,88 @@
+namespace openai
+
+pub struct ResponseMetadata {
+    pub statusCode: u16
+    pub requestId: Option<str>
+    pub headers: http.ClientHeaders
+}
+
+impl std.Show for ResponseMetadata {
+    fn show(x: Self, mut s: str) { s.push("HTTP response ${x.statusCode}") }
+}
+
+pub struct RateLimitMetadata {
+    pub limitRequests: Option<u64> = .None
+    pub limitTokens: Option<u64> = .None
+    pub remainingRequests: Option<u64> = .None
+    pub remainingTokens: Option<u64> = .None
+    pub resetRequests: Option<str> = .None
+    pub resetTokens: Option<str> = .None
+    pub retryAfter: Option<str> = .None
+    pub retryAfterMs: Option<str> = .None
+    pub shouldRetry: Option<bool> = .None
+}
+
+pub struct ParsedResponse<T> {
+    pub value: T
+    pub metadata: ResponseMetadata
+}
+
+priv fn RedactedResponseHeaders(headers: http.ClientHeaders) -> http.ClientHeaders {
+    let safe = headers.clone()
+    for name in ["authorization","proxy-authorization","api-key","x-api-key","openai-api-key","openai-admin-key","x-amz-security-token","cookie","set-cookie"] {
+        safe.remove(name)
+    }
+    safe
+}
+
+pub fn MakeResponseMetadata(status: u16, headers: http.ClientHeaders) -> ResponseMetadata {
+    ResponseMetadata {statusCode:status,requestId:headers.get("x-request-id"),headers:RedactedResponseHeaders(headers)}
+}
+
+pub fn APIStatusError.Metadata(error: APIStatusError) -> ResponseMetadata {
+    ResponseMetadata {statusCode:error.statusCode,requestId:error.requestId.clone(),headers:RedactedResponseHeaders(error.responseHeaders)}
+}
+
+pub fn ResponseMetadata.Header(metadata: ResponseMetadata, name: str) -> Option<str> {
+    metadata.headers.get(name)
+}
+
+priv fn RateLimitCount(headers: http.ClientHeaders, name: str) -> Option<u64> {
+    if headers.get(name) is .Some(raw) {
+        let value: Option<u64> = try std.num.parse_u64(raw.trim())
+        return value
+    }
+    .None
+}
+
+pub fn ResponseMetadata.RateLimits(metadata: ResponseMetadata) -> RateLimitMetadata {
+    let headers = metadata.headers.clone()
+    let retry = headers.get("x-should-retry")
+    RateLimitMetadata {
+        limitRequests: RateLimitCount(headers,"x-ratelimit-limit-requests"),
+        limitTokens: RateLimitCount(headers,"x-ratelimit-limit-tokens"),
+        remainingRequests: RateLimitCount(headers,"x-ratelimit-remaining-requests"),
+        remainingTokens: RateLimitCount(headers,"x-ratelimit-remaining-tokens"),
+        resetRequests: headers.get("x-ratelimit-reset-requests"),
+        resetTokens: headers.get("x-ratelimit-reset-tokens"),
+        retryAfter: headers.get("retry-after"),
+        retryAfterMs: headers.get("retry-after-ms"),
+        shouldRetry: if retry == .Some("true") { .Some(true) } else if retry == .Some("false") { .Some(false) } else { .None },
+    }
+}
+
+pub fn ParseResponseWithMetadata<T: std.Json>(response: http.ClientResponse) -> ParsedResponse<T> fails { PreparedFailure } {
+    if !response.is_ok() { fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)} }
+    let value = try { response.json<T>()? } catch {
+        e => { let _ = e; fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)} }
+    }
+    ParsedResponse<T> {value:move value,metadata:MakeResponseMetadata(response.status,response.headers)}
+}
+
+pub fn PreparedRequest.SendParsed<T: std.Json>(op: PreparedRequest<T>, config: SdkConfig) -> ParsedResponse<T> needs { http.Client } fails { PreparedFailure } {
+    ParseResponseWithMetadata<T>(op.SendRawDetailed(config)?)?
+}
+
+pub fn PreparedRequest.SendParsedWithRetry<T: std.Json>(op: PreparedRequest<T>, config: SdkConfig, policy: OpenAIRetryPolicy = OpenAIRetryPolicy {}) -> ParsedResponse<T> needs { http.Client,std.sys.Clock } fails { PreparedFailure } {
+    ParseResponseWithMetadata<T>(op.SendRawWithRetry(config,policy)?)?
+}

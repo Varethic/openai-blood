@@ -1,0 +1,104 @@
+namespace openai
+
+test "SharedCommonSharedModelOpenWireDomainAndAliasSemantics" {
+    let chat = std.json.decode<AllModels>(r#""gpt-6.2-astra""#)?
+    assert chat is .Chat {model:.Gpt6Dot2Astra}
+    assert std.json.encode(chat) == r#""gpt-6.2-astra""#
+    let extra = std.json.decode<AllModels>(r#""o1-pro""#)?
+    assert extra is .ResponsesOnly {model:.O1Pro}
+    assert extra.Wire() == "o1-pro"
+    let other = ParseResponsesModel("provider-specific/model")
+    assert other is .Other { .. }
+    assert other.Wire() == "provider-specific/model"
+    assert std.json.encode(other) == r#""provider-specific/model""#
+    assert std.json.decode<AllModels>(r#""""#)?.Wire() == ""
+    let invalid = try std.json.decode<AllModels>("false")
+    assert invalid is .Err(std.json.Bad { .. })
+}
+
+test "SharedCommonSharedOAuthErrorCodesKnownAndProviderExtension" {
+    let grant = std.json.decode<OAuthErrorCode>(r#""invalid_grant""#)?
+    let subject = std.json.decode<OAuthErrorCode>(r#""invalid_subject_token""#)?
+    let extension = std.json.decode<OAuthErrorCode>(r#""provider_specific""#)?
+    assert grant is .InvalidGrant
+    assert subject is .InvalidSubjectToken
+    assert extension is .Other { .. }
+    assert std.json.encode(extension) == r#""provider_specific""#
+    assert grant.Wire() == "invalid_grant"
+}
+
+test "SharedCommonCommonRequestsKnownIdentifiersAreOptInNotProviderRestrictions" {
+    let request = ChatCompletionParams { model: "custom-provider", messages: [ChatInputMessage { role: .User, content: .Some(.Text { value:"fixture" }) }] }
+    let known = request.WithKnownModel(.Gpt6Dot2Astra)
+    assert known.model == "gpt-6.2-astra"
+    assert request.model == "custom-provider"
+    let embedding = EmbeddingRequest {model:"provider-embedding",input:.Text {value:"fixture"}}
+    assert embedding.WithKnownModel(.TextEmbedding3Small).model == "text-embedding-3-small"
+    let moderation = ModerationRequest {input:.Text {value:"fixture"}}
+    assert moderation.WithKnownModel(.OmniModerationLatest).model == .Some("omni-moderation-latest")
+}
+
+test "SharedCommonReasoningResponseTypedKnownFieldsAndOpenMode" {
+    let result = DecodeReasoningModel(r#"{"context":"all_turns","effort":"xhigh","experimental":{"persistent":{"deadline":"24h"}},"generate_summary":"concise","mode":"custom-mode","summary":"detailed"}"#)?
+    assert result.context == .Some(.AllTurns)
+    assert result.effort == .Some(.XHigh)
+    if result.experimental is .Some(experimental) {
+        if experimental.persistent is .Some(value) { assert value.deadline == .Hours24 } else { assert false }
+    } else { assert false }
+    assert result.generateSummary == .Some(.Concise)
+    if result.mode is .Some(mode) { assert mode.Wire() == "custom-mode" } else { assert false }
+    assert result.summary == .Some(.Detailed)
+    let bad = try DecodeReasoningModel(r#"{"context":"unknown"}"#)
+    assert bad is .Err(SdkError.InvalidResponse)
+    let absent = DecodeReasoningModel("{}")?
+    assert absent.effort.is_none()
+    let null = DecodeReasoningModel(r#"{"experimental":null,"mode":null,"effort":null}"#)?
+    assert null.experimental.is_none()
+    assert null.mode.is_none()
+}
+
+test "SharedCommonReasoningParamsDistinguishMissingNullAndKnownValues" {
+    let absent = ReasoningParams {}
+    assert std.json.encode(absent) == "{}"
+    let value = ReasoningParams {
+        context:.Null,
+        effort:.Null,
+        summary:.Value(.Detailed),
+        generateSummary:.Value(.Concise),
+        experimental:.Some(ReasoningExperimentalParams {persistent:.Some(ReasoningPersistent {deadline:.Hours24})}),
+        mode:.Some(.Standard),
+    }
+    let raw=std.json.encode(value)
+    assert raw.contains(r#""context":null"#)
+    assert raw.contains(r#""effort":null"#)
+    assert raw.contains(r#""summary":"detailed""#)
+    assert raw.contains(r#""deadline":"24h""#)
+    assert raw.contains(r#""generate_summary":"concise""#)
+    assert raw.contains(r#""mode":"standard""#)
+    let decoded=std.json.decode<ReasoningParams>(raw)?
+    assert decoded.context is .Null
+    assert decoded.effort is .Null
+    assert decoded.summary is .Value(.Detailed)
+    let minimal=std.json.decode<ReasoningParams>(r#"{"effort":"none","summary":null,"experimental":{}}"#)?
+    assert minimal.effort is .Value(.None)
+    assert minimal.summary is .Null
+    assert minimal.context is .Missing
+    assert std.json.encode(minimal).contains(r#""effort":"none""#)
+    let valueJson=EncodeReasoningParams(value)?
+    assert std.json.encode(valueJson).contains(r#""context":null"#)
+}
+
+test "SharedCommonReasoningParamsStrictNonNullableNestedFields" {
+    let badMode=try std.json.decode<ReasoningParams>(r#"{"mode":null}"#)
+    let badExperimental=try std.json.decode<ReasoningParams>(r#"{"experimental":null}"#)
+    let badPersistent=try std.json.decode<ReasoningParams>(r#"{"experimental":{"persistent":null}}"#)
+    let missingDeadline=try std.json.decode<ReasoningParams>(r#"{"experimental":{"persistent":{}}}"#)
+    let badDeadline=try std.json.decode<ReasoningParams>(r#"{"experimental":{"persistent":{"deadline":"48h"}}}"#)
+    let badEffort=try std.json.decode<ReasoningParams>(r#"{"effort":"unknown"}"#)
+    assert badMode is .Err(std.json.Bad { .. })
+    assert badExperimental is .Err(std.json.Bad { .. })
+    assert badPersistent is .Err(std.json.Bad { .. })
+    assert missingDeadline is .Err(std.json.Bad { .. })
+    assert badDeadline is .Err(std.json.Bad { .. })
+    assert badEffort is .Err(std.json.Bad { .. })
+}

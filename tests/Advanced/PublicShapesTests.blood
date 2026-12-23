@@ -1,0 +1,78 @@
+namespace openai
+
+test "Decision shared response input text and image are typed and unknown variants remain lossless" {
+    let text = std.json.decode<AdvSharedDecisionQuestionInputPart>(r#"{"type":"input_text","text":"hello"}"#)?
+    assert text.Kind()? is .InputText { value } && value.text == "hello"
+    let image = std.json.decode<AdvSharedDecisionQuestionInputPart>(r#"{"type":"input_image","image_url":"https://example.test/p","detail":"original"}"#)?
+    assert image.Kind()? is .InputImage { value } && value.detail == .Some("original")
+    let invalid = std.json.decode<AdvSharedDecisionQuestionInputPart>(r#"{"type":"input_image","image_url":"nowhere","detail":"impossible"}"#)?
+    assert try { let _ = invalid.Kind()?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+    let raw = r#"{"type":"future_variant","extra":[1,null,2]}"#
+    let unknown = std.json.decode<AdvSharedDecisionQuestionInputPart>(raw)?
+    assert unknown.Kind()? is .Unknown { .. }
+    assert std.json.Value.parse(std.json.encode(unknown))? == std.json.Value.parse(raw)?
+}
+
+test "Decision JSON input accepts precisely an object or array of objects with arbitrary nested values" {
+    let map = std.json.decode<AdvSharedDecisionQuestionInputPart>(r#"{"type":"input_json","data":{"x":[true,1,"a",null,{}]}}"#)?
+    assert map.Kind()? is .InputJSON { value } && value.data.AsObject()?.len() == 1
+    let list = std.json.decode<AdvSharedDecisionQuestionInputPart>(r#"{"type":"input_json","data":[{"a":3},{"b":null}]}"#)?
+    assert list.Kind()? is .InputJSON { value } && value.data.AsObjects()?.len() == 2
+    let bad = std.json.decode<AdvSharedDecisionQuestionInputPart>(r#"{"type":"input_json","data":[{"a":1},false]}"#)?
+    assert try { let _ = bad.Kind()?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+}
+
+test "Decision JSON input enforces bounded compact data and duplicate-key checks" {
+    let duplicate = AdvSharedDecisionInputData { value: std.json.Value.parse(r#"{"k":1,"k":2}"#)? }
+    assert try { duplicate.Validate()?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+    let deep = "{\"x\":"
+    for _ in 1..33 { deep.push("[") }
+    deep.push("0")
+    for _ in 1..33 { deep.push("]") }
+    deep.push("}")
+    let nested = AdvSharedDecisionInputData { value: std.json.Value.parse(deep)? }
+    assert try { nested.Validate()?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+    let counted = "{\"x\":["
+    for i in 0..10001 { if i != 0 { counted.push(",") }; counted.push("0") }
+    counted.push("]}")
+    let many = AdvSharedDecisionInputData { value: std.json.Value.parse(counted)? }
+    assert try { many.Validate()?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+    let large = "{\"x\":\""
+    for _ in 0..262144 { large.push("a") }
+    large.push("\"}")
+    let oversized = AdvSharedDecisionInputData { value: std.json.Value.parse(large)? }
+    assert try { oversized.Validate()?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+}
+
+test "Cost quantity unit supports every pinned value and future strings" {
+    let unit = std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""1000_tokens""#)?
+    assert unit.Kind() is .ThousandTokens && std.json.encode(unit) == r#""1000_tokens""#
+    let unknown = std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""a_future_unit""#)?
+    assert unknown.Kind() is .Unknown { value } && value == "a_future_unit"
+    assert std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""tokens""#)?.Kind() is .Tokens
+    assert std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""duration_seconds""#)?.Kind() is .DurationSeconds
+    assert std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""duration_minutes""#)?.Kind() is .DurationMinutes
+    assert std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""duration_hours""#)?.Kind() is .DurationHours
+    assert std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""gibibyte_hours""#)?.Kind() is .GibibyteHours
+    assert std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""images""#)?.Kind() is .Images
+    assert std.json.decode<AdvAdminOrganizationCostQuantityUnit>(r#""characters""#)?.Kind() is .Characters
+}
+
+test "Automation metadata is a string map while Live Decision JSON permits arbitrary nested values" {
+    let metadata = std.json.decode<AdvBetaAgentsAutomationMetadataParam>(r#"{"tag":"value"}"#)?
+    assert metadata.value.get("tag")? == "value"
+    assert try { let _ = std.json.decode<AdvBetaAgentsAutomationMetadataParam>(r#"{"tag":42}"#)?; false } catch { std.json.Bad { .. } => true }
+    let json = std.json.decode<AdvLiveDecisionJSONObject>(r#"{"n":null,"v":[true,1,{}]}"#)?
+    assert json.value.get("n")? is .Null
+    assert json.value.get("v")? is .List { .. }
+}
+
+test "RealtimeToolsConfig retains typed function and MCP kinds on the original array" {
+    let config = std.json.decode<AdvRealtimeRealtimeToolsConfig>(r#"[{"type":"function","name":"f"},{"type":"mcp","server_label":"test"},{"type":"future","v":1}]"#)?
+    let kinds = config.Kinds()?
+    assert kinds.len() == 3
+    assert kinds[0] is .Function { value } && value.name == .Some("f")
+    assert kinds[1] is .Mcp { value } && value.serverLabel == "test"
+    assert kinds[2] is .Unknown { .. }
+    assert std.json.Value.parse(std.json.encode(config))? is .List { .. }
+}

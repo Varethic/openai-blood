@@ -1,0 +1,132 @@
+namespace openai
+
+// Canonical shared response counterparts to the independent shared_params request records.
+@derive(std.Json)
+@std.Json(transparent)
+pub struct AdvSharedDecisionInputData {
+    pub value: std.json.Value
+}
+@derive(std.Json)
+pub struct AdvSharedDecisionInputJSON {
+    pub data: AdvSharedDecisionInputData
+    @std.Json(rename: "type")
+    pub typeValue: str
+}
+@derive(std.Json)
+pub struct AdvSharedDecisionQuestionInputImage {
+    @std.Json(rename: "image_url")
+    pub imageUrl: str
+    @std.Json(rename: "type")
+    pub typeValue: str
+    @std.Json(omit_empty)
+    pub detail: Option<str> = .None
+}
+@derive(std.Json)
+pub struct AdvSharedDecisionQuestionInputText {
+    pub text: str
+    @std.Json(rename: "type")
+    pub typeValue: str
+}
+@derive(std.Json)
+@std.Json(transparent)
+pub struct AdvSharedDecisionQuestionInputPart {
+    pub value: std.json.Value
+}
+pub enum AdvSharedDecisionQuestionInputPartKind {
+    InputText { value: AdvSharedDecisionQuestionInputText },
+    InputImage { value: AdvSharedDecisionQuestionInputImage },
+    InputJSON { value: AdvSharedDecisionInputJSON },
+    Unknown { value: std.json.Value },
+}
+pub fn AdvSharedDecisionInputData.AsObject(input: AdvSharedDecisionInputData) -> Map<str, std.json.Value> fails { SdkError } {
+    if !(input.value is .Object { .. }) { fail .InvalidResponse }
+    DecodeAdvancedJson<Map<str, std.json.Value>>(input.value.encode())?
+}
+pub fn AdvSharedDecisionInputData.AsObjects(input: AdvSharedDecisionInputData) -> Vec<Map<str, std.json.Value>> fails { SdkError } {
+    if !(input.value is .List { .. }) { fail .InvalidResponse }
+    DecodeAdvancedJson<Vec<Map<str, std.json.Value>>>(input.value.encode())?
+}
+// Enforce the documented shape, nesting, total-value and compact UTF-8 byte bounds.
+pub fn AdvSharedDecisionInputData.Validate(input: AdvSharedDecisionInputData) fails { SdkError } {
+    if input.value is .List { items } {
+        for i in 0..items.len() { if !(items[i] is .Object { .. }) { fail SdkError.InvalidRequest } }
+    } else if !(input.value is .Object { .. }) { fail .InvalidRequest }
+    if input.value.encode().len() > 262144 { fail .InvalidRequest }
+    let remaining: u64 = 10000
+    ValidateDecisionValue(input.value, 0, mut remaining)?
+}
+priv fn ValidateDecisionValue(value: std.json.Value, depth: u64, mut remaining: u64) fails { SdkError } {
+    if remaining == 0 { fail .InvalidRequest }
+    remaining -= 1
+    match value {
+        .Object { keys, values } => {
+            if depth >= 32 { fail SdkError.InvalidRequest }
+            let seen: Set<str> = Set.new()
+            for i in 0..keys.len() {
+                if !seen.insert(keys[i].clone()) { fail SdkError.InvalidRequest }
+            }
+            for i in 0..values.len() { ValidateDecisionValue(values[i], depth + 1, mut remaining)? }
+        },
+        .List { items } => {
+            if depth >= 32 { fail SdkError.InvalidRequest }
+            for i in 0..items.len() { ValidateDecisionValue(items[i], depth + 1, mut remaining)? }
+        },
+        _ => (),
+    }
+}
+pub fn AdvSharedDecisionQuestionInputImage.Validate(input: AdvSharedDecisionQuestionInputImage) fails { SdkError } {
+    if input.typeValue != "input_image" { fail .InvalidRequest }
+    if input.detail is .Some(detail) && detail != "low" && detail != "high" && detail != "auto" && detail != "original" { fail .InvalidRequest }
+}
+pub fn AdvSharedDecisionQuestionInputPart.Kind(input: AdvSharedDecisionQuestionInputPart) -> AdvSharedDecisionQuestionInputPartKind fails { SdkError } {
+    match AdvancedDiscriminator(input.value, "type")? {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvSharedDecisionQuestionInputText>(input.value.encode())? },
+        "input_image" => {
+            let image = DecodeAdvancedJson<AdvSharedDecisionQuestionInputImage>(input.value.encode())?
+            try { image.Validate()? } catch { _ => fail SdkError.InvalidResponse }
+            .InputImage { value: move image }
+        },
+        "input_json" => {
+            let json = DecodeAdvancedJson<AdvSharedDecisionInputJSON>(input.value.encode())?
+            try { json.data.Validate()? } catch { _ => fail SdkError.InvalidResponse }
+            .InputJSON { value: move json }
+        },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+// Named wrappers for upstream flattened aliases; the transparent JSON remains the original wire type.
+@derive(std.Json)
+@std.Json(transparent)
+pub struct AdvAdminOrganizationCostQuantityUnit { pub value: str }
+pub enum AdvAdminOrganizationCostQuantityUnitKind {
+    Tokens, ThousandTokens, DurationSeconds, DurationMinutes, DurationHours,
+    GibibyteHours, Images, Characters, Unknown { value: str },
+}
+pub fn AdvAdminOrganizationCostQuantityUnit.Kind(unit: AdvAdminOrganizationCostQuantityUnit) -> AdvAdminOrganizationCostQuantityUnitKind {
+    match unit.value {
+        "tokens" => .Tokens,
+        "1000_tokens" => .ThousandTokens,
+        "duration_seconds" => .DurationSeconds,
+        "duration_minutes" => .DurationMinutes,
+        "duration_hours" => .DurationHours,
+        "gibibyte_hours" => .GibibyteHours,
+        "images" => .Images,
+        "characters" => .Characters,
+        _ => .Unknown { value: unit.value.clone() },
+    }
+}
+@derive(std.Json)
+@std.Json(transparent)
+pub struct AdvBetaAgentsAutomationMetadataParam { pub value: Map<str, str> }
+@derive(std.Json)
+@std.Json(transparent)
+pub struct AdvLiveDecisionJSONObject { pub value: Map<str, std.json.Value> }
+@derive(std.Json)
+@std.Json(transparent)
+pub struct AdvRealtimeRealtimeToolsConfig { pub value: Vec<AdvRealtimeRealtimeToolsConfigUnion> }
+pub fn AdvRealtimeRealtimeToolsConfig.Kinds(config: AdvRealtimeRealtimeToolsConfig) -> Vec<AdvRealtimeRealtimeToolsConfigUnionKind> fails { SdkError } {
+    let result: Vec<AdvRealtimeRealtimeToolsConfigUnionKind> = []
+    for tool in config.value { result.push(tool.Kind()?) }
+    result
+}

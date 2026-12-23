@@ -4,6 +4,19 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.12.0] - 2026-12-24
+
+### Added
+- Typed prepared response metadata, request IDs and rate-limit headers with credential-header redaction; structured bounded nested query encoding and logical-root overrides; opt-in validated extension headers and stricter HTTPS authority validation. Existing client behavior remains unchanged by default.
+- Eight directly mapped advanced public shapes and 29 previously unreconciled Responses environment references, with 74 source-derived native models/literals/unions and typed wire fixtures.
+- Known common model literals and open shared model/OAuth values; typed reasoning shapes and explicit nullable/omitted params. Six direct named mappings (three prior alternate representations promoted) and one genuine identical alias.
+- Source-compatible multipart file options, bounded byte/path/descriptor/reader input, safe per-part headers and filename inference; owned response byte/text/line visitors, incremental UTF-8 and bounded no-clobber/descriptor downloads.
+
+### Verification
+- Blood 0.0.20 Linux native: compiler discovered exactly 2,565 tests; all 2,565 executed and passed in disjoint exact-name shards (no skips/refusals/failures); independent external consumer 2/2 fresh. Check/lint exit 0; 116 SDK + 28 dependency advice, no warnings/errors. All 132 pinned runtime symbols resolved, zero changes. Package dependency lock unchanged.
+- REST declaration audit 429/429 (427 distinct routes, two extra deprecated bindings), helpers 30/30 (29 bindings). Type inventory 1,021 direct named mappings, 152 other documented representations, and 79 not yet reconciled out of 1,252 indexed references. These are not a field-level or behavior parity metric.
+- Mock transport only; native Windows/live provider/native TLS and WebSocket and all Python async/manager/reflection semantics remain unverified. No production or complete 1:1 claim.
+
 ## [0.11.0] - 2026-12-24
 
 ### Added

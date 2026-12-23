@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 2380/2380 SDK tests, 12/12 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 2565/2565 native SDK tests (fresh exact-name shards), 2/2 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -84,3 +84,14 @@ pairs, 41 response/model pairs, five selected nested alias shapes. It verified
 the local reference pin and matching fields (96/263/38 field occurrences) and
 15 offline unit tests. A new upstream fingerprint requires deliberate review;
 matching names do not prove all types, null/default semantics or behavior.
+
+### v0.12.0 metadata, structured query, typed models and media ownership
+
+Re-audit header iteration and case-insensitive access, nested JSON and numeric
+lexeme codecs, file descriptor/reader bounds, incremental UTF-8 and linear body
+handle ownership. Verify the exact pinned generator inputs/outputs when
+upgrading: common model literals, advanced public types and environment shapes.
+The 132-symbol runtime inventory remains zero-drift on Blood 0.0.20. The full
+suite passed using disjoint exact-name native shards of the compiler-enumerated
+all-reaching tests; every discovered test executed without a failed, skipped or
+refused result. A single-process out-of-memory interruption is not a test pass.
