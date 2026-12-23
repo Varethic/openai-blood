@@ -4,6 +4,23 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.11.0] - 2026-12-24
+
+### Added
+- Per-call omission of inherited default headers/query values through RequestOptions; case-insensitive safe header names, case-sensitive query names, immutable accumulation and explicit request values/required authorization and routing preserved.
+- 26 directly sourced Responses/Conversations referenced or variant codecs and nine typed nested concrete records, including audio/video and buffer/context shapes. 28 new native codec/validation fixtures.
+- Deterministic offline alias-aware data field audit: pinned 26 request/query pairs (96 fields: 93 members + 3 URL arguments), 41 response/model pairs (263 fields), and five nested alias shapes (38 occurrences). 15 offline Python fixture tests.
+- Expanded Blood dependency drift baseline: 132 compiler-resolved signatures and definition hashes mapped across 11 SDK areas, zero unresolved symbols or differences on the pinned compiler; two classifier tests.
+- Audited direct type bindings increased by 24 exact pinned references (978 direct named mappings; 154 other documented representations; 120 unreconciled, not necessarily absent).
+
+### Fixed
+- Six actual pinned wire aliases in GraderRunResponse and Evals per-model usage (including model_grader_token_usage_per_model, grader error flags/details and model_name). Five formerly wrongly optional members are now required; Blood member spellings retained. Reject missing required fields rather than silently accepting invalid service payloads, and keep optional server error details optional.
+
+### Verification
+- Blood 0.0.20 Linux native all-reaching: 2,380/2,380 offline SDK tests (741 fresh, 1,639 cached), independent external consumer 12/12. Check/lint exit 0 (116 SDK + 28 dependency advice, no warnings/errors). Pinned shape audit match and fixture checks as above.
+- Committed REST declaration audit 429/429 methods (427 distinct routes and two extras), helper audit 30/30 names (29 binding symbols), direct mapped type inventory 978/978 audited bindings, from 1,252 pinned module-qualified references.
+- Native Windows compiler, live provider/native TLS/WebSocket, Python async/context-manager/reflection and all field/default/behavior equivalence remain unverified. No complete 1:1 or production claim.
+
 ## [0.10.0] - 2026-12-24
 
 ### Added

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare Blood/runtime API signatures used by the advanced SDK; no network or credentials."""
+"""Compare Blood/runtime API signatures used by mapped SDK subsystems; no network or credentials."""
 import argparse
 import json
 from pathlib import Path
@@ -8,6 +8,21 @@ import subprocess
 # Includes methods invoked via inferred Blood receiver types, not just literal tokens.
 # Revisit these groups when adding/deleting dependencies. It is not an inventory of all Blood.
 Groups = {
+    "Shared Core requests, validation and detailed errors": (
+        ["src/Core/Core.blood", "src/Core/Prepared.blood", "src/Core/OpenDetailed.blood", "tests/CoreTests.blood", "tests/PreparedRequestTests.blood", "tests/OpenDetailedTests.blood", "tests/InheritedDefaultsTests.blood"],
+        "http.ClientRequest http.ClientRequest.new http.ClientRequest.with_bearer http.ClientRequest.with_header http.ClientRequest.with_text_body http.ClientRequest.with_json_body http.ClientRequest.with_bytes_body http.ClientRequest.with_timeout http.ClientRequest.with_max_response_bytes http.ClientBody http.ClientBodyChunk http.ClientResponse http.ClientResponse.is_ok http.ClientTimeout http.ClientError http.TimeoutPhase http.OpenedResponse http.OpenedResponse.into_parts http.ClientHeaders http.ClientHeaders.new http.ClientHeaders.get http.Client.execute http.Client.open http.Client.read_body http.Client.close_body_quiet std.text.ascii_lower_str std.bytes.validate_utf8 std.json.decode_bytes"),
+    "Configuration and Azure auth/routing": (
+        ["src/Core/Environment.blood", "src/Models/AzureTypes.blood", "src/Resources/AzureClient.blood", "src/Resources/AzureRouting.blood", "src/Resources/AzureRealtime.blood", "tests/ConfigTests.blood", "tests/AzureClientTests.blood"],
+        "std.sys.Env std.sys.Env.var_strict std.sys.Env.var_non_empty http.ClientRequest.new http.ClientRequest.with_bearer http.ClientRequest.with_header http.WsDialConfig http.HostLookup std.text.ascii_lower_str"),
+    "Safe retry, timeout and structured tasks": (
+        ["src/Core/Retry.blood", "src/Core/ConcurrentRequests.blood", "src/Resources/AzureConcurrent.blood", "src/Resources/VectorStoreHelpers.blood", "tests/RetryRequestTests.blood", "tests/ConcurrentRequestTests.blood"],
+        "http.is_idempotent_method http.ClientError http.ClientTimeout http.TimeoutPhase std.sys.Clock.now std.sys.Clock.wall std.sys.Clock.sleep std.tasks.Tasks std.tasks.for_n_bounded std.tasks.scope_cancelled std.tasks.CancelSource std.tasks.CancelSource.new std.tasks.CancelSource.close std.tasks.CancelToken std.rand.Rng std.rand.seeded std.num.min std.num.parse_u64 std.u64.saturating_add"),
+    "Files, media multipart, transfer and Azure media": (
+        ["src/Resources/MediaMultipart.blood", "src/Resources/MediaFiles.blood", "src/Resources/MediaTransfer.blood", "src/Resources/MediaDetailed.blood", "src/Resources/MediaVideos.blood", "src/Resources/AzureMedia.blood", "tests/MediaTransferTests.blood", "tests/MediaFilesTests.blood"],
+        "std.bytes.of_str std.bytes.Bytes.new std.bytes.validate_utf8 std.text.from_utf8_slice http.ClientBody http.ClientRequest.with_bytes_body http.ClientRequest.with_header http.ClientResponse.text std.sys.Fs std.sys.Fs.open std.sys.Fs.read_exact_at std.sys.Fs.write_all std.sys.Fs.close_quiet std.sys.Fs.stat_fd std.sys.Fs.remove std.sys.IoError std.sys.Clock.now std.sys.Clock.sleep"),
+    "Shared AI, data JSON codecs and public typed streams": (
+        ["src/Models/EmbeddingJson.blood", "src/Models/DataModelRecord.blood", "src/Resources/ResponseStreaming.blood", "src/Resources/ResponseStructuredOutput.blood", "src/Resources/ChatStreaming.blood", "src/Resources/ChatStreamAccumulator.blood", "src/Resources/DataOperation.blood", "tests/EmbeddingJsonTests.blood", "tests/ResponseStreamingTests.blood", "tests/ChatStreamAccumulatorTests.blood"],
+        "std.Json std.json.Token std.json.Bad std.json.Value std.json.Value.parse std.json.Value.get_view std.json.decode std.json.decode_bytes std.json.encode std.json.put_raw_or_null std.json.put_str std.json.raw_value_at std.enc.base64_decode_vec std.enc.base64_str http.SseEvent http.SseParser.new http.SseParser.step http.ClientBodyChunk http.Client.read_body http.Client.close_body_quiet"),
     "HTTP request and streaming lifecycle": (
         ["src/Resources/Advanced/PreparedCall.blood", "src/Resources/Advanced/PreparedBridge.blood"],
         "http.Client http.Client.execute http.Client.open http.Client.read_body http.Client.close_body_quiet http.OpenedResponse.into_parts http.OpenedResponse.close http.ClientHeaders.get http.ClientHeaders.append http.SseParser.new http.SseParser.step http.ClientResponse.text http.ClientResponse.json http.ClientRequest.with_timeout http.ClientRequest.with_max_response_bytes"),
@@ -61,6 +76,9 @@ def main():
     args=parser.parse_args()
     actual=collect(args.blood,args.sdk.resolve())
     if args.capture:
+        missing = [n for n, definition in actual["symbols"].items() if definition is None]
+        if missing:
+            raise SystemExit("Do not capture unresolved symbols: " + ", ".join(missing))
         with args.capture.open("x",encoding="utf-8") as f:
             json.dump(actual,f,indent=2,ensure_ascii=False); f.write("\n")
         print(f"Captured {len(actual['symbols'])} symbols for {actual['compiler']}")

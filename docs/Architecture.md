@@ -101,3 +101,12 @@ options and typed errors. OpenDetailed returns an owned successful response
 without draining and bounds inspection of non-success bodies. Structured
 Response parsing and untagged Embedding codecs accept explicit caller schemas
 and preserve wire semantics. Retry/reconnect remain explicit and bounded.
+
+### v0.11.0 request defaults and alias fidelity
+
+Prepared options allow explicit suppression of safe inherited defaults without
+mutating the caller configuration or removing required endpoint/credential
+headers and explicit values. Named nested Responses codecs and source-mapped
+Data aliases are validated through wire fixtures. The optional offline field
+auditor compares the pinned Python source attributes' serialized aliases,
+not merely same-named members.

@@ -13,22 +13,22 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.10.0)
+## Verified coverage (v0.11.0)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
 | Pinned generated HTTP methods | 429/429, 427 distinct method/path pairs | Typed subsets and mock-tested dispatch, not full shape or behavior. |
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
-| Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md) v0.9: 954 direct named mappings + 154 documented alternate representations; 144 unreconciled, not necessarily absent. No field-level equivalence claim. |
-| Test gates | 2,346/2,346 offline native SDK and 11/11 external consumer | No general live provider or audited native TLS/WebSocket test. |
+| Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 978 direct named mappings + 154 documented alternate representations; 120 unreconciled, not necessarily absent. No field-level equivalence claim. |
+| Test gates | 2,380/2,380 offline native SDK and 12/12 external consumer | No general live provider or audited native TLS/WebSocket test. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable
 commits by the corresponding PowerShell tools. Review
 [AdvancedModels.json](AdvancedModels.json), [ResponseShapeCatalog.md](ResponseShapeCatalog.md)
 and [CommonAITypeCoverage.md](CommonAITypeCoverage.md) for source-level model
-mappings and unresolved distinctions.
+mappings and unresolved distinctions. The [nested additional Response shapes](ResponseNestedAdditionalShapes.md) add 24 exact indexed direct mappings and two non-indexed variant codecs. [DataShapeAudit.md](DataShapeAudit.md) provides pinned selected wire name checks; it is not a global type or behavior proof.
 
 ## Status legend
 

@@ -1,0 +1,46 @@
+namespace openai
+
+@derive(std.Json)
+priv struct DefaultsFixture { pub id: str }
+
+test "InheritedDefaultsCanBeSuppressedWithoutRemovingRequiredHeaders" {
+    let cfg = SdkConfig {
+        apiKey:"fixture-token", baseUrl:"https://example.test/v1",
+        organization:.Some("explicit-org"),
+        defaultHeaders:[QueryParam {name:"User-Agent",value:"inherited"},QueryParam {name:"Accept",value:"application/binary"},QueryParam {name:"OpenAI-Project",value:"default-project"}],
+        defaultQuery:[QueryParam {name:"scope",value:"inherited"},QueryParam {name:"limit",value:"30"},QueryParam {name:"Scope",value:"case-sensitive"}],
+    }
+    let base = PreparedRequest<DefaultsFixture> {method:.Get,path:"/models",query:[QueryParam {name:"limit",value:"2"}],headers:[QueryParam {name:"OpenAI-Beta",value:"fixture-v2"}]}
+    let omit = base.WithOptions(RequestOptions {omitDefaultHeaders:["USER-AGENT","accept"],omitDefaultQuery:["scope","scope"]})?
+    let updated = omit.WithOptions(RequestOptions {omitDefaultHeaders:["openai-project"],query:[QueryParam {name:"scope",value:"explicit"}]})?
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"id":"fixture"}"#))) } {
+        assert base.SendDetailed(cfg)?.id == "fixture"
+        assert omit.SendDetailed(cfg)?.id == "fixture"
+        assert updated.SendDetailed(cfg)?.id == "fixture"
+        let req = http.ClientStubCtrl.requests()
+        assert req[0].headers.get("User-Agent") == .Some("inherited") && req[0].url.contains("scope=inherited")
+        assert req[1].headers.get("User-Agent").is_none() && req[1].headers.get("Accept") == .Some("application/json")
+        assert req[1].url == "https://example.test/v1/models?Scope=case-sensitive&limit=2"
+        assert req[1].headers.get("OpenAI-Project") == .Some("default-project")
+        assert req[2].headers.get("OpenAI-Project").is_none() && req[2].url.contains("scope=explicit")
+        for r in req {
+            assert r.headers.get("Authorization") == .Some("Bearer fixture-token")
+            assert r.headers.get("OpenAI-Beta") == .Some("fixture-v2")
+            assert r.headers.get("OpenAI-Organization") == .Some("explicit-org")
+        }
+    }
+}
+
+test "InheritedDefaultsCannotSuppressSecurityCriticalHeadersOrIllegalNames" {
+    let op = PreparedRequest<DefaultsFixture> {method:.Get,path:"/models"}
+    for name in ["Authorization","Host","api-key","Unknown-Header"] {
+        assert (try op.WithOptions(RequestOptions {omitDefaultHeaders:[name.clone()]})) is .Err(SdkError.InvalidRequest)
+    }
+    assert (try op.WithOptions(RequestOptions {omitDefaultQuery:[""]})) is .Err(SdkError.InvalidRequest)
+    let forged = PreparedRequest<DefaultsFixture> {method:.Get,path:"/models",omitDefaultHeaders:["Authorization"]}
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let blocked = try forged.SendDetailed(SdkConfig {apiKey:"fixture-token"})
+        assert blocked is .Err(PreparedFailure.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

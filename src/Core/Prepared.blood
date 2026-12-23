@@ -10,6 +10,8 @@ pub struct PreparedRequest<T> {
     pub headers: Vec<QueryParam> = []
     pub timeout: Option<http.ClientTimeout> = .None
     pub maxResponseBytes: Option<u64> = .None
+    pub omitDefaultHeaders: Vec<str> = []
+    pub omitDefaultQuery: Vec<str> = []
 }
 
 /// Per-request, immutable-copy overrides. No host, authentication, retry, or redirect overrides.
@@ -21,6 +23,8 @@ pub struct RequestOptions {
     pub contentType: Option<str> = .None
     pub timeout: Option<http.ClientTimeout> = .None
     pub maxResponseBytes: Option<u64> = .None
+    pub omitDefaultHeaders: Vec<str> = []
+    pub omitDefaultQuery: Vec<str> = []
 }
 
 @derive(std.Eq, Copy)
@@ -147,6 +151,38 @@ priv fn PreparedMergeParams(base: Vec<QueryParam>, extras: Vec<QueryParam>, fold
     out
 }
 
+priv fn MergePreparedOmissions(base: Vec<str>, added: Vec<str>, header: bool) -> Vec<str> fails { SdkError } {
+    let result: Vec<str> = []
+    for names in [base.clone(),added.clone()] {
+        for name in names {
+            let normalized = if header { std.text.ascii_lower_str(name) } else { name.clone() }
+            if header {
+                if !IsSafeHeaderOverrideName(normalized) { fail .InvalidRequest }
+            } else {
+                if normalized.is_empty() { fail .InvalidRequest }
+                let _ = EncodeQueryComponent(normalized)?
+            }
+            let seen = for prior in result {
+                if prior == normalized { break true }
+            } else { false }
+            if !seen { result.push(move normalized) }
+        }
+    }
+    result
+}
+
+priv fn OmitPreparedDefaults(values: Vec<QueryParam>, names: Vec<str>, header: bool) -> Vec<QueryParam> {
+    let out: Vec<QueryParam> = []
+    for entry in values {
+        let name = if header { std.text.ascii_lower_str(entry.name) } else { entry.name.clone() }
+        let omitted = for omittedName in names {
+            if omittedName == name { break true }
+        } else { false }
+        if !omitted { out.push(entry.clone()) }
+    }
+    out
+}
+
 pub fn PreparedRequest.WithOptions<T>(op: PreparedRequest<T>, options: RequestOptions) -> PreparedRequest<T> fails { SdkError } {
     let body = match options.body { .Some(replacement) => replacement.clone(), .None => op.body.clone() }
     if options.extraJson is .Some(extra) {
@@ -169,11 +205,18 @@ pub fn PreparedRequest.WithOptions<T>(op: PreparedRequest<T>, options: RequestOp
         contentType: if options.contentType is .Some(v) { .Some(v.clone()) } else { op.contentType.clone() },
         timeout: if options.timeout is .Some(v) { .Some(v) } else { op.timeout },
         maxResponseBytes: if options.maxResponseBytes is .Some(v) { .Some(v) } else { op.maxResponseBytes },
+        omitDefaultHeaders: MergePreparedOmissions(op.omitDefaultHeaders,options.omitDefaultHeaders,true)?,
+        omitDefaultQuery: MergePreparedOmissions(op.omitDefaultQuery,options.omitDefaultQuery,false)?,
     }
 }
 
 priv fn BuildPreparedRequest<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.ClientRequest fails { SdkError } {
-    let request = BuildHttpRequestWithHeaders(config, op.method, op.path, op.query, op.body, op.contentType, op.headers)?
+    let omittedHeaders = MergePreparedOmissions([],op.omitDefaultHeaders,true)?
+    let omittedQuery = MergePreparedOmissions([],op.omitDefaultQuery,false)?
+    let effective = config.clone()
+    effective.defaultHeaders = OmitPreparedDefaults(config.defaultHeaders,omittedHeaders,true)
+    effective.defaultQuery = OmitPreparedDefaults(config.defaultQuery,omittedQuery,false)
+    let request = BuildHttpRequestWithHeaders(effective, op.method, op.path, op.query, op.body, op.contentType, op.headers)?
     if op.timeout is .Some(timeout) { request = request.with_timeout(timeout) }
     if op.maxResponseBytes is .Some(limit) { request = request.with_max_response_bytes(limit) }
     request

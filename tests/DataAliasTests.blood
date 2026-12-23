@@ -1,0 +1,44 @@
+namespace dataalias
+
+test "GraderUseAndNestedErrorsReadCanonicalWireNamesOnceAndRoundTrip" {
+    let payload = r#"{"metadata":{"errors":{"formula_parse_error":false,"invalid_variable_error":false,"model_grader_parse_error":true,"model_grader_refusal_error":false,"model_grader_server_error":true,"model_grader_server_error_details":"fixture only","other_error":false,"python_grader_runtime_error":false,"python_grader_server_error":false,"sample_parse_error":false,"truncated_observation_error":false,"unresponsive_reward_error":false},"execution_time":0.25,"name":"demo","scores":{},"type":"fixture"},"model_grader_token_usage_per_model":{"demo":{"total_tokens":17}},"reward":0.75,"sub_rewards":{}}"#
+    let stub = http.StubRoute.text(.Post,.Exact {path:"/v1/fine_tuning/alpha/graders/run"},200,payload)
+    let request = openai.RunFineTuningGraderRequest {grader:std.json.decode<std.json.Value>(r#"{"type":"string_check","name":"fixture","input":"a","reference":"a","operation":"eq"}"#)?,modelSample:"hello"}
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move stub))} {
+        let result = openai.PrepareRunFineTuningGrader(request)?.SendRecord(openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"})?
+        assert result.model.reward == 0.75 && result.model.apiModelGraderTokenUsagePerModel.contains("demo")
+        assert result.model.metadata.errors.apiModelGraderParseError && !result.model.metadata.errors.apiModelGraderRefusalError
+        assert result.model.metadata.errors.apiModelGraderServerError && result.model.metadata.errors.apiModelGraderServerErrorDetails == .Some("fixture only")
+        let encoded = std.json.encode(result.model)
+        assert encoded.contains("model_grader_token_usage_per_model") && !encoded.contains("api_model_grader_")
+        assert result.ModelExtra()?.len() == 0 && http.ClientStubCtrl.request_count() == 1
+        let .Value(meta) = result.wire.Field("metadata")? else { assert false; return }
+        let .Value(errors) = meta.Field("errors")? else { assert false; return }
+        assert errors.AsRecord<openai.FineTuningGraderResultMetadataErrors>()?.ModelExtra()?.len() == 0
+    }
+}
+
+test "GraderRejectsMissingRequiredFlagsAndTheOldPythonOnlyMapName" {
+    let invalid:Vec<str> = [
+        r#"{"metadata":{"errors":{"formula_parse_error":false,"invalid_variable_error":false,"model_grader_refusal_error":false,"model_grader_server_error":true,"model_grader_server_error_details":"fixture only","other_error":false,"python_grader_runtime_error":false,"python_grader_server_error":false,"sample_parse_error":false,"truncated_observation_error":false,"unresponsive_reward_error":false},"execution_time":0.25,"name":"demo","scores":{},"type":"fixture"},"model_grader_token_usage_per_model":{"demo":{"total_tokens":17}},"reward":0.75,"sub_rewards":{}}"#,
+        r#"{"metadata":{"errors":{"formula_parse_error":false,"invalid_variable_error":false,"model_grader_parse_error":true,"model_grader_server_error":true,"model_grader_server_error_details":"fixture only","other_error":false,"python_grader_runtime_error":false,"python_grader_server_error":false,"sample_parse_error":false,"truncated_observation_error":false,"unresponsive_reward_error":false},"execution_time":0.25,"name":"demo","scores":{},"type":"fixture"},"model_grader_token_usage_per_model":{"demo":{"total_tokens":17}},"reward":0.75,"sub_rewards":{}}"#,
+        r#"{"metadata":{"errors":{"formula_parse_error":false,"invalid_variable_error":false,"model_grader_parse_error":true,"model_grader_refusal_error":false,"model_grader_server_error_details":"fixture only","other_error":false,"python_grader_runtime_error":false,"python_grader_server_error":false,"sample_parse_error":false,"truncated_observation_error":false,"unresponsive_reward_error":false},"execution_time":0.25,"name":"demo","scores":{},"type":"fixture"},"model_grader_token_usage_per_model":{"demo":{"total_tokens":17}},"reward":0.75,"sub_rewards":{}}"#,
+        r#"{"metadata":{"errors":{"formula_parse_error":false,"invalid_variable_error":false,"model_grader_parse_error":true,"model_grader_refusal_error":false,"model_grader_server_error":true,"model_grader_server_error_details":"fixture only","other_error":false,"python_grader_runtime_error":false,"python_grader_server_error":false,"sample_parse_error":false,"truncated_observation_error":false,"unresponsive_reward_error":false},"execution_time":0.25,"name":"demo","scores":{},"type":"fixture"},"reward":0.75,"sub_rewards":{},"api_model_grader_token_usage_per_model":{"demo":{"total_tokens":17}}}"#,
+    ]
+    for input in invalid { assert (try openai.ParseDataModelRecord<openai.FineTuningGraderResult>(input)) is .Err(openai.SdkError.InvalidResponse) }
+}
+
+test "EvalPerModelUsageRequiresWireModelNameButKeepsBloodMemberSpelling" {
+    let entry = openai.ParseDataModelRecord<openai.EvalRunPerModelUsage>(r#"{"cached_tokens":1,"completion_tokens":3,"invocation_count":1,"model_name":"model-a","prompt_tokens":5,"total_tokens":8}"#)?
+    assert entry.model.runModelName == "model-a" && entry.model.totalTokens == 8
+    assert entry.ModelExtra()?.len() == 0
+    let raw = std.json.encode(entry.model)
+    assert raw.contains(r#""model_name":"model-a""#) && !raw.contains("run_model_name")
+    assert (try openai.ParseDataModelRecord<openai.EvalRunPerModelUsage>(r#"{"cached_tokens":1,"completion_tokens":3,"invocation_count":1,"prompt_tokens":5,"total_tokens":8,"run_model_name":"model-a"}"#)) is .Err(openai.SdkError.InvalidResponse)
+}
+
+test "ServerDetailsRemainOptionalWhileAliasedBoolFieldsAreRequired" {
+    let err = std.json.decode<openai.FineTuningGraderResultMetadataErrors>(r#"{"formula_parse_error":false,"invalid_variable_error":false,"model_grader_parse_error":true,"model_grader_refusal_error":false,"model_grader_server_error":true,"other_error":false,"python_grader_runtime_error":false,"python_grader_server_error":false,"sample_parse_error":false,"truncated_observation_error":false,"unresponsive_reward_error":false}"#)?
+    assert err.apiModelGraderServerErrorDetails is .None
+    assert err.apiModelGraderParseError && err.apiModelGraderServerError
+}

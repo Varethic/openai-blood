@@ -33,6 +33,7 @@ not a port of its source or an official OpenAI distribution.
 - [Advanced source-mapped models and helpers](docs/Advanced.md), [common AI type crosswalk](docs/CommonAITypeCoverage.md), [Responses collection](docs/ResponseCollection.md), [prepared Responses](docs/ResponsePreparedOperations.md), [Azure Realtime](docs/AzureRealtime.md) and [Azure media](docs/AzureMedia.md).
 
 - [Structured Responses](docs/ResponseStructuredOutput.md), [detailed opened responses](docs/OpenDetailed.md), [advanced lifecycle](docs/AdvancedLifecycle.md), [data item iterators](docs/DataItems.md), [data wire records](docs/DataModelRecords.md), [job schemas](docs/JobSchemas.md), [Azure behavior](docs/AzureBehavior.md) and [type coverage audit](docs/TypeCoverage.md).
+- [Inherited default omission](docs/InheritedDefaults.md), [nested Response shapes](docs/ResponseNestedAdditionalShapes.md), [data wire-shape audit](docs/DataShapeAudit.md), and the expanded [Blood runtime drift baseline](tools/Advanced/RuntimeBaseline.json).
 These resources are implemented for development with isolated mock validation.
 The SDK does not claim full parity with the Python SDK or production readiness.
 
@@ -71,8 +72,8 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification (v0.10.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
-2,346/2,346 native offline SDK tests and 11/11 independent external consumer
+Verification (v0.11.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
+2,380/2,380 native offline SDK tests and 12/12 independent external consumer
 tests. Check and lint exited 0; lint reports 116 SDK and 28 dependency advice
 items, no warnings/errors. Type-specific fixtures and committed-source coverage
 are not live service compatibility tests. A one-off Responses smoke used an
@@ -105,7 +106,7 @@ when needed. This SDK does not imply that API usage is free.
 - Model mapping: [advanced canonical models](docs/AdvancedModels.json),
   [Responses shapes](docs/ResponseShapeCatalog.md), and
   [common AI public type crosswalk](docs/CommonAITypeCoverage.md).
-  Counts measure mapped names/definitions, not field-level equivalence. The v0.9 [type audit](docs/TypeCoverage.md) identifies 954 direct named mapped references, 154 additional documented alternate representations and 144 unreconciled references (not necessarily absent), from 1,252 pinned references. The exact direct mapping can be checked with `pwsh ./tools/CheckTypeBindings.ps1 -Ref HEAD`.
+  Counts measure mapped names/definitions, not field-level equivalence. The updated [type audit](docs/TypeCoverage.md) identifies 978 direct named mapped references, 154 additional documented alternate representations and 120 unreconciled references (not necessarily absent), from 1,252 pinned references. The exact direct mapping can be checked with `pwsh ./tools/CheckTypeBindings.ps1 -Ref HEAD`.
 
 Remaining: exhaustive nested field/union presence and omission behavior, all
 Python-specific async/context-manager/reflection/stream lifecycle semantics,

@@ -193,7 +193,7 @@ See [session and WebSocket lifecycle](AdvancedLifecycle.md) for explicit reconne
 
 ## Follow Blood runtime changes
 
-The [runtime baseline](../tools/Advanced/RuntimeBaseline.json) records 84
+The [runtime baseline](../tools/Advanced/RuntimeBaseline.json) records 132
 compiler-resolved signatures and definition hashes from the pinned Blood
 version and the SDK files that use them. After installing a candidate version
 and checking the new local dependency lock, run:
@@ -206,5 +206,4 @@ The checker does not download or install anything. It distinguishes changed
 signatures, changed implementations and disappearing symbols, lists files to
 review and exits nonzero when changes need attention. Use `--json` for a
 machine-readable report, or `--capture /new/path.json` to record a separate
-candidate after review. The list is scoped to the advanced resources, not all
-Blood APIs. Unchanged signatures and hashes do not replace tests of behavior.
+candidate after review. The list maps advanced and shared Core, configuration, Azure, retry, tasks, media, data and AI stream/codec dependencies; it is not a complete Blood API inventory. Unchanged signatures and hashes do not replace tests of behavior.

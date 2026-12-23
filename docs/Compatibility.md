@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 2346/2346 SDK tests, 11/11 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 2380/2380 SDK tests, 12/12 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -66,3 +66,21 @@ changed API and review the mapped source paths before adapting; no automatic
 network, credential or deployment changes. Re-test structured outputs, untagged
 embedding codecs, detailed opened errors, item iterators, raw record presence
 and nullable fields, Azure and replay-safe socket contracts.
+
+### v0.11.0 broader runtime and exact wire auditing
+
+The [runtime drift baseline](../tools/Advanced/RuntimeBaseline.json) now tracks
+132 compiler-resolved signatures/definition hashes across 11 SDK areas
+(advanced, shared HTTP/errors, configuration, Azure, retry, tasks, media/files,
+and JSON/stream codecs); every baseline symbol resolves on Blood 0.0.20 and the
+integrated check reports zero differences. It remains a deliberate scoped
+inventory rather than every Blood API. Run the offline checker on each approved
+candidate compiler, inspect affected source paths before adapting, and re-run
+all-reaching SDK tests plus the separate consumer.
+
+The [data wire auditor](DataShapeAudit.md) compares pinned literal Python field
+aliases, Blood rename attributes and explicit route arguments: 26 request/query
+pairs, 41 response/model pairs, five selected nested alias shapes. It verified
+the local reference pin and matching fields (96/263/38 field occurrences) and
+15 offline unit tests. A new upstream fingerprint requires deliberate review;
+matching names do not prove all types, null/default semantics or behavior.

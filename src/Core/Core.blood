@@ -147,10 +147,14 @@ pub fn BuildHttpRequest(config: SdkConfig, method: http.Method, path: str, query
     populated
 }
 
+priv fn IsSafeHeaderOverrideName(name: str) -> bool {
+    name == "openai-beta" || name == "accept" || name == "idempotency-key" || name == "x-client-request-id" || name == "openai-organization" || name == "openai-project" || name == "x-stainless-poll-helper" || name == "x-stainless-custom-poll-interval" || name == "user-agent"
+}
+
 priv fn ApplySafeHeaders(move request: http.ClientRequest, headers: Vec<QueryParam>) -> http.ClientRequest fails { SdkError } {
     for header in headers {
         let name = std.text.ascii_lower_str(header.name)
-        if name != "openai-beta" && name != "accept" && name != "idempotency-key" && name != "x-client-request-id" && name != "openai-organization" && name != "openai-project" && name != "x-stainless-poll-helper" && name != "x-stainless-custom-poll-interval" && name != "user-agent" {
+        if !IsSafeHeaderOverrideName(name) {
             fail .InvalidRequest
         }
         if name == "x-stainless-poll-helper" && header.value != "true" { fail .InvalidRequest }

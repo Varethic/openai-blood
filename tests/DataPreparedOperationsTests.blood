@@ -157,7 +157,7 @@ test "PrepareRunFineTuningGraderUsesIdenticalBufferedAndUnbufferedRoutes" {
     let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
     let input = std.json.decode<RunFineTuningGraderRequest>(r#"{"grader":{"type":"test"},"model_sample":"fixture"}"#)?
     let op = PrepareRunFineTuningGrader(input)?
-    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/alpha/graders/run", r#"{"metadata":{"errors":{"formula_parse_error":true,"invalid_variable_error":true,"other_error":true,"python_grader_runtime_error":true,"python_grader_server_error":true,"sample_parse_error":true,"truncated_observation_error":true,"unresponsive_reward_error":true},"execution_time":0.5,"name":"fixture","scores":{},"type":"fixture"},"reward":0.5,"sub_rewards":{}}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/alpha/graders/run", r#"{"metadata":{"errors":{"formula_parse_error":true,"invalid_variable_error":true,"other_error":true,"python_grader_runtime_error":true,"python_grader_server_error":true,"sample_parse_error":true,"truncated_observation_error":true,"model_grader_parse_error":false,"model_grader_refusal_error":false,"model_grader_server_error":false,"unresponsive_reward_error":true},"execution_time":0.5,"name":"fixture","scores":{},"type":"fixture"},"model_grader_token_usage_per_model":{"dummy":1},"reward":0.5,"sub_rewards":{}}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
     assert got.reward == 0.5
 }
 
