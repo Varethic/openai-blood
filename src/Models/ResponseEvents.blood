@@ -1,0 +1,53 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum ResponseEventKind {
+    Created,
+    InProgress,
+    Queued,
+    OutputItemAdded,
+    OutputItemDone,
+    TextDelta,
+    TextDone,
+    RefusalDelta,
+    RefusalDone,
+    FunctionArgumentsDelta,
+    FunctionArgumentsDone,
+    Completed,
+    Failed,
+    Incomplete,
+    Error,
+    Other,
+}
+
+pub struct ResponseStreamEvent {
+    pub kind: ResponseEventKind
+    pub wireType: str
+    pub sequenceNumber: Option<u64> = .None
+    pub payload: std.json.Value
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseStreamResult {
+    Completed,
+    Failed,
+    Incomplete,
+    Error,
+    Cancelled,
+}
+
+@derive(std.Json)
+pub struct ResponseTextDeltaEvent {
+    @std.Json(rename: "type")
+    pub wireType: str
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: u64
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: u64
+    @std.Json(rename: "content_index")
+    pub contentIndex: u64
+    pub delta: str
+    pub logprobs: Option<std.json.Value> = .None
+}

@@ -1,0 +1,109 @@
+namespace openai
+
+@derive(std.Json)
+priv struct ResponseEventHeader {
+    @std.Json(rename: "type")
+    priv wireType: str
+    @std.Json(rename: "sequence_number")
+    priv sequenceNumber: Option<u64> = .None
+}
+
+pub fn ClassifyResponseEvent(wireType: str) -> ResponseEventKind {
+    match wireType {
+        "response.created" => .Created,
+        "response.in_progress" => .InProgress,
+        "response.queued" => .Queued,
+        "response.output_item.added" => .OutputItemAdded,
+        "response.output_item.done" => .OutputItemDone,
+        "response.output_text.delta" => .TextDelta,
+        "response.output_text.done" => .TextDone,
+        "response.refusal.delta" => .RefusalDelta,
+        "response.refusal.done" => .RefusalDone,
+        "response.function_call_arguments.delta" => .FunctionArgumentsDelta,
+        "response.function_call_arguments.done" => .FunctionArgumentsDone,
+        "response.completed" => .Completed,
+        "response.failed" => .Failed,
+        "response.incomplete" => .Incomplete,
+        "error" => .Error,
+        _ => .Other,
+    }
+}
+
+pub fn DecodeResponseStreamEvent(event: http.SseEvent) -> ResponseStreamEvent fails { SdkError } {
+    let header = try { std.json.decode<ResponseEventHeader>(event.data)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if header.wireType.is_empty() || (event.event != "message" && event.event != header.wireType) { fail .InvalidResponse }
+    let payload = DecodeApiJson(event.data)?
+    ResponseStreamEvent { kind: ClassifyResponseEvent(header.wireType), wireType: header.wireType.clone(), sequenceNumber: header.sequenceNumber, payload }
+}
+
+pub fn ResponseStreamEvent.GetTextDelta(event: ResponseStreamEvent) -> Option<ResponseTextDeltaEvent> fails { SdkError } {
+    if !(event.kind is .TextDelta) { return .None }
+    let typed = try { std.json.decode<ResponseTextDeltaEvent>(std.json.encode(event.payload))? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    .Some(typed)
+}
+
+pub fn ResponseStreamEvent.GetResponse(event: ResponseStreamEvent) -> Option<Response> fails { SdkError } {
+    if !(event.kind is .Completed) && !(event.kind is .Failed) && !(event.kind is .Incomplete) && !(event.kind is .Created) && !(event.kind is .InProgress) && !(event.kind is .Queued) {
+        return .None
+    }
+    let value = try { event.payload.get("response")? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    .Some(DecodeResponse(std.json.encode(value))?)
+}
+
+priv fn ConsumeResponseEvents(move opened: http.OpenedResponse, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    if status < 200 || status >= 300 { fail .HttpStatus { status } }
+    let contentType = std.text.ascii_lower_str(headers.get("Content-Type") ?? "")
+    let media = contentType.split(";")
+    if media.is_empty() || media[0].trim() != "text/event-stream" { fail .InvalidResponse }
+    let parser = http.SseParser.new()
+    loop {
+        let chunk: http.ClientBodyChunk = try { http.Client.read_body(mut handle, 16384)? } catch { e => { let _ = e; fail SdkError.Transport } }
+        let offset: u64 = 0
+        loop {
+            let nextEvent = try { parser.step(chunk.data.view_of(), mut offset)? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+            let .Some(wireEvent) = nextEvent else { break }
+            if wireEvent.data == "[DONE]" { fail .InvalidResponse }
+            let event = DecodeResponseStreamEvent(wireEvent)?
+            let kind = event.kind
+            if !onEvent(event) { return .Cancelled }
+            if kind is .Completed { return .Completed }
+            if kind is .Failed { return .Failed }
+            if kind is .Incomplete { return .Incomplete }
+            if kind is .Error { return .Error }
+        }
+        if chunk.done { fail .InvalidResponse }
+        if chunk.data.is_empty() { fail .Transport }
+    }
+}
+
+priv fn OpenResponseEventBody(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    let opened = OpenRawWithHeaders(config, method, path, query, body, .None, [QueryParam { name: "Accept", value: "text/event-stream" }])?
+    ConsumeResponseEvents(move opened, onEvent)?
+}
+
+pub fn StreamResponse(config: SdkConfig, params: ResponseCreateParams, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    let request = params.clone()
+    request.stream = .Some(true)
+    let body = EncodeResponseCreateParams(request)?
+    StreamResponseRaw(config, body, onEvent)?
+}
+
+pub fn StreamResponseRaw(config: SdkConfig, body: str, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    ValidateResponseStreamFlag(body, true)?
+    OpenResponseEventBody(config, http.Method.Post, "/responses", [], .Json { data: body.clone() }, onEvent)?
+}
+
+pub fn RetrieveResponseStream(config: SdkConfig, responseId: str, params: ResponseRetrieveParams, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    OpenResponseEventBody(config, http.Method.Get, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, true, false), .Empty, onEvent)?
+}
+
+pub fn StreamBetaResponse(config: SdkConfig, body: str, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    ValidateResponseStreamFlag(body, true)?
+    OpenResponseEventBody(config, http.Method.Post, "/responses", ResponsesQuery([], true), .Json { data: body.clone() }, onEvent)?
+}
+
+pub fn RetrieveBetaResponseStream(config: SdkConfig, responseId: str, params: ResponseRetrieveParams, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    OpenResponseEventBody(config, http.Method.Get, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, true, true), .Empty, onEvent)?
+}

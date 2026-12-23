@@ -1,0 +1,74 @@
+namespace openai
+
+@derive(std.Json)
+priv struct WireModerationRequest {
+    priv input: std.json.Value
+    @std.Json(omit_empty)
+    priv model: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct WireModerationText {
+    @std.Json(rename: "type")
+    priv contentType: str
+    priv text: str
+}
+
+@derive(std.Json)
+priv struct WireModerationUrl {
+    priv url: str
+}
+
+@derive(std.Json)
+priv struct WireModerationImage {
+    @std.Json(rename: "type")
+    priv contentType: str
+    @std.Json(rename: "image_url")
+    priv imageUrl: WireModerationUrl
+}
+
+priv fn ModerationJson<T: std.Json>(value: T) -> std.json.Value fails { SdkError } {
+    try { std.json.decode<std.json.Value>(std.json.encode(value))? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidRequest
+    }
+}
+
+pub fn EncodeModerationRequest(request: ModerationRequest) -> str fails { SdkError } {
+    if request.model is .Some(model) && model.trim().is_empty() { fail .InvalidRequest }
+    let input: std.json.Value = match request.input {
+        .Text(value) => ModerationJson(value)?,
+        .Texts(values) => {
+            if values.is_empty() { fail SdkError.InvalidRequest }
+            ModerationJson(values)?
+        },
+        .Multimodal(values) => {
+            if values.is_empty() { fail SdkError.InvalidRequest }
+            let items: Vec<std.json.Value> = []
+            for part in values {
+                let json = match part {
+                    .Text(value) => ModerationJson(WireModerationText { contentType: "text", text: value.clone() })?,
+                    .ImageUrl(url) => {
+                        if url.trim().is_empty() { fail SdkError.InvalidRequest }
+                        ModerationJson(WireModerationImage { contentType: "image_url", imageUrl: WireModerationUrl { url: url.clone() } })?
+                    },
+                }
+                items.push(json)
+            }
+            ModerationJson(items)?
+        },
+    }
+    std.json.encode(WireModerationRequest { input, model: request.model.clone() })
+}
+
+pub fn DecodeModerationResponse(body: str) -> ModerationResponse fails { SdkError } {
+    let result = try { std.json.decode<ModerationResponse>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    if result.id.is_empty() || result.model.is_empty() { fail .InvalidResponse }
+    result
+}
+
+pub fn CreateModeration(config: SdkConfig, request: ModerationRequest) -> ModerationResponse needs { http.Client } fails { SdkError } {
+    let body = EncodeModerationRequest(request)?
+    DecodeModerationResponse(PostJson(config, "/moderations", body)?)?
+}

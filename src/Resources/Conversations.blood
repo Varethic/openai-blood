@@ -1,0 +1,87 @@
+namespace openai
+
+priv fn ConversationsPath(conversationId: str) -> str fails { SdkError } {
+    let id = EncodePathSegment(conversationId)?
+    "/conversations/$id"
+}
+
+priv fn ConversationItemsPath(conversationId: str) -> str fails { SdkError } {
+    let path = ConversationsPath(conversationId)?
+    "$path/items"
+}
+
+priv fn ConversationItemPath(conversationId: str, itemId: str) -> str fails { SdkError } {
+    let path = ConversationItemsPath(conversationId)?
+    let id = EncodePathSegment(itemId)?
+    "$path/$id"
+}
+
+priv fn ValidateConversationItems(items: Vec<std.json.Value>) fails { SdkError } {
+    if items.len() > 20 { fail .InvalidRequest }
+    for item in items {
+        if !(item is .Object { .. }) { fail .InvalidRequest }
+    }
+}
+
+priv fn ValidateConversationMetadata(metadata: std.json.Value) fails { SdkError } {
+    if !(metadata is .Object { .. }) && !(metadata is .Null) { fail .InvalidRequest }
+}
+
+pub fn DecodeConversation(body: str) -> Conversation fails { SdkError } {
+    let conversation = try { std.json.decode<Conversation>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if conversation.id.is_empty() || conversation.objectType != "conversation" { fail .InvalidResponse }
+    conversation
+}
+
+pub fn DecodeConversationDeleted(body: str) -> ConversationDeleted fails { SdkError } {
+    let deleted = try { std.json.decode<ConversationDeleted>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if deleted.id.is_empty() || deleted.objectType != "conversation.deleted" { fail .InvalidResponse }
+    deleted
+}
+
+pub fn DecodeConversationItemHeader(item: std.json.Value) -> ConversationItemHeader fails { SdkError } {
+    let header = try { std.json.decode<ConversationItemHeader>(std.json.encode(item))? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if header.id.is_empty() || header.kind.is_empty() { fail .InvalidResponse }
+    header
+}
+
+pub fn CreateConversation(config: SdkConfig, params: ConversationCreateParams) -> Conversation needs { http.Client } fails { SdkError } {
+    if params.items is .Some(items) { ValidateConversationItems(items)? }
+    if params.metadata is .Some(metadata) { ValidateConversationMetadata(metadata)? }
+    DecodeConversation(PostJson(config, "/conversations", std.json.encode(params))?)?
+}
+
+pub fn RetrieveConversation(config: SdkConfig, conversationId: str) -> Conversation needs { http.Client } fails { SdkError } {
+    DecodeConversation(GetJson(config, ConversationsPath(conversationId)?)?)?
+}
+
+pub fn UpdateConversation(config: SdkConfig, conversationId: str, params: ConversationUpdateParams) -> Conversation needs { http.Client } fails { SdkError } {
+    ValidateConversationMetadata(params.metadata)?
+    DecodeConversation(PostJson(config, ConversationsPath(conversationId)?, std.json.encode(params))?)?
+}
+
+pub fn DeleteConversation(config: SdkConfig, conversationId: str) -> ConversationDeleted needs { http.Client } fails { SdkError } {
+    DecodeConversationDeleted(DeleteJson(config, ConversationsPath(conversationId)?)?)?
+}
+
+pub fn CreateConversationItems(config: SdkConfig, conversationId: str, params: ConversationItemCreateParams, include: Vec<str>) -> ResponseItemList needs { http.Client } fails { SdkError } {
+    if params.items.is_empty() { fail .InvalidRequest }
+    ValidateConversationItems(params.items)?
+    let query = ResponsesQuery(include, false)
+    let body = std.json.encode(params)
+    DecodeResponseItemList(RequestJsonWithQuery(config, http.Method.Post, ConversationItemsPath(conversationId)?, query, .Some(body))?)?
+}
+
+pub fn RetrieveConversationItem(config: SdkConfig, conversationId: str, itemId: str, include: Vec<str>) -> std.json.Value needs { http.Client } fails { SdkError } {
+    let item = DecodeApiJson(GetJsonWithQuery(config, ConversationItemPath(conversationId, itemId)?, ResponsesQuery(include, false))?)?
+    let _ = DecodeConversationItemHeader(item)?
+    item
+}
+
+pub fn ListConversationItems(config: SdkConfig, conversationId: str, params: ResponseItemListParams) -> ResponseItemList needs { http.Client } fails { SdkError } {
+    DecodeResponseItemList(GetJsonWithQuery(config, ConversationItemsPath(conversationId)?, EncodeResponseItemListQuery(params, false)?)?)?
+}
+
+pub fn DeleteConversationItem(config: SdkConfig, conversationId: str, itemId: str) -> Conversation needs { http.Client } fails { SdkError } {
+    DecodeConversation(DeleteJson(config, ConversationItemPath(conversationId, itemId)?)?)?
+}

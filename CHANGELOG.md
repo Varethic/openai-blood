@@ -4,6 +4,21 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.3.0] - 2026-12-24
+
+### Added
+
+- Stable and beta Responses create/retrieve/delete/cancel/compact, input item listing and token counting; structured request inputs, raw JSON preservation, caller-supplied schema parsing and incremental SSE callbacks.
+- Conversations and conversation-item create/retrieve/update/list/delete operations; typed headers and dynamic heterogeneous item payloads.
+- Chat Completions incremental SSE callback streaming, usage chunks, cancellation and incomplete-stream handling.
+- Embeddings with typed string/token input variants, float/base64 response vectors and base64 float32 decoding.
+- Moderations typed text/batch/multimodal inputs, category decisions/scores and applied input modalities.
+
+### Verified
+
+- 78/78 integrated SDK tests, 4/4 separate consumer tests, check passed and lint exit 0 (28 upstream-only advisories).
+- No new live calls. Callbacks are incremental over the supplied transport, not native TLS or Python async/context-manager parity. Nested dynamic fields and auto-pagination remain incomplete.
+
 ## [0.2.0] - 2026-12-24
 
 ### Added

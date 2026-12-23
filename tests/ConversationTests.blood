@@ -1,0 +1,80 @@
+namespace openai
+
+priv fn ConversationFixture() -> str {
+    r#"{"id":"conv_fixture","object":"conversation","created_at":17,"metadata":{"team":"example"}}"#
+}
+
+priv fn ConversationPageFixture() -> str {
+    r#"{"object":"list","data":[{"id":"msg_fixture","type":"message","role":"user","content":[{"type":"input_text","text":"Hello"}]}],"first_id":"msg_fixture","last_id":"msg_fixture","has_more":false}"#
+}
+
+test "ConversationsCreateRetrieveUpdateDelete" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.on_post("/v1/conversations", 200, ConversationFixture())
+        http.ClientStubCtrl.on_get("/v1/conversations/conv_fixture", 200, ConversationFixture())
+        http.ClientStubCtrl.on_post("/v1/conversations/conv_fixture", 200, ConversationFixture())
+        http.ClientStubCtrl.on_delete("/v1/conversations/conv_fixture", 200, r#"{"id":"conv_fixture","object":"conversation.deleted","deleted":true}"#)
+        let metadata = std.json.decode<std.json.Value>(r#"{"team":"example"}"#)?
+        let item = std.json.decode<std.json.Value>(r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"Hello"}]}"#)?
+        let created = CreateConversation(config, ConversationCreateParams { metadata: .Some(metadata), items: .Some([item]), safetyIdentifier: .Some("local-user") })?
+        assert created.createdAt == 17
+        let retrieved = RetrieveConversation(config, created.id)?
+        assert std.json.encode(retrieved.metadata) == r#"{"team":"example"}"#
+        let updated = UpdateConversation(config, created.id, ConversationUpdateParams { metadata: .Null })?
+        assert updated.id == created.id
+        let deleted = DeleteConversation(config, created.id)?
+        assert deleted.deleted
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 4
+        if reqs[0].body is .Json { data } {
+            assert data.contains(r#""safety_identifier":"local-user""#)
+            assert data.contains(r#""items":[{"type":"message""#)
+        } else { assert false }
+        if reqs[2].body is .Json { data } {
+            assert data == r#"{"metadata":null}"#
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ConversationsItemLifecycleWithIncludeAndCursor" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/conversations/conv_fixture/items?include%5B%5D=reasoning.encrypted_content" }, 200, ConversationPageFixture())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/conversations/conv_fixture/items/msg_fixture?include%5B%5D=reasoning.encrypted_content" }, 200, r#"{"id":"msg_fixture","type":"message","role":"user","future":{"value":true}}"#)
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/conversations/conv_fixture/items?after=msg_fixture&limit=20&order=desc" }, 200, ConversationPageFixture())
+        http.ClientStubCtrl.on_delete("/v1/conversations/conv_fixture/items/msg_fixture", 200, ConversationFixture())
+        let item = std.json.decode<std.json.Value>(r#"{"type":"message","role":"user","content":"hello"}"#)?
+        let page = CreateConversationItems(config, "conv_fixture", ConversationItemCreateParams { items: [item] }, ["reasoning.encrypted_content"])?
+        assert page.data.len() == 1 && !page.hasMore
+        assert DecodeConversationItemHeader(page.data[0])?.id == "msg_fixture"
+        let retrieved = RetrieveConversationItem(config, "conv_fixture", "msg_fixture", ["reasoning.encrypted_content"])?
+        assert std.json.encode(retrieved.get("future")?) == r#"{"value":true}"#
+        let listed = ListConversationItems(config, "conv_fixture", ResponseItemListParams { after: .Some("msg_fixture"), limit: .Some(20), order: .Some("desc") })?
+        assert listed.data.len() == 1
+        assert DeleteConversationItem(config, "conv_fixture", "msg_fixture")?.id == "conv_fixture"
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 4
+        if reqs[0].body is .Json { data } {
+            assert data.contains(r#""items":[{"type":"message""#)
+            assert !data.contains(r#""include""#)
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ConversationsRejectsInvalidMetadataAndItemsAndBadPaths" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let badMetadata = try UpdateConversation(config, "conv_fixture", ConversationUpdateParams { metadata: .Bool { value: true } })
+        assert badMetadata is .Err(SdkError.InvalidRequest)
+        let emptyItems = try CreateConversationItems(config, "conv_fixture", ConversationItemCreateParams { items: [] }, [])
+        assert emptyItems is .Err(SdkError.InvalidRequest)
+        let badItem = try CreateConversationItems(config, "conv_fixture", ConversationItemCreateParams { items: [.Null] }, [])
+        assert badItem is .Err(SdkError.InvalidRequest)
+        let badId = try RetrieveConversation(config, "")
+        assert badId is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

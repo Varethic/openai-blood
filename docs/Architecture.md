@@ -65,3 +65,7 @@ and consumer use, see [Responses.md](Responses.md) and [Consumer.md](Consumer.md
 ## Files and Uploads
 
 [Files.md](Files.md) describes the typed resource and binary-safe multipart encoder. The resource uses the shared injected transport, preserving byte bodies; polling is bounded and uses the clock service.
+
+## Expanded AI interfaces
+
+Response and Chat streaming use the injected client's opened body handle, reading bounded chunks and closing on terminal/error/cancel paths. Structured input and heterogeneous output use typed records and retained JSON values. See [Responses expansion](ResponsesExpanded.md), [Chat streaming](ChatStreaming.md), [Conversations](Conversations.md), [Embeddings](Embeddings.md) and [Moderations](Moderations.md).

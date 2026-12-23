@@ -13,10 +13,12 @@ not a port of its source or an official OpenAI distribution.
   that extracts text in response order. See [Responses.md](docs/Responses.md).
 
 - Models: list, retrieve and delete operations; see [Models.md](docs/Models.md).
-- Chat Completions: non-streaming text creation, retrieval, metadata update,
+- Chat Completions: text creation and incremental SSE streaming, retrieval, metadata update,
   listing, stored message listing and deletion. See [ChatCompletions.md](docs/ChatCompletions.md).
 
 - Files, Uploads/Parts and content provenance checks: multipart and binary methods; see [Files.md](docs/Files.md).
+
+- Expanded stable and beta Responses, [Conversations](docs/Conversations.md), [Responses SSE and structured requests](docs/ResponsesExpanded.md), [Chat streaming](docs/ChatStreaming.md), [Embeddings](docs/Embeddings.md) and [Moderations](docs/Moderations.md).
 
 These resources are implemented for development with isolated mock validation.
 The SDK does not claim full parity with the Python SDK or production readiness.
@@ -56,7 +58,7 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification: Blood 0.0.20 on Linux with Clang 19 has passed 51/51 isolated
+Verification: Blood 0.0.20 on Linux with Clang 19 has passed 78/78 isolated
 SDK tests, `blood check` and two independent consumer tests.
 `blood lint` exited zero with no SDK warnings (upstream dependency advisories
 only). A one-off Responses smoke used an external certificate-validating HTTPS

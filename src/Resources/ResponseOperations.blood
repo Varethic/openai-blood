@@ -1,0 +1,200 @@
+namespace openai
+
+@derive(std.Json)
+priv struct ResponseObjectMarker {
+    @std.Json(rename: "object")
+    priv objectType: str
+}
+
+@derive(std.Json, Copy)
+priv struct ResponseStreamFlag {
+    priv stream: Option<bool> = .None
+}
+
+priv fn DecodeApiJson(body: str) -> std.json.Value fails { SdkError } {
+    let value = try { std.json.decode<std.json.Value>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if !(value is .Object { .. }) { fail .InvalidResponse }
+    value
+}
+
+priv fn DecodeMarkedJson(body: str, kind: str) -> std.json.Value fails { SdkError } {
+    let marker = try { std.json.decode<ResponseObjectMarker>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if marker.objectType != kind { fail .InvalidResponse }
+    DecodeApiJson(body)?
+}
+
+priv fn ValidateApiObject(body: str) fails { SdkError } {
+    let value = try { std.json.decode<std.json.Value>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidRequest }
+    if !(value is .Object { .. }) { fail .InvalidRequest }
+}
+
+priv fn ValidateResponseStreamFlag(body: str, streaming: bool) fails { SdkError } {
+    ValidateApiObject(body)?
+    let flag = try { std.json.decode<ResponseStreamFlag>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidRequest }
+    if (flag.stream ?? false) != streaming { fail .InvalidRequest }
+}
+
+priv fn ResponsesPath(responseId: str) -> str fails { SdkError } {
+    let id = EncodePathSegment(responseId)?
+    "/responses/$id"
+}
+
+priv fn ResponsesQuery(include: Vec<str>, beta: bool) -> Vec<QueryParam> {
+    let query: Vec<QueryParam> = []
+    if beta { query.push(QueryParam { name: "beta", value: "true" }) }
+    for field in include {
+        query.push(QueryParam { name: "include[]", value: field.clone() })
+    }
+    query
+}
+
+priv fn EncodeResponseRetrieveQuery(params: ResponseRetrieveParams, streaming: bool, beta: bool) -> Vec<QueryParam> {
+    let query = ResponsesQuery(params.include, beta)
+    if params.includeObfuscation is .Some(value) {
+        query.push(QueryParam { name: "include_obfuscation", value: if value { "true" } else { "false" } })
+    }
+    if params.startingAfter is .Some(sequence) {
+        query.push(QueryParam { name: "starting_after", value: "$sequence" })
+    }
+    if streaming { query.push(QueryParam { name: "stream", value: "true" }) }
+    query
+}
+
+pub fn EncodeResponseItemListQuery(params: ResponseItemListParams, beta: bool) -> Vec<QueryParam> fails { SdkError } {
+    let query = ResponsesQuery(params.include, beta)
+    if params.after is .Some(value) {
+        if value.is_empty() { fail .InvalidRequest }
+        query.push(QueryParam { name: "after", value: value.clone() })
+    }
+    if params.limit is .Some(limit) {
+        if limit < 1 || limit > 100 { fail .InvalidRequest }
+        query.push(QueryParam { name: "limit", value: "$limit" })
+    }
+    if params.order is .Some(order) {
+        if order != "asc" && order != "desc" { fail .InvalidRequest }
+        query.push(QueryParam { name: "order", value: order.clone() })
+    }
+    query
+}
+
+pub fn EncodeResponseCreateParams(params: ResponseCreateParams) -> str fails { SdkError } {
+    if params.model is .Some(model) && model.trim().is_empty() { fail .InvalidRequest }
+    if params.maxOutputTokens is .Some(tokens) && tokens == 0 { fail .InvalidRequest }
+    if params.temperature is .Some(value) && !(value >= 0.0 && value <= 2.0) { fail .InvalidRequest }
+    if params.topP is .Some(value) && !(value >= 0.0 && value <= 1.0) { fail .InvalidRequest }
+    std.json.encode(params)
+}
+
+pub fn DecodeResponseItemList(body: str) -> ResponseItemList fails { SdkError } {
+    let page = try { std.json.decode<ResponseItemList>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if page.objectType != "list" { fail .InvalidResponse }
+    for item in page.data {
+        if !(item is .Object { .. }) { fail .InvalidResponse }
+    }
+    if page.hasMore && (page.lastId ?? "").is_empty() { fail .InvalidResponse }
+    page
+}
+
+pub fn DecodeResponseInputTokenCount(body: str) -> ResponseInputTokenCount fails { SdkError } {
+    let count = try { std.json.decode<ResponseInputTokenCount>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if count.objectType != "response.input_tokens" { fail .InvalidResponse }
+    count
+}
+
+pub fn DecodeCompactedResponse(body: str) -> CompactedResponse fails { SdkError } {
+    let result = try { std.json.decode<CompactedResponse>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if result.objectType != "response.compaction" || result.id.is_empty() { fail .InvalidResponse }
+    result
+}
+
+// The dynamic operation variants expose all wire fields, including unknown polymorphic items.
+pub fn CreateResponseRaw(config: SdkConfig, body: str) -> std.json.Value needs { http.Client } fails { SdkError } {
+    ValidateResponseStreamFlag(body, false)?
+    DecodeMarkedJson(PostJson(config, "/responses", body)?, "response")?
+}
+
+pub fn CreateResponseWithParams(config: SdkConfig, params: ResponseCreateParams) -> Response needs { http.Client } fails { SdkError } {
+    let body = EncodeResponseCreateParams(params)?
+    ValidateResponseStreamFlag(body, false)?
+    DecodeResponse(PostJson(config, "/responses", body)?)?
+}
+
+pub fn RetrieveResponseRaw(config: SdkConfig, responseId: str, params: ResponseRetrieveParams) -> std.json.Value needs { http.Client } fails { SdkError } {
+    DecodeMarkedJson(GetJsonWithQuery(config, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, false, false))?, "response")?
+}
+
+pub fn RetrieveResponse(config: SdkConfig, responseId: str, params: ResponseRetrieveParams) -> Response needs { http.Client } fails { SdkError } {
+    DecodeResponse(GetJsonWithQuery(config, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, false, false))?)?
+}
+
+pub fn DeleteResponse(config: SdkConfig, responseId: str) -> () needs { http.Client } fails { SdkError } {
+    let _ = RequestRaw(config, http.Method.Delete, ResponsesPath(responseId)?, [], .Empty, .None)?
+}
+
+pub fn CancelResponseRaw(config: SdkConfig, responseId: str) -> std.json.Value needs { http.Client } fails { SdkError } {
+    let path = ResponsesPath(responseId)?
+    DecodeMarkedJson(RequestJson(config, http.Method.Post, "$path/cancel", .None)?, "response")?
+}
+
+pub fn CancelResponse(config: SdkConfig, responseId: str) -> Response needs { http.Client } fails { SdkError } {
+    let path = ResponsesPath(responseId)?
+    DecodeResponse(RequestJson(config, http.Method.Post, "$path/cancel", .None)?)?
+}
+
+pub fn CompactResponse(config: SdkConfig, body: str) -> CompactedResponse needs { http.Client } fails { SdkError } {
+    ValidateApiObject(body)?
+    DecodeCompactedResponse(PostJson(config, "/responses/compact", body)?)?
+}
+
+pub fn ListResponseInputItems(config: SdkConfig, responseId: str, params: ResponseItemListParams) -> ResponseItemList needs { http.Client } fails { SdkError } {
+    let path = ResponsesPath(responseId)?
+    DecodeResponseItemList(GetJsonWithQuery(config, "$path/input_items", EncodeResponseItemListQuery(params, false)?)?)?
+}
+
+pub fn CountResponseInputTokens(config: SdkConfig, body: str) -> ResponseInputTokenCount needs { http.Client } fails { SdkError } {
+    ValidateApiObject(body)?
+    DecodeResponseInputTokenCount(PostJson(config, "/responses/input_tokens", body)?)?
+}
+
+pub fn ParseResponseText<T: std.Json>(response: Response) -> T fails { SdkError } {
+    try { std.json.decode<T>(response.GetOutputText())? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+}
+
+pub fn CreateParsedResponse<T: std.Json>(config: SdkConfig, params: ResponseCreateParams) -> (Response, T) needs { http.Client } fails { SdkError } {
+    let response = CreateResponseWithParams(config, params)?
+    let value = ParseResponseText<T>(response)?
+    (response, value)
+}
+
+pub fn CreateBetaResponse(config: SdkConfig, body: str) -> std.json.Value needs { http.Client } fails { SdkError } {
+    ValidateResponseStreamFlag(body, false)?
+    DecodeMarkedJson(RequestJsonWithQuery(config, http.Method.Post, "/responses", ResponsesQuery([], true), .Some(body.clone()))?, "response")?
+}
+
+pub fn RetrieveBetaResponse(config: SdkConfig, responseId: str, params: ResponseRetrieveParams) -> std.json.Value needs { http.Client } fails { SdkError } {
+    DecodeMarkedJson(GetJsonWithQuery(config, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, false, true))?, "response")?
+}
+
+pub fn DeleteBetaResponse(config: SdkConfig, responseId: str) -> () needs { http.Client } fails { SdkError } {
+    let _ = RequestRaw(config, http.Method.Delete, ResponsesPath(responseId)?, ResponsesQuery([], true), .Empty, .None)?
+}
+
+pub fn CancelBetaResponse(config: SdkConfig, responseId: str) -> std.json.Value needs { http.Client } fails { SdkError } {
+    let path = ResponsesPath(responseId)?
+    DecodeMarkedJson(RequestJsonWithQuery(config, http.Method.Post, "$path/cancel", ResponsesQuery([], true), .None)?, "response")?
+}
+
+pub fn CompactBetaResponse(config: SdkConfig, body: str) -> CompactedResponse needs { http.Client } fails { SdkError } {
+    ValidateApiObject(body)?
+    DecodeCompactedResponse(RequestJsonWithQuery(config, http.Method.Post, "/responses/compact", ResponsesQuery([], true), .Some(body.clone()))?)?
+}
+
+pub fn ListBetaResponseInputItems(config: SdkConfig, responseId: str, params: ResponseItemListParams) -> ResponseItemList needs { http.Client } fails { SdkError } {
+    let path = ResponsesPath(responseId)?
+    DecodeResponseItemList(GetJsonWithQuery(config, "$path/input_items", EncodeResponseItemListQuery(params, true)?)?)?
+}
+
+pub fn CountBetaResponseInputTokens(config: SdkConfig, body: str) -> ResponseInputTokenCount needs { http.Client } fails { SdkError } {
+    ValidateApiObject(body)?
+    DecodeResponseInputTokenCount(RequestJsonWithQuery(config, http.Method.Post, "/responses/input_tokens", ResponsesQuery([], true), .Some(body.clone()))?)?
+}

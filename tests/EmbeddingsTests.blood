@@ -1,0 +1,72 @@
+namespace openai
+
+test "EmbeddingRequestsEncodeAllInputVariants" {
+    let text = EncodeEmbeddingRequest(EmbeddingRequest { input: .Text { value: "Hello" }, model: "test-embedding" })?
+    assert text.contains(r#""input":"Hello""#)
+    assert !text.contains("dimensions")
+    assert !text.contains("encoding_format")
+    let batch = EncodeEmbeddingRequest(EmbeddingRequest { input: .Texts { values: ["one", "two"] }, model: "test-embedding", dimensions: .Some(16), encodingFormat: .Some(.Float), user: .Some("test-user") })?
+    assert batch.contains(r#""input":["one","two"]"#)
+    assert batch.contains(r#""dimensions":16"#)
+    assert batch.contains(r#""encoding_format":"float""#)
+    assert batch.contains(r#""user":"test-user""#)
+    let tokens = EncodeEmbeddingRequest(EmbeddingRequest { input: .Tokens { values: [1, 2] }, model: "test-embedding" })?
+    assert tokens.contains(r#""input":[1,2]"#)
+    let tokenBatches = EncodeEmbeddingRequest(EmbeddingRequest { input: .TokenBatches { values: [[1, 2], [3]] }, model: "test-embedding", encodingFormat: .Some(.Base64) })?
+    assert tokenBatches.contains(r#""input":[[1,2],[3]]"#)
+    assert tokenBatches.contains(r#""encoding_format":"base64""#)
+}
+
+test "EmbeddingRequestsRejectInvalidInput" {
+    let emptyText = try EncodeEmbeddingRequest(EmbeddingRequest { input: .Text { value: "" }, model: "test" })
+    let emptyBatch = try EncodeEmbeddingRequest(EmbeddingRequest { input: .Texts { values: [] }, model: "test" })
+    let emptyTokens = try EncodeEmbeddingRequest(EmbeddingRequest { input: .TokenBatches { values: [[]] }, model: "test" })
+    let model = try EncodeEmbeddingRequest(EmbeddingRequest { input: .Text { value: "test" }, model: "" })
+    let dimensions = try EncodeEmbeddingRequest(EmbeddingRequest { input: .Text { value: "test" }, model: "test", dimensions: .Some(0) })
+    assert emptyText is .Err(SdkError.InvalidRequest)
+    assert emptyBatch is .Err(SdkError.InvalidRequest)
+    assert emptyTokens is .Err(SdkError.InvalidRequest)
+    assert model is .Err(SdkError.InvalidRequest)
+    assert dimensions is .Err(SdkError.InvalidRequest)
+}
+
+test "EmbeddingResponsesDecodeBothVectorFormats" {
+    let response = DecodeEmbeddingResponse(r#"{"object":"list","data":[{"object":"embedding","embedding":[1.0,-2.0,0.5],"index":0},{"object":"embedding","embedding":"AACAPwAAAMA=","index":1}],"model":"test-embedding","usage":{"prompt_tokens":8,"total_tokens":8}}"#)?
+    assert response.objectType == "list"
+    assert response.data.len() == 2
+    assert response.usage.totalTokens == 8
+    assert response.data[0].embedding.GetFloats()? == [1.0, -2.0, 0.5]
+    assert response.data[1].index == 1
+    assert response.data[1].embedding.GetFloats()? == [1.0, -2.0]
+    if response.data[1].embedding is .Base64(encoded) {
+        assert encoded == "AACAPwAAAMA="
+    } else { assert false }
+}
+
+test "EmbeddingResponsesRejectMalformedVectors" {
+    let invalid = try DecodeEmbeddingResponse(r#"{"object":"list","data":[{"object":"embedding","embedding":"@@@","index":0}],"model":"test","usage":{"prompt_tokens":1,"total_tokens":1}}"#)
+    let wrongLength = try DecodeEmbeddingResponse(r#"{"object":"list","data":[{"object":"embedding","embedding":"AA==","index":0}],"model":"test","usage":{"prompt_tokens":1,"total_tokens":1}}"#)
+    let infinity = try DecodeEmbeddingResponse(r#"{"object":"list","data":[{"object":"embedding","embedding":"AACAfw==","index":0}],"model":"test","usage":{"prompt_tokens":1,"total_tokens":1}}"#)
+    let badType = try DecodeEmbeddingResponse(r#"{"object":"list","data":[{"object":"embedding","embedding":{"invalid":true},"index":0}],"model":"test","usage":{"prompt_tokens":1,"total_tokens":1}}"#)
+    assert invalid is .Err(SdkError.InvalidResponse)
+    assert wrongLength is .Err(SdkError.InvalidResponse)
+    assert infinity is .Err(SdkError.InvalidResponse)
+    assert badType is .Err(SdkError.InvalidResponse)
+}
+
+test "CreateEmbeddingUsesMockTransport" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/embeddings" }, 200, r#"{"object":"list","data":[{"object":"embedding","embedding":[1.0,-2.0],"index":0}],"model":"test-embedding","usage":{"prompt_tokens":2,"total_tokens":2}}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = EmbeddingRequest { input: .Text { value: "hello" }, model: "test-embedding" }
+    provide { http.Client.Stub(move stub) } {
+        let response = CreateEmbedding(config, request)?
+        assert response.data[0].embedding.GetFloats()? == [1.0, -2.0]
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].method == http.Method.Post
+        assert sent[0].url == "https://example.test/v1/embeddings"
+        assert sent[0].headers.get("Authorization") == .Some("Bearer test-token")
+        assert sent[0].body == http.ClientBody.Json { data: EncodeEmbeddingRequest(request)? }
+    }
+}

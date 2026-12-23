@@ -1,0 +1,106 @@
+namespace openai
+
+priv fn ResponseStreamFixture() -> str {
+    "event: response.output_text.delta\r\ndata: {\"type\":\"response.output_text.delta\",\"sequence_number\":1,\r\ndata: \"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello 🌍\",\"logprobs\":[]}\r\n\r\n: keepalive\n\nevent: response.future_event\ndata: {\"type\":\"response.future_event\",\"sequence_number\":2,\"future\":true}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"model\":\"example\",\"status\":\"completed\",\"output\":[]}}\n\n"
+}
+
+priv fn SseResponseRoute(method: http.Method, target: str, contentType: str, body: str) -> http.StubRoute {
+    let headers = http.ClientHeaders.new()
+    headers.set("Content-Type", contentType) ?? ()
+    http.StubRoute.ok(method, .Target { target: target.clone() }, 200, move headers, std.bytes.of_str(body))
+}
+
+test "ResponsesStreamingDecodesTypedAndUnknownEvents" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { event: "response.output_text.delta", data: r#"{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_fixture","output_index":0,"content_index":0,"delta":"hi"}"# })?
+    assert event.kind is .TextDelta
+    let .Some(delta) = event.GetTextDelta()? else { assert false; fail SdkError.InvalidResponse }
+    assert delta.delta == "hi" && delta.sequenceNumber == 1
+    assert delta.itemId == "msg_fixture"
+    let unknown = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"type":"response.some_future_event","sequence_number":2,"payload":{"foo":1}}"# })?
+    assert unknown.kind is .Other
+    assert unknown.wireType == "response.some_future_event"
+    assert std.json.encode(unknown.payload.get("payload")?) == r#"{"foo":1}"#
+    let mismatch = try DecodeResponseStreamEvent(http.SseEvent { event: "response.completed", data: r#"{"type":"response.failed"}"# })
+    assert mismatch is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponsesStreamingSplitUtf8AndCrLf" {
+    let route = SseResponseRoute(http.Method.Post, "/v1/responses", "text/event-stream; charset=utf-8", ResponseStreamFixture())
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(1)
+    provide { http.Client.Stub(move stub) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let result = StreamResponse(config, ResponseCreateParams { model: .Some("example"), input: .Some(std.json.Value.Str { value: "hello" }) }, |event: ResponseStreamEvent| -> bool {
+            if event.kind is .TextDelta { assert event.sequenceNumber == .Some(1) }
+            if event.kind is .Other { assert event.wireType == "response.future_event" }
+            true
+        })?
+        assert result is .Completed
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1
+        assert (reqs[0].headers.get("Accept") ?? "") == "text/event-stream"
+        if reqs[0].body is .Json { data } {
+            assert data.contains(r#""stream":true"#)
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ResponsesStreamingRetrieveAndBetaRoutes" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Get, "/v1/responses/resp_fixture?starting_after=5&stream=true", "text/event-stream", ResponseStreamFixture()))
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses?beta=true", "text/event-stream", ResponseStreamFixture()))
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Get, "/v1/responses/resp_fixture?beta=true&stream=true", "text/event-stream", ResponseStreamFixture()))
+        let stable = RetrieveResponseStream(config, "resp_fixture", ResponseRetrieveParams { startingAfter: .Some(5) }, |event: ResponseStreamEvent| -> bool { let _ = event; true })?
+        assert stable is .Completed
+        let beta = StreamBetaResponse(config, r#"{"model":"example","input":"hello","stream":true}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })?
+        assert beta is .Completed
+        let resumed = RetrieveBetaResponseStream(config, "resp_fixture", ResponseRetrieveParams {}, |event: ResponseStreamEvent| -> bool { let _ = event; true })?
+        assert resumed is .Completed
+        assert http.ClientStubCtrl.request_count() == 3
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ResponsesStreamingCancellationAndMalformedStreamClose" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses", "text/event-stream", ResponseStreamFixture()))
+        let result = StreamResponseRaw(config, r#"{"stream":true}"#, |event: ResponseStreamEvent| -> bool { assert event.kind is .TextDelta; false })?
+        assert result is .Cancelled
+        assert http.ClientStubCtrl.open_body_count() == 0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses", "text/event-stream", "data: {\"type\":\"response.created\"}\n\n"))
+        let truncated = try StreamResponseRaw(config, r#"{"stream":true}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })
+        assert truncated is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count() == 0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses", "application/json", "{}"))
+        let wrongType = try StreamResponseRaw(config, r#"{"stream":true}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })
+        assert wrongType is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count() == 0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses", "text/event-stream", "data: {bad}\n\n"))
+        let badJson = try StreamResponseRaw(config, r#"{"stream":true}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })
+        assert badJson is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ResponsesStreamingTerminalStatusesAndWrongRequestFlag" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let badFlag = try StreamResponseRaw(config, r#"{"stream":false}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })
+        assert badFlag is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses", "text/event-stream", "data: {\"type\":\"response.failed\",\"sequence_number\":1}\n\n"))
+        assert StreamResponseRaw(config, r#"{"stream":true}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })? is .Failed
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses", "text/event-stream", "data: {\"type\":\"response.incomplete\",\"sequence_number\":1}\n\n"))
+        assert StreamResponseRaw(config, r#"{"stream":true}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })? is .Incomplete
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(SseResponseRoute(http.Method.Post, "/v1/responses", "text/event-stream", "data: {\"type\":\"error\",\"message\":\"test error\"}\n\n"))
+        assert StreamResponseRaw(config, r#"{"stream":true}"#, |event: ResponseStreamEvent| -> bool { let _ = event; true })? is .Error
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

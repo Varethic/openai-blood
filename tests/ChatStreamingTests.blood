@@ -1,0 +1,51 @@
+namespace openai
+
+test "StreamChatCompletionReceivesFragmentedChunks" {
+    let body = "data: {\"id\":\"chat_fixture\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"Hel\"},\"finish_reason\":null}]}\n\ndata: {\"id\":\"chat_fixture\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n"
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, body)
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(7)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ChatCompletionRequest { model: "test-model", messages: [ChatMessage { role: .User, content: "mock" }] }
+    let output: str = ""
+    let count: u64 = 0
+    provide { http.Client.Stub(move stub) } {
+        let completed = StreamChatCompletion(config, request, true) { chunk =>
+            count += 1
+            for choice in chunk.choices {
+                if choice.delta.content is .Some(value) { output.push(value) }
+            }
+            true
+        }?
+        assert completed
+        assert http.ClientStubCtrl.open_body_count() == 0
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].headers.get("Accept") == .Some("text/event-stream")
+        if sent[0].body is .Json(data) {
+            assert data.contains(r#""stream":true"#)
+            assert data.contains(r#""stream_options":{"include_usage":true}"#)
+        } else { assert false }
+    }
+    assert count == 2
+    assert output == "Hello"
+}
+
+test "StreamChatCompletionCancelsAndRejectsTruncation" {
+    let body = "data: {\"id\":\"chat_fixture\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"test-model\",\"choices\":[]}\n\n"
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ChatCompletionRequest { model: "test-model", messages: [ChatMessage { role: .User, content: "mock" }] }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, body)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let stopped = StreamChatCompletion(config, request, false) { chunk => let _ = chunk; false }?
+        assert !stopped
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    let route2 = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, body)
+    let stub2 = http.ClientStubConfig.empty().with_route(move route2)
+    provide { http.Client.Stub(move stub2) } {
+        let result = try StreamChatCompletion(config, request, false) { chunk => let _ = chunk; true }
+        assert result is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

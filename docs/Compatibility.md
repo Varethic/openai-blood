@@ -22,6 +22,10 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 51/51 SDK tests, 3/3 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 78/78 SDK tests, 4/4 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
+
+## Streaming and expanded AI resources
+
+Recheck http.SseEvent and incremental parser APIs, std.json.Value, the typed request/response models and chunk callbacks for [Responses](ResponsesExpanded.md), [Chat](ChatStreaming.md), [Conversations](Conversations.md), [Embeddings](Embeddings.md) and [Moderations](Moderations.md) on each Blood upgrade.

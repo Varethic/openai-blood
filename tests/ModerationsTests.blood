@@ -1,0 +1,65 @@
+namespace openai
+
+const ModerationFixture: str = r#"{"id":"mod_fixture","model":"test-moderation","results":[{"flagged":true,"categories":{"harassment":false,"harassment/threatening":false,"hate":false,"hate/threatening":false,"illicit":false,"illicit/violent":false,"self-harm":false,"self-harm/instructions":false,"self-harm/intent":false,"sexual":false,"sexual/minors":false,"violence":true,"violence/graphic":false},"category_scores":{"harassment":0.01,"harassment/threatening":0.01,"hate":0.01,"hate/threatening":0.01,"illicit":0.01,"illicit/violent":0.01,"self-harm":0.01,"self-harm/instructions":0.01,"self-harm/intent":0.01,"sexual":0.01,"sexual/minors":0.01,"violence":0.8,"violence/graphic":0.01},"category_applied_input_types":{"harassment":["text"],"harassment/threatening":["text"],"hate":["text"],"hate/threatening":["text"],"illicit":["text"],"illicit/violent":["text"],"self-harm":["text"],"self-harm/instructions":["text"],"self-harm/intent":["text"],"sexual":["text"],"sexual/minors":["text"],"violence":["text","image"],"violence/graphic":["text"]}}]}"#
+
+test "ModerationRequestsEncodeAllInputVariants" {
+    let text = EncodeModerationRequest(ModerationRequest { input: .Text { value: "hello" } })?
+    assert text.contains(r#""input":"hello""#)
+    assert !text.contains("model")
+    let batch = EncodeModerationRequest(ModerationRequest { input: .Texts { values: ["one","two"] }, model: .Some("test-moderation") })?
+    assert batch.contains(r#""input":["one","two"]"#)
+    assert batch.contains(r#""model":"test-moderation""#)
+    let mixed = EncodeModerationRequest(ModerationRequest { input: .Multimodal { values: [.Text { value: "caption" }, .ImageUrl { url: "https://example.test/image.png" }] } })?
+    assert mixed.contains(r#""type":"text""#)
+    assert mixed.contains(r#""text":"caption""#)
+    assert mixed.contains(r#""type":"image_url""#)
+    assert mixed.contains(r#""image_url":{"url":"https://example.test/image.png"}"#)
+}
+
+test "ModerationRequestsRejectInvalidInput" {
+    let emptyBatch = try EncodeModerationRequest(ModerationRequest { input: .Texts { values: [] } })
+    let emptyMultimodal = try EncodeModerationRequest(ModerationRequest { input: .Multimodal { values: [] } })
+    let emptyImage = try EncodeModerationRequest(ModerationRequest { input: .Multimodal { values: [.ImageUrl { url: "" }] } })
+    let model = try EncodeModerationRequest(ModerationRequest { input: .Text { value: "hello" }, model: .Some("") })
+    assert emptyBatch is .Err(SdkError.InvalidRequest)
+    assert emptyMultimodal is .Err(SdkError.InvalidRequest)
+    assert emptyImage is .Err(SdkError.InvalidRequest)
+    assert model is .Err(SdkError.InvalidRequest)
+}
+
+test "ModerationResponsesDecodeAllCategoryFamilies" {
+    let response = DecodeModerationResponse(ModerationFixture)?
+    assert response.id == "mod_fixture"
+    assert response.model == "test-moderation"
+    assert response.results.len() == 1
+    let item = response.results[0]
+    assert item.flagged
+    assert item.categories.violence
+    assert !item.categories.harassmentThreatening
+    assert item.categories.illicitViolent == .Some(false)
+    assert item.categoryScores.violence == 0.8
+    assert item.categoryScores.selfHarmInstructions == 0.01
+    if item.categoryAppliedInputTypes is .Some(types) {
+        assert types.violence == [.Text,.Image]
+        assert types.selfHarmIntent == [.Text]
+    } else { assert false }
+    let invalid = try DecodeModerationResponse(r#"{"id":"x","model":"test","results":[{"flagged":true}]}"#)
+    assert invalid is .Err(SdkError.InvalidResponse)
+}
+
+test "CreateModerationUsesMockTransport" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/moderations" }, 200, ModerationFixture)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ModerationRequest { model: .Some("test-moderation"), input: .Multimodal { values: [.Text { value: "test" }, .ImageUrl { url: "data:image/png;base64,AAAA" }] } }
+    provide { http.Client.Stub(move stub) } {
+        let response = CreateModeration(config, request)?
+        assert response.results[0].flagged
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].method == http.Method.Post
+        assert sent[0].url == "https://example.test/v1/moderations"
+        assert sent[0].headers.get("Authorization") == .Some("Bearer test-token")
+        assert sent[0].body == http.ClientBody.Json { data: EncodeModerationRequest(request)? }
+    }
+}

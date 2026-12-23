@@ -1,0 +1,51 @@
+namespace openai
+
+pub fn EncodeChatCompletionStreamRequest(request: ChatCompletionRequest, includeUsage: bool) -> str fails { SdkError } {
+    let body = EncodeChatCompletionRequest(request)?
+    let streamed: str = "${body[0..body.len() - 1]}"
+    streamed.push(r#", "stream":true"#)
+    if includeUsage {
+        streamed.push(r#", "stream_options":{"include_usage":true}"#)
+    }
+    streamed.push("}")
+    streamed
+}
+
+pub fn DecodeChatCompletionChunk(data: str) -> ChatCompletionChunk fails { SdkError } {
+    let chunk = try { std.json.decode<ChatCompletionChunk>(data)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    if chunk.id.is_empty() || chunk.model.is_empty() || chunk.objectType != "chat.completion.chunk" {
+        fail .InvalidResponse
+    }
+    chunk
+}
+
+pub fn StreamChatCompletion(config: SdkConfig, request: ChatCompletionRequest, includeUsage: bool, onChunk: ChatCompletionChunk -> bool) -> bool needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionStreamRequest(request, includeUsage)?
+    let opened = OpenRawWithHeaders(config, http.Method.Post, "/chat/completions", [], http.ClientBody.Json { data: body }, .Some("application/json"), [QueryParam { name: "Accept", value: "text/event-stream" }])?
+    let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let _ = status
+    let contentType = headers.get("Content-Type")
+    if contentType is .Some(kind) && !kind.starts_with("text/event-stream") {
+        fail .InvalidResponse
+    }
+    let parser = http.SseParser.new()
+    loop {
+        let chunk = try { http.Client.read_body(mut handle, 16384)? } catch {
+            e => { let _ = e; fail SdkError.Transport }
+        }
+        let offset: u64 = 0
+        loop {
+            let event = try { parser.step(chunk.data.view_of(), mut offset)? } catch {
+                e => { let _ = e; fail SdkError.InvalidResponse }
+            }
+            let .Some(item) = event else { break }
+            if item.data == "[DONE]" { return true }
+            let delta = DecodeChatCompletionChunk(item.data)?
+            if !onChunk(delta) { return false }
+        }
+        if chunk.done { fail .InvalidResponse }
+    }
+}

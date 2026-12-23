@@ -1,0 +1,169 @@
+namespace openai
+
+priv fn ResponseApiFixture() -> str {
+    r#"{"object":"response","id":"resp_fixture","model":"example","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"{\"answer\":\"yes\"}"}]}],"future":{"keep":"me"}}"#
+}
+
+priv fn ResponsePageFixture() -> str {
+    r#"{"object":"list","data":[{"id":"item_first","type":"message","unknown":{"x":true}}],"first_id":"item_first","last_id":"item_first","has_more":true}"#
+}
+
+priv fn ResponseCompactFixture() -> str {
+    r#"{"object":"response.compaction","created_at":17,"id":"resp_compact","output":[{"type":"compaction","encrypted_content":"opaque"}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7}}"#
+}
+
+@derive(std.Json)
+priv struct StructuredResponseAnswer {
+    priv answer: str
+}
+
+test "ExpandedResponsesStructuredInputAndToolSchema" {
+    let input = std.json.decode<std.json.Value>(r#"[{"type":"message","role":"user","content":[{"type":"input_text","text":"hello"},{"type":"input_image","image_url":"https://example.test/test.png","detail":"low"}]},{"type":"function_call_output","call_id":"call_x","output":"42"}]"#)?
+    let tool = std.json.decode<std.json.Value>(r#"{"type":"function","name":"GetWeather","parameters":{"type":"object","properties":{}},"strict":true}"#)?
+    let format = std.json.decode<std.json.Value>(r#"{"format":{"type":"json_schema","name":"reply","strict":true,"schema":{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}}}"#)?
+    let params = ResponseCreateParams { model: .Some("example"), input: .Some(input), tools: .Some([tool]), text: .Some(format), maxToolCalls: .Some(3), parallelToolCalls: .Some(false), previousResponseId: .Some("resp_previous"), store: .Some(false) }
+    let body = EncodeResponseCreateParams(params)?
+    assert body.contains(r#""input":[{"type":"message""#)
+    assert body.contains(r#""image_url":"https://example.test/test.png""#)
+    assert body.contains(r#""function_call_output""#)
+    assert body.contains(r#""tools":[{"type":"function""#)
+    assert body.contains(r#""parallel_tool_calls":false"#)
+    assert body.contains(r#""max_tool_calls":3"#)
+    assert body.contains(r#""previous_response_id":"resp_previous""#)
+    assert body.contains(r#""json_schema""#)
+    assert body.contains(r#""store":false"#)
+    assert !body.contains(r#""background""#)
+}
+
+test "ExpandedResponsesRawJsonPreservesUnknownOutput" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/responses", 200, ResponseApiFixture())
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let body = r#"{"model":"example","input":"hello","client_extra":{"value":true}}"#
+        let response = CreateResponseRaw(config, body)?
+        assert std.json.encode(response.get("future")?) == r#"{"keep":"me"}"#
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 1
+        assert (reqs[0].headers.get("Authorization") ?? "") == "Bearer test-token"
+        if reqs[0].body is .Json { data } {
+            assert data == body
+        } else {
+            assert false
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ExpandedResponsesTypedCreateAndParsedText" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/responses", 200, ResponseApiFixture())
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let params = ResponseCreateParams { model: .Some("example"), input: .Some(std.json.Value.Str { value: "hello" }) }
+        let (response, value) = CreateParsedResponse<StructuredResponseAnswer>(config, params)?
+        assert response.id == "resp_fixture"
+        assert value.answer == "yes"
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "ExpandedResponsesLifecycleAndCursorQuery" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture?include%5B%5D=reasoning.encrypted_content&include%5B%5D=message.output_text.logprobs&include_obfuscation=false&starting_after=3" }, 200, ResponseApiFixture())
+        http.ClientStubCtrl.on_post("/v1/responses/resp_fixture/cancel", 200, ResponseApiFixture())
+        http.ClientStubCtrl.on(http.Method.Delete, .Exact { path: "/v1/responses/resp_fixture" }, 204, "")
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture/input_items?include%5B%5D=reasoning.encrypted_content&after=item_first&limit=25&order=asc" }, 200, ResponsePageFixture())
+        let params = ResponseRetrieveParams { include: ["reasoning.encrypted_content", "message.output_text.logprobs"], includeObfuscation: .Some(false), startingAfter: .Some(3) }
+        let response = RetrieveResponse(config, "resp_fixture", params)?
+        assert response.id == "resp_fixture"
+        let raw = RetrieveResponseRaw(config, "resp_fixture", params)?
+        assert std.json.encode(raw.get("future")?) == r#"{"keep":"me"}"#
+        let cancelled = CancelResponse(config, "resp_fixture")?
+        assert cancelled.id == "resp_fixture"
+        let rawCancelled = CancelResponseRaw(config, "resp_fixture")?
+        assert std.json.encode(rawCancelled.get("id")?) == r#""resp_fixture""#
+        let page = ListResponseInputItems(config, "resp_fixture", ResponseItemListParams { include: ["reasoning.encrypted_content"], after: .Some("item_first"), limit: .Some(25), order: .Some("asc") })?
+        assert page.hasMore && (page.lastId ?? "") == "item_first"
+        assert std.json.encode(page.data[0].get("unknown")?) == r#"{"x":true}"#
+        DeleteResponse(config, "resp_fixture")?
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 6
+        assert reqs[2].body.is_empty()
+        assert reqs[5].body.is_empty()
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ExpandedResponsesCompactAndCount" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.on_post("/v1/responses/compact", 200, ResponseCompactFixture())
+        http.ClientStubCtrl.on_post("/v1/responses/input_tokens", 200, r#"{"object":"response.input_tokens","input_tokens":17}"#)
+        let compacted = CompactResponse(config, r#"{"model":"example","input":[{"role":"user","content":"hello"}]}"#)?
+        assert compacted.objectType == "response.compaction"
+        assert std.json.encode(compacted.output[0].get("encrypted_content")?) == r#""opaque""#
+        assert compacted.usage.totalTokens == 7
+        let count = CountResponseInputTokens(config, r#"{"model":"example","input":"hello"}"#)?
+        assert count.inputTokens == 17
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "ExpandedResponsesBetaRoutes" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses?beta=true" }, 200, ResponseApiFixture())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture?beta=true" }, 200, ResponseApiFixture())
+        http.ClientStubCtrl.on(http.Method.Delete, .Target { target: "/v1/responses/resp_fixture?beta=true" }, 204, "")
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/resp_fixture/cancel?beta=true" }, 200, ResponseApiFixture())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture/input_items?beta=true&limit=5" }, 200, ResponsePageFixture())
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/compact?beta=true" }, 200, ResponseCompactFixture())
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/input_tokens?beta=true" }, 200, r#"{"object":"response.input_tokens","input_tokens":17}"#)
+        let body = r#"{"model":"example","input":"hello"}"#
+        let created = CreateBetaResponse(config, body)?
+        assert std.json.encode(created.get("id")?) == r#""resp_fixture""#
+        let retrieved = RetrieveBetaResponse(config, "resp_fixture", ResponseRetrieveParams {})?
+        assert std.json.encode(retrieved.get("id")?) == r#""resp_fixture""#
+        DeleteBetaResponse(config, "resp_fixture")?
+        let cancelled = CancelBetaResponse(config, "resp_fixture")?
+        assert std.json.encode(cancelled.get("id")?) == r#""resp_fixture""#
+        assert ListBetaResponseInputItems(config, "resp_fixture", ResponseItemListParams { limit: .Some(5) })?.hasMore
+        assert CompactBetaResponse(config, body)?.id == "resp_compact"
+        assert CountBetaResponseInputTokens(config, body)?.inputTokens == 17
+        assert http.ClientStubCtrl.request_count() == 7
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ExpandedResponsesRejectsInvalidInputsAndBrokenPages" {
+    let badPage = try DecodeResponseItemList(r#"{"object":"list","data":[],"has_more":true}"#)
+    assert badPage is .Err(SdkError.InvalidResponse)
+    let malformed = try DecodeResponseInputTokenCount(r#"{"object":"response.input_tokens"}"#)
+    assert malformed is .Err(SdkError.InvalidResponse)
+    let badLimit = try EncodeResponseItemListQuery(ResponseItemListParams { limit: .Some(101) }, false)
+    assert badLimit is .Err(SdkError.InvalidRequest)
+    let badOrder = try EncodeResponseItemListQuery(ResponseItemListParams { order: .Some("other") }, false)
+    assert badOrder is .Err(SdkError.InvalidRequest)
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let wrong = try CreateResponseRaw(config, r#"[]"#)
+        assert wrong is .Err(SdkError.InvalidRequest)
+        let malformedBody = try CountResponseInputTokens(config, "{")
+        assert malformedBody is .Err(SdkError.InvalidRequest)
+        let stream = try CreateResponseRaw(config, r#"{"stream":true}"#)
+        assert stream is .Err(SdkError.InvalidRequest)
+        let pathError = try RetrieveResponse(config, "../", ResponseRetrieveParams {})
+        assert pathError is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "ExpandedResponsesHttpErrorPropagates" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/v1/responses/resp_missing", 404, r#"{"error":{"message":"not found"}}"#)
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let response = try RetrieveResponse(config, "resp_missing", ResponseRetrieveParams {})
+        assert response is .Err(SdkError.HttpStatus { status: 404 })
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
