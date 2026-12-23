@@ -25,8 +25,10 @@ test "File binary retrieval preserves invalid UTF8 and text alias rejects it" {
     provide { http.Client.Stub(move stub) } {
         let result = FileContent(cfg, "file1")?
         assert result.body == [255,0,129]
+        assert http.ClientStubCtrl.requests()[0].headers.get("Accept") == .Some("application/binary")
         let rejected = try { let _ = RetrieveFileContent(cfg, "file1")?; false } catch { e => e is SdkError.InvalidResponse }
         assert rejected
+        assert http.ClientStubCtrl.requests()[1].headers.get("Accept") == .Some("application/json")
     }
 }
 

@@ -51,11 +51,12 @@ pub fn DeleteFile(config: SdkConfig, fileId: str) -> FileDeleted needs { http.Cl
 
 pub fn FileContent(config: SdkConfig, fileId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
     let id = EncodePathSegment(fileId)?
-    RequestRaw(config, http.Method.Get, "/files/$id/content", [], http.ClientBody.Empty, .None)?
+    RequestRawWithHeaders(config, http.Method.Get, "/files/$id/content", [], http.ClientBody.Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
 }
 
 pub fn RetrieveFileContent(config: SdkConfig, fileId: str) -> str needs { http.Client } fails { SdkError } {
-    MediaText(FileContent(config, fileId)?)?
+    let id = EncodePathSegment(fileId)?
+    MediaText(RequestRaw(config, .Get, "/files/$id/content", [], .Empty, .None)?)?
 }
 
 pub fn CreateUpload(config: SdkConfig, request: UploadCreateRequest) -> Upload needs { http.Client } fails { SdkError } {

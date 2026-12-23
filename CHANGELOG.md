@@ -4,6 +4,17 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.4.1] - 2026-12-24
+
+### Fixed
+
+- Files content retrieval explicitly requests application/binary, matching upstream behavior for both raw and legacy text access.
+- Offline fixture asserts the Accept header and byte-preserving response.
+
+### Verified
+
+- 151/151 integrated SDK tests, 5/5 separate consumer tests, check passed and lint exit 0 (28 upstream-only advisories).
+
 ## [0.4.0] - 2026-12-24
 
 ### Added
