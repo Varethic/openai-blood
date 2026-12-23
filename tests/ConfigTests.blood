@@ -1,0 +1,57 @@
+namespace openai
+
+test "SDKConfigurationDefaultsAndExplicitOverrides" {
+    let timeout = http.ClientTimeout {connect_ms: 120,headers_ms: 300,total_ms: 500,idle_ms: 400}
+    let config = SdkConfig {
+        apiKey: "fixture-token"
+        baseUrl: "https://example.test/v1/"
+        organization: .Some("org-fixture")
+        project: .Some("proj-fixture")
+        timeout: .Some(timeout)
+        defaultHeaders: [QueryParam {name:"Accept",value:"application/json"},QueryParam {name:"User-Agent",value:"independent-sdk-fixture"}]
+        defaultQuery: [QueryParam {name:"limit",value:"10"},QueryParam {name:"scope",value:"global"}]
+    }
+    let request = BuildHttpRequestWithHeaders(config,http.Method.Get,"/models",[QueryParam {name:"limit",value:"3"},QueryParam {name:"limit",value:"4"}],.Empty,.None,[QueryParam {name:"Accept",value:"application/binary"}])?
+    assert request.url == "https://example.test/v1/models?scope=global&limit=3&limit=4"
+    assert request.headers.get("Authorization") == .Some("Bearer fixture-token")
+    assert request.headers.get("OpenAI-Organization") == .Some("org-fixture")
+    assert request.headers.get("OpenAI-Project") == .Some("proj-fixture")
+    assert request.headers.get("User-Agent") == .Some("independent-sdk-fixture")
+    assert request.headers.get("Accept") == .Some("application/binary")
+    assert request.timeout == timeout
+}
+
+test "SDKDefaultHeadersRejectCredentialOrHostReplacement" {
+    let config = SdkConfig { apiKey: "fixture-token",defaultHeaders:[QueryParam {name:"Authorization",value:"changed"}] }
+    let invalid = try BuildGetRequest(config,"/models")
+    assert invalid is .Err(SdkError.InvalidConfig)
+    let badHost = SdkConfig { apiKey: "fixture-token",defaultHeaders:[QueryParam {name:"Host",value:"other.test"}] }
+    let rejected = try BuildGetRequest(badHost,"/models")
+    assert rejected is .Err(SdkError.InvalidConfig)
+}
+
+test "ConfigFromEnvironmentUsesOnlyNamedProcessVariables" {
+    let entries: Vec<(str,str)> = [("OPENAI_API_KEY","fixture-token"),("OPENAI_BASE_URL","https://example.test/v1"),("OPENAI_ORG_ID","org-fixture"),("OPENAI_PROJECT_ID","proj-fixture"),("Token","ignored")]
+    let env = std.sys.EnvMap.from(entries)?
+    provide { std.sys.Env.Fixed(move env) } {
+        let config = ConfigFromEnvironment()?
+        assert config.baseUrl == "https://example.test/v1"
+        let request = BuildGetRequest(config,"/models")?
+        assert request.headers.get("Authorization") == .Some("Bearer fixture-token")
+        assert request.headers.get("OpenAI-Organization") == .Some("org-fixture")
+        assert request.headers.get("OpenAI-Project") == .Some("proj-fixture")
+    }
+}
+
+test "ConfigFromEnvironmentRejectsMissingKeyAndInvalidBase" {
+    provide { std.sys.Env.Empty } {
+        let result = try ConfigFromEnvironment()
+        assert result is .Err(SdkError.InvalidConfig)
+    }
+    let entries: Vec<(str,str)> = [("OPENAI_API_KEY","fixture-token"),("OPENAI_BASE_URL","http://example.test")]
+    let env = std.sys.EnvMap.from(entries)?
+    provide { std.sys.Env.Fixed(move env) } {
+        let result = try ConfigFromEnvironment()
+        assert result is .Err(SdkError.InvalidConfig)
+    }
+}

@@ -1,0 +1,161 @@
+namespace concurrenttest
+
+@derive(std.Json,Copy)
+priv struct Example { pub number:i64 }
+
+priv fn Config() -> openai.SdkConfig { openai.SdkConfig { apiKey:"not-a-key",baseUrl:"https://sdk.test/v1" } }
+priv fn Op(url: str) -> openai.PreparedRequest<Example> { openai.PreparedRequest<Example> {method:.Get,path:url.clone()} }
+
+test "ConcurrentTypedRequestsReturnAnOrderedSlotForSuccessHttpErrorAndInvalidJson" {
+    let ops: Vec<openai.PreparedRequest<Example>> = [Op("/three"),Op("/bad"),Op("/one"),Op("/malformed")]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        http.ClientStubCtrl.on_get("/v1/three",200,r#"{"number":3}"#)
+        http.ClientStubCtrl.on_get("/v1/one",200,r#"{"number":1}"#)
+        http.ClientStubCtrl.on_get("/v1/bad",404,r#"{"error":{"message":"not here"}}"#)
+        http.ClientStubCtrl.on_get("/v1/malformed",200,"not JSON")
+        let results = openai.RunPreparedRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:2})?
+        assert results.len() == 4
+        if results[0] is .Succeeded(item) { assert item.number == 3 } else { assert false }
+        if results[1] is .Failed(.Status {error}) { assert error.statusCode == 404 && error.message == .Some("not here") } else { assert false }
+        if results[2] is .Succeeded(item) { assert item.number == 1 } else { assert false }
+        assert results[3] is .Failed(.InvalidResponse {statusCode:200,..})
+        assert http.ClientStubCtrl.request_count() == 4 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PreCancelledConcurrentBatchSendsNothingAndEarlierFailureSkipsPendingSlots" {
+    let ops: Vec<openai.PreparedRequest<Example>> = [Op("/a"),Op("/b"),Op("/c")]
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    stop.cancel()
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let cancelled = openai.RunPreparedRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:1},.Some(stop.token()))?
+        assert cancelled.len() == 3
+        for item in cancelled { assert item is .NotStarted(.Cancelled) }
+        assert http.ClientStubCtrl.request_count() == 0
+        http.ClientStubCtrl.on_get("/v1/a",400,"bad")
+        http.ClientStubCtrl.on_get("/v1/b",200,r#"{"number":2}"#)
+        http.ClientStubCtrl.on_get("/v1/c",200,r#"{"number":3}"#)
+        let stopped = openai.RunPreparedRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:1,stopAfterFailure:true})?
+        assert stopped.len() == 3 && stopped[0] is .Failed(.Status {..}) && stopped[1] is .NotStarted(.EarlierFailure) && stopped[2] is .NotStarted(.EarlierFailure)
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+priv layer CancelFirst(move stop: std.tasks.CancelSource): http.Client needs {http.Client} {
+    defer std.tasks.CancelSource.close(move stop)
+    fn open(request: http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        stop.cancel()
+        http.Client.open(request)?
+    }
+    fn read_body(mut handle: http.BodyHandle, max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} { http.Client.read_body(mut handle,max_bytes)? }
+    fn close_body(move handle: http.BodyHandle) fails {http.ClientError} { http.Client.close_body(move handle)? }
+    fn execute_all(requests:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> { http.Client.execute_all(requests,max_in_flight) }
+}
+
+test "CancellingWhileOneIsRunningLetsThatOperationFinishWithoutStartingQueuedWork" {
+    let source = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move source)
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"number":1}"#))
+    provide { http.Client.Stub(move stub),CancelFirst(source.share()),std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let ops: Vec<openai.PreparedRequest<Example>> = [Op("/a"),Op("/b"),Op("/c")]
+        let output = openai.RunPreparedRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:1},.Some(source.token()))?
+        assert output.len() == 3 && output[0] is .Succeeded {..} && output[1] is .NotStarted(.Cancelled) && output[2] is .NotStarted(.Cancelled)
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ConcurrentRawReadsPreserveBinaryHeadersAndEachByteLimit" {
+    let limit = Op("/a").WithOptions(openai.RequestOptions {maxResponseBytes:.Some(2)})?
+    let ops: Vec<openai.PreparedRequest<Example>> = [Op("/b"),limit]
+    let h = http.ClientHeaders.new()
+    h.set("X-Request-Id","r1")?
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Any,201,move h,[0,255,1]))
+    provide { http.Client.Stub(move stub),std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let output = openai.RunPreparedRawRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:2})?
+        assert output.len() == 2
+        if output[0] is .Succeeded(response) {
+            assert response.headers.get("X-Request-Id") == .Some("r1") && response.status == 201 && response.body == [0u8,255u8,1u8]
+        } else { assert false }
+        assert output[1] is .Failed(.ResponseTooLarge {limit:2, ..})
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ConcurrentEmptyAndInvalidLimitsNeverDispatch" {
+    let ops: Vec<openai.PreparedRequest<Example>> = []
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        assert openai.RunPreparedRequests(Config(),ops)?.len() == 0
+        assert openai.RunPreparedRawRequests(Config(),ops)?.len() == 0
+        assert (try openai.RunPreparedRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:0})) is .Err(openai.PreparedFailure.InvalidRequest)
+        assert (try openai.RunPreparedRawRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:257})) is .Err(openai.PreparedFailure.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "CallerCanForkAndJoinAnOrderedSdkBatchInNativeStructuredScope" {
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"number":9}"#))
+    provide { http.Client.Stub(move stub),std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let ops: Vec<openai.PreparedRequest<Example>> = [Op("/one"),Op("/two")]
+        let answer = scope {
+            let worker = fork { try openai.RunPreparedRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:2}) }
+            std.tasks.Task.join_ok<Result<Vec<openai.RequestOutcome<Example>>,openai.PreparedFailure>>(move worker)
+        }
+        if answer is .Ok(items) {
+            assert items.len() == 2
+            for item in items { if item is .Succeeded(v) { assert v.number == 9 } else { assert false } }
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+@derive(Copy)
+priv struct ActivityCount { pub active:u64 = 0, pub peak:u64 = 0 }
+
+priv struct OverlapProbe { pub state: std.sync.Shared<std.sync.Mutex<ActivityCount>> }
+
+priv fn ProbeDrop(move p: OverlapProbe) { std.sync.Shared.release_mutex<ActivityCount>(move p.state) }
+priv fn ProbeEnter(p: OverlapProbe) {
+    std.sync.Shared.with_mutex<ActivityCount,()>(p.state, |mut c: ActivityCount| {
+        c.active += 1
+        if c.active > c.peak { c.peak = c.active }
+    })
+}
+priv fn ProbeLeave(p: OverlapProbe) {
+    std.sync.Shared.with_mutex<ActivityCount,()>(p.state, |mut c: ActivityCount| { c.active -= 1 })
+}
+priv fn ProbePeak(p: OverlapProbe) -> u64 {
+    std.sync.Shared.with_mutex<ActivityCount,u64>(p.state, |mut c: ActivityCount| -> u64 { c.peak })
+}
+priv layer CountOverlap(move probe: OverlapProbe): http.Client needs { http.Client,std.sys.Clock } {
+    defer ProbeDrop(move probe)
+    fn open(request: http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        ProbeEnter(probe)
+        defer ProbeLeave(probe)
+        // Give a second worker a chance to enter on a multi-worker host; don't wait forever.
+        for _ in 0..200u64 {
+            if ProbePeak(probe) >= 2 { break }
+            std.sys.Clock.sleep(std.time.Duration {ns:1_000_000})
+        }
+        http.Client.open(request)?
+    }
+    fn read_body(mut h: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails {http.ClientError} { http.Client.read_body(mut h,max_bytes)? }
+    fn close_body(move h: http.BodyHandle) fails {http.ClientError} { http.Client.close_body(move h)? }
+    fn execute_all(requests:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> { http.Client.execute_all(requests,max_in_flight) }
+}
+
+test "MeasuredOverlappingOpensNeverExceedConfiguredConcurrency" {
+    let probe = std.sync.Shared.new_mutex<ActivityCount>(ActivityCount {})
+    defer std.sync.Shared.release_mutex<ActivityCount>(move probe)
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"number":1}"#))
+    provide { std.tasks.Tasks = std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(move stub),CountOverlap(OverlapProbe {state:probe.share()}) } {
+        let ops: Vec<openai.PreparedRequest<Example>> = []
+        for i in 0..8u64 { ops.push(Op("/$i")) }
+        let output = openai.RunPreparedRequests(Config(),ops,openai.ConcurrentRequestOptions {maxConcurrency:2})?
+        assert output.len() == 8 && http.ClientStubCtrl.request_count() == 8
+        let measured = std.sync.Shared.with_mutex<ActivityCount,ActivityCount>(probe, |mut c: ActivityCount| -> ActivityCount { c })
+        assert measured.active == 0 && measured.peak >= 1 && measured.peak <= 2
+        if std.tasks.Tasks.width() >= 2 { assert measured.peak == 2 }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

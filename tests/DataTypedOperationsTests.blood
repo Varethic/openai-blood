@@ -1,0 +1,230 @@
+namespace openai
+
+test "SearchTypedVectorStoreAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/vector_stores/x/search" }, 200, r#"{"object":"list","data":[{"content":[],"file_id":"fixture","filename":"fixture","score":0.5}],"has_more":false,"last_id":"sample-id"}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedSearchRequest>(r#"{"query":["one","two"],"filters":{"type":"and","filters":[{"type":"eq","key":"verified","value":true}]}}"#)?
+        let result = SearchTypedVectorStore(cfg, "x", request)?
+        assert result.data.len() == 1
+
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "CreateTypedVectorStoreAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/vector_stores" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedStoreCreateRequest>(r#"{"name":"vs","chunking_strategy":{"type":"static","static":{"chunk_overlap_tokens":25,"max_chunk_size_tokens":100}}}"#)?
+        let result = CreateTypedVectorStore(cfg, request)?
+        assert result.id == "sample-id"
+
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "CreateTypedVectorStoreFileAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/vector_stores/x/files" }, 200, r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture","attributes":{"active":true,"size":501},"chunking_strategy":{"type":"static","static":{"chunk_overlap_tokens":25,"max_chunk_size_tokens":100}}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedStoreFileRequest>(r#"{"file_id":"f","attributes":{"bytes":23,"active":false},"chunking_strategy":{"type":"auto"}}"#)?
+        let result = CreateTypedVectorStoreFile(cfg, "x", request)?
+        assert result.id == "sample-id"
+        assert result.chunkingStrategy is .Some(.Static { .. })
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "UpdateTypedVectorStoreFileAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/vector_stores/x/files/x" }, 200, r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture","attributes":{"active":true,"size":501},"chunking_strategy":{"type":"static","static":{"chunk_overlap_tokens":25,"max_chunk_size_tokens":100}}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedStoreFileUpdateRequest>(r#"{"attributes":null}"#)?
+        let result = UpdateTypedVectorStoreFile(cfg, "x", "x", request)?
+        assert result.id == "sample-id"
+        assert result.chunkingStrategy is .Some(.Static { .. })
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "GetTypedVectorStoreFileAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Exact { path: "/v1/vector_stores/x/files/x" }, 200, r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture","attributes":{"active":true,"size":501},"chunking_strategy":{"type":"static","static":{"chunk_overlap_tokens":25,"max_chunk_size_tokens":100}}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let result = GetTypedVectorStoreFile(cfg, "x", "x")?
+        assert result.id == "sample-id"
+        assert result.chunkingStrategy is .Some(.Static { .. })
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "CreateTypedVectorStoreFileBatchAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/vector_stores/x/file_batches" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"object":"test.object","status":"completed","vector_store_id":"fixture"}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedStoreBatchRequest>(r#"{"files":[{"file_id":"f","chunking_strategy":{"type":"static","static":{"chunk_overlap_tokens":25,"max_chunk_size_tokens":100}}}]}"#)?
+        let result = CreateTypedVectorStoreFileBatch(cfg, "x", request)?
+        assert result.id == "sample-id"
+
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "CreateTypedEvalAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/evals" }, 200, r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"logs","schema":{"type":"object"},"metadata":{"a":"b"}},"name":"fixture","object":"eval","testing_criteria":[{"name":"matches","type":"string_check","input":"{{sample.output_text}}","reference":"expected","operation":"eq"}]}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedEvalRequest>(r#"{"data_source_config":{"type":"custom","item_schema":{"type":"object"},"include_sample_schema":false},"testing_criteria":[{"name":"matches","type":"string_check","input":"{{sample.output_text}}","reference":"expected","operation":"eq"},{"type":"python","name":"py","source":"def grade(sample, item): return 1","pass_threshold":0.5}]}"#)?
+        let result = CreateTypedEval(cfg, request)?
+        assert result.id == "sample-id"
+        assert result.dataSourceConfig is .Logs { .. }
+        assert result.testingCriteria[0] is .StringCheck { .. }
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "GetTypedEvalAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Exact { path: "/v1/evals/x" }, 200, r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"logs","schema":{"type":"object"},"metadata":{"a":"b"}},"name":"fixture","object":"eval","testing_criteria":[{"name":"matches","type":"string_check","input":"{{sample.output_text}}","reference":"expected","operation":"eq"}]}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let result = GetTypedEval(cfg, "x")?
+        assert result.id == "sample-id"
+        assert result.dataSourceConfig is .Logs { .. }
+        assert result.testingCriteria[0] is .StringCheck { .. }
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "CreateTypedEvalRunAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/evals/x/runs" }, 200, r#"{"id":"sample-id","created_at":5,"data_source":{"type":"jsonl","source":{"type":"file_content","content":[{"item":{"x":"A"},"sample":{"output_text":"x"}}]}},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedEvalRunRequest>(r#"{"data_source":{"type":"jsonl","source":{"type":"file_content","content":[{"item":{"x":"A"},"sample":{"output_text":"x"}}]}}}"#)?
+        let result = CreateTypedEvalRun(cfg, "x", request)?
+        assert result.id == "sample-id"
+        assert result.dataSource is .Jsonl { .. }
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "GetTypedEvalRunAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Exact { path: "/v1/evals/x/runs/x" }, 200, r#"{"id":"sample-id","created_at":5,"data_source":{"type":"jsonl","source":{"type":"file_content","content":[{"item":{"x":"A"},"sample":{"output_text":"x"}}]}},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let result = GetTypedEvalRun(cfg, "x", "x")?
+        assert result.id == "sample-id"
+        assert result.dataSource is .Jsonl { .. }
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "CreateTypedFineTuningJobAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/fine_tuning/jobs" }, 200, r#"{"id":"sample-id","created_at":5,"hyperparameters":{"batch_size":8,"learning_rate_multiplier":"auto","n_epochs":2},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture","method":{"type":"dpo","dpo":{"hyperparameters":{"beta":0.4}}}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedFineTuningRequest>(r#"{"model":"fixture","training_file":"file","method":{"type":"dpo","dpo":{"hyperparameters":{"batch_size":"auto","beta":0.4,"n_epochs":4}}}}"#)?
+        let result = CreateTypedFineTuningJob(cfg, request)?
+        assert result.id == "sample-id"
+        assert result.hyperparameters.batchSize is .Some(.Value(8))
+        assert result.method is .Some(.Dpo { .. })
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "GetTypedFineTuningJobAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Exact { path: "/v1/fine_tuning/jobs/x" }, 200, r#"{"id":"sample-id","created_at":5,"hyperparameters":{"batch_size":8,"learning_rate_multiplier":"auto","n_epochs":2},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture","method":{"type":"dpo","dpo":{"hyperparameters":{"beta":0.4}}}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let result = GetTypedFineTuningJob(cfg, "x")?
+        assert result.id == "sample-id"
+        assert result.hyperparameters.batchSize is .Some(.Value(8))
+        assert result.method is .Some(.Dpo { .. })
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "RunTypedFineTuningGraderAcceptsKnownWireShapeAndParsesTypedResponse" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Exact { path: "/v1/fine_tuning/alpha/graders/run" }, 200, r#"{"metadata":{"errors":{"formula_parse_error":true,"invalid_variable_error":true,"other_error":true,"python_grader_runtime_error":true,"python_grader_server_error":true,"sample_parse_error":true,"truncated_observation_error":true,"unresponsive_reward_error":true},"execution_time":0.5,"name":"fixture","scores":{},"type":"fixture"},"reward":0.5,"sub_rewards":{}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let request = std.json.decode<DataTypedGraderRunRequest>(r#"{"grader":{"type":"multi","name":"multi","calculate_output":"matches","graders":{"name":"matches","type":"string_check","input":"{{sample.output_text}}","reference":"expected","operation":"eq"}},"model_sample":"example"}"#)?
+        let result = RunTypedFineTuningGrader(cfg, request)?
+        assert result.reward == 0.5
+
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert std.json.Value.parse(data)? == std.json.Value.parse(std.json.encode(request))?
+        } else { assert false }
+    }
+}
+
+test "ValidateTypedGraderRoundTripsMultiWithNestedLabelModel" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let json = r#"{"type":"multi","name":"combo","calculate_output":"lab","graders":{"type":"label_model","name":"lab","model":"fixture","input":[{"role":"user","content":[{"type":"input_text","text":"classify"},{"type":"input_audio","input_audio":{"data":"AA==","format":"wav"}}]}],"labels":["A"],"passing_labels":["A"]}}"#
+    let grader = std.json.decode<DataTrainingGrader>(json)?
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let object = r#"{"grader":"#; object.push(json); object.push("}")
+        http.ClientStubCtrl.on_post("/v1/fine_tuning/alpha/graders/validate", 200, object)
+        let result = ValidateTypedFineTuningGrader(cfg, grader)?
+        assert result.grader is .Some(.Multi { .. })
+    }
+}
+
+test "KnownGraderCriterionRequiresDocumentedThresholds" {
+    let bad = try std.json.decode<DataEvalCriterion>(r#"{"type":"text_similarity","name":"n","input":"s","reference":"r","evaluation_metric":"bleu"}"#)
+    assert bad is .Err(_)
+    let good = std.json.decode<DataEvalCriterion>(r#"{"type":"text_similarity","name":"n","input":"s","reference":"r","evaluation_metric":"bleu","pass_threshold":0.2}"#)?
+    assert good is .TextSimilarity { .. }
+    let unknown = try std.json.decode<DataGraderComparison>(r#""contains""#)
+    assert unknown is .Err(_)
+    let malformed = try std.json.decode<DataAutoInt>(r#""42""#)
+    assert malformed is .Err(_)
+}
+
+test "EvalRunSourceSupportsStoredCompletionsResponsesAndJsonl" {
+    let a = std.json.decode<DataEvalRunSource>(r#"{"type":"completions","source":{"type":"stored_completions","limit":7,"model":null},"sampling_params":{"response_format":{"type":"json_schema","json_schema":{"name":"shape","schema":{"type":"object"},"strict":false}}},"input_messages":{"type":"template","template":[{"role":"user","content":"hi"}]}}"#)?
+    let b = std.json.decode<DataEvalRunSource>(r#"{"type":"responses","source":{"type":"responses","created_after":42,"tools":["calculator"]},"sampling_params":{"text":{"format":{"type":"json_object"}},"tools":[{"type":"function","name":"get_data"}]},"input_messages":{"type":"item_reference","item_reference":"item.prompt"}}"#)?
+    let c = std.json.decode<DataEvalRunSource>(r#"{"type":"jsonl","source":{"type":"file_id","id":"f"}}"#)?
+    assert a is .Completions { .. } && b is .Responses { .. } && c is .Jsonl { .. }
+    let explicit: DataEvalCompletionsSource = .StoredCompletions { model: .Some(.None) }
+    assert std.json.encode(explicit).contains(r#""model":null"#)
+    assert std.json.encode(a).contains(r#""strict":false"#)
+    assert std.json.encode(b).contains(r#""item_reference":"item.prompt""#)
+    assert (try std.json.decode<DataEvalRunSource>(r#"{"type":"jsonl","source":{"type":"stored_completions"}}"#)) is .Err(_)
+}
+
+test "UnknownDataDiscriminatorFailsOnlyInStrictMode" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/v1/evals/e", 200, r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"future-source"},"name":"fixture","object":"eval","testing_criteria":[]}"#)
+        let dynamic = GetEval(cfg, "e")?
+        assert dynamic.id == "sample-id"
+        let strict = try GetTypedEval(cfg, "e")
+        assert strict is .Err(SdkError.InvalidResponse)
+    }
+}

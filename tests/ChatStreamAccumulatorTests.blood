@@ -1,0 +1,188 @@
+namespace openai
+
+const ChatCollectA: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"test","service_tier":"default","system_fingerprint":"fp","choices":[{"index":1,"delta":{"role":"assistant","content":"Hel","audio":{"id":"audio1","data":"YQ==","expires_at":2,"transcript":"a"}},"finish_reason":null},{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":1,"id":"call_custom","type":"custom","custom":{"name":"format","input":"hello"}},{"index":0,"id":"call_fn","type":"function","function":{"name":"look","arguments":"{"}}]},"finish_reason":null}]}"#
+const ChatCollectB: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"test","service_tier":"default","system_fingerprint":"fp","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"name":"up","arguments":"\"answer\":\"ok\"}"}},{"index":1,"custom":{"input":" world"}}]},"finish_reason":"tool_calls"},{"index":1,"delta":{"content":"lo","audio":{"data":"Yg==","transcript":"b"}},"finish_reason":"stop"}]}"#
+const ChatCollectUsage: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"test","service_tier":"default","system_fingerprint":"fp","choices":[],"usage":{"prompt_tokens":2,"completion_tokens":3,"total_tokens":5,"completion_tokens_details":{"reasoning_tokens":1}}}"#
+const ChatCollectJsonA: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"test","service_tier":"default","system_fingerprint":"fp","choices":[{"index":0,"delta":{"role":"assistant","content":"{\"answer\":"},"finish_reason":null}]}"#
+const ChatCollectJsonB: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"test","service_tier":"default","system_fingerprint":"fp","choices":[{"index":0,"delta":{"content":"\"ok\"}"},"finish_reason":"stop"}]}"#
+const ChatCollectRefusalA: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"test","service_tier":"default","system_fingerprint":"fp","choices":[{"index":0,"delta":{"role":"assistant","refusal":"Unable "},"finish_reason":null,"logprobs":{"refusal":[{"token":"Unable","logprob":-0.1,"top_logprobs":[]}]}}]}"#
+const ChatCollectRefusalB: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"test","service_tier":"default","system_fingerprint":"fp","choices":[{"index":0,"delta":{"refusal":"to help"},"finish_reason":"content_filter","logprobs":{"refusal":[{"token":"help","logprob":-0.2,"top_logprobs":[]}]}}]}"#
+const ChatCollectMismatch: str = r#"{"id":"chat_collect","object":"chat.completion.chunk","created":1,"model":"mismatch","service_tier":"default","system_fingerprint":"fp","choices":[]}"#
+
+priv fn ChatCollectParams() -> ChatCompletionParams {
+    ChatCompletionParams { model: "test", messages: [ChatInputMessage { role: .User, content: .Some(.Text { value: "fixture" }) }], streamOptions: .Some(ChatStreamOptions { includeUsage: .Some(true) }) }
+}
+
+priv fn ChatCollectFixtureText() -> str {
+    "data: $ChatCollectA\n\ndata: $ChatCollectB\n\ndata: $ChatCollectUsage\n\ndata: [DONE]\n\n"
+}
+
+test "ChatAccumulatorAssemblesIndexedChoicesToolAudioAndUsage" {
+    let state = NewChatStreamAccumulator()
+    state.PushChunk(DecodeChatCompletionChunk(ChatCollectA)?)?
+    assert state.GetPartialText(1) == .Some("Hel")
+    let incomplete = try state.GetCompletion()
+    assert incomplete is .Err(SdkError.InvalidResponse)
+    state.PushChunk(DecodeChatCompletionChunk(ChatCollectB)?)?
+    state.PushChunk(DecodeChatCompletionChunk(ChatCollectUsage)?)?
+    let result = state.GetCompletion()?
+    assert result.choices.len() == 2
+    assert result.choices[0].index == 0
+    assert result.choices[1].index == 1
+    assert result.choices[1].GetOutputText() == "Hello"
+    if result.choices[0].message.toolCalls is .Some(calls) {
+        assert calls.len() == 2
+        assert calls[0].id == "call_fn"
+        if calls[0].function is .Some(call) {
+            assert call.name == "lookup"
+            assert call.arguments == r#"{"answer":"ok"}"#
+        } else { assert false }
+        if calls[1].custom is .Some(call) { assert call.input == "hello world" } else { assert false }
+    } else { assert false }
+    if result.choices[1].message.audio is .Some(audio) {
+        assert audio.data == "YWI="
+        assert audio.transcript == "ab"
+    } else { assert false }
+    if result.usage is .Some(usage) { assert usage.totalTokens == 5 } else { assert false }
+    assert result.systemFingerprint == .Some("fp")
+}
+
+test "ChatAccumulatorCollectsRefusalAndLogprobs" {
+    let state = NewChatStreamAccumulator()
+    state.PushChunk(DecodeChatCompletionChunk(ChatCollectRefusalA)?)?
+    state.PushChunk(DecodeChatCompletionChunk(ChatCollectRefusalB)?)?
+    let result = state.GetCompletion()?
+    let choice = result.choices[0].clone()
+    assert choice.message.refusal == .Some("Unable to help")
+    assert choice.finishReason == "content_filter"
+    if choice.logprobs is .Some(probs) {
+        if probs.refusal is .Some(values) {
+            assert values.len() == 2
+            assert values[1].token == "help"
+        } else { assert false }
+    } else { assert false }
+}
+
+test "ChatAccumulatorRejectsMismatchedStreamIdentityAndIncompleteChoice" {
+    let state = NewChatStreamAccumulator()
+    state.PushChunk(DecodeChatCompletionChunk(ChatCollectA)?)?
+    let mismatch = try state.PushChunk(DecodeChatCompletionChunk(ChatCollectMismatch)?)
+    assert mismatch is .Err(SdkError.InvalidResponse)
+    let incomplete = try state.GetCompletion()
+    assert incomplete is .Err(SdkError.InvalidResponse)
+}
+
+test "CollectChatCompletionUsesFragmentedMockSse" {
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, ChatCollectFixtureText())
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(7)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let result = provide { http.Client.Stub(move stub) } {
+        let response = CollectChatCompletion(config, ChatCollectParams())?
+        assert http.ClientStubCtrl.open_body_count() == 0
+        response
+    }
+    assert result.choices[1].GetOutputText() == "Hello"
+}
+
+test "ChatStreamEventHelperEmitsDeltasAndDoneSnapshots" {
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, ChatCollectFixtureText())
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(11)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let chunks: u64 = 0
+    let contentDeltas: u64 = 0
+    let contentDone: u64 = 0
+    let functionDeltas: u64 = 0
+    let functionDone: u64 = 0
+    let customDeltas: u64 = 0
+    let customDone: u64 = 0
+    let completions: u64 = 0
+    let snapshot: str = ""
+    let result = provide { http.Client.Stub(move stub) } {
+        let response = StreamChatCompletionEvents(config, ChatCollectParams()) { event =>
+            match event {
+                .Chunk { .. } => { chunks += 1 },
+                .ContentDelta { snapshot: text, .. } => { contentDeltas += 1; snapshot = text.clone() },
+                .ContentDone { content, .. } => { contentDone += 1; assert content == "Hello" },
+                .FunctionArgumentsDelta { .. } => { functionDeltas += 1 },
+                .FunctionArgumentsDone { call, .. } => { functionDone += 1; assert call.name == "lookup" },
+                .CustomInputDelta { .. } => { customDeltas += 1 },
+                .CustomInputDone { call, .. } => { customDone += 1; assert call.input == "hello world" },
+                .Completion { value } => { completions += 1; assert value.choices.len() == 2 },
+                _ => {},
+            }
+            true
+        }?
+        assert http.ClientStubCtrl.open_body_count() == 0
+        response
+    }
+    assert result.is_some()
+    assert chunks == 3
+    assert contentDeltas == 2 && contentDone == 1
+    assert snapshot == "Hello"
+    assert functionDeltas == 2 && functionDone == 1
+    assert customDeltas == 2 && customDone == 1
+    assert completions == 1
+}
+
+test "ChatStreamEventHelperCancelsAndClosesBody" {
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, ChatCollectFixtureText())
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    provide { http.Client.Stub(move stub) } {
+        let result = StreamChatCompletionEvents(config, ChatCollectParams()) { event => let _ = event; false }?
+        assert result.is_none()
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+@derive(std.Json)
+priv struct ChatCollectedJson {
+    priv answer: str
+}
+
+test "CollectParsedChatCompletionValidatesJsonAcrossDeltas" {
+    let body = "data: $ChatCollectJsonA\n\ndata: $ChatCollectJsonB\n\ndata: [DONE]\n\n"
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, body)
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(3)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let params = ChatCompletionParams { model: "test", messages: [ChatInputMessage { role: .User, content: .Some(.Text { value: "fixture" }) }], responseFormat: .Some(.JsonObject) }
+    provide { http.Client.Stub(move stub) } {
+        let parsed = CollectParsedChatCompletion<ChatCollectedJson>(config, params, 0)?
+        assert parsed.parsed.answer == "ok"
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ChatAccumulatorReassemblesSplitBase64AudioAndRejectsAfterFinish" {
+    let state = NewChatStreamAccumulator()
+    state.PushChunk(DecodeChatCompletionChunk(r#"{"id":"chat_audio","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","audio":{"id":"audio","expires_at":2,"data":"Y"}},"finish_reason":null}]}"#)?)?
+    state.PushChunk(DecodeChatCompletionChunk(r#"{"id":"chat_audio","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"audio":{"data":"WI=","transcript":"ab"}},"finish_reason":"stop"}]}"#)?)?
+    let response = state.GetCompletion()?
+    if response.choices[0].message.audio is .Some(value) { assert value.data == "YWI=" } else { assert false }
+    let late = try state.PushChunk(DecodeChatCompletionChunk(r#"{"id":"chat_audio","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"content":"new after finish"},"finish_reason":null}]}"#)?)
+    assert late is .Err(SdkError.InvalidResponse)
+}
+
+test "ChatStreamEventHelperEmitsRefusalSnapshots" {
+    let body = "data: $ChatCollectRefusalA\n\ndata: $ChatCollectRefusalB\n\ndata: [DONE]\n\n"
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, body)
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(5)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let deltaCount: u64 = 0
+    let doneCount: u64 = 0
+    let snapshot: str = ""
+    provide { http.Client.Stub(move stub) } {
+        let response = StreamChatCompletionEvents(config, ChatCollectParams()) { event =>
+            match event {
+                .RefusalDelta { snapshot: value, .. } => { deltaCount += 1; snapshot = value.clone() },
+                .RefusalDone { refusal, .. } => { doneCount += 1; assert refusal == "Unable to help" },
+                _ => {},
+            }
+            true
+        }?
+        assert response.is_some()
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    assert deltaCount == 2 && doneCount == 1
+    assert snapshot == "Unable to help"
+}

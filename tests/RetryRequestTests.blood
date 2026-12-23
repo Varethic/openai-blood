@@ -1,0 +1,238 @@
+namespace retrytest
+
+@derive(std.Json, Copy)
+priv struct RetryObject { pub value: i64 }
+
+priv fn RetryCfg() -> openai.SdkConfig {
+    openai.SdkConfig { apiKey:"not-a-key",baseUrl:"https://sdk.test/v1" }
+}
+priv fn GetOp() -> openai.PreparedRequest<RetryObject> { openai.PreparedRequest<RetryObject> {method:.Get,path:"/test"} }
+
+/// Use the real HTTP stub's record/handle accounting, replacing its next reply on each open.
+priv layer Scripted(move replies: Vec<http.StubReply>): http.Client needs { http.Client, http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let n = http.ClientStubCtrl.request_count()
+        if http.ClientStubCtrl.open_body_count() != 0 { fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport { detail:"previous body left open" }} }
+        if n < replies.len() {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.set_default_reply(.Some(replies[n].clone()))
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut h: http.BodyHandle, max_bytes: u64) -> http.ClientBodyChunk fails { http.ClientError } { http.Client.read_body(mut h,max_bytes)? }
+    fn close_body(move h: http.BodyHandle) fails { http.ClientError } { http.Client.close_body(move h)? }
+    fn execute_all(reqs: [http.ClientRequest], max_in_flight: u64) -> Vec<Result<http.ClientResponse,http.ClientError>> { http.Client.execute_all(reqs,max_in_flight) }
+}
+
+priv fn OkReply() -> http.StubReply { .Ok {status:200,body:std.bytes.of_str(r#"{"value":7}"#)} }
+priv fn ErrorReply(status: u16, headers: http.ClientHeaders = http.ClientHeaders.new()) -> http.StubReply {
+    .Ok {status,headers:headers.clone(),body:std.bytes.of_str(r#"{"error":{"code":"demo","message":"sample"}}"#)}
+}
+
+test "RetriesOnly408409429And5xxKeepsLastFailureAndNoBodyLeak" {
+    let retryable: Vec<u16> = [408,409,429,500,501,502,503,504,599]
+    for status in retryable {
+        let replies: Vec<http.StubReply> = [ErrorReply(status),ErrorReply(status),OkReply()]
+        provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+            let out = GetOp().SendWithRetry(RetryCfg(),openai.OpenAIRetryPolicy { jitter:false })?
+            assert out.value == 7
+            assert http.ClientStubCtrl.request_count() == 3 && http.ClientStubCtrl.open_body_count() == 0
+            assert std.sim.ClockCtrl.peek_ns() == 1_500_000_000 && std.sim.ClockCtrl.sleeps() == 2
+        }
+    }
+    let no: Vec<u16> = [300,301,307,400,401,403,404,405,418,422,425]
+    for status in no {
+        let headers = http.ClientHeaders.new()
+        headers.set("X-Request-ID","req-final")?
+        let replies: Vec<http.StubReply> = [ErrorReply(status,headers),OkReply()]
+        provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+            let result = try GetOp().SendWithRetry(RetryCfg())
+            if result is .Err(.Status { error }) {
+                assert error.statusCode == status && error.code == .Some("demo") && error.requestId == .Some("req-final")
+            } else { assert false }
+            assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0 && std.sim.ClockCtrl.sleeps() == 0
+        }
+    }
+}
+
+test "RetriesObeyProviderHintPrecedenceSubsecondsAndHttpDate" {
+    let names: Vec<str> = ["Retry-After","Retry-After","Retry-After","Retry-After-Ms","Retry-After-Ms","Retry-After-Ms","Retry-After","Retry-After"]
+    let values: Vec<str> = ["1.25","0","Sun, 06 Nov 1994 08:49:38 GMT","25","0.25","-1","garbage","1e-3"]
+    let expectedNs: Vec<u64> = [1_250_000_000,0,1_000_000_000,25_000_000,1_000_000,2_000_000_000,500_000_000,1_000_000]
+    for i in 0..names.len() {
+        let headers = http.ClientHeaders.new()
+        if names[i] == "Retry-After-Ms" { headers.set("Retry-After","2")? }
+        headers.set(names[i],values[i])?
+        let replies: Vec<http.StubReply> = [ErrorReply(429,headers),OkReply()]
+        provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+            std.sim.ClockCtrl.set_wall_base(784_111_777_000_000_000)
+            assert GetOp().SendWithRetry(RetryCfg(),openai.OpenAIRetryPolicy { jitter:false })?.value == 7
+            assert std.sim.ClockCtrl.peek_ns() == expectedNs[i]
+            assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+        }
+    }
+}
+
+test "ExcessiveServerDelaysNeverGetShortenedToBackoff" {
+    let delays: Vec<str> = ["120.001","10000000000000000000000000000000000","1e999","Sun, 06 Nov 1994 09:49:37 GMT"]
+    for delay in delays {
+        let headers = http.ClientHeaders.new()
+        headers.set("Retry-After",delay)?
+        headers.set("X-Should-Retry","true")?
+        let replies: Vec<http.StubReply> = [ErrorReply(429,headers),OkReply()]
+        provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+            std.sim.ClockCtrl.set_wall_base(784_111_777_000_000_000)
+            let got = try GetOp().SendWithRetry(RetryCfg())
+            assert got is .Err(.Status { error: openai.APIStatusError {statusCode:429,..} })
+            assert std.sim.ClockCtrl.sleeps() == 0 && http.ClientStubCtrl.request_count() == 1
+        }
+    }
+}
+
+test "ServerDirectiveCannotOverrideSafetyOrElapsedBudget" {
+    let headers = http.ClientHeaders.new()
+    headers.set("X-Should-Retry","false")?
+    let replies: Vec<http.StubReply> = [ErrorReply(500,headers),OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+        assert (try GetOp().SendWithRetry(RetryCfg())) is .Err(.Status { .. })
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+    let yes = http.ClientHeaders.new()
+    yes.set("X-Should-Retry","true")?
+    let special: Vec<http.StubReply> = [ErrorReply(418,yes),OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move special),std.sim.SimClockStore,std.sim.SimClock } {
+        assert GetOp().SendWithRetry(RetryCfg())?.value == 7
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+    yes.set("Retry-After-Ms","10")?
+    let deadline: Vec<http.StubReply> = [ErrorReply(429,yes),OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move deadline),std.sim.SimClockStore,std.sim.SimClock } {
+        let got = try GetOp().SendWithRetry(RetryCfg(),openai.OpenAIRetryPolicy { maxElapsedMs:10 })
+        assert got is .Err(.Status { .. })
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1 && requests[0].timeout.total_ms == 10 && std.sim.ClockCtrl.sleeps() == 0
+    }
+}
+
+test "MaxRetriesAndCapsApplyEvenOnRepeatedTransportOrStatusFailure" {
+    let always = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,503,"last"))
+    provide { http.Client.Stub(move always),std.sim.SimClockStore,std.sim.SimClock } {
+        let got = try GetOp().SendRawWithRetry(RetryCfg(),openai.OpenAIRetryPolicy { maxRetries:4,baseDelayMs:2,maxDelayMs:5,jitter:false,maxElapsedMs:40 })
+        if got is .Err(.Status {error}) {
+            assert error.statusCode == 503
+            if error.body is .Bytes { data } { assert data == std.bytes.of_str("last") } else { assert false }
+        } else { assert false }
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 5 && requests[0].timeout.total_ms == 40 && requests[4].timeout.total_ms == 24
+        assert std.sim.ClockCtrl.sleeps() == 4 && std.sim.ClockCtrl.peek_ns() == 16_000_000 && http.ClientStubCtrl.open_body_count() == 0
+    }
+    let noRetry = http.ClientStubConfig.empty().with_route(http.StubRoute.err(.Get,.Any,.Timeout { phase:.Header }))
+    provide { http.Client.Stub(move noRetry),std.sim.SimClockStore,std.sim.SimClock } {
+        let got = try GetOp().SendRawWithRetry(RetryCfg(),openai.OpenAIRetryPolicy { maxRetries:0 })
+        assert got is .Err(.Timeout {phase:.Header})
+        assert http.ClientStubCtrl.request_count() == 1 && std.sim.ClockCtrl.sleeps() == 0
+    }
+}
+
+test "MutatingRequestsRequireOptInAndStableIdempotencyKey" {
+    let op = openai.PreparedRequest<RetryObject> {method:.Post,path:"/create",body:.Json {data:r#"{"x":1}"#}}
+    let keyed = op.WithOptions(openai.RequestOptions {headers:[openai.QueryParam {name:"iDeMpoTenCy-Key",value:"test-idempotent-create"}]})?
+    let replies: Vec<http.StubReply> = [ErrorReply(503),OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(replies.clone()),std.sim.SimClockStore,std.sim.SimClock } {
+        assert (try keyed.SendWithRetry(RetryCfg())) is .Err(.Status {..})
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(replies.clone()),std.sim.SimClockStore,std.sim.SimClock } {
+        let policy = openai.OpenAIRetryPolicy {retryNonIdempotent:true,jitter:false}
+        assert (try op.SendWithRetry(RetryCfg(),policy)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+        assert keyed.SendWithRetry(RetryCfg(),policy)?.value == 7
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2 && requests[0].headers.get("Idempotency-Key") == .Some("test-idempotent-create")
+        assert requests[1].headers.get("Idempotency-Key") == requests[0].headers.get("Idempotency-Key") && requests[1].body == requests[0].body
+    }
+}
+
+test "PreHeadTransientTransportCanRecoverButPermanentFailuresAndPostHeadBodyFailuresNeverReplay" {
+    let transient: Vec<http.StubReply> = [.Err {kind:.Dns {host:"example.test",detail:"offline"}},.Err {kind:.Timeout {phase:.Connect}},OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move transient),std.sim.SimClockStore,std.sim.SimClock } {
+        assert GetOp().SendWithRetry(RetryCfg())?.value == 7
+        assert http.ClientStubCtrl.request_count() == 3
+    }
+    let permanent: Vec<http.StubReply> = [.Err {kind:.Tls {kind:.BadCert,detail:"fixture"}},OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move permanent),std.sim.SimClockStore,std.sim.SimClock } {
+        assert (try GetOp().SendWithRetry(RetryCfg())) is .Err(.Connection)
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+    let interrupted: Vec<http.StubReply> = [.BodyErr {status:200,prefix:[123,34],kind:.BodyRead {detail:"short response"}},OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move interrupted),std.sim.SimClockStore,std.sim.SimClock } {
+        assert (try GetOp().SendWithRetry(RetryCfg())) is .Err(.Connection)
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "RetryingStreamClosesDiscardedOrFailedBodiesAndHandsSuccessToCaller" {
+    let replies: Vec<http.StubReply> = [ErrorReply(503),OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+        let opened = GetOp().OpenWithRetry(RetryCfg())?
+        let (status,_,handle) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move handle)
+        assert status == 200 && http.ClientStubCtrl.open_body_count() == 1
+        assert http.Client.read_body(mut handle,3)?.data == std.bytes.of_str(r#"{"v"#)
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+    let failed = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,404,"no file"))
+    provide { http.Client.Stub(move failed),std.sim.SimClockStore,std.sim.SimClock } {
+        let rejected = try {
+            let opened = GetOp().OpenWithRetry(RetryCfg())?
+            http.OpenedResponse.close_quiet(move opened)
+            false
+        } catch { openai.PreparedFailure.Status {error} => error.statusCode == 404, _ => ? }
+        assert rejected && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "RetryValidatesAllBoundsWithoutTransportAndNeverRetriesBadJsonOrOversizedSuccess" {
+    let op = GetOp()
+    let bad: Vec<openai.OpenAIRetryPolicy> = [openai.OpenAIRetryPolicy {maxRetries:21},openai.OpenAIRetryPolicy {maxElapsedMs:0},openai.OpenAIRetryPolicy {maxElapsedMs:86_400_001},openai.OpenAIRetryPolicy {baseDelayMs:86_400_001}]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock } {
+        for policy in bad { assert (try op.SendWithRetry(RetryCfg(),policy)) is .Err(.InvalidRequest) }
+        let blocked = openai.PreparedRequest<RetryObject> {method:.Trace,path:"/n"}
+        assert (try blocked.SendWithRetry(RetryCfg())) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+        http.ClientStubCtrl.on(.Get,.Any,200,"12345")
+        assert (try op.SendWithRetry(RetryCfg())) is .Err(.InvalidResponse {statusCode:200,..})
+        let tiny = op.WithOptions(openai.RequestOptions {maxResponseBytes:.Some(2)})?
+        assert (try tiny.SendRawWithRetry(RetryCfg())) is .Err(.ResponseTooLarge {limit:2,..})
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "SeededBackoffStaysBoundedAndSamePolicyIsRepeatable" {
+    let first: u64 = 0
+    for run in 0..2u64 {
+        let replies: Vec<http.StubReply> = [ErrorReply(503),ErrorReply(503),OkReply()]
+        provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+            let policy = openai.OpenAIRetryPolicy {baseDelayMs:100,maxDelayMs:1000,jitterSeed:.Some(42)}
+            assert GetOp().SendWithRetry(RetryCfg(),policy)?.value == 7
+            let ns = std.sim.ClockCtrl.peek_ns()
+            assert ns >= 225_000_000 && ns <= 300_000_000
+            if run == 0 { first = ns } else { assert ns == first }
+        }
+    }
+}
+
+test "SubMillisecondServerDelayRoundsUpAndAnExistingTighterPhaseIsPreserved" {
+    let h = http.ClientHeaders.new()
+    h.set("retry-after","0.0001")?
+    let replies: Vec<http.StubReply> = [ErrorReply(429,h),OkReply()]
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock } {
+        let op = GetOp().WithOptions(openai.RequestOptions { timeout:.Some(http.ClientTimeout { connect_ms:2,headers_ms:0,total_ms:0 }) })?
+        let result = op.SendRawWithRetry(RetryCfg(),openai.OpenAIRetryPolicy { maxElapsedMs:8 })?
+        assert result.status == 200 && result.body == std.bytes.of_str(r#"{"value":7}"#)
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2 && requests[0].timeout.headers_ms == 8 && requests[1].timeout.headers_ms == 7
+        assert requests[0].timeout.connect_ms == 2 && requests[1].timeout.connect_ms == 2
+        assert std.sim.ClockCtrl.peek_ns() == 1_000_000
+    }
+}

@@ -1,0 +1,34 @@
+namespace openai
+
+test "ModelPreparedListRetrieveDeleteTypedAndRaw" {
+    let config = SdkConfig {apiKey: "fixture-token", baseUrl: "https://example.test/v1"}
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/v1/models", 200, r#"{"object":"list","data":[]}"#)
+        http.ClientStubCtrl.on_get("/v1/models/model%2Bfixture", 200, r#"{"id":"model+fixture","object":"model","created":3,"owned_by":"org"}"#)
+        http.ClientStubCtrl.on(http.Method.Delete, .Exact {path:"/v1/models/model%2Bfixture"}, 200, r#"{"id":"model+fixture","object":"model","deleted":true}"#)
+        assert PrepareListModels().Send(config)?.data.len() == 0
+        let retrieve = PrepareRetrieveModel("model+fixture")?
+        assert retrieve.SendDetailed(config)?.id == "model+fixture"
+        let opened = retrieve.Open(config)?
+        let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        assert status == 200
+        let deletion = PrepareDeleteModel("model+fixture")?
+        let raw = deletion.SendRaw(config)?
+        assert raw.status == 200
+        assert DecodeModelDeleted(raw.text() ?? "")?.deleted
+        assert http.ClientStubCtrl.open_body_count() == 0
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 4
+        assert reqs[0].method == http.Method.Get
+        assert reqs[3].method == http.Method.Delete
+        for req in reqs { assert req.headers.get("Authorization") == .Some("Bearer fixture-token") }
+    }
+}
+
+test "PreparedModelRoutesRejectTraversal" {
+    let badGet = try PrepareRetrieveModel("..")
+    let badDelete = try PrepareDeleteModel("")
+    assert badGet is .Err(SdkError.InvalidRequest)
+    assert badDelete is .Err(SdkError.InvalidRequest)
+}

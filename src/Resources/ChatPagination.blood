@@ -1,0 +1,73 @@
+namespace openai
+
+pub struct ChatCompletionPager {
+    priv request: ChatCompletionListRequest
+    priv seen: Vec<str>
+    priv done: bool = false
+}
+
+pub struct ChatMessagePager {
+    priv completionId: str
+    priv request: ChatMessageListRequest
+    priv seen: Vec<str>
+    priv done: bool = false
+}
+
+pub fn PaginateChatCompletions(request: ChatCompletionListRequest) -> ChatCompletionPager {
+    let seen: Vec<str> = []
+    if request.after is .Some(value) { seen.push(value.clone()) }
+    ChatCompletionPager { request: request.clone(), seen }
+}
+
+pub fn PaginateChatCompletionMessages(completionId: str, request: ChatMessageListRequest) -> ChatMessagePager {
+    let seen: Vec<str> = []
+    if request.after is .Some(value) { seen.push(value.clone()) }
+    ChatMessagePager { completionId: completionId.clone(), request: request.clone(), seen }
+}
+
+priv fn ValidateChatNextCursor(next: Option<str>, seen: Vec<str>) -> str fails { SdkError } {
+    let .Some(cursor) = next else { fail SdkError.InvalidResponse }
+    if cursor.is_empty() { fail .InvalidResponse }
+    for previous in seen {
+        if previous == cursor { fail .InvalidResponse }
+    }
+    cursor.clone()
+}
+
+pub fn ChatCompletionPager.NextPage(mut pager: ChatCompletionPager, config: SdkConfig) -> Option<ChatCompletionList> needs { http.Client } fails { SdkError } {
+    if pager.done { return .None }
+    let page = ListChatCompletions(config, pager.request)?
+    if page.hasMore {
+        let cursor = ValidateChatNextCursor(page.GetNextAfter(), pager.seen)?
+        pager.seen.push(cursor.clone())
+        pager.request.after = .Some(cursor)
+    } else { pager.done = true }
+    .Some(page)
+}
+
+pub fn ChatMessagePager.NextPage(mut pager: ChatMessagePager, config: SdkConfig) -> Option<ChatStoredMessageList> needs { http.Client } fails { SdkError } {
+    if pager.done { return .None }
+    let page = ListChatCompletionMessages(config, pager.completionId, pager.request)?
+    if page.hasMore {
+        let cursor = ValidateChatNextCursor(page.GetNextAfter(), pager.seen)?
+        pager.seen.push(cursor.clone())
+        pager.request.after = .Some(cursor)
+    } else { pager.done = true }
+    .Some(page)
+}
+
+pub fn WalkChatCompletions(config: SdkConfig, request: ChatCompletionListRequest, onItem: ChatCompletion -> bool) -> bool needs { http.Client } fails { SdkError } {
+    let pager = PaginateChatCompletions(request)
+    loop {
+        let .Some(page) = pager.NextPage(config)? else { return true }
+        for item in page.data { if !onItem(item) { return false } }
+    }
+}
+
+pub fn WalkChatCompletionMessages(config: SdkConfig, completionId: str, request: ChatMessageListRequest, onItem: ChatStoredMessage -> bool) -> bool needs { http.Client } fails { SdkError } {
+    let pager = PaginateChatCompletionMessages(completionId, request)
+    loop {
+        let .Some(page) = pager.NextPage(config)? else { return true }
+        for item in page.data { if !onItem(item) { return false } }
+    }
+}

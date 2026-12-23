@@ -1,0 +1,112 @@
+namespace openai
+
+priv fn AzureTrimSlash(text: str) -> str {
+    let stop = text.len()
+    while stop > 0 && text.byte(stop - 1) == 47 { stop -= 1 }
+    text[0..stop].clone()
+}
+
+priv fn AzureOrigin(url: str, onlyOrigin: bool) -> str fails { SdkError } {
+    if !url.starts_with("https://") || url.contains("@") || url.contains("?") || url.contains("#") || url.contains("\\") { fail .InvalidConfig }
+    for i in 0..url.len() { if url.byte(i) <= 32 || url.byte(i) >= 127 { fail SdkError.InvalidConfig } }
+    let parsed = try { http.parse_url(url)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    if !(parsed.scheme is .Https) || parsed.port == 0 || parsed.host.is_empty() { fail .InvalidConfig }
+    if onlyOrigin && parsed.target != "/" { fail .InvalidConfig }
+    let host = std.text.ascii_lower_str(parsed.host)
+    if host.len() > 253 { fail .InvalidConfig }
+    for word in host.split(".") {
+        if word.is_empty() || word.len() > 63 || word.starts_with("-") || word.ends_with("-") { fail SdkError.InvalidConfig }
+        for i in 0..word.len() {
+            let b = word.byte(i)
+            if !((b >= 97 && b <= 122) || (b >= 48 && b <= 57) || b == 45) { fail SdkError.InvalidConfig }
+        }
+    }
+    try { ValidateRelativePath(parsed.target)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    if parsed.port == 443 { return "https://$host" }
+    "https://${host}:${parsed.port}"
+}
+
+priv fn StandardAzureOrigin(origin: str) -> bool {
+    for suffix in [".openai.azure.com", ".openai.azure.us", ".openai.azure.cn", ".cognitiveservices.azure.com", ".services.ai.azure.com"] {
+        if origin.ends_with(suffix) { return true }
+    }
+    false
+}
+
+priv fn HasAzureDeployment(url: str) -> bool {
+    let parsed: Option<http.Url> = try http.parse_url(url)
+    if parsed is .Some(p) { for segment in p.target.split("/") { if segment == "deployments" { return true } } }
+    false
+}
+
+pub fn ResolveAzure(settings: AzureSettings) -> AzureConnection fails { SdkError } {
+    if settings.apiVersion.trim().is_empty() { fail .InvalidConfig }
+    let _ = try { EncodeQueryComponent(settings.apiVersion)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    let input = match settings.location { .Resource { endpoint, .. } => endpoint.clone(), .BaseUrl { url } => url.clone() }
+    let origin = AzureOrigin(input, false)?
+    if settings.trustedCustomOrigin is .Some(trusted) {
+        if AzureOrigin(trusted, true)? != origin { fail .InvalidConfig }
+    } else if !StandardAzureOrigin(origin) { fail .InvalidConfig }
+    let root = AzureTrimSlash(input)
+    let deployment: Option<str> = .None
+    if settings.location is .Resource { deployment: configured, .. } {
+        root.push("/openai")
+        if configured is .Some(d) {
+            let _ = EncodePathSegment(d)?
+            deployment = .Some(d.clone())
+        }
+    }
+    AzureConnection { root: root.clone(), origin, version: settings.apiVersion.clone(), configuredDeployment: deployment, baseHasDeployment: HasAzureDeployment(root) }
+}
+
+pub fn AzureConnection.Origin(connection: AzureConnection) -> str { connection.origin.clone() }
+pub fn AzureConnection.ApiVersion(connection: AzureConnection) -> str { connection.version.clone() }
+
+pub fn IsAzureDeploymentEndpoint(path: str) -> bool {
+    match path {
+        "/completions" | "/chat/completions" | "/embeddings" | "/audio/transcriptions" | "/audio/translations" | "/audio/speech" | "/images/generations" | "/images/edits" => true,
+        _ => false,
+    }
+}
+
+priv fn AzureBodyModel(body: http.ClientBody) -> Option<str> fails { SdkError } {
+    let .Json { data } = body else { return .None }
+    let value = try { std.json.decode<std.json.Value>(data)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+    let .Some(model) = value.get_view("model") else { return .None }
+    if model.is_null() { return .None }
+    let .Some(name) = model.as_str() else { fail .InvalidRequest }
+    .Some(name.clone())
+}
+
+priv fn AzureResolvedPath<T>(connection: AzureConnection, op: PreparedRequest<T>, modelHint: Option<str>) -> str fails { SdkError } {
+    ValidateRelativePath(op.path)?
+    if !IsAzureDeploymentEndpoint(op.path) || connection.baseHasDeployment { return op.path.clone() }
+    let deployment = connection.configuredDeployment.clone()
+    if deployment is .None {
+        let fromBody = AzureBodyModel(op.body)?
+        if modelHint is .Some(hint) && fromBody is .Some(model) && model != hint { fail .InvalidRequest }
+        deployment = if fromBody is .Some(model) { .Some(model.clone()) } else { modelHint.clone() }
+    }
+    if deployment is .Some(name) {
+        let encoded = EncodePathSegment(name)?
+        return "/deployments/${encoded}${op.path}"
+    }
+    op.path.clone()
+}
+
+priv fn AzureVersionQuery(version: str, extra: Vec<QueryParam>) -> Vec<QueryParam> fails { SdkError } {
+    let output: Vec<QueryParam> = [QueryParam { name: "api-version", value: version.clone() }]
+    let override = false
+    for q in extra {
+        if q.name == "api-version" {
+            if override || q.value.trim().is_empty() { fail SdkError.InvalidRequest }
+            output[0] = q.clone()
+            override = true
+        } else { output.push(q.clone()) }
+    }
+    output
+}
+
+pub fn AzureConnection.Url<T>(connection: AzureConnection, op: PreparedRequest<T>, modelHint: Option<str> = .None) -> str fails { SdkError } {
+    BuildUrl(SdkConfig { baseUrl: connection.root.clone(), apiKey: "" }, AzureResolvedPath(connection, op, modelHint)?, AzureVersionQuery(connection.version, op.query)?)?
+}

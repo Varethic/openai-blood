@@ -1,0 +1,66 @@
+namespace openai
+
+/// Blood task-service concurrency; callbacks never leave detached requests behind.
+@derive(Copy)
+pub struct ConcurrentRequestOptions {
+    pub maxConcurrency: u64 = 8
+    /// Don't dispatch queued work once a sibling has failed; already-running requests are joined.
+    pub stopAfterFailure: bool = false
+}
+
+@derive(std.Eq,Copy)
+pub enum RequestNotStarted { Cancelled, EarlierFailure }
+
+/// A batch always has one outcome per input, in input order.
+pub enum RequestOutcome<T> {
+    Succeeded(T),
+    Failed(PreparedFailure),
+    NotStarted(RequestNotStarted),
+}
+
+priv fn CheckConcurrentOptions(options: ConcurrentRequestOptions) fails { PreparedFailure } {
+    if options.maxConcurrency == 0 || options.maxConcurrency > 256 { fail .InvalidRequest }
+}
+
+priv fn StopBeforeRequest(external: Option<std.tasks.CancelToken>, failure: std.tasks.CancelSource, options: ConcurrentRequestOptions) -> Option<RequestNotStarted> needs { std.tasks.Tasks } {
+    if std.tasks.scope_cancelled() { return .Some(.Cancelled) }
+    if external is .Some(token) { if token.is_cancelled() { return .Some(.Cancelled) } }
+    if options.stopAfterFailure && failure.is_cancelled() { return .Some(.EarlierFailure) }
+    .None
+}
+
+priv fn MarkRequestResult<T>(move result: Result<T,PreparedFailure>, failure: std.tasks.CancelSource, options: ConcurrentRequestOptions) -> RequestOutcome<T> {
+    match move result {
+        .Ok(value) => .Succeeded(move value),
+        .Err(error) => {
+            if options.stopAfterFailure { failure.cancel() }
+            .Failed(move error)
+        },
+    }
+}
+
+/// Dispatch a bounded number of independent typed requests and join every started operation.
+/// Cancelling the optional external token stops undispatched work; a call in progress is not resent.
+pub fn RunPreparedRequests<T: std.Json + std.Portable>(config: SdkConfig, requests: Vec<PreparedRequest<T>>, options: ConcurrentRequestOptions = ConcurrentRequestOptions {}, cancel: Option<std.tasks.CancelToken> = .None) -> Vec<RequestOutcome<T>> needs { http.Client,std.tasks.Tasks } fails { PreparedFailure } {
+    CheckConcurrentOptions(options)?
+    let failure = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<RequestOutcome<T>>(requests.len(),options.maxConcurrency, |i: u64| -> RequestOutcome<T> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) { return .NotStarted(reason) }
+        let result = try requests[i].SendDetailed(config)
+        MarkRequestResult(move result,failure,options)
+    })
+}
+
+/// Buffered results keep each success's status, headers and binary body. Per-request byte limits
+/// still apply. This never transfers an open response handle across tasks.
+pub fn RunPreparedRawRequests<T>(config: SdkConfig, requests: Vec<PreparedRequest<T>>, options: ConcurrentRequestOptions = ConcurrentRequestOptions {}, cancel: Option<std.tasks.CancelToken> = .None) -> Vec<RequestOutcome<http.ClientResponse>> needs { http.Client,std.tasks.Tasks } fails { PreparedFailure } {
+    CheckConcurrentOptions(options)?
+    let failure = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<RequestOutcome<http.ClientResponse>>(requests.len(),options.maxConcurrency, |i: u64| -> RequestOutcome<http.ClientResponse> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) { return .NotStarted(reason) }
+        let result = try requests[i].SendRawDetailed(config)
+        MarkRequestResult(move result,failure,options)
+    })
+}

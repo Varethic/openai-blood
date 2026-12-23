@@ -1,0 +1,92 @@
+namespace openai
+
+/// A credential-free description of one SDK request, with its statically known response type.
+pub struct DataOperation<T> {
+    priv method: http.Method
+    priv path: str
+    priv query: Vec<QueryParam>
+    priv body: Option<str>
+    priv headers: Vec<QueryParam>
+    priv marker: Option<T> = .None
+}
+
+/// A buffered successful HTTP response; status/headers/body remain inspectable before parsing.
+pub struct DataReply<T> {
+    pub response: http.ClientResponse
+    priv marker: Option<T> = .None
+}
+
+pub fn DataReply.Parse<T: std.Json>(reply: DataReply<T>) -> T fails { SdkError } {
+    try { reply.response.json<T>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+
+priv fn DataOperationBody<T>(op: DataOperation<T>) -> http.ClientBody {
+    match op.body { .Some(text) => .Json { data: text.clone() }, .None => .Empty }
+}
+
+pub fn DataOperation.SendRaw<T>(op: DataOperation<T>, config: SdkConfig) -> DataReply<T> needs { http.Client } fails { SdkError } {
+    let response = RequestRawWithHeaders(config, op.method, op.path, op.query, DataOperationBody(op), .None, op.headers)?
+    DataReply<T> { response: move response }
+}
+
+pub fn DataOperation.Send<T: std.Json>(op: DataOperation<T>, config: SdkConfig) -> T needs { http.Client } fails { SdkError } {
+    op.SendRaw(config)?.Parse()?
+}
+
+/// Return headers immediately without buffering. Consume and close the body under the same http.Client provider.
+pub fn DataOperation.Open<T>(op: DataOperation<T>, config: SdkConfig) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    OpenRawWithHeaders(config, op.method, op.path, op.query, DataOperationBody(op), .None, op.headers)?
+}
+
+
+pub struct DataRequestOptions {
+    pub headers: Vec<QueryParam> = []
+    pub query: Vec<QueryParam> = []
+    pub extraBody: Option<Map<str, std.json.Value>> = .None
+}
+
+priv fn DataMergeParams(base: Vec<QueryParam>, extra: Vec<QueryParam>, foldCase: bool) -> Vec<QueryParam> {
+    let out: Vec<QueryParam> = []
+    let names: Map<str, bool> = Map.new()
+    for entry in extra {
+        let key = if foldCase { std.text.ascii_lower_str(entry.name) } else { entry.name.clone() }
+        names.insert(move key, true)
+    }
+    for entry in base {
+        let key = if foldCase { std.text.ascii_lower_str(entry.name) } else { entry.name.clone() }
+        if !names.contains(key) { out.push(QueryParam { name: entry.name.clone(), value: entry.value.clone() }) }
+    }
+    for entry in extra { out.push(QueryParam { name: entry.name.clone(), value: entry.value.clone() }) }
+    out
+}
+
+/// Add or override query parameters, JSON object fields, and Core-allowlisted headers.
+/// Header names compare without case; repeated query keys are preserved in caller order.
+pub fn DataOperation.WithOptions<T>(op: DataOperation<T>, options: DataRequestOptions) -> DataOperation<T> fails { SdkError } {
+    let body = op.body.clone()
+    if options.extraBody is .Some(extra) {
+        if op.method == http.Method.Get || op.method == http.Method.Delete { fail SdkError.InvalidRequest }
+        let merged: Map<str, std.json.Value> = Map.new()
+        if body is .Some(previous) {
+            merged = try { std.json.decode<Map<str, std.json.Value>>(previous)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+        }
+        for key in extra.keys_view() {
+            if extra.lookup(key) is .Some(value) { merged.insert(key.clone(), value.clone()) }
+        }
+        body = .Some(std.json.encode(merged))
+    }
+    DataOperation<T> {
+        method: op.method, path: op.path.clone(), body: move body,
+        query: DataMergeParams(op.query, options.query, false),
+        headers: DataMergeParams(op.headers, options.headers, true),
+    }
+}
+
+priv fn NewDataOperation<T>(method: http.Method, path: str, query: Vec<QueryParam>, body: Option<str>, headers: Vec<QueryParam>) -> DataOperation<T> fails { SdkError } {
+    for param in query {
+        if param.name.is_empty() { fail .InvalidRequest }
+        let _ = EncodeQueryComponent(param.name)?
+        let _ = EncodeQueryComponent(param.value)?
+    }
+    DataOperation<T> { method, path: path.clone(), query: query.clone(), body: body.clone(), headers: headers.clone() }
+}

@@ -1,0 +1,21 @@
+namespace openai
+
+priv fn ReadConfigEnvironment(name: str) -> Option<str> needs { std.sys.Env } fails { SdkError } {
+    let value = try { std.sys.Env.var_strict(name)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    if value is .Some(text) {
+        if text.trim().is_empty() { return .None }
+    }
+    value
+}
+
+pub fn ConfigFromEnvironment() -> SdkConfig needs { std.sys.Env } fails { SdkError } {
+    let .Some(key) = ReadConfigEnvironment("OPENAI_API_KEY")? else { fail SdkError.InvalidConfig }
+    let config = SdkConfig {
+        apiKey: key,
+        baseUrl: ReadConfigEnvironment("OPENAI_BASE_URL")? ?? "https://api.openai.com/v1",
+        organization: ReadConfigEnvironment("OPENAI_ORG_ID")?,
+        project: ReadConfigEnvironment("OPENAI_PROJECT_ID")?,
+    }
+    let _ = BuildGetRequest(config,"/models")?
+    config
+}

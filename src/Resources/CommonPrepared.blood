@@ -1,0 +1,58 @@
+namespace openai
+
+pub fn PrepareCreateChatCompletion(request: ChatCompletionRequest) -> PreparedRequest<ChatCompletion> fails { SdkError } {
+    PreparedRequest<ChatCompletion> { method: http.Method.Post, path: "/chat/completions", body: .Json { data: EncodeChatCompletionRequest(request)? } }
+}
+
+pub fn PrepareCreateChatCompletionWithParams(params: ChatCompletionParams) -> PreparedRequest<ChatCompletion> fails { SdkError } {
+    PreparedRequest<ChatCompletion> { method: http.Method.Post, path: "/chat/completions", body: .Json { data: EncodeChatCompletionParams(params, false)? } }
+}
+
+pub fn PrepareStreamChatCompletionWithParams(params: ChatCompletionParams) -> PreparedRequest<std.json.Value> fails { SdkError } {
+    PreparedRequest<std.json.Value> { method: http.Method.Post, path: "/chat/completions", body: .Json { data: EncodeChatCompletionParams(params, true)? }, headers: [QueryParam { name: "Accept", value: "text/event-stream" }] }
+}
+
+pub fn PrepareRetrieveChatCompletion(completionId: str) -> PreparedRequest<ChatCompletion> fails { SdkError } {
+    PreparedRequest<ChatCompletion> { method: http.Method.Get, path: ChatCompletionPath(completionId)? }
+}
+
+pub fn PrepareUpdateChatCompletion(completionId: str, request: ChatCompletionUpdateRequest) -> PreparedRequest<ChatCompletion> fails { SdkError } {
+    PreparedRequest<ChatCompletion> { method: http.Method.Post, path: ChatCompletionPath(completionId)?, body: .Json { data: EncodeChatCompletionUpdate(request)? } }
+}
+
+pub fn PrepareListChatCompletions(request: ChatCompletionListRequest) -> PreparedRequest<ChatCompletionList> fails { SdkError } {
+    PreparedRequest<ChatCompletionList> { method: http.Method.Get, path: "/chat/completions", query: BuildChatCompletionListQuery(request)? }
+}
+
+pub fn PrepareDeleteChatCompletion(completionId: str) -> PreparedRequest<ChatCompletionDeleted> fails { SdkError } {
+    PreparedRequest<ChatCompletionDeleted> { method: http.Method.Delete, path: ChatCompletionPath(completionId)? }
+}
+
+pub fn PrepareListChatCompletionMessages(completionId: str, request: ChatMessageListRequest) -> PreparedRequest<ChatStoredMessageList> fails { SdkError } {
+    let path = ChatCompletionPath(completionId)?
+    PreparedRequest<ChatStoredMessageList> { method: http.Method.Get, path: "$path/messages", query: ChatPageQuery(request.after, request.limit, request.order)? }
+}
+
+pub fn PrepareCreateEmbedding(request: EmbeddingRequest) -> PreparedRequest<EmbeddingResponse> fails { SdkError } {
+    PreparedRequest<EmbeddingResponse> { method: http.Method.Post, path: "/embeddings", body: .Json { data: EncodeEmbeddingRequest(request)? } }
+}
+
+pub fn PrepareCreateModeration(request: ModerationRequest) -> PreparedRequest<ModerationResponse> fails { SdkError } {
+    PreparedRequest<ModerationResponse> { method: http.Method.Post, path: "/moderations", body: .Json { data: EncodeModerationRequest(request)? } }
+}
+
+pub fn SendPreparedEmbedding(op: PreparedRequest<EmbeddingResponse>, config: SdkConfig) -> EmbeddingResponse needs { http.Client } fails { SdkError } {
+    let response = op.SendRaw(config)?
+    let text = try { response.text()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+    DecodeEmbeddingResponse(text)?
+}
+
+pub fn SendPreparedEmbeddingDetailed(op: PreparedRequest<EmbeddingResponse>, config: SdkConfig) -> EmbeddingResponse needs { http.Client } fails { PreparedFailure } {
+    let response = op.SendRawDetailed(config)?
+    let text = try { response.text()? } catch {
+        e => { let _ = e; fail PreparedFailure.InvalidResponse { statusCode: response.status, requestId: response.headers.get("x-request-id"), body: PreparedErrorBody(response.body) } }
+    }
+    try { DecodeEmbeddingResponse(text)? } catch {
+        e => { let _ = e; fail PreparedFailure.InvalidResponse { statusCode: response.status, requestId: response.headers.get("x-request-id"), body: PreparedErrorBody(response.body) } }
+    }
+}

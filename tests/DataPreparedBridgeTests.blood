@@ -1,0 +1,18 @@
+namespace preparedtest
+
+test "PreparedDataBridgePreservesEndpointTypeStatusDetailsAndBetaHeaders" {
+    let cfg = openai.SdkConfig { apiKey: "test", baseUrl: "https://example.test/v1" }
+    let get = openai.PrepareGetVectorStore("store-1")?.AsPrepared()
+    let opts = openai.RequestOptions { timeout: .Some(http.ClientTimeout { headers_ms: 4000 }) }
+    let op = get.WithOptions(opts)?
+    let route = http.StubRoute.text(.Get,.Url { url:"https://example.test/v1/vector_stores/store-1" },404,r#"{"error":{"message":"missing store","code":"no_such_store"}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let notFound = try op.SendDetailed(cfg)
+        if notFound is .Err(.Status { error }) {
+            assert error.statusCode == 404 && error.kind == openai.APIStatusKind.NotFound && error.code == .Some("no_such_store")
+        } else { assert false }
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1 && requests[0].headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert requests[0].timeout.headers_ms == 4000
+    }
+}

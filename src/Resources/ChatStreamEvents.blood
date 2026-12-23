@@ -1,0 +1,66 @@
+namespace openai
+
+priv fn EmitChatStreamEvents(state: ChatStreamAccumulator, chunk: ChatCompletionChunk, mut completed: Vec<u64>, onEvent: ChatStreamEvent -> bool) -> bool fails { SdkError } {
+    if !onEvent(.Chunk { value: chunk.clone() }) { return false }
+    for choice in chunk.choices {
+        let .Some(offset) = FindChatChoice(state.choices, choice.index) else { fail SdkError.InvalidResponse }
+        let current = state.choices[offset]
+        if choice.delta.content is .Some(value) {
+            let snapshot: str = (current.content ?? "").clone()
+            if !onEvent(.ContentDelta { choiceIndex: choice.index, delta: value.clone(), snapshot }) { return false }
+        }
+        if choice.delta.refusal is .Some(value) {
+            let snapshot: str = (current.refusal ?? "").clone()
+            if !onEvent(.RefusalDelta { choiceIndex: choice.index, delta: value.clone(), snapshot }) { return false }
+        }
+        for toolDelta in choice.delta.GetToolCallDeltas()? {
+            let .Some(toolOffset) = FindChatTool(current.tools, toolDelta.index) else { fail SdkError.InvalidResponse }
+            let tool = current.tools[toolOffset]
+            if toolDelta.function is .Some(call) && call.arguments is .Some(delta) {
+                let snapshot: str = (tool.functionArguments ?? "").clone()
+                if !onEvent(.FunctionArgumentsDelta { choiceIndex: choice.index, toolIndex: tool.index, delta: delta.clone(), snapshot }) { return false }
+            }
+            if toolDelta.custom is .Some(call) && call.input is .Some(delta) {
+                let snapshot: str = (tool.customInput ?? "").clone()
+                if !onEvent(.CustomInputDelta { choiceIndex: choice.index, toolIndex: tool.index, delta: delta.clone(), snapshot }) { return false }
+            }
+        }
+        if choice.finishReason.is_some() {
+            let alreadyCompleted = false
+            for previous in completed { if previous == choice.index { alreadyCompleted = true } }
+            if alreadyCompleted { continue }
+            completed.push(choice.index)
+            if current.content is .Some(value) {
+                if !onEvent(.ContentDone { choiceIndex: choice.index, content: value.clone() }) { return false }
+            }
+            if current.refusal is .Some(value) {
+                if !onEvent(.RefusalDone { choiceIndex: choice.index, refusal: value.clone() }) { return false }
+            }
+            for tool in current.tools {
+                let call = FinishChatTool(tool)?
+                if call.function is .Some(function) {
+                    if !onEvent(.FunctionArgumentsDone { choiceIndex: choice.index, toolIndex: tool.index, call: function.clone() }) { return false }
+                }
+                if call.custom is .Some(custom) {
+                    if !onEvent(.CustomInputDone { choiceIndex: choice.index, toolIndex: tool.index, call: custom.clone() }) { return false }
+                }
+            }
+        }
+    }
+    true
+}
+
+pub fn StreamChatCompletionEvents(config: SdkConfig, params: ChatCompletionParams, onEvent: ChatStreamEvent -> bool) -> Option<ChatCompletion> needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionParams(params, true)?
+    let state = NewChatStreamAccumulator()
+    let completedChoices: Vec<u64> = []
+    let done = ConsumeChatCompletionEvents(config, body) { data =>
+        let chunk = DecodeChatCompletionChunk(data)?
+        state.PushChunk(chunk)?
+        EmitChatStreamEvents(state, chunk, mut completedChoices, onEvent)?
+    }?
+    if !done { return .None }
+    let completion = state.GetCompletion()?
+    let _ = onEvent(.Completion { value: completion.clone() })
+    .Some(completion)
+}

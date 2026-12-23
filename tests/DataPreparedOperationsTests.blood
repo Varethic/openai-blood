@@ -1,0 +1,417 @@
+namespace openai
+
+priv fn ReadDataTestBytes(move handle: http.BodyHandle) -> Vec<u8> needs { http.Client } fails { http.ClientError } {
+    defer http.Client.close_body_quiet(move handle)
+    let received: Vec<u8> = []
+    loop {
+        let part = http.Client.read_body(mut handle, 17)?
+        for byte in part.data { received.push(byte) }
+        if part.done { break }
+    }
+    move received
+}
+
+priv fn VerifyPreparedData<T: std.Json>(config: SdkConfig, op: DataOperation<T>, method: http.Method, url: str, fixture: str, expectedBody: http.ClientBody, beta: bool) -> T fails { http.InvalidHeader, http.ClientError, SdkError } {
+    let headers = http.ClientHeaders.new()
+    headers.set("X-Request-Id", "req-unit")?
+    let route = http.StubRoute.ok(method, .Url { url: url.clone() }, 201, move headers, std.bytes.of_str(fixture))
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let (ok, result): (bool, T) = provide { http.Client.Stub(move stub) } {
+        let good = http.ClientStubCtrl.request_count() == 0
+        let raw = op.SendRaw(config)?
+        good = good && raw.response.status == 201 && raw.response.headers.get("X-Request-Id") == .Some("req-unit")
+        good = good && raw.response.text()? == fixture
+        let got = raw.Parse()?
+        let opened = op.Open(config)?
+        let (status, streamHeaders, handle) = http.OpenedResponse.into_parts(move opened)
+        let received = ReadDataTestBytes(move handle)?
+        good = good && status == 201 && streamHeaders.get("X-Request-Id") == .Some("req-unit")
+        good = good && received == std.bytes.of_str(fixture) && http.ClientStubCtrl.open_body_count() == 0
+        good = good && http.ClientStubCtrl.request_count() == 2
+        let sent = http.ClientStubCtrl.requests()
+        good = good && sent[0].body == expectedBody && sent[1].body == expectedBody
+        good = good && sent[0].headers.get("Authorization") == .Some("Bearer offline")
+        if beta { good = good && sent[0].headers.get("OpenAI-Beta") == .Some("assistants=v2") }
+        (good, move got)
+    }
+    assert ok
+    result
+}
+
+test "PrepareCreateBatchUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateBatchRequest>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"fixture"}"#)?
+    let op = PrepareCreateBatch(input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/batches", r#"{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetBatchUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetBatch("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/batches/demo-id", r#"{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListBatchesUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListBatches(ListBatchesQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/batches?limit=3", r#"{"object":"list","data":[{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareCancelBatchUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareCancelBatch("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/batches/demo-id/cancel", r#"{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareCreateFineTuningJobUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateFineTuningJobRequest>(r#"{"model":"test-model","training_file":"fixture"}"#)?
+    let op = PrepareCreateFineTuningJob(input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/jobs", r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetFineTuningJobUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetFineTuningJob("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/fine_tuning/jobs/demo-id", r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListFineTuningJobsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListFineTuningJobs(ListFineTuningJobsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/fine_tuning/jobs?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareCancelFineTuningJobUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareCancelFineTuningJob("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/jobs/demo-id/cancel", r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListFineTuningJobEventsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListFineTuningJobEvents("demo-id", ListFineTuningJobEventsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/fine_tuning/jobs/demo-id/events?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"level":"fixture","message":"fixture","object":"test.object"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PreparePauseFineTuningJobUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PreparePauseFineTuningJob("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/jobs/demo-id/pause", r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareResumeFineTuningJobUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareResumeFineTuningJob("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/jobs/demo-id/resume", r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListFineTuningJobCheckpointsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListFineTuningJobCheckpoints("demo-id", ListFineTuningJobCheckpointsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/fine_tuning/jobs/demo-id/checkpoints?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","metrics":{},"object":"test.object","step_number":5}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareCreateCheckpointPermissionsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateCheckpointPermissionsRequest>(r#"{"project_ids":[]}"#)?
+    let op = PrepareCreateCheckpointPermissions("demo-id", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","project_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareGetCheckpointPermissionsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetCheckpointPermissions("demo-id", GetCheckpointPermissionsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions?limit=3", r#"{"data":[],"has_more":true,"object":"test.object"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 0
+}
+
+test "PrepareListCheckpointPermissionsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListCheckpointPermissions("demo-id", ListCheckpointPermissionsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","project_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareDeleteCheckpointPermissionUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareDeleteCheckpointPermission("demo-id", "demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Delete, "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions/demo-id", r#"{"id":"sample-id","deleted":true,"object":"test.object"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareRunFineTuningGraderUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<RunFineTuningGraderRequest>(r#"{"grader":{"type":"test"},"model_sample":"fixture"}"#)?
+    let op = PrepareRunFineTuningGrader(input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/alpha/graders/run", r#"{"metadata":{"errors":{"formula_parse_error":true,"invalid_variable_error":true,"other_error":true,"python_grader_runtime_error":true,"python_grader_server_error":true,"sample_parse_error":true,"truncated_observation_error":true,"unresponsive_reward_error":true},"execution_time":0.5,"name":"fixture","scores":{},"type":"fixture"},"reward":0.5,"sub_rewards":{}}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.reward == 0.5
+}
+
+test "PrepareValidateFineTuningGraderUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<ValidateFineTuningGraderRequest>(r#"{"grader":{"type":"test"}}"#)?
+    let op = PrepareValidateFineTuningGrader(input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/fine_tuning/alpha/graders/validate", r#"{}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.grader.is_none()
+}
+
+test "PrepareCreateEvalUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateEvalRequest>(r#"{"data_source_config":{"type":"test"},"testing_criteria":[]}"#)?
+    let op = PrepareCreateEval(input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/evals", r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetEvalUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetEval("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/evals/demo-id", r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareUpdateEvalUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<UpdateEvalRequest>(r#"{}"#)?
+    let op = PrepareUpdateEval("demo-id", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/evals/demo-id", r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListEvalsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListEvals(ListEvalsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/evals?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareDeleteEvalUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareDeleteEval("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Delete, "https://sdk.test/v1/evals/demo-id", r#"{"deleted":true,"eval_id":"fixture","object":"test.object"}"#, http.ClientBody.Empty, false)?
+    assert got.deleted == true
+}
+
+test "PrepareCreateEvalRunUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateEvalRunRequest>(r#"{"data_source":{"type":"test"}}"#)?
+    let op = PrepareCreateEvalRun("demo-id", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/evals/demo-id/runs", r#"{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#, http.ClientBody.Json { data: std.json.encode(input) }, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetEvalRunUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetEvalRun("demo-id", "run 1")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/evals/demo-id/runs/run%201", r#"{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListEvalRunsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListEvalRuns("demo-id", ListEvalRunsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/evals/demo-id/runs?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareDeleteEvalRunUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareDeleteEvalRun("demo-id", "run 1")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Delete, "https://sdk.test/v1/evals/demo-id/runs/run%201", r#"{}"#, http.ClientBody.Empty, false)?
+    assert got.deleted.is_none()
+}
+
+test "PrepareCancelEvalRunUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareCancelEvalRun("demo-id", "run 1")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/evals/demo-id/runs/run%201/cancel", r#"{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetEvalOutputItemUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetEvalOutputItem("demo-id", "run 1", "demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/evals/demo-id/runs/run%201/output_items/demo-id", r#"{"id":"sample-id","created_at":5,"datasource_item":{},"datasource_item_id":5,"eval_id":"fixture","object":"test.object","results":[],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[],"max_completion_tokens":5,"model":"test-model","output":[],"seed":5,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":5,"completion_tokens":5,"prompt_tokens":5,"total_tokens":5}},"status":"completed"}"#, http.ClientBody.Empty, false)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListEvalOutputItemsUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListEvalOutputItems("demo-id", "run 1", ListEvalOutputItemsQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/evals/demo-id/runs/run%201/output_items?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"datasource_item":{},"datasource_item_id":5,"eval_id":"fixture","object":"test.object","results":[],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[],"max_completion_tokens":5,"model":"test-model","output":[],"seed":5,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":5,"completion_tokens":5,"prompt_tokens":5,"total_tokens":5}},"status":"completed"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, false)?
+    assert got.data.len() == 1
+}
+
+test "PrepareCreateVectorStoreUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateVectorStoreRequest>(r#"{}"#)?
+    let op = PrepareCreateVectorStore(input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/vector_stores", r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}"#, http.ClientBody.Json { data: std.json.encode(input) }, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetVectorStoreUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetVectorStore("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/vector_stores/demo-id", r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}"#, http.ClientBody.Empty, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareUpdateVectorStoreUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<UpdateVectorStoreRequest>(r#"{}"#)?
+    let op = PrepareUpdateVectorStore("demo-id", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/vector_stores/demo-id", r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}"#, http.ClientBody.Json { data: std.json.encode(input) }, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListVectorStoresUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListVectorStores(ListVectorStoresQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/vector_stores?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, true)?
+    assert got.data.len() == 1
+}
+
+test "PrepareDeleteVectorStoreUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareDeleteVectorStore("demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Delete, "https://sdk.test/v1/vector_stores/demo-id", r#"{"id":"sample-id","deleted":true,"object":"test.object"}"#, http.ClientBody.Empty, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareSearchVectorStoreUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<SearchVectorStoreRequest>(r#"{"query":{"type":"test"}}"#)?
+    let op = PrepareSearchVectorStore("demo-id", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/vector_stores/demo-id/search", r#"{"object":"list","data":[{"content":[],"file_id":"fixture","filename":"fixture","score":0.5}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Json { data: std.json.encode(input) }, true)?
+    assert got.data.len() == 1
+}
+
+test "PrepareCreateVectorStoreFileUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateVectorStoreFileRequest>(r#"{"file_id":"fixture"}"#)?
+    let op = PrepareCreateVectorStoreFile("demo-id", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/vector_stores/demo-id/files", r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}"#, http.ClientBody.Json { data: std.json.encode(input) }, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetVectorStoreFileUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetVectorStoreFile("demo-id", "file/one")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone", r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}"#, http.ClientBody.Empty, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareUpdateVectorStoreFileUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<UpdateVectorStoreFileRequest>(r#"{"attributes":null}"#)?
+    let op = PrepareUpdateVectorStoreFile("demo-id", "file/one", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone", r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}"#, http.ClientBody.Json { data: std.json.encode(input) }, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListVectorStoreFilesUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListVectorStoreFiles("demo-id", ListVectorStoreFilesQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/vector_stores/demo-id/files?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, true)?
+    assert got.data.len() == 1
+}
+
+test "PrepareDeleteVectorStoreFileUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareDeleteVectorStoreFile("demo-id", "file/one")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Delete, "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone", r#"{"id":"sample-id","deleted":true,"object":"test.object"}"#, http.ClientBody.Empty, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetVectorStoreFileContentUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetVectorStoreFileContent("demo-id", "file/one")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone/content", r#"{"object":"list","data":[{}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, true)?
+    assert got.data.len() == 1
+}
+
+test "PrepareCreateVectorStoreFileBatchUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let input = std.json.decode<CreateVectorStoreFileBatchRequest>(r#"{}"#)?
+    let op = PrepareCreateVectorStoreFileBatch("demo-id", input)?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/vector_stores/demo-id/file_batches", r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"object":"test.object","status":"completed","vector_store_id":"fixture"}"#, http.ClientBody.Json { data: std.json.encode(input) }, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareGetVectorStoreFileBatchUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareGetVectorStoreFileBatch("demo-id", "demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/vector_stores/demo-id/file_batches/demo-id", r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"object":"test.object","status":"completed","vector_store_id":"fixture"}"#, http.ClientBody.Empty, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareCancelVectorStoreFileBatchUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareCancelVectorStoreFileBatch("demo-id", "demo-id")?
+    let got = VerifyPreparedData(cfg, op, http.Method.Post, "https://sdk.test/v1/vector_stores/demo-id/file_batches/demo-id/cancel", r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"object":"test.object","status":"completed","vector_store_id":"fixture"}"#, http.ClientBody.Empty, true)?
+    assert got.id == "sample-id"
+}
+
+test "PrepareListVectorStoreFileBatchFilesUsesIdenticalBufferedAndUnbufferedRoutes" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let op = PrepareListVectorStoreFileBatchFiles("demo-id", "demo-id", ListVectorStoreFileBatchFilesQuery { limit: .Some(3) })?
+    let got = VerifyPreparedData(cfg, op, http.Method.Get, "https://sdk.test/v1/vector_stores/demo-id/file_batches/demo-id/files?limit=3", r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#, http.ClientBody.Empty, true)?
+    assert got.data.len() == 1
+}
+
+test "DataOperationOverridesPreserveOrderAndRejectCredentialHeaders" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/vector_stores?limit=9&tag=a%20b&tag=c" }, 200, r#"{"data":[],"has_more":false}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let prepared = PrepareListVectorStores(ListVectorStoresQuery { limit: .Some(5) })?
+        let changed = prepared.WithOptions(DataRequestOptions { query: [QueryParam { name: "limit", value: "9" }, QueryParam { name: "tag", value: "a b" }, QueryParam { name: "tag", value: "c" }], headers: [QueryParam { name: "openai-beta", value: "fixture=1" }] })?
+        let page = changed.Send(config)?
+        assert page.data.len() == 0
+        assert http.ClientStubCtrl.requests()[0].headers.get("OpenAI-Beta") == .Some("fixture=1")
+        let injection = prepared.WithOptions(DataRequestOptions { headers: [QueryParam { name: "Authorization", value: "unsafe" }] })?
+        assert (try injection.SendRaw(config)) is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+test "DataOperationBodyExtrasOverrideTypedFieldsWithoutMutatingBlueprint" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/vector_stores", 200, r#"{"id":"s","object":"vector_store","created_at":0,"file_counts":{"cancelled":0,"completed":0,"failed":0,"in_progress":0,"total":0},"name":"one","status":"completed","usage_bytes":0}"#)
+        let op = PrepareCreateVectorStore(CreateVectorStoreRequest { name: .Some("original") })?
+        let more = std.json.decode<Map<str, std.json.Value>>(r#"{"name":"override","extra_nested":{"keep":true}}"#)?
+        let modified = op.WithOptions(DataRequestOptions { extraBody: .Some(move more) })?
+        let _ = modified.Send(cfg)?
+        let _ = op.Send(cfg)?
+        let rs = http.ClientStubCtrl.requests()
+        if rs[0].body is .Json { data } { assert data.contains(r#""name":"override""#) && data.contains(r#""extra_nested":{"keep":true}"#) } else { assert false }
+        if rs[1].body is .Json { data } { assert data == r#"{"name":"original"}"# } else { assert false }
+        let invalid = try PrepareGetBatch("id")?.WithOptions(DataRequestOptions { extraBody: .Some(Map.new()) })
+        assert invalid is .Err(SdkError.InvalidRequest)
+    }
+}
+test "DataRawSeparatesHttpSuccessFromDecoding" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_get("/v1/batches/b", 200, "not JSON")
+        let op = PrepareGetBatch("b")?
+        let r = op.SendRaw(cfg)?
+        assert r.response.text()? == "not JSON"
+        assert (try r.Parse()) is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

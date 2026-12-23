@@ -1,0 +1,237 @@
+namespace openai
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalSourceConfig {
+    @std.Json(rename: "custom")
+    Custom { @std.Json(rename: "item_schema") itemSchema: Map<str, std.json.Value>, @std.Json(rename: "include_sample_schema", omit_empty) includeSampleSchema: Option<bool> = .None },
+    @std.Json(rename: "logs")
+    Logs { @std.Json(omit_empty) metadata: Option<Map<str, std.json.Value>> = .None },
+    @std.Json(rename: "stored_completions")
+    StoredCompletions { @std.Json(omit_empty) metadata: Option<Map<str, std.json.Value>> = .None },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalStoredConfig {
+    @std.Json(rename: "custom")
+    Custom { schema: Map<str, std.json.Value> },
+    @std.Json(rename: "logs")
+    Logs { schema: Map<str, std.json.Value>, @std.Json(omit_empty) metadata: Option<Option<Map<str, str>>> = .None },
+    @std.Json(rename: "stored_completions")
+    StoredCompletions { schema: Map<str, std.json.Value>, @std.Json(omit_empty) metadata: Option<Option<Map<str, str>>> = .None },
+}
+
+@derive(std.Json)
+pub struct DataEvalRow {
+    pub item: Map<str, std.json.Value>
+    @std.Json(omit_empty)
+    pub sample: Option<Map<str, std.json.Value>> = .None
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalJsonlSource {
+    @std.Json(rename: "file_id")
+    FileId { id: str },
+    @std.Json(rename: "file_content")
+    FileContent { content: Vec<DataEvalRow> },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalCompletionsSource {
+    @std.Json(rename: "file_id")
+    FileId { id: str },
+    @std.Json(rename: "file_content")
+    FileContent { content: Vec<DataEvalRow> },
+    @std.Json(rename: "stored_completions")
+    StoredCompletions { @std.Json(rename: "created_after", omit_empty) createdAfter: Option<Option<i64>> = .None, @std.Json(rename: "created_before", omit_empty) createdBefore: Option<Option<i64>> = .None, @std.Json(omit_empty) limit: Option<Option<i64>> = .None, @std.Json(omit_empty) metadata: Option<Option<Map<str, str>>> = .None, @std.Json(omit_empty) model: Option<Option<str>> = .None },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalResponsesSource {
+    @std.Json(rename: "file_id")
+    FileId { id: str },
+    @std.Json(rename: "file_content")
+    FileContent { content: Vec<DataEvalRow> },
+    @std.Json(rename: "responses")
+    Responses { @std.Json(rename: "created_after", omit_empty) createdAfter: Option<Option<i64>> = .None, @std.Json(rename: "created_before", omit_empty) createdBefore: Option<Option<i64>> = .None, @std.Json(rename: "instructions_search", omit_empty) instructionsSearch: Option<Option<str>> = .None, @std.Json(omit_empty) metadata: Option<Option<std.json.Value>> = .None, @std.Json(omit_empty) model: Option<Option<str>> = .None, @std.Json(rename: "reasoning_effort", omit_empty) reasoningEffort: Option<Option<str>> = .None, @std.Json(omit_empty) temperature: Option<Option<f64>> = .None, @std.Json(omit_empty) tools: Option<Option<Vec<str>>> = .None, @std.Json(rename: "top_p", omit_empty) topP: Option<Option<f64>> = .None, @std.Json(omit_empty) users: Option<Option<Vec<str>>> = .None },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalInputMessages {
+    @std.Json(rename: "item_reference")
+    ItemReference { @std.Json(rename: "item_reference") itemReference: str },
+    @std.Json(rename: "template")
+    Template { template: Vec<DataGraderMessage> },
+}
+
+@derive(std.Json)
+pub struct DataEvalJsonSchema {
+    pub name: str
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None
+    @std.Json(omit_empty)
+    pub schema: Option<Map<str, std.json.Value>> = .None
+    @std.Json(omit_empty)
+    pub strict: Option<Option<bool>> = .None
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalChatFormat {
+    @std.Json(rename: "text")
+    Text,
+    @std.Json(rename: "json_object")
+    JsonObject,
+    @std.Json(rename: "json_schema")
+    JsonSchema { @std.Json(rename: "json_schema") jsonSchema: DataEvalJsonSchema },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalResponseFormat {
+    @std.Json(rename: "text")
+    Text,
+    @std.Json(rename: "json_object")
+    JsonObject,
+    @std.Json(rename: "json_schema")
+    JsonSchema { name: str, schema: Map<str, std.json.Value>, @std.Json(omit_empty) description: Option<str> = .None, @std.Json(omit_empty) strict: Option<Option<bool>> = .None },
+}
+
+@derive(std.Json)
+pub struct DataEvalResponseText {
+    @std.Json(omit_empty)
+    pub format: Option<DataEvalResponseFormat> = .None
+}
+
+@derive(std.Json)
+pub struct DataEvalFunctionDefinition {
+    pub name: str
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None
+    @std.Json(omit_empty)
+    pub parameters: Option<Map<str, std.json.Value>> = .None
+    @std.Json(omit_empty)
+    pub strict: Option<Option<bool>> = .None
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalFunctionTool {
+    @std.Json(rename: "function")
+    Function { function: DataEvalFunctionDefinition },
+}
+
+@derive(std.Json)
+pub struct DataEvalChatSampling {
+    @std.Json(rename: "max_completion_tokens", omit_empty)
+    pub maxCompletionTokens: Option<i64> = .None
+    @std.Json(rename: "reasoning_effort", omit_empty)
+    pub reasoningEffort: Option<Option<str>> = .None
+    @std.Json(rename: "response_format", omit_empty)
+    pub responseFormat: Option<DataEvalChatFormat> = .None
+    @std.Json(omit_empty)
+    pub seed: Option<i64> = .None
+    @std.Json(omit_empty)
+    pub temperature: Option<f64> = .None
+    @std.Json(omit_empty)
+    pub tools: Option<Vec<DataEvalFunctionTool>> = .None
+    @std.Json(rename: "top_p", omit_empty)
+    pub topP: Option<f64> = .None
+}
+
+@derive(std.Json)
+pub struct DataEvalResponsesSampling {
+    @std.Json(rename: "max_completion_tokens", omit_empty)
+    pub maxCompletionTokens: Option<i64> = .None
+    @std.Json(rename: "reasoning_effort", omit_empty)
+    pub reasoningEffort: Option<Option<str>> = .None
+    @std.Json(omit_empty)
+    pub seed: Option<i64> = .None
+    @std.Json(omit_empty)
+    pub temperature: Option<f64> = .None
+    @std.Json(omit_empty)
+    pub text: Option<DataEvalResponseText> = .None
+    @std.Json(omit_empty)
+    pub tools: Option<Vec<std.json.Value>> = .None
+    @std.Json(rename: "top_p", omit_empty)
+    pub topP: Option<f64> = .None
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalRunSource {
+    @std.Json(rename: "jsonl")
+    Jsonl { source: DataEvalJsonlSource },
+    @std.Json(rename: "completions")
+    Completions { source: DataEvalCompletionsSource, @std.Json(rename: "input_messages", omit_empty) inputMessages: Option<DataEvalInputMessages> = .None, @std.Json(omit_empty) model: Option<str> = .None, @std.Json(rename: "sampling_params", omit_empty) samplingParams: Option<DataEvalChatSampling> = .None },
+    @std.Json(rename: "responses")
+    Responses { source: DataEvalResponsesSource, @std.Json(rename: "input_messages", omit_empty) inputMessages: Option<DataEvalInputMessages> = .None, @std.Json(omit_empty) model: Option<str> = .None, @std.Json(rename: "sampling_params", omit_empty) samplingParams: Option<DataEvalResponsesSampling> = .None },
+}
+
+@derive(std.Json)
+pub struct DataTypedEvalRequest {
+    @std.Json(rename: "data_source_config")
+    pub dataSourceConfig: DataEvalSourceConfig
+    @std.Json(rename: "testing_criteria")
+    pub testingCriteria: Vec<DataEvalCriterion>
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<Map<str, str>>> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedEvalRunRequest {
+    @std.Json(rename: "data_source")
+    pub dataSource: DataEvalRunSource
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<Map<str, str>>> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedEval {
+    pub id: str
+    @std.Json(rename: "created_at")
+    pub createdAt: i64
+    @std.Json(rename: "data_source_config")
+    pub dataSourceConfig: DataEvalStoredConfig
+    pub metadata: Option<Map<str, str>> = .None
+    pub name: str
+    @std.Json(rename: "object")
+    pub objectType: str
+    @std.Json(rename: "testing_criteria")
+    pub testingCriteria: Vec<DataSingleGrader>
+}
+
+@derive(std.Json)
+pub struct DataTypedEvalRun {
+    pub id: str
+    @std.Json(rename: "created_at")
+    pub createdAt: i64
+    @std.Json(rename: "data_source")
+    pub dataSource: DataEvalRunSource
+    pub error: EvalAPIError
+    @std.Json(rename: "eval_id")
+    pub evalId: str
+    pub metadata: Option<Map<str, str>> = .None
+    pub model: str
+    pub name: str
+    @std.Json(rename: "object")
+    pub objectType: str
+    @std.Json(rename: "per_model_usage")
+    pub perModelUsage: Vec<EvalRunPerModelUsage>
+    @std.Json(rename: "per_testing_criteria_results")
+    pub perTestingCriteriaResults: Vec<EvalRunPerTestingCriteriaResult>
+    @std.Json(rename: "report_url")
+    pub reportUrl: str
+    @std.Json(rename: "result_counts")
+    pub resultCounts: EvalRunResultCounts
+    pub status: str
+}

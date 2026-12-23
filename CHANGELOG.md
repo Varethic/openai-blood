@@ -4,6 +4,24 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.8.0] - 2026-12-24
+
+### Added
+- SDK configuration from explicitly injected process environment, organization/project, default safe query/headers and timeouts.
+- Generic credential-free PreparedRequest, per-call typed options, buffered raw/owned streaming responses, structured status-specific errors retaining request ID and body without logging secrets; opt-in bounded retry with deadline, retries limited to safe/replay-authorized methods and idempotency keys.
+- Bounded structured concurrent request execution, cancellation and ordered typed outcomes using Blood tasks (not Python asyncio).
+- Prepared Models and all eight common AI operations; expanded Chat inputs/tools/multimodal fields, response types, parsed caller schema, lazy pagination, streaming event and multi-choice delta/final accumulation.
+- All 46 data operation preparations and shared typed/raw/open dispatch, typed grader/eval/training/vector variants.
+- Azure-compatible REST configuration, deployment routing, API key / Entra credential adapters and explicit refresh; trusted single-hop transport required.
+
+### Changed
+- New pre-1.0 expanded response records, including nested Chat usage, may be non-Copy. Existing text-only request entry points remain available.
+- Earlier changelog lint counts corrected using complete integrated logs: v0.6.0 had 28 dependency + 9 SDK advisories, v0.7.0 had 28 dependency + 93 SDK advisories; both exited 0, no errors or warnings.
+
+### Verification
+- Blood 0.0.20 native offline suite 1,356/1,356 (637 fresh, 719 cache in final exact snapshot), independent external consumer 9/9. Check and lint exited 0; 28 dependency and 93 SDK advisories, mostly generated unused-fails annotations. REST checker 429/429 names, 427 distinct routes, 2 deprecated extras.
+- No production/native TLS or WebSocket, Python async, exhaustive nested schema or live Azure claim. Retry is explicit; compatibility wrappers may retain coarse errors.
+
 ## [0.7.0] - 2026-12-24
 
 ### Added
@@ -13,7 +31,7 @@ OpenAI SDK parity.
 - 132 Responses WebSocket server event DTO fixtures, five socket/transport validation cases, and 394 source-mapped Responses/Conversations polymorphic top-level shape classes/decoders with 397 codec/validation tests.
 
 ### Verification
-- Blood 0.0.20: 1,216/1,216 integrated native offline tests (all-reaching), 8/8 independent external consumer tests; check/lint passed (28 upstream dependency advisories only).
+- Blood 0.0.20: 1,216/1,216 integrated native offline tests (all-reaching), 8/8 independent external consumer tests; check/lint exited 0 (28 dependency + 93 SDK advisories).
 - REST binding denominator remains 429/429 (427 distinct routes). Typed top-level shape coverage with selected dynamic nested values, offline sockets/SSE, not full Python nested schema, live native TLS/WebSocket or async parity.
 
 ## [0.6.0] - 2026-12-24
@@ -27,7 +45,7 @@ OpenAI SDK parity.
 - Allow zero-byte chunked upload completion and preserve explicit binary content negotiation.
 
 ### Verification
-- Blood 0.0.20: 550/550 native offline SDK tests, 7/7 independent external consumer tests; check/lint passed (28 upstream-only advisories).
+- Blood 0.0.20: 550/550 native offline SDK tests, 7/7 independent external consumer tests; check/lint exited 0 (28 dependency + 9 SDK advisories).
 - Every pinned method has a concrete binding, not a claim of full Python behavior/schema, live provider, native TLS/WebSocket or async parity.
 
 ## [0.5.0] - 2026-12-24

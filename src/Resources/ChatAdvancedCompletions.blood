@@ -1,0 +1,358 @@
+namespace openai
+
+priv fn ChatJson<T: std.Json>(value: T) -> std.json.Value fails { SdkError } {
+    try { std.json.decode<std.json.Value>(std.json.encode(value))? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidRequest
+    }
+}
+
+priv fn ChatPushOptional<T: std.Json>(mut object: std.json.ObjectBuilder, name: str, value: Option<T>) fails { SdkError } {
+    if value is .Some(item) { object.push(name, ChatJson(item)?) }
+}
+
+priv fn ChatKindValue(kind: str) -> std.json.Value {
+    let object = std.json.object()
+    object.push("type", .Str { value: kind.clone() })
+    std.json.ObjectBuilder.finish(move object)
+}
+
+priv fn ChatTaggedValue(kind: str, name: str, value: std.json.Value) -> std.json.Value {
+    let object = std.json.object()
+    object.push("type", .Str { value: kind.clone() })
+    object.push(name, value)
+    std.json.ObjectBuilder.finish(move object)
+}
+
+priv fn ChatNameValue(name: str) -> std.json.Value fails { SdkError } {
+    if name.trim().is_empty() || name.len() > 64 { fail .InvalidRequest }
+    let object = std.json.object()
+    object.push("name", .Str { value: name.clone() })
+    std.json.ObjectBuilder.finish(move object)
+}
+
+priv fn PushChatBreakpoint(mut object: std.json.ObjectBuilder, enabled: bool, ttl: Option<ChatBreakpointTtl>) fails { SdkError } {
+    if enabled || ttl.is_some() {
+        let value = std.json.object()
+        value.push("mode", .Str { value: "explicit" })
+        ChatPushOptional(mut value, "ttl", ttl)?
+        object.push("prompt_cache_breakpoint", std.json.ObjectBuilder.finish(move value))
+    }
+}
+
+pub fn EncodeChatContentPart(part: ChatContentPart) -> std.json.Value fails { SdkError } {
+    let object = std.json.object()
+    match part {
+        .Text(value) => {
+            object.push("type", .Str { value: "text" })
+            object.push("text", .Str { value: value.text.clone() })
+            PushChatBreakpoint(mut object, value.explicitCacheBreakpoint, value.breakpoint)?
+        },
+        .Image(value) => {
+            if value.url.trim().is_empty() { fail SdkError.InvalidRequest }
+            object.push("type", .Str { value: "image_url" })
+            let data = std.json.object()
+            data.push("url", .Str { value: value.url.clone() })
+            ChatPushOptional(mut data, "detail", value.detail)?
+            object.push("image_url", std.json.ObjectBuilder.finish(move data))
+            PushChatBreakpoint(mut object, value.explicitCacheBreakpoint, value.breakpoint)?
+        },
+        .InputAudio(value) => {
+            if value.data.is_empty() { fail SdkError.InvalidRequest }
+            object.push("type", .Str { value: "input_audio" })
+            let data = std.json.object()
+            data.push("data", .Str { value: value.data.clone() })
+            data.push("format", ChatJson(value.format)?)
+            object.push("input_audio", std.json.ObjectBuilder.finish(move data))
+            PushChatBreakpoint(mut object, value.explicitCacheBreakpoint, value.breakpoint)?
+        },
+        .File(value) => {
+            if value.fileData.is_none() && value.fileId.is_none() { fail SdkError.InvalidRequest }
+            object.push("type", .Str { value: "file" })
+            let data = std.json.object()
+            ChatPushOptional(mut data, "file_data", value.fileData)?
+            ChatPushOptional(mut data, "file_id", value.fileId)?
+            ChatPushOptional(mut data, "filename", value.filename)?
+            object.push("file", std.json.ObjectBuilder.finish(move data))
+            PushChatBreakpoint(mut object, value.explicitCacheBreakpoint, value.breakpoint)?
+        },
+        .Refusal(text) => {
+            object.push("type", .Str { value: "refusal" })
+            object.push("refusal", .Str { value: text.clone() })
+        },
+    }
+    std.json.ObjectBuilder.finish(move object)
+}
+
+priv fn ChatContentValue(content: ChatContent, role: ChatRole) -> std.json.Value fails { SdkError } {
+    match content {
+        .Text(value) => .Str { value: value.clone() },
+        .Parts(values) => {
+            if values.is_empty() || role == .Function { fail SdkError.InvalidRequest }
+            let parts: Vec<std.json.Value> = []
+            for part in values {
+                match part {
+                    .Text { .. } => {},
+                    .Refusal { .. } => { if role != .Assistant { fail SdkError.InvalidRequest } },
+                    _ => { if role != .User { fail SdkError.InvalidRequest } },
+                }
+                parts.push(EncodeChatContentPart(part)?)
+            }
+            ChatJson(parts)?
+        },
+    }
+}
+
+priv fn ValidateChatToolCall(call: ChatToolCall) fails { SdkError } {
+    if call.id.is_empty() { fail .InvalidRequest }
+    match call.kind {
+        .Function => {
+            if call.function.is_none() || call.custom.is_some() { fail SdkError.InvalidRequest }
+            let .Some(func) = call.function else { fail SdkError.InvalidRequest }
+            if func.name.trim().is_empty() { fail SdkError.InvalidRequest }
+        },
+        .Custom => {
+            if call.custom.is_none() || call.function.is_some() { fail SdkError.InvalidRequest }
+            let .Some(custom) = call.custom else { fail SdkError.InvalidRequest }
+            if custom.name.trim().is_empty() { fail SdkError.InvalidRequest }
+        },
+    }
+}
+
+pub fn EncodeChatInputMessage(message: ChatInputMessage) -> std.json.Value fails { SdkError } {
+    let object = std.json.object()
+    object.push("role", ChatJson(message.role)?)
+    if message.content is .Some(content) {
+        object.push("content", ChatContentValue(content, message.role)?)
+    } else {
+        if message.role == .Function { object.push("content", .Null) }
+        else if message.role != .Assistant { fail .InvalidRequest }
+        else if message.toolCalls.is_none() && message.functionCall.is_none() && message.refusal.is_none() && message.audio.is_none() { fail .InvalidRequest }
+    }
+    if message.role == .Function && message.name.is_none() { fail .InvalidRequest }
+    if message.role == .Tool {
+        if message.name.is_some() { fail .InvalidRequest }
+        let .Some(id) = message.toolCallId else { fail SdkError.InvalidRequest }
+        if id.is_empty() { fail .InvalidRequest }
+    } else if message.toolCallId.is_some() { fail .InvalidRequest }
+    if message.role != .Assistant && (message.toolCalls.is_some() || message.functionCall.is_some() || message.refusal.is_some() || message.audio.is_some()) {
+        fail .InvalidRequest
+    }
+    if message.toolCalls is .Some(calls) {
+        for call in calls { ValidateChatToolCall(call)? }
+    }
+    ChatPushOptional(mut object, "name", message.name)?
+    ChatPushOptional(mut object, "audio", message.audio)?
+    ChatPushOptional(mut object, "function_call", message.functionCall)?
+    ChatPushOptional(mut object, "refusal", message.refusal)?
+    ChatPushOptional(mut object, "tool_calls", message.toolCalls)?
+    ChatPushOptional(mut object, "tool_call_id", message.toolCallId)?
+    std.json.ObjectBuilder.finish(move object)
+}
+
+priv fn ChatAudioOutputValue(audio: ChatAudioOutput) -> std.json.Value fails { SdkError } {
+    let object = std.json.object()
+    object.push("format", ChatJson(audio.format)?)
+    match audio.voice {
+        .Name(value) => {
+            if value.is_empty() { fail SdkError.InvalidRequest }
+            object.push("voice", .Str { value: value.clone() })
+        },
+        .Id(value) => {
+            if value.is_empty() { fail SdkError.InvalidRequest }
+            let id = std.json.object()
+            id.push("id", .Str { value: value.clone() })
+            object.push("voice", std.json.ObjectBuilder.finish(move id))
+        },
+    }
+    std.json.ObjectBuilder.finish(move object)
+}
+
+priv fn ChatFunctionChoiceValue(choice: ChatFunctionChoice) -> std.json.Value fails { SdkError } {
+    match choice {
+        .None => .Str { value: "none" },
+        .Auto => .Str { value: "auto" },
+        .Named(name) => ChatNameValue(name)?,
+    }
+}
+
+priv fn ChatPredictionValue(content: ChatContent) -> std.json.Value fails { SdkError } {
+    ChatTaggedValue("content", "content", ChatContentValue(content, .Developer)?)
+}
+
+priv fn ChatResponseFormatValue(format: ChatResponseFormat) -> std.json.Value fails { SdkError } {
+    match format {
+        .Text => ChatKindValue("text"),
+        .JsonObject => ChatKindValue("json_object"),
+        .JsonSchema(value) => {
+            let _ = ChatNameValue(value.name)?
+            ChatTaggedValue("json_schema", "json_schema", ChatJson(value)?)
+        },
+    }
+}
+
+priv fn ChatStopValue(stop: ChatStop) -> std.json.Value fails { SdkError } {
+    match stop {
+        .Null => .Null,
+        .Text(value) => .Str { value: value.clone() },
+        .Texts(values) => {
+            if values.len() > 4 { fail SdkError.InvalidRequest }
+            ChatJson(values)?
+        },
+    }
+}
+
+priv fn ChatCustomFormatValue(format: ChatCustomToolFormat) -> std.json.Value fails { SdkError } {
+    match format {
+        .Text => ChatKindValue("text"),
+        .Grammar { definition, syntax } => {
+            if definition.is_empty() { fail SdkError.InvalidRequest }
+            let object = std.json.object()
+            object.push("definition", .Str { value: definition.clone() })
+            object.push("syntax", ChatJson(syntax)?)
+            ChatTaggedValue("grammar", "grammar", std.json.ObjectBuilder.finish(move object))
+        },
+    }
+}
+
+pub fn EncodeChatToolDefinition(tool: ChatToolDefinition) -> std.json.Value fails { SdkError } {
+    match tool {
+        .Function(value) => {
+            let _ = ChatNameValue(value.name)?
+            ChatTaggedValue("function", "function", ChatJson(value)?)
+        },
+        .Custom(value) => {
+            let _ = ChatNameValue(value.name)?
+            let data = std.json.object()
+            data.push("name", .Str { value: value.name.clone() })
+            ChatPushOptional(mut data, "description", value.description)?
+            if value.format is .Some(format) { data.push("format", ChatCustomFormatValue(format)?) }
+            ChatTaggedValue("custom", "custom", std.json.ObjectBuilder.finish(move data))
+        },
+    }
+}
+
+priv fn ChatToolsValue(tools: Vec<ChatToolDefinition>) -> std.json.Value fails { SdkError } {
+    let values: Vec<std.json.Value> = []
+    for tool in tools { values.push(EncodeChatToolDefinition(tool)?) }
+    ChatJson(values)?
+}
+
+priv fn ChatToolChoiceValue(choice: ChatToolChoice) -> std.json.Value fails { SdkError } {
+    match choice {
+        .None => .Str { value: "none" },
+        .Auto => .Str { value: "auto" },
+        .Required => .Str { value: "required" },
+        .Function(name) => ChatTaggedValue("function", "function", ChatNameValue(name)?),
+        .Custom(name) => ChatTaggedValue("custom", "custom", ChatNameValue(name)?),
+        .Allowed(value) => ChatTaggedValue("allowed_tools", "allowed_tools", ChatJson(value)?),
+    }
+}
+
+pub fn EncodeChatCompletionParams(params: ChatCompletionParams, streaming: bool) -> str fails { SdkError } {
+    if params.model.trim().is_empty() || params.messages.is_empty() { fail .InvalidRequest }
+    if params.n is .Some(value) && value == 0 { fail .InvalidRequest }
+    if params.maxCompletionTokens is .Some(value) && value == 0 { fail .InvalidRequest }
+    if params.maxTokens is .Some(value) && value == 0 { fail .InvalidRequest }
+    if params.temperature is .Some(value) && !(value >= 0.0 && value <= 2.0) { fail .InvalidRequest }
+    if params.topP is .Some(value) && !(value >= 0.0 && value <= 1.0) { fail .InvalidRequest }
+    if params.frequencyPenalty is .Some(value) && !(value >= -2.0 && value <= 2.0) { fail .InvalidRequest }
+    if params.presencePenalty is .Some(value) && !(value >= -2.0 && value <= 2.0) { fail .InvalidRequest }
+    if params.topLogprobs is .Some(value) && value > 20 { fail .InvalidRequest }
+    if params.metadata is .Some(value) && value.len() > 16 { fail .InvalidRequest }
+    if params.streamOptions.is_some() && !streaming { fail .InvalidRequest }
+    if params.webSearchOptions is .Some(search) && search.userLocation is .Some(location) && location.kind != "approximate" { fail .InvalidRequest }
+    let values: Vec<std.json.Value> = []
+    for message in params.messages { values.push(EncodeChatInputMessage(message)?) }
+    let object = std.json.object()
+    object.push("messages", ChatJson(values)?)
+    object.push("model", .Str { value: params.model.clone() })
+    object.push("stream", .Bool { value: streaming })
+    if params.audio is .Some(value) { object.push("audio", ChatAudioOutputValue(value)?) }
+    ChatPushOptional(mut object, "frequency_penalty", params.frequencyPenalty)?
+    if params.functionCall is .Some(value) { object.push("function_call", ChatFunctionChoiceValue(value)?) }
+    ChatPushOptional(mut object, "functions", params.functions)?
+    ChatPushOptional(mut object, "logit_bias", params.logitBias)?
+    ChatPushOptional(mut object, "logprobs", params.logprobs)?
+    ChatPushOptional(mut object, "max_completion_tokens", params.maxCompletionTokens)?
+    ChatPushOptional(mut object, "max_tokens", params.maxTokens)?
+    ChatPushOptional(mut object, "metadata", params.metadata)?
+    ChatPushOptional(mut object, "modalities", params.modalities)?
+    ChatPushOptional(mut object, "moderation", params.moderation)?
+    ChatPushOptional(mut object, "n", params.n)?
+    ChatPushOptional(mut object, "parallel_tool_calls", params.parallelToolCalls)?
+    if params.prediction is .Some(value) { object.push("prediction", ChatPredictionValue(value)?) }
+    ChatPushOptional(mut object, "presence_penalty", params.presencePenalty)?
+    ChatPushOptional(mut object, "prompt_cache_key", params.promptCacheKey)?
+    ChatPushOptional(mut object, "prompt_cache_options", params.promptCacheOptions)?
+    ChatPushOptional(mut object, "prompt_cache_retention", params.promptCacheRetention)?
+    ChatPushOptional(mut object, "reasoning_effort", params.reasoningEffort)?
+    if params.responseFormat is .Some(value) { object.push("response_format", ChatResponseFormatValue(value)?) }
+    ChatPushOptional(mut object, "safety_identifier", params.safetyIdentifier)?
+    ChatPushOptional(mut object, "seed", params.seed)?
+    ChatPushOptional(mut object, "service_tier", params.serviceTier)?
+    if params.stop is .Some(value) { object.push("stop", ChatStopValue(value)?) }
+    ChatPushOptional(mut object, "store", params.store)?
+    ChatPushOptional(mut object, "stream_options", params.streamOptions)?
+    ChatPushOptional(mut object, "temperature", params.temperature)?
+    if params.toolChoice is .Some(value) { object.push("tool_choice", ChatToolChoiceValue(value)?) }
+    if params.tools is .Some(value) { object.push("tools", ChatToolsValue(value)?) }
+    ChatPushOptional(mut object, "top_logprobs", params.topLogprobs)?
+    ChatPushOptional(mut object, "top_p", params.topP)?
+    ChatPushOptional(mut object, "user", params.user)?
+    ChatPushOptional(mut object, "verbosity", params.verbosity)?
+    ChatPushOptional(mut object, "web_search_options", params.webSearchOptions)?
+    std.json.encode(std.json.ObjectBuilder.finish(move object))
+}
+
+@derive(std.Json, Copy)
+priv struct ChatRawStreamFlag {
+    priv stream: Option<bool> = .None
+}
+
+priv fn ValidateRawChatBody(body: str, streaming: bool) fails { SdkError } {
+    let value = try { std.json.decode<std.json.Value>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidRequest
+    }
+    if !(value is .Object { .. }) { fail .InvalidRequest }
+    let flag = try { std.json.decode<ChatRawStreamFlag>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidRequest
+    }
+    if (flag.stream ?? false) != streaming { fail .InvalidRequest }
+}
+
+pub fn CreateChatCompletionRaw(config: SdkConfig, body: str) -> std.json.Value needs { http.Client } fails { SdkError } {
+    ValidateRawChatBody(body, false)?
+    let response = PostJson(config, "/chat/completions", body)?
+    let value = try { std.json.decode<std.json.Value>(response)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    if !(value is .Object { .. }) { fail .InvalidResponse }
+    value
+}
+
+pub fn CreateChatCompletionWithParams(config: SdkConfig, params: ChatCompletionParams) -> ChatCompletion needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionParams(params, false)?
+    DecodeChatCompletion(PostJson(config, "/chat/completions", body)?)?
+}
+
+pub fn ParseChatCompletionText<T: std.Json>(completion: ChatCompletion, choiceIndex: u64) -> T fails { SdkError } {
+    for choice in completion.choices {
+        if choice.index != choiceIndex { continue }
+        if choice.finishReason == "length" || choice.finishReason == "content_filter" || choice.message.refusal.is_some() { fail .InvalidResponse }
+        let .Some(content) = choice.message.content else { fail SdkError.InvalidResponse }
+        return try { std.json.decode<T>(content)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    }
+    fail .InvalidResponse
+}
+
+pub fn CreateParsedChatCompletion<T: std.Json>(config: SdkConfig, params: ChatCompletionParams, choiceIndex: u64) -> ChatParsedCompletion<T> needs { http.Client } fails { SdkError } {
+    let .Some(format) = params.responseFormat else { fail SdkError.InvalidRequest }
+    if !(format is .JsonSchema { .. }) && !(format is .JsonObject) { fail .InvalidRequest }
+    let completion = CreateChatCompletionWithParams(config, params)?
+    let parsed = ParseChatCompletionText<T>(completion, choiceIndex)?
+    ChatParsedCompletion<T> { completion, parsed }
+}
+
+pub fn ParseChatFunctionArguments<T: std.Json>(call: ChatFunctionCall) -> T fails { SdkError } {
+    try { std.json.decode<T>(call.arguments)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+}

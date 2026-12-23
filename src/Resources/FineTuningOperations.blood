@@ -1,150 +1,57 @@
 namespace openai
 
 pub fn CreateFineTuningJob(config: SdkConfig, request: CreateFineTuningJobRequest) -> FineTuningJob needs { http.Client } fails { SdkError } {
-    let path: str = "/fine_tuning/jobs"
-    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .Some(std.json.encode(request)))?
-    DecodeDataResource<FineTuningJob>(result)?
+    PrepareCreateFineTuningJob(request)?.Send(config)?
 }
 
 pub fn GetFineTuningJob(config: SdkConfig, fineTuningJobId: str) -> FineTuningJob needs { http.Client } fails { SdkError } {
-    let fineTuningJobIdSegment = EncodePathSegment(fineTuningJobId)?
-    let path: str = "/fine_tuning/jobs/$fineTuningJobIdSegment"
-    let result = RequestJsonWithQuery(config, http.Method.Get, path, [], .None)?
-    DecodeDataResource<FineTuningJob>(result)?
+    PrepareGetFineTuningJob(fineTuningJobId)?.Send(config)?
 }
 
 pub fn ListFineTuningJobs(config: SdkConfig, options: ListFineTuningJobsQuery) -> DataPage<FineTuningJob> needs { http.Client } fails { SdkError } {
-    let path: str = "/fine_tuning/jobs"
-    let query: Vec<QueryParam> = []
-    if options.after is .Some(value) {
-        query.push(QueryParam { name: "after", value: value.clone() })
-    }
-    if options.limit is .Some(value) {
-        query.push(QueryParam { name: "limit", value: std.json.encode(value) })
-    }
-    if options.metadata is .Some(values) {
-        for key in values.keys_view() {
-            if values.lookup(key) is .Some(value) {
-                query.push(QueryParam { name: "metadata[$key]", value: value.clone() })
-            }
-        }
-    }
-    let result = RequestJsonWithQuery(config, http.Method.Get, path, query, .None)?
-    DecodeDataResource<DataPage<FineTuningJob>>(result)?
+    PrepareListFineTuningJobs(options)?.Send(config)?
 }
 
 pub fn CancelFineTuningJob(config: SdkConfig, fineTuningJobId: str) -> FineTuningJob needs { http.Client } fails { SdkError } {
-    let fineTuningJobIdSegment = EncodePathSegment(fineTuningJobId)?
-    let path: str = "/fine_tuning/jobs/$fineTuningJobIdSegment/cancel"
-    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .None)?
-    DecodeDataResource<FineTuningJob>(result)?
+    PrepareCancelFineTuningJob(fineTuningJobId)?.Send(config)?
 }
 
 pub fn ListFineTuningJobEvents(config: SdkConfig, fineTuningJobId: str, options: ListFineTuningJobEventsQuery) -> DataPage<FineTuningJobEvent> needs { http.Client } fails { SdkError } {
-    let fineTuningJobIdSegment = EncodePathSegment(fineTuningJobId)?
-    let path: str = "/fine_tuning/jobs/$fineTuningJobIdSegment/events"
-    let query: Vec<QueryParam> = []
-    if options.after is .Some(value) {
-        query.push(QueryParam { name: "after", value: value.clone() })
-    }
-    if options.limit is .Some(value) {
-        query.push(QueryParam { name: "limit", value: std.json.encode(value) })
-    }
-    let result = RequestJsonWithQuery(config, http.Method.Get, path, query, .None)?
-    DecodeDataResource<DataPage<FineTuningJobEvent>>(result)?
+    PrepareListFineTuningJobEvents(fineTuningJobId, options)?.Send(config)?
 }
 
 pub fn PauseFineTuningJob(config: SdkConfig, fineTuningJobId: str) -> FineTuningJob needs { http.Client } fails { SdkError } {
-    let fineTuningJobIdSegment = EncodePathSegment(fineTuningJobId)?
-    let path: str = "/fine_tuning/jobs/$fineTuningJobIdSegment/pause"
-    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .None)?
-    DecodeDataResource<FineTuningJob>(result)?
+    PreparePauseFineTuningJob(fineTuningJobId)?.Send(config)?
 }
 
 pub fn ResumeFineTuningJob(config: SdkConfig, fineTuningJobId: str) -> FineTuningJob needs { http.Client } fails { SdkError } {
-    let fineTuningJobIdSegment = EncodePathSegment(fineTuningJobId)?
-    let path: str = "/fine_tuning/jobs/$fineTuningJobIdSegment/resume"
-    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .None)?
-    DecodeDataResource<FineTuningJob>(result)?
+    PrepareResumeFineTuningJob(fineTuningJobId)?.Send(config)?
 }
 
 pub fn ListFineTuningJobCheckpoints(config: SdkConfig, fineTuningJobId: str, options: ListFineTuningJobCheckpointsQuery) -> DataPage<FineTuningJobCheckpoint> needs { http.Client } fails { SdkError } {
-    let fineTuningJobIdSegment = EncodePathSegment(fineTuningJobId)?
-    let path: str = "/fine_tuning/jobs/$fineTuningJobIdSegment/checkpoints"
-    let query: Vec<QueryParam> = []
-    if options.after is .Some(value) {
-        query.push(QueryParam { name: "after", value: value.clone() })
-    }
-    if options.limit is .Some(value) {
-        query.push(QueryParam { name: "limit", value: std.json.encode(value) })
-    }
-    let result = RequestJsonWithQuery(config, http.Method.Get, path, query, .None)?
-    DecodeDataResource<DataPage<FineTuningJobCheckpoint>>(result)?
+    PrepareListFineTuningJobCheckpoints(fineTuningJobId, options)?.Send(config)?
 }
 
 pub fn CreateCheckpointPermissions(config: SdkConfig, fineTunedModelCheckpoint: str, request: CreateCheckpointPermissionsRequest) -> DataPage<CheckpointPermission> needs { http.Client } fails { SdkError } {
-    let fineTunedModelCheckpointSegment = EncodePathSegment(fineTunedModelCheckpoint)?
-    let path: str = "/fine_tuning/checkpoints/$fineTunedModelCheckpointSegment/permissions"
-    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .Some(std.json.encode(request)))?
-    DecodeDataResource<DataPage<CheckpointPermission>>(result)?
+    PrepareCreateCheckpointPermissions(fineTunedModelCheckpoint, request)?.Send(config)?
 }
 
 pub fn GetCheckpointPermissions(config: SdkConfig, fineTunedModelCheckpoint: str, options: GetCheckpointPermissionsQuery) -> CheckpointPermissions needs { http.Client } fails { SdkError } {
-    let fineTunedModelCheckpointSegment = EncodePathSegment(fineTunedModelCheckpoint)?
-    let path: str = "/fine_tuning/checkpoints/$fineTunedModelCheckpointSegment/permissions"
-    let query: Vec<QueryParam> = []
-    if options.after is .Some(value) {
-        query.push(QueryParam { name: "after", value: value.clone() })
-    }
-    if options.limit is .Some(value) {
-        query.push(QueryParam { name: "limit", value: std.json.encode(value) })
-    }
-    if options.order is .Some(value) {
-        query.push(QueryParam { name: "order", value: value.clone() })
-    }
-    if options.projectId is .Some(value) {
-        query.push(QueryParam { name: "project_id", value: value.clone() })
-    }
-    let result = RequestJsonWithQuery(config, http.Method.Get, path, query, .None)?
-    DecodeDataResource<CheckpointPermissions>(result)?
+    PrepareGetCheckpointPermissions(fineTunedModelCheckpoint, options)?.Send(config)?
 }
 
 pub fn ListCheckpointPermissions(config: SdkConfig, fineTunedModelCheckpoint: str, options: ListCheckpointPermissionsQuery) -> DataPage<CheckpointPermission> needs { http.Client } fails { SdkError } {
-    let fineTunedModelCheckpointSegment = EncodePathSegment(fineTunedModelCheckpoint)?
-    let path: str = "/fine_tuning/checkpoints/$fineTunedModelCheckpointSegment/permissions"
-    let query: Vec<QueryParam> = []
-    if options.after is .Some(value) {
-        query.push(QueryParam { name: "after", value: value.clone() })
-    }
-    if options.limit is .Some(value) {
-        query.push(QueryParam { name: "limit", value: std.json.encode(value) })
-    }
-    if options.order is .Some(value) {
-        query.push(QueryParam { name: "order", value: value.clone() })
-    }
-    if options.projectId is .Some(value) {
-        query.push(QueryParam { name: "project_id", value: value.clone() })
-    }
-    let result = RequestJsonWithQuery(config, http.Method.Get, path, query, .None)?
-    DecodeDataResource<DataPage<CheckpointPermission>>(result)?
+    PrepareListCheckpointPermissions(fineTunedModelCheckpoint, options)?.Send(config)?
 }
 
 pub fn DeleteCheckpointPermission(config: SdkConfig, fineTunedModelCheckpoint: str, permissionId: str) -> DeletedCheckpointPermission needs { http.Client } fails { SdkError } {
-    let fineTunedModelCheckpointSegment = EncodePathSegment(fineTunedModelCheckpoint)?
-    let permissionIdSegment = EncodePathSegment(permissionId)?
-    let path: str = "/fine_tuning/checkpoints/$fineTunedModelCheckpointSegment/permissions/$permissionIdSegment"
-    let result = RequestJsonWithQuery(config, http.Method.Delete, path, [], .None)?
-    DecodeDataResource<DeletedCheckpointPermission>(result)?
+    PrepareDeleteCheckpointPermission(fineTunedModelCheckpoint, permissionId)?.Send(config)?
 }
 
 pub fn RunFineTuningGrader(config: SdkConfig, request: RunFineTuningGraderRequest) -> FineTuningGraderResult needs { http.Client } fails { SdkError } {
-    let path: str = "/fine_tuning/alpha/graders/run"
-    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .Some(std.json.encode(request)))?
-    DecodeDataResource<FineTuningGraderResult>(result)?
+    PrepareRunFineTuningGrader(request)?.Send(config)?
 }
 
 pub fn ValidateFineTuningGrader(config: SdkConfig, request: ValidateFineTuningGraderRequest) -> FineTuningGraderValidation needs { http.Client } fails { SdkError } {
-    let path: str = "/fine_tuning/alpha/graders/validate"
-    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .Some(std.json.encode(request)))?
-    DecodeDataResource<FineTuningGraderValidation>(result)?
+    PrepareValidateFineTuningGrader(request)?.Send(config)?
 }

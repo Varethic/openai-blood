@@ -1,0 +1,224 @@
+namespace openai
+
+/// A credential-free, typed HTTP request. Pass credentials only when sending.
+pub struct PreparedRequest<T> {
+    pub method: http.Method
+    pub path: str
+    pub query: Vec<QueryParam> = []
+    pub body: http.ClientBody = .Empty
+    pub contentType: Option<str> = .None
+    pub headers: Vec<QueryParam> = []
+    pub timeout: Option<http.ClientTimeout> = .None
+    pub maxResponseBytes: Option<u64> = .None
+}
+
+/// Per-request, immutable-copy overrides. No host, authentication, retry, or redirect overrides.
+pub struct RequestOptions {
+    pub query: Vec<QueryParam> = []
+    pub headers: Vec<QueryParam> = []
+    pub body: Option<http.ClientBody> = .None
+    pub extraJson: Option<Map<str, std.json.Value>> = .None
+    pub contentType: Option<str> = .None
+    pub timeout: Option<http.ClientTimeout> = .None
+    pub maxResponseBytes: Option<u64> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum APIStatusKind {
+    BadRequest, Authentication, PermissionDenied, NotFound, Conflict, UnprocessableEntity,
+    RateLimit, InternalServer, Other,
+}
+
+/// The error body's complete decoded JSON, exact fallback bytes, or absence. Never logged by the SDK.
+pub enum APIErrorBody {
+    Empty,
+    Json { value: std.json.Value },
+    Bytes { data: Vec<u8> },
+}
+
+pub struct APIStatusError {
+    pub statusCode: u16
+    pub kind: APIStatusKind
+    pub requestId: Option<str>
+    pub message: Option<str>
+    pub code: Option<str>
+    pub param: Option<str>
+    pub errorType: Option<str>
+    pub body: APIErrorBody
+}
+
+/// No variant includes the request, authorization, URL, or request headers.
+/// Detailed server-supplied error content is available only through explicit field access.
+pub enum PreparedFailure {
+    InvalidConfig, InvalidRequest, Connection,
+    Timeout { phase: http.TimeoutPhase },
+    Status { error: APIStatusError },
+    InvalidResponse { statusCode: u16, requestId: Option<str>, body: APIErrorBody },
+    ResponseTooLarge { statusCode: u16, requestId: Option<str>, seen: u64, limit: u64 },
+}
+
+impl std.Show for APIStatusError {
+    fn show(x: Self, mut s: str) { s.push("API status error (HTTP ${x.statusCode})") }
+}
+
+impl std.Show for PreparedFailure {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .InvalidConfig => s.push("Invalid SDK configuration"),
+            .InvalidRequest => s.push("Invalid SDK request"),
+            .Connection => s.push("API connection error"),
+            .Timeout { .. } => s.push("API request timed out"),
+            .Status { error } => error.show(mut s),
+            .InvalidResponse { statusCode, .. } => s.push("Invalid API response (HTTP $statusCode)"),
+            .ResponseTooLarge { statusCode, .. } => s.push("API response size limit exceeded (HTTP $statusCode)"),
+        }
+    }
+}
+
+pub fn ClassifyAPIStatus(status: u16) -> APIStatusKind {
+    match status {
+        400 => .BadRequest, 401 => .Authentication, 403 => .PermissionDenied,
+        404 => .NotFound, 409 => .Conflict, 422 => .UnprocessableEntity, 429 => .RateLimit,
+        _ => if status >= 500 { .InternalServer } else { .Other },
+    }
+}
+
+priv fn PreparedErrorBody(bytes: Vec<u8>) -> APIErrorBody {
+    if bytes.len() == 0 { return .Empty }
+    let valid = try { std.bytes.validate_utf8(bytes.view_of())?; true } catch { std.Malformed { .. } => false }
+    if !valid { return .Bytes { data: bytes.clone() } }
+    let decoded: Option<std.json.Value> = try std.json.decode_bytes<std.json.Value>(bytes.view_of())
+    if decoded is .Some(value) { return .Json { value: value.clone() } }
+    .Bytes { data: bytes.clone() }
+}
+
+priv fn APIErrorString(obj: std.json.Value, key: str, numeric: bool) -> Option<str> {
+    if obj.get_view(key) is .Some(value) {
+        if value is .Str { value: text } { return .Some(text.clone()) }
+        if numeric {
+            if value is .Number { value: number } { return .Some(number.text.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn PreparedStatus(status: u16, headers: http.ClientHeaders, bytes: Vec<u8>) -> APIStatusError {
+    let body = PreparedErrorBody(bytes)
+    let message: Option<str> = .None
+    let code: Option<str> = .None
+    let param: Option<str> = .None
+    let kind: Option<str> = .None
+    if body is .Json { value } {
+        let envelope: std.json.Value = value.clone()
+        if value.get_view("error") is .Some(item) { envelope = item.to_owned() }
+        message = APIErrorString(envelope, "message", false)
+        code = APIErrorString(envelope, "code", true)
+        param = APIErrorString(envelope, "param", false)
+        kind = APIErrorString(envelope, "type", false)
+    }
+    APIStatusError {
+        statusCode: status, kind: ClassifyAPIStatus(status), requestId: headers.get("x-request-id"),
+        message: move message, code: move code, param: move param, errorType: move kind, body: move body,
+    }
+}
+
+priv fn PreparedTransportFailure(error: http.ClientError) -> PreparedFailure {
+    match error {
+        .Request { kind: .Timeout { phase }, .. } => .Timeout { phase },
+        .Request { .. } => .Connection,
+        .Response { status, headers, body, kind: .Status, .. } => .Status { error: PreparedStatus(status, headers, body) },
+        .Response { status, headers, kind: .BodyTooLarge { seen, max }, .. } => .ResponseTooLarge { statusCode: status, requestId: headers.get("x-request-id"), seen, limit: max },
+        .Response { status, headers, body, .. } => .InvalidResponse { statusCode: status, requestId: headers.get("x-request-id"), body: PreparedErrorBody(body) },
+    }
+}
+
+priv fn PreparedMergeParams(base: Vec<QueryParam>, extras: Vec<QueryParam>, foldCase: bool) -> Vec<QueryParam> {
+    let names: Map<str, bool> = Map.new()
+    let out: Vec<QueryParam> = []
+    for entry in extras {
+        let name = if foldCase { std.text.ascii_lower_str(entry.name) } else { entry.name.clone() }
+        names.insert(move name, true)
+    }
+    for entry in base {
+        let name = if foldCase { std.text.ascii_lower_str(entry.name) } else { entry.name.clone() }
+        if !names.contains(name) { out.push(entry.clone()) }
+    }
+    for entry in extras { out.push(entry.clone()) }
+    out
+}
+
+pub fn PreparedRequest.WithOptions<T>(op: PreparedRequest<T>, options: RequestOptions) -> PreparedRequest<T> fails { SdkError } {
+    let body = match options.body { .Some(replacement) => replacement.clone(), .None => op.body.clone() }
+    if options.extraJson is .Some(extra) {
+        if op.method == http.Method.Get || op.method == http.Method.Delete || op.method == http.Method.Head { fail .InvalidRequest }
+        let merged: Map<str, std.json.Value> = Map.new()
+        match body {
+            .Empty => (),
+            .Json { data } => { merged = try { std.json.decode<Map<str, std.json.Value>>(data)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } } },
+            _ => fail SdkError.InvalidRequest,
+        }
+        for key in extra.keys_view() {
+            if extra.lookup(key) is .Some(value) { merged.insert(key.clone(), value.clone()) }
+        }
+        body = .Json { data: std.json.encode(merged) }
+    }
+    PreparedRequest<T> {
+        method: op.method, path: op.path.clone(), body: move body,
+        query: PreparedMergeParams(op.query, options.query, false),
+        headers: PreparedMergeParams(op.headers, options.headers, true),
+        contentType: if options.contentType is .Some(v) { .Some(v.clone()) } else { op.contentType.clone() },
+        timeout: if options.timeout is .Some(v) { .Some(v) } else { op.timeout },
+        maxResponseBytes: if options.maxResponseBytes is .Some(v) { .Some(v) } else { op.maxResponseBytes },
+    }
+}
+
+priv fn BuildPreparedRequest<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.ClientRequest fails { SdkError } {
+    let request = BuildHttpRequestWithHeaders(config, op.method, op.path, op.query, op.body, op.contentType, op.headers)?
+    if op.timeout is .Some(timeout) { request = request.with_timeout(timeout) }
+    if op.maxResponseBytes is .Some(limit) { request = request.with_max_response_bytes(limit) }
+    request
+}
+
+/// Buffered raw success. Preserve the existing coarse SdkError behavior on failure.
+pub fn PreparedRequest.SendRaw<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let request = BuildPreparedRequest(op, config)?
+    let response = try { http.Client.execute(request)? } catch { e => { let _ = e; fail SdkError.Transport } }
+    if !response.is_ok() { fail SdkError.HttpStatus { status: response.status } }
+    response
+}
+
+pub fn PreparedRequest.Send<T: std.Json>(op: PreparedRequest<T>, config: SdkConfig) -> T needs { http.Client } fails { SdkError } {
+    let response = op.SendRaw(config)?
+    try { response.json<T>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+
+/// Open a successful body without buffering; the caller owns its linear handle. Non-success is closed.
+pub fn PreparedRequest.Open<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let request = BuildPreparedRequest(op, config)?
+    let opened = try { http.Client.open(request)? } catch { e => { let _ = e; fail SdkError.Transport } }
+    if !opened.is_ok() {
+        let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        fail SdkError.HttpStatus { status }
+    }
+    move opened
+}
+
+pub fn PreparedRequest.SendRawDetailed<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.ClientResponse needs { http.Client } fails { PreparedFailure } {
+    let request = try { BuildPreparedRequest(op, config)? } catch {
+        SdkError.InvalidConfig => fail PreparedFailure.InvalidConfig,
+        _ => fail PreparedFailure.InvalidRequest,
+    }
+    let response = try { http.Client.execute(request)? } catch { e => fail PreparedTransportFailure(e) }
+    if !response.is_ok() {
+        fail PreparedFailure.Status { error: PreparedStatus(response.status, response.headers, response.body) }
+    }
+    response
+}
+
+pub fn PreparedRequest.SendDetailed<T: std.Json>(op: PreparedRequest<T>, config: SdkConfig) -> T needs { http.Client } fails { PreparedFailure } {
+    let response = op.SendRawDetailed(config)?
+    try { response.json<T>()? } catch {
+        e => { let _ = e; fail PreparedFailure.InvalidResponse { statusCode: response.status, requestId: response.headers.get("x-request-id"), body: PreparedErrorBody(response.body) } }
+    }
+}

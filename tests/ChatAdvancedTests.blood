@@ -1,0 +1,283 @@
+namespace openai
+
+const ChatAdvancedFixture: str = r#"{"id":"chat_advanced","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"{\"answer\":\"ok\"}","annotations":[{"type":"url_citation","url_citation":{"start_index":0,"end_index":2,"title":"Fixture","url":"https://example.test"}}],"audio":{"id":"audio_fixture","data":"AAAA","expires_at":2,"transcript":"fixture"},"function_call":{"name":"lookup","arguments":"{\"answer\":\"legacy\"}"},"tool_calls":[{"id":"call1","type":"function","function":{"name":"lookup","arguments":"{\"answer\":\"tool\"}"}},{"id":"call2","type":"custom","custom":{"name":"format","input":"hello"}}],"refusal":null},"finish_reason":"stop","logprobs":{"content":[{"token":"ok","bytes":[111,107],"logprob":-0.1,"top_logprobs":[{"token":"ok","bytes":[111,107],"logprob":-0.1}]}],"refusal":null}}],"usage":{"prompt_tokens":3,"completion_tokens":4,"total_tokens":7,"completion_tokens_details":{"accepted_prediction_tokens":1,"audio_tokens":1,"reasoning_tokens":1,"rejected_prediction_tokens":0,"text_tokens":1},"prompt_tokens_details":{"audio_tokens":0,"cache_write_tokens":1,"cached_tokens":1,"image_tokens":1,"text_tokens":2}},"moderation":{"input":{"type":"moderation_results","model":"mock","results":[{"categories":{"violence":false},"category_applied_input_types":{"violence":["text"]},"category_scores":{"violence":0.1},"flagged":false,"model":"mock","type":"moderation_result"}]},"output":{"type":"error","code":"test","message":"mock only"}},"metadata":{"fixture":"yes"},"service_tier":"default","system_fingerprint":"fp_fixture"}"#
+
+@derive(std.Json)
+priv struct ChatFixtureParsed {
+    priv answer: str
+}
+
+test "EncodeChatAdvancedIncludesEveryPinnedTopLevelParameter" {
+    let schema = std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"answer":{"type":"string"}},"required":["answer"],"additionalProperties":false}"#)?
+    let metadata = Map.new<str, str>()
+    metadata.insert("key", "value")
+    let bias = Map.new<str, i64>()
+    bias.insert("42", -10)
+    let allowedTool = std.json.decode<std.json.Value>(r#"{"type":"function","function":{"name":"lookup"}}"#)?
+    let params = ChatCompletionParams {
+        model: "test-model",
+        messages: [ChatInputMessage { role: .User, content: .Some(.Text { value: "fixture" }) }],
+        audio: .Some(ChatAudioOutput { format: .Wav, voice: .Id { value: "voice_fixture" } }),
+        frequencyPenalty: .Some(-1.0),
+        functionCall: .Some(.Named { name: "lookup" }),
+        functions: .Some([ChatFunctionDefinition { name: "lookup", parameters: .Some(schema.clone()) }]),
+        logitBias: .Some(move bias),
+        logprobs: .Some(false),
+        maxCompletionTokens: .Some(64),
+        maxTokens: .Some(32),
+        metadata: .Some(move metadata),
+        modalities: .Some([.Text,.Audio]),
+        moderation: .Some(ChatModerationOptions { model: "test-moderation", policy: .Some(ChatModerationPolicy { input: .Some(ChatModerationModeSetting { mode: .Score }), output: .Some(ChatModerationModeSetting { mode: .Block }) }) }),
+        n: .Some(1),
+        parallelToolCalls: .Some(false),
+        prediction: .Some(.Text { value: "expected" }),
+        presencePenalty: .Some(0.0),
+        promptCacheKey: .Some("fixture-key"),
+        promptCacheOptions: .Some(ChatPromptCacheOptions { mode: .Some(.Explicit), ttl: .Some(.Minutes30) }),
+        promptCacheRetention: .Some(.Hours24),
+        reasoningEffort: .Some(.XHigh),
+        responseFormat: .Some(.JsonSchema { value: ChatJsonSchema { name: "fixture", schema: .Some(schema.clone()), strict: .Some(true) } }),
+        safetyIdentifier: .Some("fixture-user"),
+        seed: .Some(-12),
+        serviceTier: .Some(.Fast),
+        stop: .Some(.Null),
+        store: .Some(false),
+        streamOptions: .Some(ChatStreamOptions { includeUsage: .Some(true), includeObfuscation: .Some(false) }),
+        temperature: .Some(0.0),
+        toolChoice: .Some(.Allowed { value: ChatAllowedTools { mode: .Required, tools: [allowedTool] } }),
+        tools: .Some([.Function { value: ChatFunctionDefinition { name: "lookup", strict: .Some(true), parameters: .Some(schema) } }, .Custom { value: ChatCustomToolDefinition { name: "format", format: .Some(.Grammar { definition: "root: /ok/", syntax: .Lark }) } }]),
+        topLogprobs: .Some(0),
+        topP: .Some(0.5),
+        user: .Some("fixture-user"),
+        verbosity: .Some(.High),
+        webSearchOptions: .Some(ChatWebSearchOptions { searchContextSize: .Some(.Low), userLocation: .Some(ChatWebSearchLocation { approximate: ChatApproximateLocation { city: .Some("Fixture"), regionName: .Some("Test"), country: .Some("US"), timezone: .Some("America/New_York") } }) }),
+    }
+    let body = EncodeChatCompletionParams(params, true)?
+    assert body.contains(r#""audio":"#)
+    assert body.contains(r#""frequency_penalty":"#)
+    assert body.contains(r#""function_call":"#)
+    assert body.contains(r#""functions":"#)
+    assert body.contains(r#""logit_bias":"#)
+    assert body.contains(r#""logprobs":"#)
+    assert body.contains(r#""max_completion_tokens":"#)
+    assert body.contains(r#""max_tokens":"#)
+    assert body.contains(r#""metadata":"#)
+    assert body.contains(r#""modalities":"#)
+    assert body.contains(r#""moderation":"#)
+    assert body.contains(r#""n":"#)
+    assert body.contains(r#""parallel_tool_calls":"#)
+    assert body.contains(r#""prediction":"#)
+    assert body.contains(r#""presence_penalty":"#)
+    assert body.contains(r#""prompt_cache_key":"#)
+    assert body.contains(r#""prompt_cache_options":"#)
+    assert body.contains(r#""prompt_cache_retention":"#)
+    assert body.contains(r#""reasoning_effort":"#)
+    assert body.contains(r#""response_format":"#)
+    assert body.contains(r#""safety_identifier":"#)
+    assert body.contains(r#""seed":"#)
+    assert body.contains(r#""service_tier":"#)
+    assert body.contains(r#""stop":"#)
+    assert body.contains(r#""store":"#)
+    assert body.contains(r#""stream_options":"#)
+    assert body.contains(r#""temperature":"#)
+    assert body.contains(r#""tool_choice":"#)
+    assert body.contains(r#""tools":"#)
+    assert body.contains(r#""top_logprobs":"#)
+    assert body.contains(r#""top_p":"#)
+    assert body.contains(r#""user":"#)
+    assert body.contains(r#""verbosity":"#)
+    assert body.contains(r#""web_search_options":"#)
+    assert body.contains(r#""stream":true"#)
+    assert body.contains(r#""voice":{"id":"voice_fixture"}"#)
+    assert body.contains(r#""stop":null"#)
+    assert body.contains(r#""logprobs":false"#)
+    assert body.contains(r#""include_obfuscation":false"#)
+    assert body.contains(r#""region":"Test""#)
+    assert body.contains(r#""type":"allowed_tools""#)
+    assert body.contains(r#""type":"grammar""#)
+    let invalid = try EncodeChatCompletionParams(params, false)
+    assert invalid is .Err(SdkError.InvalidRequest)
+}
+
+test "EncodeChatAdvancedSupportsMultimodalAndToolMessages" {
+    let messages: Vec<ChatInputMessage> = [
+        ChatInputMessage { role: .Developer, content: .Some(.Parts { values: [.Text { value: ChatTextPart { text: "instruction", explicitCacheBreakpoint: true, breakpoint: .Some(.Hours12) } }] }) },
+        ChatInputMessage { role: .User, content: .Some(.Parts { values: [
+            .Text { value: ChatTextPart { text: "fixture text" } },
+            .Image { value: ChatImagePart { url: "https://example.test/image.png", detail: .Some(.Original) } },
+            .InputAudio { value: ChatInputAudioPart { data: "AAAA", format: .Mp3 } },
+            .File { value: ChatFilePart { fileId: .Some("file_fixture"), filename: .Some("fixture.pdf") } },
+        ] }) },
+        ChatInputMessage { role: .Assistant, toolCalls: .Some([
+            ChatToolCall { id: "call1", kind: .Function, function: .Some(ChatFunctionCall { name: "lookup", arguments: "{}" }) },
+            ChatToolCall { id: "call2", kind: .Custom, custom: .Some(ChatCustomCall { name: "format", input: "ok" }) },
+        ]) },
+        ChatInputMessage { role: .Tool, toolCallId: .Some("call1"), content: .Some(.Text { value: "result" }) },
+        ChatInputMessage { role: .Function, name: .Some("legacy") },
+        ChatInputMessage { role: .Assistant, content: .Some(.Parts { values: [.Refusal { text: "fixture refusal" }] }), audio: .Some(ChatAudioReference { id: "audio_fixture" }) },
+    ]
+    let body = EncodeChatCompletionParams(ChatCompletionParams { model: "test", messages }, false)?
+    assert body.contains(r#""type":"image_url""#)
+    assert body.contains(r#""detail":"original""#)
+    assert body.contains(r#""type":"input_audio""#)
+    assert body.contains(r#""format":"mp3""#)
+    assert body.contains(r#""type":"file""#)
+    assert body.contains(r#""file_id":"file_fixture""#)
+    assert body.contains(r#""type":"custom""#)
+    assert body.contains(r#""tool_call_id":"call1""#)
+    assert body.contains(r#""role":"function","content":null"#)
+    assert body.contains(r#""type":"refusal""#)
+    assert body.contains(r#""prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"}"#)
+    assert body.contains(r#""stream":false"#)
+}
+
+test "EncodeChatAdvancedValidatesRolesAndRequiredArguments" {
+    let badRole = try EncodeChatInputMessage(ChatInputMessage { role: .Developer, content: .Some(.Parts { values: [.Image { value: ChatImagePart { url: "https://example.test/image.png" } }] }) })
+    let missingCallId = try EncodeChatInputMessage(ChatInputMessage { role: .Tool, content: .Some(.Text { value: "fixture" }) })
+    let invalidCall = try EncodeChatInputMessage(ChatInputMessage { role: .Assistant, toolCalls: .Some([ChatToolCall { id: "call", kind: .Function }]) })
+    let noContent = try EncodeChatInputMessage(ChatInputMessage { role: .User })
+    let invalidFile = try EncodeChatContentPart(.File { value: ChatFilePart {} })
+    assert badRole is .Err(SdkError.InvalidRequest)
+    assert missingCallId is .Err(SdkError.InvalidRequest)
+    assert invalidCall is .Err(SdkError.InvalidRequest)
+    assert noContent is .Err(SdkError.InvalidRequest)
+    assert invalidFile is .Err(SdkError.InvalidRequest)
+}
+
+test "DecodeChatAdvancedResponsePreservesNestedTypes" {
+    let completion = DecodeChatCompletion(ChatAdvancedFixture)?
+    let parsed = ParseChatCompletionText<ChatFixtureParsed>(completion, 0)?
+    assert parsed.answer == "ok"
+    let message = completion.choices[0].message
+    if message.toolCalls is .Some(calls) {
+        assert calls.len() == 2
+        assert calls[0].kind == .Function
+        if calls[0].function is .Some(call) {
+            let args = ParseChatFunctionArguments<ChatFixtureParsed>(call)?
+            assert args.answer == "tool"
+        } else { assert false }
+        assert calls[1].kind == .Custom
+        assert calls[1].custom.is_some()
+    } else { assert false }
+    if message.annotations is .Some(values) { assert values[0].urlCitation.title == "Fixture" } else { assert false }
+    if message.audio is .Some(audio) { assert audio.transcript == "fixture" } else { assert false }
+    if completion.choices[0].logprobs is .Some(logprobs) {
+        if logprobs.content is .Some(values) { assert values[0].topLogprobs[0].token == "ok" } else { assert false }
+    } else { assert false }
+    if completion.usage is .Some(usage) {
+        assert usage.totalTokens == 7
+        if usage.completionTokensDetails is .Some(details) { assert details.reasoningTokens == .Some(1) } else { assert false }
+        if usage.promptTokensDetails is .Some(details) { assert details.cachedTokens == .Some(1) } else { assert false }
+    } else { assert false }
+    if completion.moderation is .Some(report) { assert report.output.code == .Some("test") } else { assert false }
+    let missing = try ParseChatCompletionText<ChatFixtureParsed>(completion, 10)
+    assert missing is .Err(SdkError.InvalidResponse)
+}
+
+test "CreateChatAdvancedStructuredParseUsesMockTransport" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, ChatAdvancedFixture)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let params = ChatCompletionParams { model: "test", messages: [ChatInputMessage { role: .User, content: .Some(.Text { value: "return JSON" }) }], responseFormat: .Some(.JsonObject) }
+    provide { http.Client.Stub(move stub) } {
+        let result = CreateParsedChatCompletion<ChatFixtureParsed>(config, params, 0)?
+        assert result.parsed.answer == "ok"
+        assert result.completion.id == "chat_advanced"
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        if sent[0].body is .Json(body) {
+            assert body.contains(r#""response_format":{"type":"json_object"}"#)
+        } else { assert false }
+    }
+}
+
+test "CreateChatAdvancedRawPreservesProviderFieldsAndRejectsStream" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, r#"{"provider_extra":{"value":42}}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    provide { http.Client.Stub(move stub) } {
+        let invalid = try CreateChatCompletionRaw(config, r#"{"stream":true}"#)
+        assert invalid is .Err(SdkError.InvalidRequest)
+        let value = CreateChatCompletionRaw(config, r#"{"model":"fixture","messages":[],"extra":true}"#)?
+        assert std.json.encode(value).contains("provider_extra")
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "StreamChatAdvancedReceivesTypedToolAndAudioDeltas" {
+    let event = r#"{"id":"chat_fixture","object":"chat.completion.chunk","created":1,"model":"test","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"lookup","arguments":"{"}}],"audio":{"transcript":"hello"}},"finish_reason":null}],"obfuscation":"fixture"}"#
+    let body = "data: $event\n\ndata: [DONE]\n\n"
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, body)
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(5)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let params = ChatCompletionParams { model: "test", messages: [ChatInputMessage { role: .User, content: .Some(.Text { value: "fixture" }) }], streamOptions: .Some(ChatStreamOptions { includeUsage: .Some(true), includeObfuscation: .Some(false) }) }
+    let chunks: Vec<ChatCompletionChunk> = []
+    provide { http.Client.Stub(move stub) } {
+        let done = StreamChatCompletionWithParams(config, params) { chunk => chunks.push(chunk.clone()); true }?
+        assert done
+        assert http.ClientStubCtrl.open_body_count() == 0
+        let sent = http.ClientStubCtrl.requests()
+        if sent[0].body is .Json(data) {
+            assert data.contains(r#""include_obfuscation":false"#)
+            assert data.contains(r#""include_usage":true"#)
+        } else { assert false }
+    }
+    assert chunks.len() == 1
+    let received = chunks[0].clone()
+    assert received.obfuscation == .Some("fixture")
+    let calls = received.choices[0].delta.GetToolCallDeltas()?
+    assert calls.len() == 1
+    assert calls[0].id == .Some("call1")
+    if calls[0].function is .Some(call) { assert call.name == .Some("lookup") } else { assert false }
+    if received.choices[0].delta.audio is .Some(audio) { assert audio.transcript == .Some("hello") } else { assert false }
+}
+
+test "StreamChatAdvancedRawPreservesUnknownFields" {
+    let body = "data: {\"future_event\":true}\n\ndata: [DONE]\n\n"
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, body)
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(2)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let saw = false
+    provide { http.Client.Stub(move stub) } {
+        let done = StreamChatCompletionRaw(config, r#"{"stream":true}"#) { event =>
+            saw = std.json.encode(event).contains("future_event")
+            true
+        }?
+        assert done
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    assert saw
+}
+
+test "ChatLazyPagerWalksCompletionsAndStops" {
+    let route1 = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/chat/completions?limit=1" }, 200, r#"{"object":"list","data":[{"id":"chat1","object":"chat.completion","created":1,"model":"test","choices":[]}],"last_id":"chat1","has_more":true}"#)
+    let route2 = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/chat/completions?after=chat1&limit=1" }, 200, r#"{"object":"list","data":[{"id":"chat2","object":"chat.completion","created":1,"model":"test","choices":[]}],"has_more":false}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route1).with_route(move route2)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let pager = PaginateChatCompletions(ChatCompletionListRequest { limit: .Some(1) })
+    provide { http.Client.Stub(move stub) } {
+        assert http.ClientStubCtrl.request_count() == 0
+        let first = pager.NextPage(config)?
+        if first is .Some(page) { assert page.data[0].id == "chat1" } else { assert false }
+        let second = pager.NextPage(config)?
+        if second is .Some(page) { assert page.data[0].id == "chat2" } else { assert false }
+        assert pager.NextPage(config)?.is_none()
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "ChatLazyPagerRejectsCursorCycleAndDecodesStoredParts" {
+    let route1 = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/chat/completions/chat1/messages?after=msg1" }, 200, r#"{"object":"list","data":[{"id":"msg1","role":"user","content_parts":[{"type":"image_url","image_url":{"url":"https://example.test/image.png","detail":"low"}}]}],"last_id":"msg1","has_more":true}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route1)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let pager = PaginateChatCompletionMessages("chat1", ChatMessageListRequest { after: .Some("msg1") })
+    provide { http.Client.Stub(move stub) } {
+        let reply = try pager.NextPage(config)
+        assert reply is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+    let page = DecodeChatStoredMessageList(r#"{"object":"list","data":[{"id":"msg","role":"user","content_parts":[{"type":"image_url","image_url":{"url":"https://example.test/image.png","detail":"low"}}]}]}"#)?
+    let parts = page.data[0].GetContentParts()?
+    assert parts.len() == 1
+    if parts[0].imageUrl is .Some(image) { assert image.url == "https://example.test/image.png" } else { assert false }
+}

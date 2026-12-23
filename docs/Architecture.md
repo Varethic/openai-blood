@@ -85,3 +85,7 @@ Media DTOs and explicit tagged variants are under Models; Resources handles mult
 ### Advanced and Responses expansion (v0.7.0)
 
 AdvancedCall captures prepared transport state, and explicit next-page functions preserve filters and cursors. Responses top-level shape/event DTOs are source-mapped; unknown nested content can stay dynamic. Socket services remain injectable; no native TLS/WebSocket production support is implied.
+
+### Shared prepared behavior and clients (v0.8.0)
+
+`PreparedRequest<T>` contains no credential; inject config at send time. Its raw/open modes, typed errors, explicit retries and bounded structured-concurrent helpers use the same validated Core request builder. Chat/data facades reuse prepared paths; Azure has a separate explicit auth and routing boundary. `std.sys.Env` is injected only when the caller opts into environment configuration.

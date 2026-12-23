@@ -1,0 +1,214 @@
+namespace openai
+
+/// Used only with SendWithRetry, SendRawWithRetry or OpenWithRetry. Ordinary sends never opt in.
+@derive(Copy)
+pub struct OpenAIRetryPolicy {
+    pub maxRetries: u64 = 2
+    pub baseDelayMs: u64 = 500
+    pub maxDelayMs: u64 = 8000
+    pub maxServerDelayMs: u64 = 120_000
+    pub maxElapsedMs: u64 = 120_000
+    pub jitter: bool = true
+    pub jitterSeed: Option<u64> = .None
+    /// Replaying POST/PATCH also requires an explicit nonempty Idempotency-Key in the request.
+    pub retryNonIdempotent: bool = false
+}
+
+@derive(Copy)
+priv enum RetryHint { Absent, Wait(u64), Stop }
+
+priv fn CheckRetryPolicy(policy: OpenAIRetryPolicy, request: http.ClientRequest) fails { PreparedFailure } {
+    if request.method == http.Method.Trace || request.method == http.Method.Connect { fail .InvalidRequest }
+    if policy.maxRetries > 20 || policy.maxElapsedMs == 0 || policy.maxElapsedMs > 86_400_000 || policy.maxDelayMs > 86_400_000 || policy.baseDelayMs > 86_400_000 || policy.maxServerDelayMs > 86_400_000 {
+        fail .InvalidRequest
+    }
+    if policy.retryNonIdempotent && !http.is_idempotent_method(request.method) && policy.maxRetries > 0 {
+        let key = request.headers.get("Idempotency-Key")
+        if key is .None { fail .InvalidRequest }
+        if key is .Some(value) { if value.trim().is_empty() { fail .InvalidRequest } }
+    }
+}
+
+priv fn RetryRemainingNs(deadline: u64) -> u64 needs { std.sys.Clock } {
+    std.u64.saturating_sub(deadline, std.sys.Clock.now())
+}
+
+priv fn BoundRetryPhase(existing: u64, cap: u64) -> u64 {
+    if existing == 0 || existing > cap { cap } else { existing }
+}
+
+priv fn BoundRetryRequest(request: http.ClientRequest, remaining: u64) -> http.ClientRequest {
+    let cap = (remaining - 1) / 1_000_000u64 + 1
+    let timeout = request.timeout
+    request.clone().with_timeout(http.ClientTimeout {
+        connect_ms: BoundRetryPhase(timeout.connect_ms, cap), headers_ms: BoundRetryPhase(timeout.headers_ms, cap),
+        total_ms: BoundRetryPhase(timeout.total_ms, cap), idle_ms: BoundRetryPhase(timeout.idle_ms, cap),
+    })
+}
+
+/// Return Stop for an excessive valid positive number instead of retrying too early.
+priv fn RetryNumericHint(raw: str, multiplier: f64, max: u64) -> RetryHint {
+    let input = raw.trim()
+    if input.is_empty() { return .Absent }
+    let number: Option<f64> = try std.num.parse_f64(input)
+    if number is .Some(n) {
+        if n < 0.0 { return .Absent }
+        if !std.f64.is_finite(n) { return .Stop }
+        let ms = n * multiplier
+        if !std.f64.is_finite(ms) || ms > max.to_f64() { return .Stop }
+        return .Wait(std.f64.ceil(ms).to_u64())
+    }
+    // Large positive integers may overflow the parser; never substitute a shorter backoff.
+    let allDigits = true
+    let significant: u64 = 0
+    for i in 0..input.len() {
+        let ch = input.byte(i)
+        if ch < 48 || ch > 57 { allDigits = false; break }
+        if ch != 48 || significant > 0 { significant += 1 }
+    }
+    if allDigits && significant > 16 { return .Stop }
+    .Absent
+}
+
+priv fn StatusRetryHint(headers: http.ClientHeaders, policy: OpenAIRetryPolicy) -> RetryHint needs { std.sys.Clock } {
+    if headers.get("retry-after-ms") is .Some(raw) {
+        let hint = RetryNumericHint(raw, 1.0, policy.maxServerDelayMs)
+        if !(hint is .Absent) { return hint }
+    }
+    if headers.get("retry-after") is .Some(raw) {
+        let hint = RetryNumericHint(raw, 1000.0, policy.maxServerDelayMs)
+        if !(hint is .Absent) { return hint }
+        let now = std.sys.Clock.wall()
+        if http.parse_date_at(raw.trim(), now) is .Some(ts) {
+            let ns = std.i64.saturating_sub(ts.ns, now.ns)
+            if ns <= 0 { return .Wait(0) }
+            let delay = (ns.to_u64() - 1) / 1_000_000u64 + 1
+            if delay > policy.maxServerDelayMs { return .Stop }
+            return .Wait(delay)
+        }
+    }
+    .Absent
+}
+
+priv fn StatusMayRetry(status: u16, headers: http.ClientHeaders) -> bool {
+    if status < 400 { return false }
+    if headers.get("x-should-retry") is .Some(directive) {
+        if directive == "false" { return false }
+        if directive == "true" { return true }
+    }
+    status == 408 || status == 409 || status == 429 || (status >= 500 && status < 600)
+}
+
+priv fn TransportMayRetry(error: http.ClientError) -> bool {
+    match error {
+        .Request { kind: .Connect { .. }, .. } | .Request { kind: .Dns { .. }, .. } | .Request { kind: .Transport { .. }, .. } | .Request { kind: .Timeout { .. }, .. } => true,
+        _ => false,
+    }
+}
+
+priv fn NextRetryDelay(policy: OpenAIRetryPolicy, retries: u64, hint: RetryHint, deadline: u64, mut rng: std.rand.Rng) -> Option<u64> needs { std.sys.Clock } {
+    if retries >= policy.maxRetries || hint is .Stop { return .None }
+    let ms: u64 = 0
+    match hint {
+        .Stop => return .None,
+        .Wait(value) => ms = value,
+        .Absent => {
+            ms = std.num.min<u64>(policy.baseDelayMs,policy.maxDelayMs)
+            for _ in 0..retries { ms = std.num.min<u64>(ms * 2, policy.maxDelayMs) }
+            if policy.jitter && ms > 0 { ms -= rng.below(ms / 4 + 1) }
+        },
+    }
+    let ns = ms * 1_000_000u64
+    if ns >= RetryRemainingNs(deadline) { return .None }
+    .Some(ns)
+}
+
+priv fn SleepForRetry(ns: u64) needs { std.sys.Clock } {
+    if ns > 0 { std.sys.Clock.sleep(std.time.Duration { ns: ns.to_i64() }) }
+}
+
+/// Only replay before a successful response head is released. Never replay an interrupted uploaded
+/// or streamed user result after the caller has begun consuming a successful body.
+priv fn OpenRetryAttempts(request: http.ClientRequest, policy: OpenAIRetryPolicy, deadline: u64) -> http.OpenedResponse needs { http.Client, std.sys.Clock } fails { PreparedFailure } {
+    let mayReplay = http.is_idempotent_method(request.method) || policy.retryNonIdempotent
+    let retries: u64 = 0
+    let rng = std.rand.seeded(policy.jitterSeed ?? std.sys.Clock.now())
+    loop {
+        let remaining = RetryRemainingNs(deadline)
+        if remaining == 0 { fail PreparedFailure.Timeout { phase: .Total } }
+        let attempt = BoundRetryRequest(request,remaining)
+        let opened = try { http.Client.open(attempt)? } catch {
+            error => {
+                if mayReplay && TransportMayRetry(error) {
+                    if NextRetryDelay(policy,retries,.Absent,deadline,mut rng) is .Some(ns) {
+                        SleepForRetry(ns)
+                        retries += 1
+                        continue
+                    }
+                }
+                fail PreparedTransportFailure(error)
+            },
+        }
+        if opened.is_ok() || !mayReplay || retries >= policy.maxRetries || !StatusMayRetry(opened.status, opened.headers) { return move opened }
+        let hint = StatusRetryHint(opened.headers, policy)
+        let delay = NextRetryDelay(policy,retries,hint,deadline,mut rng)
+        if delay is .Some(ns) {
+            // Discard the body before sleeping. Never retry with a connection/body still checked out.
+            http.OpenedResponse.close_quiet(move opened)
+            SleepForRetry(ns)
+            retries += 1
+            continue
+        }
+        return move opened
+    }
+}
+
+priv fn RetryRequestAndDeadline<T>(op: PreparedRequest<T>, config: SdkConfig, policy: OpenAIRetryPolicy) -> (http.ClientRequest,u64) needs { std.sys.Clock } fails { PreparedFailure } {
+    let request = try { BuildPreparedRequest(op, config)? } catch {
+        SdkError.InvalidConfig => fail PreparedFailure.InvalidConfig,
+        _ => fail PreparedFailure.InvalidRequest,
+    }
+    CheckRetryPolicy(policy,request)?
+    (move request,std.u64.saturating_add(std.sys.Clock.now(),policy.maxElapsedMs * 1_000_000u64))
+}
+
+priv fn BufferRetryResponse(req: http.ClientRequest, move opened: http.OpenedResponse, deadline: u64) -> http.ClientResponse needs { http.Client, std.sys.Clock } fails { PreparedFailure } {
+    let (status,headers,handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let body: Vec<u8> = []
+    let limit = req.max_response_bytes
+    loop {
+        if RetryRemainingNs(deadline) == 0 { fail PreparedFailure.Timeout { phase:.Total } }
+        let ask = std.num.min<u64>(http.CLIENT_READ_CHUNK_BYTES,std.u64.saturating_add(limit - body.len(),1))
+        let chunk = try { http.Client.read_body(mut handle, ask)? } catch { e => fail PreparedTransportFailure(e) }
+        let seen = std.u64.saturating_add(body.len(),chunk.data.len())
+        if seen > limit { fail PreparedFailure.ResponseTooLarge { statusCode:status,requestId:headers.get("x-request-id"),seen,limit } }
+        for byte in chunk.data { body.push(byte) }
+        if chunk.done { break }
+        if chunk.data.is_empty() { fail PreparedFailure.Connection }
+    }
+    http.ClientResponse { method:req.method,url:req.url.clone(),status,headers:move headers,body:move body }
+}
+
+pub fn PreparedRequest.SendRawWithRetry<T>(op: PreparedRequest<T>, config: SdkConfig, policy: OpenAIRetryPolicy = OpenAIRetryPolicy {}) -> http.ClientResponse needs { http.Client, std.sys.Clock } fails { PreparedFailure } {
+    let (request,deadline) = RetryRequestAndDeadline(op,config,policy)?
+    let opened = OpenRetryAttempts(request,policy,deadline)?
+    let response = BufferRetryResponse(request,move opened,deadline)?
+    if !response.is_ok() { fail PreparedFailure.Status { error: PreparedStatus(response.status,response.headers,response.body) } }
+    response
+}
+
+pub fn PreparedRequest.SendWithRetry<T: std.Json>(op: PreparedRequest<T>, config: SdkConfig, policy: OpenAIRetryPolicy = OpenAIRetryPolicy {}) -> T needs { http.Client, std.sys.Clock } fails { PreparedFailure } {
+    let response = op.SendRawWithRetry(config,policy)?
+    try { response.json<T>()? } catch {
+        e => { let _ = e; fail PreparedFailure.InvalidResponse { statusCode:response.status, requestId:response.headers.get("x-request-id"), body:PreparedErrorBody(response.body) } }
+    }
+}
+
+pub fn PreparedRequest.OpenWithRetry<T>(op: PreparedRequest<T>, config: SdkConfig, policy: OpenAIRetryPolicy = OpenAIRetryPolicy {}) -> http.OpenedResponse needs { http.Client, std.sys.Clock } fails { PreparedFailure } {
+    let (request,deadline) = RetryRequestAndDeadline(op,config,policy)?
+    let opened = OpenRetryAttempts(request,policy,deadline)?
+    if opened.is_ok() { return move opened }
+    let response = BufferRetryResponse(request,move opened,deadline)?
+    fail PreparedFailure.Status { error: PreparedStatus(response.status,response.headers,response.body) }
+}

@@ -1,0 +1,55 @@
+namespace openai
+
+priv struct ChatToolBuild {
+    priv index: u64
+    priv id: Option<str> = .None
+    priv kind: Option<ChatToolCallKind> = .None
+    priv functionName: Option<str> = .None
+    priv functionArguments: Option<str> = .None
+    priv customName: Option<str> = .None
+    priv customInput: Option<str> = .None
+}
+
+priv struct ChatAudioBuild {
+    priv id: Option<str> = .None
+    priv expiresAt: Option<u64> = .None
+    priv dataParts: Vec<str> = []
+    priv transcript: Option<str> = .None
+}
+
+priv struct ChatChoiceBuild {
+    priv index: u64
+    priv content: Option<str> = .None
+    priv refusal: Option<str> = .None
+    priv finishReason: Option<str> = .None
+    priv functionName: Option<str> = .None
+    priv functionArguments: Option<str> = .None
+    priv tools: Vec<ChatToolBuild> = []
+    priv audio: Option<ChatAudioBuild> = .None
+    priv contentLogprobs: Option<Vec<ChatTokenLogprob>> = .None
+    priv refusalLogprobs: Option<Vec<ChatTokenLogprob>> = .None
+}
+
+pub struct ChatStreamAccumulator {
+    priv id: Option<str> = .None
+    priv model: Option<str> = .None
+    priv created: Option<u64> = .None
+    priv choices: Vec<ChatChoiceBuild> = []
+    priv usage: Option<ChatCompletionUsage> = .None
+    priv moderation: Option<ChatModerationReport> = .None
+    priv serviceTier: Option<str> = .None
+    priv systemFingerprint: Option<str> = .None
+}
+
+pub enum ChatStreamEvent {
+    Chunk { value: ChatCompletionChunk },
+    ContentDelta { choiceIndex: u64, delta: str, snapshot: str },
+    ContentDone { choiceIndex: u64, content: str },
+    RefusalDelta { choiceIndex: u64, delta: str, snapshot: str },
+    RefusalDone { choiceIndex: u64, refusal: str },
+    FunctionArgumentsDelta { choiceIndex: u64, toolIndex: u64, delta: str, snapshot: str },
+    FunctionArgumentsDone { choiceIndex: u64, toolIndex: u64, call: ChatFunctionCall },
+    CustomInputDelta { choiceIndex: u64, toolIndex: u64, delta: str, snapshot: str },
+    CustomInputDone { choiceIndex: u64, toolIndex: u64, call: ChatCustomCall },
+    Completion { value: ChatCompletion },
+}

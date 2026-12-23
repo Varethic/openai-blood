@@ -1,0 +1,429 @@
+namespace openai
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatAudioFormat {
+    @std.Json(rename: "wav")
+    Wav,
+    @std.Json(rename: "aac")
+    Aac,
+    @std.Json(rename: "mp3")
+    Mp3,
+    @std.Json(rename: "flac")
+    Flac,
+    @std.Json(rename: "opus")
+    Opus,
+    @std.Json(rename: "pcm16")
+    Pcm16,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatImageDetail {
+    @std.Json(rename: "auto")
+    Auto,
+    @std.Json(rename: "low")
+    Low,
+    @std.Json(rename: "high")
+    High,
+    @std.Json(rename: "original")
+    Original,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatInputAudioFormat {
+    @std.Json(rename: "wav")
+    Wav,
+    @std.Json(rename: "mp3")
+    Mp3,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatModality {
+    @std.Json(rename: "text")
+    Text,
+    @std.Json(rename: "audio")
+    Audio,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatReasoningEffort {
+    @std.Json(rename: "none")
+    None,
+    @std.Json(rename: "minimal")
+    Minimal,
+    @std.Json(rename: "low")
+    Low,
+    @std.Json(rename: "medium")
+    Medium,
+    @std.Json(rename: "high")
+    High,
+    @std.Json(rename: "xhigh")
+    XHigh,
+    @std.Json(rename: "max")
+    Max,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatServiceTier {
+    @std.Json(rename: "auto")
+    Auto,
+    @std.Json(rename: "default")
+    Default,
+    @std.Json(rename: "flex")
+    Flex,
+    @std.Json(rename: "scale")
+    Scale,
+    @std.Json(rename: "priority")
+    Priority,
+    @std.Json(rename: "fast")
+    Fast,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatVerbosity {
+    @std.Json(rename: "low")
+    Low,
+    @std.Json(rename: "medium")
+    Medium,
+    @std.Json(rename: "high")
+    High,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatPromptCacheRetention {
+    @std.Json(rename: "in_memory")
+    InMemory,
+    @std.Json(rename: "24h")
+    Hours24,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatPromptCacheMode {
+    @std.Json(rename: "implicit")
+    Implicit,
+    @std.Json(rename: "explicit")
+    Explicit,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatPromptCacheTtl {
+    @std.Json(rename: "30m")
+    Minutes30,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatBreakpointTtl {
+    @std.Json(rename: "30m")
+    Minutes30,
+    @std.Json(rename: "12h")
+    Hours12,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatModerationMode {
+    @std.Json(rename: "score")
+    Score,
+    @std.Json(rename: "block")
+    Block,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatSearchContextSize {
+    @std.Json(rename: "low")
+    Low,
+    @std.Json(rename: "medium")
+    Medium,
+    @std.Json(rename: "high")
+    High,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatCustomGrammarSyntax {
+    @std.Json(rename: "lark")
+    Lark,
+    @std.Json(rename: "regex")
+    Regex,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatToolCallKind {
+    @std.Json(rename: "function")
+    Function,
+    @std.Json(rename: "custom")
+    Custom,
+}
+
+@derive(std.Json, Copy, std.Eq)
+pub enum ChatAllowedMode {
+    @std.Json(rename: "auto")
+    Auto,
+    @std.Json(rename: "required")
+    Required,
+}
+
+@derive(std.Json, Copy)
+pub struct ChatPromptCacheOptions {
+    @std.Json(omit_empty)
+    pub mode: Option<ChatPromptCacheMode> = .None
+    @std.Json(omit_empty)
+    pub ttl: Option<ChatPromptCacheTtl> = .None
+}
+
+pub struct ChatTextPart {
+    pub text: str
+    pub breakpoint: Option<ChatBreakpointTtl> = .None
+    pub explicitCacheBreakpoint: bool = false
+}
+
+pub struct ChatImagePart {
+    pub url: str
+    pub detail: Option<ChatImageDetail> = .None
+    pub breakpoint: Option<ChatBreakpointTtl> = .None
+    pub explicitCacheBreakpoint: bool = false
+}
+
+pub struct ChatInputAudioPart {
+    pub data: str
+    pub format: ChatInputAudioFormat
+    pub breakpoint: Option<ChatBreakpointTtl> = .None
+    pub explicitCacheBreakpoint: bool = false
+}
+
+pub struct ChatFilePart {
+    pub fileData: Option<str> = .None
+    pub fileId: Option<str> = .None
+    pub filename: Option<str> = .None
+    pub breakpoint: Option<ChatBreakpointTtl> = .None
+    pub explicitCacheBreakpoint: bool = false
+}
+
+pub enum ChatContentPart {
+    Text { value: ChatTextPart },
+    Image { value: ChatImagePart },
+    InputAudio { value: ChatInputAudioPart },
+    File { value: ChatFilePart },
+    Refusal { text: str },
+}
+
+pub enum ChatContent {
+    Text { value: str },
+    Parts { values: Vec<ChatContentPart> },
+}
+
+@derive(std.Json)
+pub struct ChatFunctionCall {
+    pub name: str
+    pub arguments: str
+}
+
+@derive(std.Json)
+pub struct ChatCustomCall {
+    pub name: str
+    pub input: str
+}
+
+@derive(std.Json)
+pub struct ChatToolCall {
+    pub id: str
+    @std.Json(rename: "type")
+    pub kind: ChatToolCallKind
+    @std.Json(omit_empty)
+    pub function: Option<ChatFunctionCall> = .None
+    @std.Json(omit_empty)
+    pub custom: Option<ChatCustomCall> = .None
+}
+
+@derive(std.Json)
+pub struct ChatAudioReference {
+    pub id: str
+}
+
+pub struct ChatInputMessage {
+    pub role: ChatRole
+    pub content: Option<ChatContent> = .None
+    pub name: Option<str> = .None
+    pub audio: Option<ChatAudioReference> = .None
+    pub functionCall: Option<ChatFunctionCall> = .None
+    pub refusal: Option<str> = .None
+    pub toolCalls: Option<Vec<ChatToolCall>> = .None
+    pub toolCallId: Option<str> = .None
+}
+
+pub enum ChatVoice {
+    Name { value: str },
+    Id { value: str },
+}
+
+pub struct ChatAudioOutput {
+    pub format: ChatAudioFormat
+    pub voice: ChatVoice
+}
+
+@derive(std.Json)
+pub struct ChatFunctionDefinition {
+    pub name: str
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None
+    @std.Json(omit_empty)
+    pub parameters: Option<std.json.Value> = .None
+    @std.Json(omit_empty)
+    pub strict: Option<bool> = .None
+}
+
+pub enum ChatCustomToolFormat {
+    Text,
+    Grammar { definition: str, syntax: ChatCustomGrammarSyntax },
+}
+
+pub struct ChatCustomToolDefinition {
+    pub name: str
+    pub description: Option<str> = .None
+    pub format: Option<ChatCustomToolFormat> = .None
+}
+
+pub enum ChatToolDefinition {
+    Function { value: ChatFunctionDefinition },
+    Custom { value: ChatCustomToolDefinition },
+}
+
+@derive(std.Json)
+pub struct ChatAllowedTools {
+    pub mode: ChatAllowedMode
+    pub tools: Vec<std.json.Value>
+}
+
+pub enum ChatToolChoice {
+    None,
+    Auto,
+    Required,
+    Function { name: str },
+    Custom { name: str },
+    Allowed { value: ChatAllowedTools },
+}
+
+pub enum ChatFunctionChoice {
+    None,
+    Auto,
+    Named { name: str },
+}
+
+pub enum ChatStop {
+    Null,
+    Text { value: str },
+    Texts { values: Vec<str> },
+}
+
+@derive(std.Json)
+pub struct ChatJsonSchema {
+    pub name: str
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None
+    @std.Json(omit_empty)
+    pub schema: Option<std.json.Value> = .None
+    @std.Json(omit_empty)
+    pub strict: Option<bool> = .None
+}
+
+pub enum ChatResponseFormat {
+    Text,
+    JsonObject,
+    JsonSchema { value: ChatJsonSchema },
+}
+
+@derive(std.Json, Copy)
+pub struct ChatModerationModeSetting {
+    pub mode: ChatModerationMode
+}
+
+@derive(std.Json, Copy)
+pub struct ChatModerationPolicy {
+    @std.Json(omit_empty)
+    pub input: Option<ChatModerationModeSetting> = .None
+    @std.Json(omit_empty)
+    pub output: Option<ChatModerationModeSetting> = .None
+}
+
+@derive(std.Json)
+pub struct ChatModerationOptions {
+    pub model: str
+    @std.Json(omit_empty)
+    pub policy: Option<ChatModerationPolicy> = .None
+}
+
+@derive(std.Json)
+pub struct ChatApproximateLocation {
+    @std.Json(omit_empty)
+    pub city: Option<str> = .None
+    @std.Json(omit_empty)
+    pub country: Option<str> = .None
+    @std.Json(rename: "region", omit_empty)
+    pub regionName: Option<str> = .None
+    @std.Json(omit_empty)
+    pub timezone: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ChatWebSearchLocation {
+    @std.Json(rename: "type")
+    pub kind: str = "approximate"
+    pub approximate: ChatApproximateLocation
+}
+
+@derive(std.Json)
+pub struct ChatWebSearchOptions {
+    @std.Json(rename: "search_context_size", omit_empty)
+    pub searchContextSize: Option<ChatSearchContextSize> = .None
+    @std.Json(rename: "user_location", omit_empty)
+    pub userLocation: Option<ChatWebSearchLocation> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ChatStreamOptions {
+    @std.Json(rename: "include_usage", omit_empty)
+    pub includeUsage: Option<bool> = .None
+    @std.Json(rename: "include_obfuscation", omit_empty)
+    pub includeObfuscation: Option<bool> = .None
+}
+
+pub struct ChatCompletionParams {
+    pub messages: Vec<ChatInputMessage>
+    pub model: str
+    pub audio: Option<ChatAudioOutput> = .None
+    pub frequencyPenalty: Option<f64> = .None
+    pub functionCall: Option<ChatFunctionChoice> = .None
+    pub functions: Option<Vec<ChatFunctionDefinition>> = .None
+    pub logitBias: Option<Map<str, i64>> = .None
+    pub logprobs: Option<bool> = .None
+    pub maxCompletionTokens: Option<u64> = .None
+    pub maxTokens: Option<u64> = .None
+    pub metadata: Option<Map<str, str>> = .None
+    pub modalities: Option<Vec<ChatModality>> = .None
+    pub moderation: Option<ChatModerationOptions> = .None
+    pub n: Option<u64> = .None
+    pub parallelToolCalls: Option<bool> = .None
+    pub prediction: Option<ChatContent> = .None
+    pub presencePenalty: Option<f64> = .None
+    pub promptCacheKey: Option<str> = .None
+    pub promptCacheOptions: Option<ChatPromptCacheOptions> = .None
+    pub promptCacheRetention: Option<ChatPromptCacheRetention> = .None
+    pub reasoningEffort: Option<ChatReasoningEffort> = .None
+    pub responseFormat: Option<ChatResponseFormat> = .None
+    pub safetyIdentifier: Option<str> = .None
+    pub seed: Option<i64> = .None
+    pub serviceTier: Option<ChatServiceTier> = .None
+    pub stop: Option<ChatStop> = .None
+    pub store: Option<bool> = .None
+    pub streamOptions: Option<ChatStreamOptions> = .None
+    pub temperature: Option<f64> = .None
+    pub toolChoice: Option<ChatToolChoice> = .None
+    pub tools: Option<Vec<ChatToolDefinition>> = .None
+    pub topLogprobs: Option<u64> = .None
+    pub topP: Option<f64> = .None
+    pub user: Option<str> = .None
+    pub verbosity: Option<ChatVerbosity> = .None
+    pub webSearchOptions: Option<ChatWebSearchOptions> = .None
+}
+
+pub struct ChatParsedCompletion<T> {
+    pub completion: ChatCompletion
+    pub parsed: T
+}

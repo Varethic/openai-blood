@@ -1,0 +1,208 @@
+namespace preparedtest
+
+@derive(std.Json, Copy)
+priv struct Message {
+    pub n: i64
+}
+
+priv fn DummyConfig() -> openai.SdkConfig { openai.SdkConfig { apiKey: "fake-test-token", baseUrl: "https://example.test/v1" } }
+
+test "ExternalCallerUsesTypedBufferedRawAndUnbufferedPreparedRequest" {
+    let op = openai.PreparedRequest<Message> { method: .Get, path: "/n" }
+    let headers = http.ClientHeaders.new()
+    headers.set("X-Request-ID", "req-offline")?
+    let route = http.StubRoute.ok(.Get, .Url { url: "https://example.test/v1/n" }, 200, move headers, std.bytes.of_str(r#"{"n":7}"#))
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        assert http.ClientStubCtrl.request_count() == 0
+        assert op.Send(DummyConfig())?.n == 7
+        assert op.SendDetailed(DummyConfig())?.n == 7
+        let buffered = op.SendRaw(DummyConfig())?
+        assert buffered.status == 200
+        assert buffered.body == std.bytes.of_str(r#"{"n":7}"#)
+        let raw = op.SendRawDetailed(DummyConfig())?
+        assert raw.headers.get("x-request-id") == .Some("req-offline")
+        let opened = op.Open(DummyConfig())?
+        let (status, streamHeaders, handle) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move handle)
+        assert http.ClientStubCtrl.open_body_count() == 1
+        let chunk = http.Client.read_body(mut handle, 64)?
+        assert status == 200 && streamHeaders.get("x-request-id") == .Some("req-offline")
+        assert chunk.data == raw.body
+        assert http.ClientStubCtrl.request_count() == 5
+    }
+}
+
+test "PreparedRequestRecognizesAllStatusCategoriesAndRetainsMetadataWithoutPrintingIt" {
+    let codes: Vec<u16> = [400,401,403,404,409,422,429,500,502,418,302]
+    let kinds: Vec<openai.APIStatusKind> = [.BadRequest,.Authentication,.PermissionDenied,.NotFound,.Conflict,.UnprocessableEntity,.RateLimit,.InternalServer,.InternalServer,.Other,.Other]
+    let op = openai.PreparedRequest<Message> { method: .Get, path: "/n" }
+    for i in 0..codes.len() {
+        let status = codes[i]
+        let headers = http.ClientHeaders.new()
+        headers.set("X-Request-Id", "req-not-public")?
+        let payload = r#"{"error":{"message":"private customer message","type":"bad_input","code":100,"param":"secret-part"},"extra":"provider metadata"}"#
+        let route = http.StubRoute.ok(.Get, .Any, status, move headers, std.bytes.of_str(payload))
+        let stub = http.ClientStubConfig.empty().with_route(move route)
+        provide { http.Client.Stub(move stub) } {
+            let failed = try op.SendDetailed(DummyConfig())
+            if failed is .Err(e) {
+                let display: str = "$e"
+                assert display == "API status error (HTTP $status)"
+                if e is .Status { error } {
+                    assert error.kind == kinds[i] && error.statusCode == status && error.requestId == .Some("req-not-public")
+                    assert error.message == .Some("private customer message") && error.code == .Some("100")
+                    assert error.param == .Some("secret-part") && error.errorType == .Some("bad_input")
+                    assert "$error" == display
+                    if error.body is .Json { value } {
+                        assert value.get_view("extra") is .Some(std.json.Value.Str { value: "provider metadata" })
+                    } else { assert false }
+                } else { assert false }
+            } else { assert false }
+            assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+        }
+    }
+}
+
+test "PreparedRequestPreservesUnwrappedEnvelopeMissingHeadersBinaryAndEmptyErrors" {
+    let op = openai.PreparedRequest<Message> { method: .Post, path: "/test" }
+    let bytes: Vec<Vec<u8>> = [std.bytes.of_str(r#"{"message":"root","code":"tag","param":null}"#), [34,255,34], [], std.bytes.of_str("not a JSON document")]
+    for i in 0..bytes.len() {
+        let sample = bytes[i]
+        let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Any,400,http.ClientHeaders.new(),sample.clone()))
+        provide { http.Client.Stub(move stub) } {
+            let result = try op.SendRawDetailed(DummyConfig())
+            if result is .Err(.Status { error }) {
+                assert error.requestId is .None
+                if i == 0 { assert error.message == .Some("root") && error.code == .Some("tag") && error.param is .None }
+                else if i == 2 { assert error.body is .Empty && error.message is .None }
+                else {
+                    if error.body is .Bytes { data } { assert data == sample } else { assert false }
+                }
+            } else { assert false }
+        }
+    }
+}
+
+test "PreparedRequestRejectsMalformedSuccessJsonKeepsStatusIdAndOriginalBytes" {
+    let op = openai.PreparedRequest<Message> { method: .Get, path: "/n" }
+    let headers = http.ClientHeaders.new()
+    headers.set("x-request-id","req-invalid")?
+    let route = http.StubRoute.ok(.Get,.Any,200,move headers,[100,255])
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let raw = op.SendRawDetailed(DummyConfig())?
+        assert raw.body == [100u8,255u8]
+        let failed = try op.SendDetailed(DummyConfig())
+        if failed is .Err(.InvalidResponse { statusCode,requestId,body }) {
+            assert statusCode == 200 && requestId == .Some("req-invalid")
+            if body is .Bytes { data } { assert data == raw.body } else { assert false }
+        } else { assert false }
+        let simple = try op.Send(DummyConfig())
+        assert simple is .Err(openai.SdkError.InvalidResponse)
+    }
+}
+
+test "PreparedRequestReportsBufferedLimitAndClosesRejectedResponse" {
+    let cfg = DummyConfig()
+    let op = openai.PreparedRequest<Message> { method: .Get, path: "/limit", maxResponseBytes: .Some(2) }
+    let headers = http.ClientHeaders.new()
+    headers.set("x-request-id","req-bytes")?
+    let route = http.StubRoute.ok(.Get,.Any,200,move headers,[1,2,3,4])
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let failed = try op.SendRawDetailed(cfg)
+        if failed is .Err(.ResponseTooLarge { statusCode,requestId,seen,limit }) {
+            assert statusCode == 200 && requestId == .Some("req-bytes") && seen > limit && limit == 2
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    let denied = http.StubRoute.text(.Get,.Any,403,"not retained by streaming short-form")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move denied)) } {
+        let failed = try {
+            let response = op.Open(cfg)?
+            let (_,_,handle) = http.OpenedResponse.into_parts(move response)
+            http.Client.close_body_quiet(move handle)
+            false
+        } catch { openai.SdkError.HttpStatus { status } => status == 403, _ => ? }
+        assert failed && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PreparedRequestDistinguishesTimeoutAndConnectionWithoutIncludingSensitiveTransportMessages" {
+    let op = openai.PreparedRequest<Message> { method: .Get, path: "/n" }
+    let route = http.StubRoute.err(.Get,.Any,.Timeout { phase: .Header })
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let err = try op.SendDetailed(DummyConfig())
+        assert err is .Err(.Timeout { phase: .Header })
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+    let down = http.StubRoute.err(.Get,.Any,.Connect { detail: "should-not-be-logged" })
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move down)) } {
+        let err = try op.SendDetailed(DummyConfig())
+        if err is .Err(f) { assert f is .Connection && "$f" == "API connection error" } else { assert false }
+        let simple = try op.Send(DummyConfig())
+        assert simple is .Err(openai.SdkError.Transport)
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "RequestOptionsMergeQueryHeaderBodyAndTimeoutWithoutChangingBase" {
+    let op = openai.PreparedRequest<Message> {
+        method: .Post, path: "/n",
+        query: [openai.QueryParam { name: "keep",value:"x" },openai.QueryParam { name:"tag",value:"old" }],
+        headers: [openai.QueryParam { name: "Accept",value:"old/type" }],
+        body: .Json { data: r#"{"keep":"original","replace":"old"}"# }, timeout: .Some(http.ClientTimeout { total_ms: 4400 }),
+    }
+    let opts = openai.RequestOptions {
+        query: [openai.QueryParam { name:"tag",value:"a & b" },openai.QueryParam { name:"tag",value:"+" }],
+        headers: [openai.QueryParam { name:"aCCept",value:"application/json" }],
+        extraJson: .Some(std.json.decode<Map<str,std.json.Value>>(r#"{"replace":null,"extra":false}"#)?),
+        timeout: .Some(http.ClientTimeout { total_ms: 0, headers_ms: 1234 }), maxResponseBytes: .Some(2048),
+    }
+    let changed = op.WithOptions(opts)?
+    let route = http.StubRoute.text(.Post,.Any,200,r#"{"n":1}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = op.SendDetailed(DummyConfig())?
+        let _ = changed.SendDetailed(DummyConfig())?
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs[0].url == "https://example.test/v1/n?keep=x&tag=old" && reqs[1].url == "https://example.test/v1/n?keep=x&tag=a%20%26%20b&tag=%2B"
+        assert reqs[0].headers.get("accept") == .Some("old/type") && reqs[1].headers.get("Accept") == .Some("application/json")
+        assert reqs[1].headers.get("Authorization") == .Some("Bearer fake-test-token")
+        assert reqs[0].timeout.total_ms == 4400 && reqs[1].timeout.total_ms == 0 && reqs[1].timeout.headers_ms == 1234
+        assert reqs[1].max_response_bytes == 2048
+        if reqs[1].body is .Json { data } {
+            let v = std.json.decode<std.json.Value>(data)?
+            assert v.get_view("replace") is .Some(std.json.Value.Null)
+            assert v.get_view("keep") is .Some(std.json.Value.Str { value:"original" })
+            assert v.get_view("extra") is .Some(std.json.Value.Bool { value:false })
+        } else { assert false }
+    }
+}
+
+test "RequestOptionsRejectUnsafeInputAndPreserveBinary" {
+    let cfg = DummyConfig()
+    let op = openai.PreparedRequest<Message> { method: .Get, path:"/n" }
+    let extra = openai.RequestOptions { extraJson:.Some(Map.new()) }
+    assert (try op.WithOptions(extra)) is .Err(openai.SdkError.InvalidRequest)
+    let invalid = openai.PreparedRequest<Message> { method: .Post, path:"/n", body:.Json { data:"[]" } }
+    assert (try invalid.WithOptions(extra)) is .Err(openai.SdkError.InvalidRequest)
+    let binary = openai.PreparedRequest<Message> { method:.Put,path:"/data" }
+    let replacement = binary.WithOptions(openai.RequestOptions {
+        body:.Some(.Bytes { data:[0,255,1] }),contentType:.Some("application/octet-stream"),
+    })?
+    assert (try replacement.WithOptions(extra)) is .Err(openai.SdkError.InvalidRequest)
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let forbidden: Vec<openai.QueryParam> = [openai.QueryParam {name:"Authorization",value:"x"},openai.QueryParam {name:"Host",value:"elsewhere.test"},openai.QueryParam {name:"OpenAI-Beta",value:"a\r\nb"}]
+        for h in forbidden {
+            let blocked = op.WithOptions(openai.RequestOptions { headers: [h.clone()] })?
+            assert (try blocked.SendDetailed(cfg)) is .Err(.InvalidRequest)
+        }
+        let unsafe = openai.SdkConfig { apiKey: "offline", baseUrl:"http://example.test/v1" }
+        assert (try op.SendDetailed(unsafe)) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count() == 0
+        http.ClientStubCtrl.on(.Put,.Any,200,r#"{"n":5}"#)
+        assert replacement.SendDetailed(cfg)?.n == 5
+        let sent = http.ClientStubCtrl.requests()
+        assert sent[0].body == http.ClientBody.Bytes { data:[0,255,1] }
+        assert sent[0].headers.get("Content-Type") == .Some("application/octet-stream")
+    }
+}

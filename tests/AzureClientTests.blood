@@ -1,0 +1,161 @@
+namespace openai
+
+@derive(std.Json)
+priv struct AzureOutput { pub id: str }
+
+priv fn AzureTestSettings(deployment: Option<str> = .None) -> AzureSettings {
+    AzureSettings { location: .Resource { endpoint: "https://example.openai.azure.com", deployment: deployment.clone() }, apiVersion: "2024-10-21" }
+}
+
+priv fn AzureTestChat(path: str, body: str) -> PreparedRequest<AzureOutput> {
+    PreparedRequest<AzureOutput> { method: .Post, path: path.clone(), body: .Json { data: body.clone() } }
+}
+
+priv shareable service AzureFixtureCtrl { fn set(value: str); }
+priv layer AzureFixtureProvider: AzureCredentialProvider, AzureFixtureCtrl {
+    let keys: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn set(value: str) {
+        keys.with_mutex(|mut v: Vec<str>| { v.clear(); v.push(value.clone()) })
+    }
+    fn resolve(origin: str) -> AzureCredential fails { SdkError } {
+        if origin != "https://example.openai.azure.com" { fail .InvalidConfig }
+        let token = keys.with_mutex(|mut v: Vec<str>| -> str { if v.is_empty() { "" } else { v[0].clone() } })
+        if token.is_empty() { fail .InvalidConfig }
+        .Entra { token }
+    }
+}
+
+test "Azure maps all eight pinned deployment endpoints from an encoded model exactly once" {
+    let connection = ResolveAzure(AzureTestSettings())?
+    for path in ["/completions","/chat/completions","/embeddings","/audio/transcriptions","/audio/translations","/audio/speech","/images/generations","/images/edits"] {
+        let req = AzureTestChat(path, "{\"model\":\"my model+version\"}")
+        assert IsAzureDeploymentEndpoint(path)
+        assert connection.Url(req)? == "https://example.openai.azure.com/openai/deployments/my%20model%2Bversion${path}?api-version=2024-10-21"
+    }
+    assert !IsAzureDeploymentEndpoint("/images/variations")
+    let withoutModel = AzureTestChat("/chat/completions", "{\"messages\":[]}")
+    assert connection.Url(withoutModel)? == "https://example.openai.azure.com/openai/chat/completions?api-version=2024-10-21"
+}
+
+test "Fixed Azure deployment applies only to scoped resources, never Responses Models Files or unlisted media" {
+    let conn = ResolveAzure(AzureTestSettings(.Some("pinned one")))?
+    let op = AzureTestChat("/chat/completions", "{\"model\":\"other\"}")
+    assert conn.Url(op)? == "https://example.openai.azure.com/openai/deployments/pinned%20one/chat/completions?api-version=2024-10-21"
+    for path in ["/responses","/models","/files","/images/variations","/audio/voices","/videos"] {
+        assert conn.Url(AzureTestChat(path, "{\"model\":\"other\"}"))? == "https://example.openai.azure.com/openai${path}?api-version=2024-10-21"
+    }
+}
+
+test "Azure base URL mode preserves prefixes, detects complete deployment segments and accepts exactly trusted custom origins" {
+    let base = AzureSettings { location: .BaseUrl { url: "https://gateway.example.test:444/acme/openai/deployments/fixed/" }, apiVersion: "preview", trustedCustomOrigin: .Some("https://gateway.example.test:444") }
+    let conn = ResolveAzure(base)?
+    assert conn.Origin() == "https://gateway.example.test:444" && conn.ApiVersion() == "preview"
+    let op = AzureTestChat("/chat/completions", "{\"model\":\"ignored\"}")
+    assert conn.Url(op)? == "https://gateway.example.test:444/acme/openai/deployments/fixed/chat/completions?api-version=preview"
+    let custom = ResolveAzure(AzureSettings { location: .Resource { endpoint: "https://gateway.example.test/root/", deployment: .None }, apiVersion: "v", trustedCustomOrigin: .Some("https://gateway.example.test:443/") })?
+    assert custom.Url(AzureTestChat("/models","{}"))? == "https://gateway.example.test/root/openai/models?api-version=v"
+    let rejected = try { let _ = ResolveAzure(AzureSettings { location: .BaseUrl { url: "https://gateway.example.test/root" }, apiVersion: "v" })?; false } catch { e => e is SdkError.InvalidConfig }
+    assert rejected
+}
+
+test "Azure serializes api-version and query safely, accepts one deliberate override, rejects ambiguous duplicate versions and absolute paths" {
+    let connection = ResolveAzure(AzureTestSettings())?
+    let req: PreparedRequest<AzureOutput> = PreparedRequest<AzureOutput> { method: .Get, path: "/models", query: [QueryParam { name: "after", value: "a/b" }, QueryParam { name: "api-version", value: "version+preview" }] }
+    assert connection.Url(req)? == "https://example.openai.azure.com/openai/models?api-version=version%2Bpreview&after=a%2Fb"
+    let duplicate = req.clone()
+    duplicate.query.push(QueryParam { name: "api-version", value: "second" })
+    let invalid = try { let _ = connection.Url(duplicate)?; false } catch { e => e is SdkError.InvalidRequest }
+    assert invalid
+    for path in ["https://not-this-host.invalid/models","/a/../b","//unexpected.example/models","/models?x=1"] {
+        let bad = try { let _ = connection.Url(AzureTestChat(path, "{}"))?; false } catch { e => e is SdkError.InvalidRequest }
+        assert bad
+    }
+}
+
+test "Azure rejects untrusted or malformed locations and never guesses auth from generic OpenAI keys" {
+    for endpoint in ["http://example.openai.azure.com","https://example.openai.azure.com.untrusted.test","https://example.openai.azure.com@elsewhere.test","https://example.openai.azure.com?switch=host","https://example.openai.azure.com:8443"] {
+        let bad = try { let _ = ResolveAzure(AzureSettings { location: .Resource { endpoint: endpoint.clone(), deployment: .None }, apiVersion: "v" })?; false } catch { e => e is SdkError.InvalidConfig }
+        assert bad
+    }
+    let mismatch = try { let _ = ResolveAzure(AzureSettings { location: .BaseUrl { url: "https://test.example:444/api" }, apiVersion: "v", trustedCustomOrigin: .Some("https://test.example") })?; false } catch { e => e is SdkError.InvalidConfig }
+    assert mismatch
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("AZURE_OPENAI_ENDPOINT","https://example.openai.azure.com")
+        std.sys.Env.Test.set("OPENAI_API_VERSION","2024-10-21")
+        std.sys.Env.Test.set("OPENAI_API_KEY","openai-test-key-never-used")
+        let absent = try { let _ = AzureClientFromEnvironment()?; false } catch { e => e is SdkError.InvalidConfig }
+        assert absent
+        std.sys.Env.Test.set("AZURE_OPENAI_API_KEY","azure-test-key")
+        let key = AzureClientFromEnvironment()?
+        let req = key.Build(AzureTestChat("/models", "{}"))?
+        assert req.headers.get("api-key") == .Some("azure-test-key") && !req.headers.contains("Authorization")
+        std.sys.Env.Test.set("AZURE_OPENAI_AD_TOKEN","token-test")
+        let token = AzureClientFromEnvironment()?
+        let tokenReq = token.Build(AzureTestChat("/models", "{}"))?
+        assert tokenReq.headers.get("Authorization") == .Some("Bearer token-test") && !tokenReq.headers.contains("api-key")
+    }
+}
+
+test "Azure credential mode is mutually exclusive and request options cannot replace auth, origin or path" {
+    let client = NewAzureClient(AzureTestSettings(), .ApiKey { value: "sample-key" })?
+    let call = AzureTestChat("/chat/completions", "{\"model\":\"m\",\"messages\":[]}")
+    let withOpts = client.Build(call, RequestOptions { timeout: .Some(http.ClientTimeout { total_ms: 500 }), headers: [QueryParam { name: "X-Client-Request-Id", value: "r" }] })?
+    assert withOpts.timeout.total_ms == 500 && withOpts.headers.get("X-Client-Request-Id") == .Some("r")
+    assert withOpts.headers.get("api-key") == .Some("sample-key") && !withOpts.headers.contains("Authorization")
+    let alt = client.WithCredential(.Entra { token: "sample-token" })?
+    let auth = alt.Build(call)?
+    assert auth.headers.get("Authorization") == .Some("Bearer sample-token") && !auth.headers.contains("api-key")
+    for h in ["Authorization","aPi-KeY","Host"] {
+        let bad = try { let _ = alt.Build(call, RequestOptions { headers: [QueryParam { name: h.clone(), value: "bad" }] })?; false } catch { e => e is SdkError.InvalidRequest }
+        assert bad
+    }
+    assert !"${client}".contains("sample-key") && !"${alt}".contains("sample-token")
+}
+
+test "Azure resolves token providers per request after route validation; previously issued requests do not change" {
+    let conn = ResolveAzure(AzureTestSettings())?
+    provide { AzureFixtureProvider, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let call = AzureTestChat("/responses","{}")
+        http.ClientStubCtrl.on(.Post, .Target { target: "/openai/responses?api-version=2024-10-21" }, 200, "{\"id\":\"ok\"}")
+        AzureFixtureCtrl.set("first")
+        assert conn.SendWithProvider(call)?.id == "ok"
+        AzureFixtureCtrl.set("second")
+        let raw = conn.SendRawWithProvider(call)?
+        assert raw.status == 200
+        let seen = http.ClientStubCtrl.requests()
+        assert seen[0].headers.get("Authorization") == .Some("Bearer first") && seen[1].headers.get("Authorization") == .Some("Bearer second")
+        AzureFixtureCtrl.set("")
+        let invalid = try { let _ = conn.BuildWithProvider(AzureTestChat("//bad","{}"))?; false } catch { e => e is SdkError.InvalidRequest }
+        assert invalid && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "Azure typed send raw and open preserve bytes/status; redirects fail closed and no next host is contacted" {
+    let client = NewAzureClient(AzureTestSettings(), .ApiKey { value: "dummy" })?
+    let call = AzureTestChat("/responses","{}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let target = "/openai/responses?api-version=2024-10-21"
+        http.ClientStubCtrl.on(.Post, .Target { target: target.clone() }, 201, "{\"id\":\"r\"}")
+        assert client.Send(call)?.id == "r" && client.SendRaw(call)?.status == 201
+        {
+            let opened = client.Open(call)?
+            let (_, _, handle) = http.OpenedResponse.into_parts(move opened)
+            defer http.Client.close_body_quiet(move handle)
+            assert http.Client.read_body(mut handle, 30)?.data == std.bytes.of_str("{\"id\":\"r\"}")
+        }
+        http.ClientStubCtrl.clear_routes()
+        let headers = http.ClientHeaders.new()
+        headers.set("Location","https://different.example.invalid") ?? ()
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post, .Target { target: target.clone() }, 307, move headers, []))
+        let failed = try { let opened = client.Open(call)?; let (_, _, handle) = http.OpenedResponse.into_parts(move opened); http.Client.close_body_quiet(move handle); false } catch { e => e is SdkError.HttpStatus { status: 307 } }
+        assert failed && http.ClientStubCtrl.open_body_count() == 0 && http.ClientStubCtrl.request_count() == 4
+    }
+}
+
+test "Azure deployment hints enable multipart requests without parsing binary; model and explicit hint cannot conflict" {
+    let conn = ResolveAzure(AzureTestSettings())?
+    let op: PreparedRequest<AzureOutput> = PreparedRequest<AzureOutput> { method: .Post, path: "/audio/transcriptions", body: .Bytes { data: [0,255] }, contentType: .Some("multipart/form-data; boundary=example") }
+    assert conn.Url(op, .Some("Speech 1"))? == "https://example.openai.azure.com/openai/deployments/Speech%201/audio/transcriptions?api-version=2024-10-21"
+    let mismatched = try { let _ = conn.Url(AzureTestChat("/embeddings","{\"model\":\"A\"}"), .Some("B"))?; false } catch { e => e is SdkError.InvalidRequest }
+    assert mismatched
+}

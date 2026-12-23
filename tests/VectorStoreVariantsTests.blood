@@ -1,0 +1,39 @@
+namespace openai
+
+test "TypedVectorFilterRoundTripsRecursiveAndLiteralForms" {
+    let encoded = r#"{"type":"and","filters":[{"type":"eq","key":"verified","value":true},{"type":"or","filters":[{"type":"nin","key":"tag","value":["a",9007199254740993]}]}]}"#
+    let parsed = std.json.decode<DataVectorFilter>(encoded)?
+    assert std.json.encode(parsed) == encoded
+    let bad = try std.json.decode<DataVectorFilter>(r#"{"type":"in","key":"tags","value":[false]}"#)
+    assert bad is .Err(_)
+    let unknown = try std.json.decode<DataVectorFilter>(r#"{"type":"suspicious","key":"tags","value":"x"}"#)
+    assert unknown is .Err(_)
+}
+test "DataSearchQueryAndChunkingUseUnwrappedJson" {
+    let scalar: DataSearchQuery = .Text("word")
+    let many: DataSearchQuery = .Many(["one", "two"])
+    assert std.json.encode(scalar) == r#""word""#
+    assert std.json.encode(many) == r#"["one","two"]"#
+    assert (try std.json.decode<DataSearchQuery>("[1]")) is .Err(_)
+    let auto: DataChunkingRequest = .Auto
+    assert std.json.encode(auto) == r#"{"type":"auto"}"#
+    let fixed: DataChunkingRequest = .Static { settings: DataStaticChunk { chunkOverlapTokens: 100, maxChunkSizeTokens: 400 } }
+    assert std.json.encode(fixed).contains(r#""static":{"chunk_overlap_tokens":100,"max_chunk_size_tokens":400}"#)
+    let other = std.json.decode<DataChunkingResponse>(r#"{"type":"other"}"#)?
+    assert other is .Other
+}
+test "DataTypedSearchSendsFiltersAndReadsSearchHits" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/vector_stores/vs/search", 200, r#"{"object":"list","data":[{"file_id":"file","filename":"a","content":[{"type":"text","text":"hello"}],"score":0.9}]}"#)
+        let q = DataTypedSearchRequest { query: .Many(["hello","there"]), filters: .Some(.Compare { op: .Gte, key: "year", value: .Number(std.json.Number { text: "2024" }) }), maxNumResults: .Some(3) }
+        let page = SearchTypedVectorStore(cfg, "vs", q)?
+        assert page.data[0].fileId == "file"
+        let req = http.ClientStubCtrl.requests()[0]
+        if req.body is .Json { data } {
+            assert data.contains(r#""query":["hello","there"]"#)
+            assert data.contains(r#""filters":{"type":"gte","key":"year","value":2024}"#)
+            assert !data.contains("rewrite_query")
+        } else { assert false }
+    }
+}

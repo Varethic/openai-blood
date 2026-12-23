@@ -3,6 +3,11 @@ namespace openai
 pub struct SdkConfig {
     pub baseUrl: str = "https://api.openai.com/v1",
     pub apiKey: str,
+    pub organization: Option<str> = .None,
+    pub project: Option<str> = .None,
+    pub timeout: Option<http.ClientTimeout> = .None,
+    pub defaultHeaders: Vec<QueryParam> = [],
+    pub defaultQuery: Vec<QueryParam> = [],
 }
 
 @derive(std.Eq, Copy)
@@ -80,6 +85,18 @@ pub fn EncodeQueryComponent(value: str) -> str fails { SdkError } {
     EncodeComponent(value)?
 }
 
+priv fn MergeQuery(defaults: Vec<QueryParam>, overrides: Vec<QueryParam>) -> Vec<QueryParam> {
+    let result: Vec<QueryParam> = []
+    for param in defaults {
+        let replaced = for other in overrides {
+            if param.name == other.name { break true }
+        } else { false }
+        if !replaced { result.push(param.clone()) }
+    }
+    for param in overrides { result.push(param.clone()) }
+    result
+}
+
 priv fn BuildUrl(config: SdkConfig, path: str, query: Vec<QueryParam>) -> str fails { SdkError } {
     let base = config.baseUrl
     if !base.starts_with("https://") || base.len() <= 8 || base.byte(8) == 47 || base.contains("?") || base.contains("#") || base.contains("@") || base.contains("\\") {
@@ -106,10 +123,18 @@ priv fn BuildUrl(config: SdkConfig, path: str, query: Vec<QueryParam>) -> str fa
 }
 
 pub fn BuildHttpRequest(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>) -> http.ClientRequest fails { SdkError } {
-    let url = BuildUrl(config, path, query)?
+    let url = BuildUrl(config, path, MergeQuery(config.defaultQuery, query))?
     let request: http.ClientRequest = try {
         http.ClientRequest.new(method, url).with_bearer(config.apiKey)?.with_header("Accept", "application/json")?
     } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    if config.organization is .Some(value) {
+        request = try { request.with_header("OpenAI-Organization", value)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    }
+    if config.project is .Some(value) {
+        request = try { request.with_header("OpenAI-Project", value)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    }
+    if config.timeout is .Some(timeout) { request = request.with_timeout(timeout) }
+    request = try { ApplySafeHeaders(move request, config.defaultHeaders)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
     let populated = match body {
         .Empty => move request,
         .Text { data } => request.with_text_body(data),
@@ -122,11 +147,10 @@ pub fn BuildHttpRequest(config: SdkConfig, method: http.Method, path: str, query
     populated
 }
 
-pub fn BuildHttpRequestWithHeaders(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>, headers: Vec<QueryParam>) -> http.ClientRequest fails { SdkError } {
-    let request = BuildHttpRequest(config, method, path, query, body, contentType)?
+priv fn ApplySafeHeaders(move request: http.ClientRequest, headers: Vec<QueryParam>) -> http.ClientRequest fails { SdkError } {
     for header in headers {
         let name = std.text.ascii_lower_str(header.name)
-        if name != "openai-beta" && name != "accept" && name != "idempotency-key" && name != "x-client-request-id" && name != "openai-organization" && name != "openai-project" && name != "x-stainless-poll-helper" && name != "x-stainless-custom-poll-interval" {
+        if name != "openai-beta" && name != "accept" && name != "idempotency-key" && name != "x-client-request-id" && name != "openai-organization" && name != "openai-project" && name != "x-stainless-poll-helper" && name != "x-stainless-custom-poll-interval" && name != "user-agent" {
             fail .InvalidRequest
         }
         if name == "x-stainless-poll-helper" && header.value != "true" { fail .InvalidRequest }
@@ -142,6 +166,10 @@ pub fn BuildHttpRequestWithHeaders(config: SdkConfig, method: http.Method, path:
         request = try { request.with_header(header.name, header.value)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
     }
     request
+}
+
+pub fn BuildHttpRequestWithHeaders(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>, headers: Vec<QueryParam>) -> http.ClientRequest fails { SdkError } {
+    ApplySafeHeaders(BuildHttpRequest(config, method, path, query, body, contentType)?, headers)?
 }
 
 pub fn BuildRequest(config: SdkConfig, path: str, body: str) -> http.ClientRequest fails { SdkError } {

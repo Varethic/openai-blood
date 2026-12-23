@@ -1,0 +1,42 @@
+namespace openai
+
+pub fn ChatCompletionDelta.GetToolCallDeltas(delta: ChatCompletionDelta) -> Vec<ChatDeltaToolCall> fails { SdkError } {
+    if delta.toolCalls is .Some(value) {
+        return try { std.json.decode<Vec<ChatDeltaToolCall>>(std.json.encode(value))? } catch {
+            std.json.Bad { .. } => fail SdkError.InvalidResponse
+        }
+    }
+    []
+}
+
+pub fn ChatCompletionDelta.GetFunctionCallDelta(delta: ChatCompletionDelta) -> Option<ChatDeltaFunctionCall> fails { SdkError } {
+    if delta.functionCall is .Some(value) {
+        return try { .Some(std.json.decode<ChatDeltaFunctionCall>(std.json.encode(value))?) } catch {
+            std.json.Bad { .. } => fail SdkError.InvalidResponse
+        }
+    }
+    .None
+}
+
+pub fn ChatStoredMessage.GetContentParts(message: ChatStoredMessage) -> Vec<ChatStoredContentPart> fails { SdkError } {
+    if message.contentParts is .Some(value) {
+        return try { std.json.decode<Vec<ChatStoredContentPart>>(std.json.encode(value))? } catch {
+            std.json.Bad { .. } => fail SdkError.InvalidResponse
+        }
+    }
+    []
+}
+
+pub fn StreamChatCompletionWithParams(config: SdkConfig, params: ChatCompletionParams, onChunk: ChatCompletionChunk -> bool) -> bool needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionParams(params, true)?
+    ConsumeChatCompletionEvents(config, body) { data => onChunk(DecodeChatCompletionChunk(data)?) }?
+}
+
+pub fn StreamChatCompletionRaw(config: SdkConfig, body: str, onChunk: std.json.Value -> bool) -> bool needs { http.Client } fails { SdkError } {
+    ValidateRawChatBody(body, true)?
+    ConsumeChatCompletionEvents(config, body) { data =>
+        let value = try { std.json.decode<std.json.Value>(data)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+        if !(value is .Object { .. }) { fail SdkError.InvalidResponse }
+        onChunk(value)
+    }?
+}

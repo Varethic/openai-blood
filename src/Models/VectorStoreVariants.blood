@@ -1,0 +1,290 @@
+namespace openai
+
+// Variants correspond to wire JSON, not the default Blood enum representation.
+pub enum DataSearchQuery { Text(str), Many(Vec<str>) }
+
+impl std.Json for DataSearchQuery {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(v) => v.to_json(mut out, mut at),
+            .Many(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataSearchQuery.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value is .Str { value: s } { return .Text(s.clone()) }
+        if value is .List { .. } { return .Many(std.json.decode<Vec<str>>(std.json.encode(value))?) }
+        fail std.json.Bad { at: begin, expected: "search string or array of strings", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "search string or array of strings", found: .Missing } }
+}
+
+
+pub enum DataFilterMember { Text(str), Number(std.json.Number) }
+
+impl std.Json for DataFilterMember {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(v) => v.to_json(mut out, mut at),
+            .Number(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataFilterMember.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value is .Str { value: s } { return .Text(s.clone()) }
+        if value is .Number { value: n } { return .Number(n.clone()) }
+        fail std.json.Bad { at: begin, expected: "string or number", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "string or number", found: .Missing } }
+}
+
+pub enum DataVectorAttribute { Text(str), Number(std.json.Number), Bool(bool) }
+
+impl std.Json for DataVectorAttribute {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(v) => v.to_json(mut out, mut at),
+            .Number(v) => v.to_json(mut out, mut at),
+            .Bool(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataVectorAttribute.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value is .Str { value: s } { return .Text(s.clone()) }
+        if value is .Number { value: n } { return .Number(n.clone()) }
+        if value is .Bool { value: b } { return .Bool(b) }
+        fail std.json.Bad { at: begin, expected: "string, number, or boolean", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "string, number, or boolean", found: .Missing } }
+}
+
+pub enum DataFilterValue { Text(str), Number(std.json.Number), Bool(bool), Members(Vec<DataFilterMember>) }
+
+impl std.Json for DataFilterValue {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(v) => v.to_json(mut out, mut at),
+            .Number(v) => v.to_json(mut out, mut at),
+            .Bool(v) => v.to_json(mut out, mut at),
+            .Members(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataFilterValue.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value is .Str { value: s } { return .Text(s.clone()) }
+        if value is .Number { value: n } { return .Number(n.clone()) }
+        if value is .Bool { value: b } { return .Bool(b) }
+        if value is .List { .. } { return .Members(std.json.decode<Vec<DataFilterMember>>(std.json.encode(value))?) }
+        fail std.json.Bad { at: begin, expected: "string, number, boolean or array of strings and numbers", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "string, number, boolean or array of strings and numbers", found: .Missing } }
+}
+
+
+@derive(std.Eq, Copy)
+pub enum DataCompareOp { Eq, Ne, Gt, Gte, Lt, Lte, In, Nin }
+
+pub enum DataVectorFilter {
+    Compare { op: DataCompareOp, key: str, value: DataFilterValue },
+    And { filters: Vec<DataVectorFilter> },
+    Or { filters: Vec<DataVectorFilter> },
+}
+
+priv fn DataCompareTag(op: DataCompareOp) -> str {
+    match op {
+        .Eq => "eq",
+        .Ne => "ne",
+        .Gt => "gt",
+        .Gte => "gte",
+        .Lt => "lt",
+        .Lte => "lte",
+        .In => "in",
+        .Nin => "nin",
+    }
+}
+
+priv fn DataDecodeFilter(value: std.json.Value, depth: u64) -> DataVectorFilter fails { std.json.Bad } {
+    if depth > 96 { fail std.json.Bad { at: 0, expected: "filter nesting at most 96", found: .Open } }
+    let tag = try { value.get("type")? } catch { e => { let _ = e; fail std.json.Bad { at: 0, expected: "filter type", found: .Missing } } }
+    let kind = tag.as_str() ?? ""
+    if kind == "and" || kind == "or" {
+        let fields = try { value.get("filters")? } catch { e => { let _ = e; fail std.json.Bad { at: 0, expected: "filters", found: .Missing } } }
+        if fields is .List { items } {
+            let filters: Vec<DataVectorFilter> = []
+            for i in 0..items.len() { filters.push(DataDecodeFilter(items[i], depth + 1)?) }
+            if kind == "and" { return .And { filters: move filters } }
+            return .Or { filters: move filters }
+        }
+        fail std.json.Bad { at: 0, expected: "filter array", found: .Other }
+    }
+    let op: DataCompareOp = match kind {
+        "eq" => .Eq,
+        "ne" => .Ne,
+        "gt" => .Gt,
+        "gte" => .Gte,
+        "lt" => .Lt,
+        "lte" => .Lte,
+        "in" => .In,
+        "nin" => .Nin,
+        _ => fail std.json.Bad { at: 0, expected: "known comparison or compound operator", found: .Str },
+    }
+    let keyValue = try { value.get("key")? } catch { e => { let _ = e; fail std.json.Bad { at: 0, expected: "key", found: .Missing } } }
+    let key = keyValue.as_str() ?? { fail std.json.Bad { at: 0, expected: "string key", found: .Other } }
+    let filterValue = try { value.get("value")? } catch { e => { let _ = e; fail std.json.Bad { at: 0, expected: "value", found: .Missing } } }
+    let comparison = std.json.decode<DataFilterValue>(std.json.encode(filterValue))?
+    .Compare { op, key, value: move comparison }
+}
+
+impl std.Json for DataVectorFilter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Compare { op, key, value } => {
+                std.json.put(mut out, mut at, r#"{"type":"#)
+                std.json.put_str(mut out, mut at, DataCompareTag(op))
+                std.json.put(mut out, mut at, r#","key":"#)
+                std.json.put_str(mut out, mut at, key)
+                std.json.put(mut out, mut at, r#","value":"#)
+                value.to_json(mut out, mut at)
+            },
+            .And { filters } => { std.json.put(mut out, mut at, r#"{"type":"and","filters":"#); filters.to_json(mut out, mut at) },
+            .Or { filters } => { std.json.put(mut out, mut at, r#"{"type":"or","filters":"#); filters.to_json(mut out, mut at) },
+        }
+        std.json.put(mut out, mut at, "}")
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataVectorFilter.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        DataDecodeFilter(value, 0)?
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "vector filter", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct DataStaticChunk {
+    @std.Json(rename: "chunk_overlap_tokens")
+    pub chunkOverlapTokens: i64
+    @std.Json(rename: "max_chunk_size_tokens")
+    pub maxChunkSizeTokens: i64
+}
+
+@derive(std.Json, Copy)
+@std.Json(tag: "type")
+pub enum DataChunkingRequest {
+    @std.Json(rename: "auto")
+    Auto,
+    @std.Json(rename: "static")
+    Static { @std.Json(rename: "static") settings: DataStaticChunk },
+}
+
+@derive(std.Json, Copy)
+@std.Json(tag: "type")
+pub enum DataChunkingResponse {
+    @std.Json(rename: "other")
+    Other,
+    @std.Json(rename: "static")
+    Static { @std.Json(rename: "static") settings: DataStaticChunk },
+}
+
+/// Typed search for all known query/filter variants; raw provider extensions remain available through SearchVectorStore.
+@derive(std.Json)
+pub struct DataTypedSearchRequest {
+    pub query: DataSearchQuery
+    @std.Json(omit_empty)
+    pub filters: Option<DataVectorFilter> = .None
+    @std.Json(rename: "max_num_results", omit_empty)
+    pub maxNumResults: Option<i64> = .None
+    @std.Json(rename: "ranking_options", omit_empty)
+    pub rankingOptions: Option<SearchVectorStoreRequestRankingOptions> = .None
+    @std.Json(rename: "rewrite_query", omit_empty)
+    pub rewriteQuery: Option<bool> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedStoreCreateRequest {
+    @std.Json(rename: "chunking_strategy", omit_empty)
+    pub chunkingStrategy: Option<DataChunkingRequest> = .None
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None
+    @std.Json(rename: "expires_after", omit_empty)
+    pub expiresAfter: Option<CreateVectorStoreRequestExpiresAfter> = .None
+    @std.Json(rename: "file_ids", omit_empty)
+    pub fileIds: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<Map<str, str>>> = .None
+    @std.Json(omit_empty)
+    pub name: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedStoreFileRequest {
+    @std.Json(rename: "file_id")
+    pub fileId: str
+    @std.Json(omit_empty)
+    pub attributes: Option<Option<Map<str, DataVectorAttribute>>> = .None
+    @std.Json(rename: "chunking_strategy", omit_empty)
+    pub chunkingStrategy: Option<DataChunkingRequest> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedStoreFileUpdateRequest {
+    pub attributes: Option<Map<str, DataVectorAttribute>>
+}
+
+@derive(std.Json)
+pub struct DataTypedStoreBatchFile {
+    @std.Json(rename: "file_id")
+    pub fileId: str
+    @std.Json(omit_empty)
+    pub attributes: Option<Option<Map<str, DataVectorAttribute>>> = .None
+    @std.Json(rename: "chunking_strategy", omit_empty)
+    pub chunkingStrategy: Option<DataChunkingRequest> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedStoreBatchRequest {
+    @std.Json(omit_empty)
+    pub attributes: Option<Option<Map<str, DataVectorAttribute>>> = .None
+    @std.Json(rename: "chunking_strategy", omit_empty)
+    pub chunkingStrategy: Option<DataChunkingRequest> = .None
+    @std.Json(rename: "file_ids", omit_empty)
+    pub fileIds: Option<Vec<str>> = .None
+    @std.Json(omit_empty)
+    pub files: Option<Vec<DataTypedStoreBatchFile>> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedStoreFile {
+    pub id: str
+    @std.Json(rename: "created_at")
+    pub createdAt: i64
+    @std.Json(rename: "last_error")
+    pub lastError: Option<VectorStoreFileLastError> = .None
+    @std.Json(rename: "object")
+    pub objectType: str
+    pub status: str
+    @std.Json(rename: "usage_bytes")
+    pub usageBytes: i64
+    @std.Json(rename: "vector_store_id")
+    pub vectorStoreId: str
+    pub attributes: Option<Map<str, DataVectorAttribute>> = .None
+    @std.Json(rename: "chunking_strategy")
+    pub chunkingStrategy: Option<DataChunkingResponse> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedStoreSearchHit {
+    pub attributes: Option<Map<str, DataVectorAttribute>> = .None
+    pub content: Vec<VectorStoreSearchHitContent>
+    @std.Json(rename: "file_id")
+    pub fileId: str
+    pub filename: str
+    pub score: f64
+}

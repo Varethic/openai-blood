@@ -1,0 +1,109 @@
+namespace openai
+
+priv fn VerifyCommonOpened(move opened: http.OpenedResponse) needs { http.Client } fails { SdkError } {
+    let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+    let chunkResult = try http.Client.read_body(mut handle, 5)
+    http.Client.close_body_quiet(move handle)
+    let .Ok(chunk) = chunkResult else { fail SdkError.Transport }
+    assert status == 200
+    assert chunk.data.len() == 5
+}
+
+priv fn VerifyCommonPrepared<T>(op: PreparedRequest<T>, method: http.Method, url: str) fails { SdkError } {
+    let route = http.StubRoute.text(method, .Url { url: url.clone() }, 200, r#"{"fixture":true}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(5)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let (response, requests, openCount) = provide { http.Client.Stub(move stub) } {
+        let response = op.SendRaw(config)?
+        let opened = op.Open(config)?
+        VerifyCommonOpened(move opened)?
+        (response, http.ClientStubCtrl.requests(), http.ClientStubCtrl.open_body_count())
+    }
+    assert response.status == 200
+    assert (response.text() ?? "") == r#"{"fixture":true}"#
+    assert openCount == 0
+    assert requests.len() == 2
+    for request in requests {
+        assert request.method == method
+        assert request.url == url
+        assert request.headers.get("Authorization") == .Some("Bearer test-token")
+        assert request.body == op.body
+    }
+}
+
+test "PrepareCommonChatCreateRawAndOpen" {
+    let request = ChatCompletionRequest { model: "test", messages: [ChatMessage { role: .User, content: "test" }] }
+    VerifyCommonPrepared(PrepareCreateChatCompletion(request)?, http.Method.Post, "https://example.test/v1/chat/completions")?
+}
+
+test "PrepareCommonChatRetrieveRawAndOpen" {
+    VerifyCommonPrepared(PrepareRetrieveChatCompletion("chat+fixture")?, http.Method.Get, "https://example.test/v1/chat/completions/chat%2Bfixture")?
+}
+
+test "PrepareCommonChatUpdateRawAndOpen" {
+    let request = ChatCompletionUpdateRequest { metadata: .None }
+    VerifyCommonPrepared(PrepareUpdateChatCompletion("chat_fixture", request)?, http.Method.Post, "https://example.test/v1/chat/completions/chat_fixture")?
+}
+
+test "PrepareCommonChatListRawAndOpen" {
+    let request = ChatCompletionListRequest { after: .Some("old"), model: .Some("test") }
+    VerifyCommonPrepared(PrepareListChatCompletions(request)?, http.Method.Get, "https://example.test/v1/chat/completions?after=old&model=test")?
+}
+
+test "PrepareCommonChatDeleteRawAndOpen" {
+    VerifyCommonPrepared(PrepareDeleteChatCompletion("chat_fixture")?, http.Method.Delete, "https://example.test/v1/chat/completions/chat_fixture")?
+}
+
+test "PrepareCommonChatMessagesRawAndOpen" {
+    let request = ChatMessageListRequest { limit: .Some(1) }
+    VerifyCommonPrepared(PrepareListChatCompletionMessages("chat_fixture", request)?, http.Method.Get, "https://example.test/v1/chat/completions/chat_fixture/messages?limit=1")?
+}
+
+test "PrepareCommonEmbeddingRawAndOpen" {
+    let request = EmbeddingRequest { model: "test", input: .Text { value: "fixture" } }
+    VerifyCommonPrepared(PrepareCreateEmbedding(request)?, http.Method.Post, "https://example.test/v1/embeddings")?
+}
+
+test "PrepareCommonModerationRawAndOpen" {
+    let request = ModerationRequest { input: .Text { value: "fixture" } }
+    VerifyCommonPrepared(PrepareCreateModeration(request)?, http.Method.Post, "https://example.test/v1/moderations")?
+}
+
+test "PrepareAdvancedChatStreamAndRequestOptions" {
+    let params = ChatCompletionParams { model: "test", messages: [ChatInputMessage { role: .User, content: .Some(.Text { value: "fixture" }) }], streamOptions: .Some(ChatStreamOptions { includeUsage: .Some(true) }) }
+    let stream = PrepareStreamChatCompletionWithParams(params)?
+    assert stream.path == "/chat/completions"
+    assert stream.headers.len() == 1
+    assert stream.headers[0].value == "text/event-stream"
+    if stream.body is .Json(data) {
+        assert data.contains(r#""stream":true"#)
+        assert data.contains(r#""include_usage":true"#)
+    } else { assert false }
+    VerifyCommonPrepared(stream, http.Method.Post, "https://example.test/v1/chat/completions")?
+    let buffered = PrepareCreateChatCompletionWithParams(ChatCompletionParams { model: "test", messages: [ChatInputMessage { role: .User, content: .Some(.Text { value: "fixture" }) }] })?
+    let extra = Map.new<str, std.json.Value>()
+    extra.insert("provider_extra", .Bool { value: true })
+    let revised = buffered.WithOptions(RequestOptions { extraJson: .Some(move extra), query: [QueryParam { name: "provider", value: "fixture" }] })?
+    if revised.body is .Json(data) { assert data.contains(r#""provider_extra":true"#) } else { assert false }
+    VerifyCommonPrepared(revised, http.Method.Post, "https://example.test/v1/chat/completions?provider=fixture")?
+}
+
+test "SendPreparedEmbeddingValidatesUnionAndDetailedFailure" {
+    let request = EmbeddingRequest { model: "test", input: .Text { value: "fixture" } }
+    let op = PrepareCreateEmbedding(request)?
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/embeddings" }, 200, r#"{"object":"list","data":[{"object":"embedding","embedding":"AACAPwAAAMA=","index":0}],"model":"test","usage":{"prompt_tokens":1,"total_tokens":1}}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    provide { http.Client.Stub(move stub) } {
+        let value = SendPreparedEmbedding(op, config)?
+        assert value.data[0].embedding.GetFloats()? == [1.0,-2.0]
+        let detailed = SendPreparedEmbeddingDetailed(op, config)?
+        assert detailed.data[0].embedding.GetFloats()? == [1.0,-2.0]
+    }
+    let invalid = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/embeddings" }, 200, r#"{"object":"list","data":[{"object":"embedding","embedding":"AAAA","index":0}],"model":"test","usage":{"prompt_tokens":1,"total_tokens":1}}"#)
+    let stub2=http.ClientStubConfig.empty().with_route(move invalid)
+    provide { http.Client.Stub(move stub2) } {
+        let value = try SendPreparedEmbeddingDetailed(op, config)
+        assert value is .Err(PreparedFailure.InvalidResponse { statusCode: 200, .. })
+    }
+}

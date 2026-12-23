@@ -1,0 +1,41 @@
+namespace openai
+
+/// Resource appends /openai and routes non-deployment APIs at resource scope.
+/// BaseUrl is already an API root and is preserved verbatim except trailing slashes.
+pub enum AzureLocation {
+    Resource { endpoint: str, deployment: Option<str> }
+    BaseUrl { url: str }
+}
+pub struct AzureSettings {
+    pub location: AzureLocation
+    pub apiVersion: str
+    pub trustedCustomOrigin: Option<str> = .None
+}
+/// Exactly one Azure principal; a generic OpenAI key is never consulted by this adapter.
+pub enum AzureCredential {
+    ApiKey { value: str }
+    Entra { token: str }
+}
+impl std.Show for AzureCredential {
+    fn show(_credential: Self, mut out: str) { out.push("[redacted Azure credential]") }
+}
+/// Validated, credential-free connection. A different host requires a new connection.
+pub struct AzureConnection {
+    priv root: str
+    priv origin: str
+    priv version: str
+    priv configuredDeployment: Option<str>
+    priv baseHasDeployment: bool
+}
+pub struct AzureClient {
+    priv connection: AzureConnection
+    priv credential: AzureCredential
+}
+impl std.Show for AzureClient {
+    fn show(_client: Self, mut out: str) { out.push("AzureOpenAI([redacted])") }
+}
+/// Implement this service to fetch a fresh Entra token (or key) for each request.
+/// The callback is given the already-validated exact HTTPS origin, not a user-provided URL.
+pub shareable service AzureCredentialProvider {
+    fn resolve(origin: str) -> AzureCredential fails { SdkError };
+}

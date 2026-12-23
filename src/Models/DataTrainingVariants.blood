@@ -1,0 +1,140 @@
+namespace openai
+
+@derive(std.Json)
+pub struct DataSupervisedHyperparameters {
+    @std.Json(rename: "batch_size", omit_empty)
+    pub batchSize: Option<DataAutoInt> = .None
+    @std.Json(rename: "learning_rate_multiplier", omit_empty)
+    pub learningRateMultiplier: Option<DataAutoFloat> = .None
+    @std.Json(rename: "n_epochs", omit_empty)
+    pub nEpochs: Option<DataAutoInt> = .None
+}
+
+@derive(std.Json)
+pub struct DataDpoHyperparameters {
+    @std.Json(rename: "batch_size", omit_empty)
+    pub batchSize: Option<DataAutoInt> = .None
+    @std.Json(omit_empty)
+    pub beta: Option<DataAutoFloat> = .None
+    @std.Json(rename: "learning_rate_multiplier", omit_empty)
+    pub learningRateMultiplier: Option<DataAutoFloat> = .None
+    @std.Json(rename: "n_epochs", omit_empty)
+    pub nEpochs: Option<DataAutoInt> = .None
+}
+
+@derive(std.Json)
+pub struct DataReinforcementHyperparameters {
+    @std.Json(rename: "batch_size", omit_empty)
+    pub batchSize: Option<DataAutoInt> = .None
+    @std.Json(rename: "compute_multiplier", omit_empty)
+    pub computeMultiplier: Option<DataAutoFloat> = .None
+    @std.Json(rename: "eval_interval", omit_empty)
+    pub evalInterval: Option<DataAutoInt> = .None
+    @std.Json(rename: "eval_samples", omit_empty)
+    pub evalSamples: Option<DataAutoInt> = .None
+    @std.Json(rename: "learning_rate_multiplier", omit_empty)
+    pub learningRateMultiplier: Option<DataAutoFloat> = .None
+    @std.Json(rename: "n_epochs", omit_empty)
+    pub nEpochs: Option<DataAutoInt> = .None
+    @std.Json(rename: "reasoning_effort", omit_empty)
+    pub reasoningEffort: Option<DataTrainingReasoningEffort> = .None
+}
+
+@derive(std.Json)
+pub struct DataSupervisedSettings {
+    @std.Json(omit_empty)
+    pub hyperparameters: Option<DataSupervisedHyperparameters> = .None
+}
+
+@derive(std.Json)
+pub struct DataDpoSettings {
+    @std.Json(omit_empty)
+    pub hyperparameters: Option<DataDpoHyperparameters> = .None
+}
+
+@derive(std.Json)
+pub struct DataReinforcementSettings {
+    pub grader: DataTrainingGrader
+    @std.Json(omit_empty)
+    pub hyperparameters: Option<DataReinforcementHyperparameters> = .None
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataTrainingMethod {
+    @std.Json(rename: "supervised")
+    Supervised { @std.Json(omit_empty) supervised: Option<DataSupervisedSettings> = .None },
+    @std.Json(rename: "dpo")
+    Dpo { @std.Json(omit_empty) dpo: Option<DataDpoSettings> = .None },
+    @std.Json(rename: "reinforcement")
+    Reinforcement { @std.Json(omit_empty) reinforcement: Option<DataReinforcementSettings> = .None },
+}
+
+@derive(std.Json)
+pub struct DataTypedFineTuningRequest {
+    pub model: str
+    @std.Json(rename: "training_file")
+    pub trainingFile: str
+    @std.Json(omit_empty)
+    pub hyperparameters: Option<DataSupervisedHyperparameters> = .None
+    @std.Json(omit_empty)
+    pub integrations: Option<Option<Vec<CreateFineTuningJobRequestIntegration>>> = .None
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<Map<str, str>>> = .None
+    @std.Json(omit_empty)
+    pub method: Option<DataTrainingMethod> = .None
+    @std.Json(omit_empty)
+    pub seed: Option<Option<i64>> = .None
+    @std.Json(omit_empty)
+    pub suffix: Option<Option<str>> = .None
+    @std.Json(rename: "validation_file", omit_empty)
+    pub validationFile: Option<Option<str>> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedGraderRunRequest {
+    pub grader: DataTrainingGrader
+    @std.Json(rename: "model_sample")
+    pub modelSample: str
+    @std.Json(omit_empty)
+    pub item: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedFineTuningJob {
+    pub id: str
+    @std.Json(rename: "created_at")
+    pub createdAt: i64
+    pub error: Option<FineTuningJobError> = .None
+    @std.Json(rename: "fine_tuned_model")
+    pub fineTunedModel: Option<str> = .None
+    @std.Json(rename: "finished_at")
+    pub finishedAt: Option<i64> = .None
+    pub hyperparameters: DataSupervisedHyperparameters
+    pub model: str
+    @std.Json(rename: "object")
+    pub objectType: str
+    @std.Json(rename: "organization_id")
+    pub organizationId: str
+    @std.Json(rename: "result_files")
+    pub resultFiles: Vec<str>
+    pub seed: i64
+    pub status: str
+    @std.Json(rename: "trained_tokens")
+    pub trainedTokens: Option<i64> = .None
+    @std.Json(rename: "training_file")
+    pub trainingFile: str
+    @std.Json(rename: "validation_file")
+    pub validationFile: Option<str> = .None
+    @std.Json(rename: "estimated_finish")
+    pub estimatedFinish: Option<i64> = .None
+    pub integrations: Option<Vec<FineTuningJobWandbIntegrationObject>> = .None
+    pub metadata: Option<Map<str, str>> = .None
+    pub method: Option<DataTrainingMethod> = .None
+}
+
+@derive(std.Json)
+pub struct DataTypedGraderValidation {
+    @std.Json(omit_empty)
+    pub grader: Option<DataTrainingGrader> = .None
+}

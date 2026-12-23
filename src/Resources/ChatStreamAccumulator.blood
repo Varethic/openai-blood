@@ -1,0 +1,223 @@
+namespace openai
+
+pub fn NewChatStreamAccumulator() -> ChatStreamAccumulator { ChatStreamAccumulator {} }
+
+priv fn AppendChatText(previous: Option<str>, delta: Option<str>) -> Option<str> {
+    if delta is .Some(value) {
+        let text: str = (previous ?? "").clone()
+        text.push(value)
+        return .Some(text)
+    }
+    previous.clone()
+}
+
+priv fn StableChatText(previous: Option<str>, value: str) -> Option<str> fails { SdkError } {
+    if previous is .Some(old) && old != value { fail .InvalidResponse }
+    .Some(value.clone())
+}
+
+priv fn FindChatChoice(choices: Vec<ChatChoiceBuild>, index: u64) -> Option<u64> {
+    for offset in 0..choices.len() {
+        if choices[offset].index == index { return .Some(offset) }
+    }
+    .None
+}
+
+priv fn FindChatTool(tools: Vec<ChatToolBuild>, index: u64) -> Option<u64> {
+    for offset in 0..tools.len() {
+        if tools[offset].index == index { return .Some(offset) }
+    }
+    .None
+}
+
+priv fn UpdateChatTool(mut state: ChatToolBuild, delta: ChatDeltaToolCall) fails { SdkError } {
+    if delta.id is .Some(id) { state.id = StableChatText(state.id, id)? }
+    if delta.kind is .Some(kind) {
+        if state.kind is .Some(previous) && previous != kind { fail .InvalidResponse }
+        state.kind = .Some(kind)
+    }
+    if delta.function is .Some(call) {
+        state.functionName = AppendChatText(state.functionName, call.name)
+        state.functionArguments = AppendChatText(state.functionArguments, call.arguments)
+    }
+    if delta.custom is .Some(call) {
+        state.customName = AppendChatText(state.customName, call.name)
+        state.customInput = AppendChatText(state.customInput, call.input)
+    }
+}
+
+priv fn UpdateChatAudio(mut state: ChatAudioBuild, audio: ChatDeltaAudio) fails { SdkError } {
+    if audio.id is .Some(id) { state.id = StableChatText(state.id, id)? }
+    if audio.expiresAt is .Some(value) {
+        if state.expiresAt is .Some(previous) && previous != value { fail .InvalidResponse }
+        state.expiresAt = .Some(value)
+    }
+    if audio.data is .Some(data) { state.dataParts.push(data.clone()) }
+    state.transcript = AppendChatText(state.transcript, audio.transcript)
+}
+
+priv fn AppendChatLogprobs(previous: Option<Vec<ChatTokenLogprob>>, delta: Option<Vec<ChatTokenLogprob>>) -> Option<Vec<ChatTokenLogprob>> {
+    if delta is .Some(items) {
+        let values: Vec<ChatTokenLogprob> = (previous ?? []).clone()
+        for item in items { values.push(item.clone()) }
+        return .Some(values)
+    }
+    previous.clone()
+}
+
+priv fn UpdateChatChoice(mut state: ChatChoiceBuild, choice: ChatCompletionChunkChoice) fails { SdkError } {
+    if choice.delta.role is .Some(role) && role != .Assistant { fail .InvalidResponse }
+    if state.finishReason.is_some() {
+        if choice.delta.content.is_some() || choice.delta.refusal.is_some() || choice.delta.functionCall.is_some() || choice.delta.toolCalls.is_some() || choice.delta.audio.is_some() || choice.logprobs.is_some() { fail .InvalidResponse }
+        if choice.finishReason is .Some(reason) { state.finishReason = StableChatText(state.finishReason, reason)? }
+        return
+    }
+    if choice.finishReason is .Some(reason) { state.finishReason = StableChatText(state.finishReason, reason)? }
+    state.content = AppendChatText(state.content, choice.delta.content)
+    state.refusal = AppendChatText(state.refusal, choice.delta.refusal)
+    if choice.delta.GetFunctionCallDelta()? is .Some(call) {
+        state.functionName = AppendChatText(state.functionName, call.name)
+        state.functionArguments = AppendChatText(state.functionArguments, call.arguments)
+    }
+    for tool in choice.delta.GetToolCallDeltas()? {
+        let offset = if FindChatTool(state.tools, tool.index) is .Some(found) { found } else {
+            let position = state.tools.len()
+            state.tools.push(ChatToolBuild { index: tool.index })
+            position
+        }
+        UpdateChatTool(mut state.tools[offset], tool)?
+    }
+    if choice.delta.audio is .Some(audio) {
+        let current: ChatAudioBuild = (state.audio ?? ChatAudioBuild {}).clone()
+        UpdateChatAudio(mut current, audio)?
+        state.audio = .Some(current)
+    }
+    if choice.logprobs is .Some(logprobs) {
+        state.contentLogprobs = AppendChatLogprobs(state.contentLogprobs, logprobs.content)
+        state.refusalLogprobs = AppendChatLogprobs(state.refusalLogprobs, logprobs.refusal)
+    }
+}
+
+pub fn ChatStreamAccumulator.PushChunk(mut state: ChatStreamAccumulator, chunk: ChatCompletionChunk) fails { SdkError } {
+    if chunk.id.is_empty() || chunk.model.is_empty() || chunk.objectType != "chat.completion.chunk" { fail .InvalidResponse }
+    state.id = StableChatText(state.id, chunk.id)?
+    state.model = StableChatText(state.model, chunk.model)?
+    if state.created is .Some(previous) { if previous != chunk.created { fail .InvalidResponse } }
+    state.created = .Some(chunk.created)
+    if chunk.usage.is_some() { state.usage = chunk.usage.clone() }
+    if chunk.moderation.is_some() { state.moderation = chunk.moderation.clone() }
+    if chunk.serviceTier.is_some() { state.serviceTier = chunk.serviceTier.clone() }
+    if chunk.systemFingerprint.is_some() { state.systemFingerprint = chunk.systemFingerprint.clone() }
+    for choice in chunk.choices {
+        let offset = if FindChatChoice(state.choices, choice.index) is .Some(found) { found } else {
+            let position = state.choices.len()
+            state.choices.push(ChatChoiceBuild { index: choice.index })
+            position
+        }
+        UpdateChatChoice(mut state.choices[offset], choice)?
+    }
+}
+
+pub fn ChatStreamAccumulator.GetPartialText(state: ChatStreamAccumulator, choiceIndex: u64) -> Option<str> {
+    if FindChatChoice(state.choices, choiceIndex) is .Some(offset) { return state.choices[offset].content.clone() }
+    .None
+}
+
+priv fn FinishChatTool(state: ChatToolBuild) -> ChatToolCall fails { SdkError } {
+    let .Some(id) = state.id else { fail SdkError.InvalidResponse }
+    let kind = state.kind ?? (if state.customName.is_some() { ChatToolCallKind.Custom } else { ChatToolCallKind.Function })
+    match kind {
+        .Function => {
+            if state.customName.is_some() || state.customInput.is_some() { fail SdkError.InvalidResponse }
+            let .Some(name) = state.functionName else { fail SdkError.InvalidResponse }
+            ChatToolCall { id: id.clone(), kind, function: .Some(ChatFunctionCall { name: name.clone(), arguments: (state.functionArguments ?? "").clone() }) }
+        },
+        .Custom => {
+            if state.functionName.is_some() || state.functionArguments.is_some() { fail SdkError.InvalidResponse }
+            let .Some(name) = state.customName else { fail SdkError.InvalidResponse }
+            ChatToolCall { id: id.clone(), kind, custom: .Some(ChatCustomCall { name: name.clone(), input: (state.customInput ?? "").clone() }) }
+        },
+    }
+}
+
+priv fn FinishChatAudio(state: ChatAudioBuild) -> ChatCompletionAudio fails { SdkError } {
+    let .Some(id) = state.id else { fail SdkError.InvalidResponse }
+    let .Some(expiresAt) = state.expiresAt else { fail SdkError.InvalidResponse }
+    let bytes: Vec<u8> = []
+    let fragmented = for part in state.dataParts {
+        let decoded = try std.enc.base64_decode_vec(part, std.enc.Base64.Standard)
+        if decoded is .Ok(value) {
+            for byte in value { bytes.push(byte) }
+        } else { break true }
+    } else { false }
+    if fragmented {
+        let joined: str = ""
+        for part in state.dataParts { joined.push(part) }
+        bytes = try { std.enc.base64_decode_vec(joined, std.enc.Base64.Standard)? } catch { std.Malformed { .. } => fail SdkError.InvalidResponse }
+    }
+    ChatCompletionAudio { id: id.clone(), expiresAt, data: std.enc.base64_str(bytes, std.enc.Base64.Standard), transcript: (state.transcript ?? "").clone() }
+}
+
+priv fn FinishChatChoice(state: ChatChoiceBuild) -> ChatCompletionChoice fails { SdkError } {
+    let .Some(reason) = state.finishReason else { fail SdkError.InvalidResponse }
+    let calls: Vec<ChatToolCall> = []
+    for index in 0..state.tools.len() {
+        let .Some(offset) = FindChatTool(state.tools, index) else { fail SdkError.InvalidResponse }
+        calls.push(FinishChatTool(state.tools[offset])?)
+    }
+    let function: Option<ChatFunctionCall> = if state.functionName is .Some(name) {
+        .Some(ChatFunctionCall { name: name.clone(), arguments: (state.functionArguments ?? "").clone() })
+    } else {
+        if state.functionArguments.is_some() { fail SdkError.InvalidResponse }
+        .None
+    }
+    let audio: Option<ChatCompletionAudio> = if state.audio is .Some(value) { .Some(FinishChatAudio(value)?) } else { .None }
+    let logprobs: Option<ChatChoiceLogprobs> = if state.contentLogprobs.is_some() || state.refusalLogprobs.is_some() {
+        .Some(ChatChoiceLogprobs { content: state.contentLogprobs.clone(), refusal: state.refusalLogprobs.clone() })
+    } else { .None }
+    let message = ChatCompletionMessage {
+        role: .Assistant,
+        content: state.content.clone(),
+        refusal: state.refusal.clone(),
+        functionCall: function,
+        toolCalls: if calls.is_empty() { .None } else { .Some(calls) },
+        audio,
+    }
+    ChatCompletionChoice { index: state.index, message, finishReason: reason.clone(), logprobs }
+}
+
+pub fn ChatStreamAccumulator.GetCompletion(state: ChatStreamAccumulator) -> ChatCompletion fails { SdkError } {
+    let .Some(id) = state.id else { fail SdkError.InvalidResponse }
+    let .Some(model) = state.model else { fail SdkError.InvalidResponse }
+    let .Some(created) = state.created else { fail SdkError.InvalidResponse }
+    if state.choices.is_empty() { fail .InvalidResponse }
+    let choices: Vec<ChatCompletionChoice> = []
+    for index in 0..state.choices.len() {
+        let .Some(offset) = FindChatChoice(state.choices, index) else { fail SdkError.InvalidResponse }
+        choices.push(FinishChatChoice(state.choices[offset])?)
+    }
+    ChatCompletion {
+        id: id.clone(), model: model.clone(), created, objectType: "chat.completion", choices,
+        usage: state.usage.clone(), moderation: state.moderation.clone(), serviceTier: state.serviceTier.clone(), systemFingerprint: state.systemFingerprint.clone(),
+    }
+}
+
+pub fn CollectChatCompletion(config: SdkConfig, params: ChatCompletionParams) -> ChatCompletion needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionParams(params, true)?
+    let state = NewChatStreamAccumulator()
+    let done = ConsumeChatCompletionEvents(config, body) { data =>
+        let chunk = DecodeChatCompletionChunk(data)?
+        state.PushChunk(chunk)?
+        true
+    }?
+    if !done { fail .InvalidResponse }
+    state.GetCompletion()?
+}
+
+pub fn CollectParsedChatCompletion<T: std.Json>(config: SdkConfig, params: ChatCompletionParams, choiceIndex: u64) -> ChatParsedCompletion<T> needs { http.Client } fails { SdkError } {
+    let .Some(format) = params.responseFormat else { fail SdkError.InvalidRequest }
+    if !(format is .JsonSchema { .. }) && !(format is .JsonObject) { fail .InvalidRequest }
+    let completion = CollectChatCompletion(config, params)?
+    let parsed = ParseChatCompletionText<T>(completion, choiceIndex)?
+    ChatParsedCompletion<T> { completion, parsed }
+}

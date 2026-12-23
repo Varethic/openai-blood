@@ -21,9 +21,8 @@ pub fn DecodeChatCompletionChunk(data: str) -> ChatCompletionChunk fails { SdkEr
     chunk
 }
 
-pub fn StreamChatCompletion(config: SdkConfig, request: ChatCompletionRequest, includeUsage: bool, onChunk: ChatCompletionChunk -> bool) -> bool needs { http.Client } fails { SdkError } {
-    let body = EncodeChatCompletionStreamRequest(request, includeUsage)?
-    let opened = OpenRawWithHeaders(config, http.Method.Post, "/chat/completions", [], http.ClientBody.Json { data: body }, .Some("application/json"), [QueryParam { name: "Accept", value: "text/event-stream" }])?
+priv fn ConsumeChatCompletionEvents(config: SdkConfig, body: str, onEvent: |str| -> bool fails E) -> bool needs { http.Client } fails { SdkError, E } {
+    let opened = OpenRawWithHeaders(config, http.Method.Post, "/chat/completions", [], http.ClientBody.Json { data: body.clone() }, .Some("application/json"), [QueryParam { name: "Accept", value: "text/event-stream" }])?
     let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move handle)
     let _ = status
@@ -43,9 +42,14 @@ pub fn StreamChatCompletion(config: SdkConfig, request: ChatCompletionRequest, i
             }
             let .Some(item) = event else { break }
             if item.data == "[DONE]" { return true }
-            let delta = DecodeChatCompletionChunk(item.data)?
-            if !onChunk(delta) { return false }
+            if !onEvent(item.data)? { return false }
         }
         if chunk.done { fail .InvalidResponse }
     }
+}
+
+
+pub fn StreamChatCompletion(config: SdkConfig, request: ChatCompletionRequest, includeUsage: bool, onChunk: ChatCompletionChunk -> bool) -> bool needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionStreamRequest(request, includeUsage)?
+    ConsumeChatCompletionEvents(config, body) { data => onChunk(DecodeChatCompletionChunk(data)?) }?
 }

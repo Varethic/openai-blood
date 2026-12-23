@@ -28,6 +28,8 @@ not a port of its source or an official OpenAI distribution.
 
 - [Expanded typed Responses SSE events](docs/ResponseTypedEvents.md), [socket adapter](docs/ResponseSockets.md), and [source-mapped shape catalog](docs/ResponseShapeCatalog.md). Advanced prepared/raw/open and pagination workflows are described in [Advanced](docs/Advanced.md).
 
+- [Configuration](docs/Configuration.md), [prepared requests and detailed errors](docs/PreparedRequests.md), [retry](docs/Retry.md), [concurrency](docs/ConcurrentRequests.md), [advanced Chat](docs/ChatAdvanced.md), [Chat stream events](docs/ChatStreamEvents.md), [common preparations](docs/CommonPrepared.md), [data variants](docs/DataVariants.md) and [Azure REST](docs/Azure.md).
+
 These resources are implemented for development with isolated mock validation.
 The SDK does not claim full parity with the Python SDK or production readiness.
 
@@ -66,7 +68,7 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification: Blood 0.0.20 on Linux with Clang 19 has passed 1216/1216 isolated
+Verification: Blood 0.0.20 on Linux with Clang 19 has passed 1356/1356 isolated
 SDK tests, `blood check` and two independent consumer tests.
 `blood lint` exited zero with no SDK warnings (upstream dependency advisories
 only). A one-off Responses smoke used an external certificate-validating HTTPS

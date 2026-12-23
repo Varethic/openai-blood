@@ -1,0 +1,108 @@
+namespace openai
+
+priv fn CheckAzureCredential(credential: AzureCredential) fails { SdkError } {
+    let value = match credential { .ApiKey { value } => value.clone(), .Entra { token } => token.clone() }
+    if value.is_empty() || value.trim() != value { fail .InvalidConfig }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b <= 32 || b >= 127 { fail SdkError.InvalidConfig }
+    }
+}
+
+pub fn NewAzureClient(settings: AzureSettings, credential: AzureCredential) -> AzureClient fails { SdkError } {
+    let connection = ResolveAzure(settings)?
+    CheckAzureCredential(credential)?
+    AzureClient { connection, credential: credential.clone() }
+}
+
+/// Reads Azure-specific credentials only. Call this explicitly to opt into ambient environment.
+/// A custom host must still be authorized through an exact HTTPS origin argument.
+pub fn AzureClientFromEnvironment(deployment: Option<str> = .None, trustedCustomOrigin: Option<str> = .None) -> AzureClient needs { std.sys.Env } fails { SdkError } {
+    let .Some(endpoint) = std.sys.Env.var_non_empty("AZURE_OPENAI_ENDPOINT") else { fail .InvalidConfig }
+    let .Some(version) = std.sys.Env.var_non_empty("OPENAI_API_VERSION") else { fail .InvalidConfig }
+    let credential: AzureCredential = if std.sys.Env.var_non_empty("AZURE_OPENAI_AD_TOKEN") is .Some(token) {
+        .Entra { token: token.clone() }
+    } else if std.sys.Env.var_non_empty("AZURE_OPENAI_API_KEY") is .Some(key) {
+        .ApiKey { value: key.clone() }
+    } else { fail SdkError.InvalidConfig }
+    NewAzureClient(AzureSettings { location: .Resource { endpoint: endpoint.clone(), deployment: deployment.clone() }, apiVersion: version.clone(), trustedCustomOrigin: trustedCustomOrigin.clone() }, credential)?
+}
+
+pub fn AzureClient.WithCredential(client: AzureClient, credential: AzureCredential) -> AzureClient fails { SdkError } {
+    CheckAzureCredential(credential)?
+    AzureClient { connection: client.connection.clone(), credential: credential.clone() }
+}
+
+/// Build the ordinary SDK shape without reading ambient credentials. Discard the inert bearer
+/// inserted by the generic builder before selecting the one Azure authentication mode.
+priv fn BuildAzureUnauthenticated<T>(connection: AzureConnection, op: PreparedRequest<T>, options: RequestOptions, modelHint: Option<str>) -> http.ClientRequest fails { SdkError } {
+    let call = op.WithOptions(options)?
+    let path = AzureResolvedPath(connection, call, modelHint)?
+    let query = AzureVersionQuery(connection.version, call.query)?
+    call.path = path
+    call.query = query
+    let req = BuildPreparedRequest(call, SdkConfig { baseUrl: connection.root.clone(), apiKey: "azure-auth-pending" })?
+    req.headers.remove("Authorization")
+    req.headers.remove("api-key")
+    req
+}
+
+priv fn ApplyAzureCredential(move req: http.ClientRequest, credential: AzureCredential) -> http.ClientRequest fails { SdkError } {
+    CheckAzureCredential(credential)?
+    match credential {
+        .ApiKey { value } => try { req.with_header("api-key", value)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } },
+        .Entra { token } => try { req.with_bearer(token)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } },
+    }
+}
+
+pub fn AzureClient.Build<T>(client: AzureClient, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> http.ClientRequest fails { SdkError } {
+    let req = BuildAzureUnauthenticated(client.connection, op, options, modelHint)?
+    ApplyAzureCredential(move req, client.credential)?
+}
+
+pub fn AzureConnection.BuildWithProvider<T>(connection: AzureConnection, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> http.ClientRequest needs { AzureCredentialProvider } fails { SdkError } {
+    let req = BuildAzureUnauthenticated(connection, op, options, modelHint)?
+    let credential = AzureCredentialProvider.resolve(connection.origin)?
+    ApplyAzureCredential(move req, credential)?
+}
+
+priv fn ExecuteAzureRaw(request: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let response = try { http.Client.execute(request)? } catch { e => { let _ = e; fail SdkError.Transport } }
+    if !response.is_ok() { fail SdkError.HttpStatus { status: response.status } }
+    response
+}
+
+priv fn ExecuteAzureOpen(request: http.ClientRequest) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let opened = try { http.Client.open(request)? } catch { e => { let _ = e; fail SdkError.Transport } }
+    if !opened.is_ok() {
+        let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        fail SdkError.HttpStatus { status }
+    }
+    move opened
+}
+
+pub fn AzureClient.SendRaw<T>(client: AzureClient, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    ExecuteAzureRaw(client.Build(op, options, modelHint)?)?
+}
+
+pub fn AzureClient.Send<T: std.Json>(client: AzureClient, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> T needs { http.Client } fails { SdkError } {
+    let response = client.SendRaw(op, options, modelHint)?
+    try { response.json<T>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+
+pub fn AzureClient.Open<T>(client: AzureClient, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    ExecuteAzureOpen(client.Build(op, options, modelHint)?)?
+}
+
+pub fn AzureConnection.SendRawWithProvider<T>(connection: AzureConnection, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> http.ClientResponse needs { http.Client, AzureCredentialProvider } fails { SdkError } {
+    ExecuteAzureRaw(connection.BuildWithProvider(op, options, modelHint)?)?
+}
+
+pub fn AzureConnection.SendWithProvider<T: std.Json>(connection: AzureConnection, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> T needs { http.Client, AzureCredentialProvider } fails { SdkError } {
+    let response = connection.SendRawWithProvider(op, options, modelHint)?
+    try { response.json<T>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+pub fn AzureConnection.OpenWithProvider<T>(connection: AzureConnection, op: PreparedRequest<T>, options: RequestOptions = RequestOptions {}, modelHint: Option<str> = .None) -> http.OpenedResponse needs { http.Client, AzureCredentialProvider } fails { SdkError } {
+    ExecuteAzureOpen(connection.BuildWithProvider(op, options, modelHint)?)?
+}

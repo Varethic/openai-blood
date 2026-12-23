@@ -1,0 +1,246 @@
+namespace openai
+
+@derive(Copy)
+pub enum DataAutoInt { Auto, Value(i64) }
+
+impl std.Json for DataAutoInt {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Auto => std.json.put_str(mut out, mut at, "auto"),
+            .Value(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataAutoInt.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("auto") { return .Auto }
+        if value.as_i64() is .Some(n) { return .Value(n) }
+        fail std.json.Bad { at: begin, expected: "auto or i64", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "auto or i64", found: .Missing } }
+}
+
+@derive(Copy)
+pub enum DataAutoFloat { Auto, Value(f64) }
+
+impl std.Json for DataAutoFloat {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Auto => std.json.put_str(mut out, mut at, "auto"),
+            .Value(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataAutoFloat.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("auto") { return .Auto }
+        if value.as_f64() is .Some(n) { return .Value(n) }
+        fail std.json.Bad { at: begin, expected: "auto or f64", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "auto or f64", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum DataGraderComparison { Eq, Ne, Like, Ilike }
+impl std.Json for DataGraderComparison {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let s: str = match x { .Eq => "eq", .Ne => "ne", .Like => "like", .Ilike => "ilike", }
+        std.json.put_str(mut out, mut at, s)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataGraderComparison.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = depth
+        let begin = at
+        let s = std.json.get_str(bytes, mut at)?
+        match s { "eq" => .Eq, "ne" => .Ne, "like" => .Like, "ilike" => .Ilike, _ => fail std.json.Bad { at: begin, expected: "DataGraderComparison", found: .Str } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "DataGraderComparison", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum DataGraderSimilarity { Cosine, FuzzyMatch, Bleu, Gleu, Meteor, Rouge1, Rouge2, Rouge3, Rouge4, Rouge5, RougeL }
+impl std.Json for DataGraderSimilarity {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let s: str = match x { .Cosine => "cosine", .FuzzyMatch => "fuzzy_match", .Bleu => "bleu", .Gleu => "gleu", .Meteor => "meteor", .Rouge1 => "rouge_1", .Rouge2 => "rouge_2", .Rouge3 => "rouge_3", .Rouge4 => "rouge_4", .Rouge5 => "rouge_5", .RougeL => "rouge_l", }
+        std.json.put_str(mut out, mut at, s)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataGraderSimilarity.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = depth
+        let begin = at
+        let s = std.json.get_str(bytes, mut at)?
+        match s { "cosine" => .Cosine, "fuzzy_match" => .FuzzyMatch, "bleu" => .Bleu, "gleu" => .Gleu, "meteor" => .Meteor, "rouge_1" => .Rouge1, "rouge_2" => .Rouge2, "rouge_3" => .Rouge3, "rouge_4" => .Rouge4, "rouge_5" => .Rouge5, "rouge_l" => .RougeL, _ => fail std.json.Bad { at: begin, expected: "DataGraderSimilarity", found: .Str } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "DataGraderSimilarity", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum DataGraderAudioFormat { Mp3, Wav }
+impl std.Json for DataGraderAudioFormat {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let s: str = match x { .Mp3 => "mp3", .Wav => "wav", }
+        std.json.put_str(mut out, mut at, s)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataGraderAudioFormat.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = depth
+        let begin = at
+        let s = std.json.get_str(bytes, mut at)?
+        match s { "mp3" => .Mp3, "wav" => .Wav, _ => fail std.json.Bad { at: begin, expected: "DataGraderAudioFormat", found: .Str } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "DataGraderAudioFormat", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum DataTrainingReasoningEffort { Default, Low, Medium, High }
+impl std.Json for DataTrainingReasoningEffort {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let s: str = match x { .Default => "default", .Low => "low", .Medium => "medium", .High => "high", }
+        std.json.put_str(mut out, mut at, s)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataTrainingReasoningEffort.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = depth
+        let begin = at
+        let s = std.json.get_str(bytes, mut at)?
+        match s { "default" => .Default, "low" => .Low, "medium" => .Medium, "high" => .High, _ => fail std.json.Bad { at: begin, expected: "DataTrainingReasoningEffort", found: .Str } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "DataTrainingReasoningEffort", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct DataGraderInputAudio {
+    pub data: str
+    pub format: DataGraderAudioFormat
+}
+
+@derive(std.Json)
+pub struct DataGraderCacheBreakpoint {
+    pub mode: str
+    @std.Json(omit_empty)
+    pub ttl: Option<str> = .None
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataGraderInputBlock {
+    @std.Json(rename: "input_text")
+    InputText { text: str, @std.Json(rename: "prompt_cache_breakpoint", omit_empty) promptCacheBreakpoint: Option<DataGraderCacheBreakpoint> = .None },
+    @std.Json(rename: "output_text")
+    OutputText { text: str },
+    @std.Json(rename: "input_image")
+    InputImage { @std.Json(rename: "image_url") imageUrl: str, @std.Json(omit_empty) detail: Option<str> = .None },
+    @std.Json(rename: "input_audio")
+    InputAudio { @std.Json(rename: "input_audio") inputAudio: DataGraderInputAudio },
+}
+
+pub enum DataGraderPart { Text(str), Block(DataGraderInputBlock) }
+
+impl std.Json for DataGraderPart {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(v) => v.to_json(mut out, mut at),
+            .Block(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataGraderPart.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value is .Str { value: s } { return .Text(s.clone()) }
+        if value is .Object { .. } { return .Block(std.json.decode<DataGraderInputBlock>(std.json.encode(value))?) }
+        fail std.json.Bad { at: begin, expected: "text or grader input block", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "text or grader input block", found: .Missing } }
+}
+
+pub enum DataGraderContent { Text(str), Block(DataGraderInputBlock), Parts(Vec<DataGraderPart>) }
+
+impl std.Json for DataGraderContent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text(v) => v.to_json(mut out, mut at),
+            .Block(v) => v.to_json(mut out, mut at),
+            .Parts(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { DataGraderContent.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value is .Str { value: s } { return .Text(s.clone()) }
+        if value is .Object { .. } { return .Block(std.json.decode<DataGraderInputBlock>(std.json.encode(value))?) }
+        if value is .List { .. } { return .Parts(std.json.decode<Vec<DataGraderPart>>(std.json.encode(value))?) }
+        fail std.json.Bad { at: begin, expected: "text, grader input block, or array of items", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "text, grader input block, or array of items", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct DataGraderMessage {
+    pub content: DataGraderContent
+    pub role: str
+    @std.Json(rename: "type", omit_empty)
+    pub kind: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct DataGraderSampling {
+    @std.Json(rename: "max_completions_tokens", omit_empty)
+    pub maxCompletionsTokens: Option<Option<i64>> = .None
+    @std.Json(rename: "reasoning_effort", omit_empty)
+    pub reasoningEffort: Option<Option<str>> = .None
+    @std.Json(omit_empty)
+    pub seed: Option<Option<i64>> = .None
+    @std.Json(omit_empty)
+    pub temperature: Option<Option<f64>> = .None
+    @std.Json(rename: "top_p", omit_empty)
+    pub topP: Option<Option<f64>> = .None
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataSingleGrader {
+    @std.Json(rename: "string_check")
+    StringCheck { name: str, input: str, reference: str, operation: DataGraderComparison },
+    @std.Json(rename: "text_similarity")
+    TextSimilarity { name: str, input: str, reference: str, @std.Json(rename: "evaluation_metric") evaluationMetric: DataGraderSimilarity },
+    @std.Json(rename: "python")
+    Python { name: str, source: str, @std.Json(rename: "image_tag", omit_empty) imageTag: Option<str> = .None },
+    @std.Json(rename: "score_model")
+    ScoreModel { name: str, model: str, input: Vec<DataGraderMessage>, @std.Json(omit_empty) range: Option<Vec<f64>> = .None, @std.Json(rename: "sampling_params", omit_empty) samplingParams: Option<DataGraderSampling> = .None },
+    @std.Json(rename: "label_model")
+    LabelModel { name: str, model: str, input: Vec<DataGraderMessage>, labels: Vec<str>, @std.Json(rename: "passing_labels") passingLabels: Vec<str> },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataTrainingGrader {
+    @std.Json(rename: "string_check")
+    StringCheck { name: str, input: str, reference: str, operation: DataGraderComparison },
+    @std.Json(rename: "text_similarity")
+    TextSimilarity { name: str, input: str, reference: str, @std.Json(rename: "evaluation_metric") evaluationMetric: DataGraderSimilarity },
+    @std.Json(rename: "python")
+    Python { name: str, source: str, @std.Json(rename: "image_tag", omit_empty) imageTag: Option<str> = .None },
+    @std.Json(rename: "score_model")
+    ScoreModel { name: str, model: str, input: Vec<DataGraderMessage>, @std.Json(omit_empty) range: Option<Vec<f64>> = .None, @std.Json(rename: "sampling_params", omit_empty) samplingParams: Option<DataGraderSampling> = .None },
+    @std.Json(rename: "multi")
+    Multi { name: str, @std.Json(rename: "calculate_output") calculateOutput: str, graders: DataSingleGrader },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum DataEvalCriterion {
+    @std.Json(rename: "string_check")
+    StringCheck { name: str, input: str, reference: str, operation: DataGraderComparison },
+    @std.Json(rename: "text_similarity")
+    TextSimilarity { name: str, input: str, reference: str, @std.Json(rename: "evaluation_metric") evaluationMetric: DataGraderSimilarity, @std.Json(rename: "pass_threshold") passThreshold: f64 },
+    @std.Json(rename: "python")
+    Python { name: str, source: str, @std.Json(rename: "image_tag", omit_empty) imageTag: Option<str> = .None, @std.Json(rename: "pass_threshold", omit_empty) passThreshold: Option<f64> = .None },
+    @std.Json(rename: "score_model")
+    ScoreModel { name: str, model: str, input: Vec<DataGraderMessage>, @std.Json(omit_empty) range: Option<Vec<f64>> = .None, @std.Json(rename: "sampling_params", omit_empty) samplingParams: Option<DataGraderSampling> = .None, @std.Json(rename: "pass_threshold", omit_empty) passThreshold: Option<f64> = .None },
+    @std.Json(rename: "label_model")
+    LabelModel { name: str, model: str, input: Vec<DataGraderMessage>, labels: Vec<str>, @std.Json(rename: "passing_labels") passingLabels: Vec<str> },
+}
