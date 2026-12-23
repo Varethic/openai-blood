@@ -1,0 +1,125 @@
+namespace openai
+
+priv fn JobResponseAs<T,U>(op: DataOperation<T>) -> DataOperation<U> {
+    DataOperation<U> { method:op.method,path:op.path.clone(),query:op.query.clone(),headers:op.headers.clone(),body:op.body.clone() }
+}
+
+pub fn PrepareCreateTypedBatch(request:DataTypedBatchRequest) -> DataOperation<DataTypedBatch> fails {SdkError} {
+    request.Validate()?
+    let expires: Option<CreateBatchRequestOutputExpiresAfter> = .None
+    if request.outputExpiresAfter is .Some(item) { expires = .Some(CreateBatchRequestOutputExpiresAfter { anchor:item.anchor.Wire(),seconds:item.seconds }) }
+    let base = CreateBatchRequest { completionWindow:request.completionWindow.Wire(),endpoint:request.endpoint.Wire(),inputFileId:request.inputFileId.clone(),metadata:EncodeDataField(request.metadata),outputExpiresAfter:move expires }
+    JobResponseAs<Batch,DataTypedBatch>(PrepareCreateBatch(base)?)
+}
+
+pub fn PrepareGetTypedBatch(id:str) -> DataOperation<DataTypedBatch> fails {SdkError} { JobResponseAs<Batch,DataTypedBatch>(PrepareGetBatch(id)?) }
+pub fn PrepareCancelTypedBatch(id:str) -> DataOperation<DataTypedBatch> fails {SdkError} { JobResponseAs<Batch,DataTypedBatch>(PrepareCancelBatch(id)?) }
+pub fn PrepareListTypedBatches(options:ListBatchesQuery = ListBatchesQuery {}) -> DataOperation<DataPage<DataTypedBatch>> fails {SdkError} { JobResponseAs<DataPage<Batch>,DataPage<DataTypedBatch>>(PrepareListBatches(options)?) }
+
+pub fn CreateTypedBatch(config:SdkConfig,request:DataTypedBatchRequest) -> DataTypedBatch needs {http.Client} fails {SdkError} { PrepareCreateTypedBatch(request)?.Send(config)? }
+pub fn GetTypedBatch(config:SdkConfig,id:str) -> DataTypedBatch needs {http.Client} fails {SdkError} { PrepareGetTypedBatch(id)?.Send(config)? }
+pub fn CancelTypedBatch(config:SdkConfig,id:str) -> DataTypedBatch needs {http.Client} fails {SdkError} { PrepareCancelTypedBatch(id)?.Send(config)? }
+pub fn ListTypedBatches(config:SdkConfig,options:ListBatchesQuery = ListBatchesQuery {}) -> DataPage<DataTypedBatch> needs {http.Client} fails {SdkError} { PrepareListTypedBatches(options)?.Send(config)? }
+
+priv fn ParseJobLiteral<T:std.Json>(input:str) -> T fails {SdkError} {
+    try { std.json.decode<T>(std.json.encode(input))? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+
+pub fn Batch.TypedStatus(x: Batch) -> DataBatchStatus fails {SdkError} { ParseJobLiteral<DataBatchStatus>(x.status)? }
+pub fn FineTuningJob.TypedStatus(x: FineTuningJob) -> DataTrainingJobStatus fails {SdkError} { ParseJobLiteral<DataTrainingJobStatus>(x.status)? }
+pub fn DataTypedFineTuningJob.TypedStatus(x: DataTypedFineTuningJob) -> DataTrainingJobStatus fails {SdkError} { ParseJobLiteral<DataTrainingJobStatus>(x.status)? }
+pub fn FineTuningJobEvent.TypedLevel(x: FineTuningJobEvent) -> DataTrainingEventLevel fails {SdkError} { ParseJobLiteral<DataTrainingEventLevel>(x.level)? }
+pub fn FineTuningJobEvent.TypedKind(x: FineTuningJobEvent) -> Option<DataTrainingEventKind> fails {SdkError} {
+    if x.kind is .Some(value) { return .Some(ParseJobLiteral<DataTrainingEventKind>(value)?) }
+    .None
+}
+pub fn VectorStore.TypedStatus(x: VectorStore) -> DataVectorStoreStatus fails {SdkError} { ParseJobLiteral<DataVectorStoreStatus>(x.status)? }
+pub fn VectorStoreFile.TypedStatus(x: VectorStoreFile) -> DataFileJobStatus fails {SdkError} { ParseJobLiteral<DataFileJobStatus>(x.status)? }
+pub fn VectorStoreFileBatch.TypedStatus(x: VectorStoreFileBatch) -> DataFileJobStatus fails {SdkError} { ParseJobLiteral<DataFileJobStatus>(x.status)? }
+pub fn DataTypedStoreFile.TypedStatus(x: DataTypedStoreFile) -> DataFileJobStatus fails {SdkError} { ParseJobLiteral<DataFileJobStatus>(x.status)? }
+
+@derive(std.Json,Copy)
+pub struct DataSearchRanking {
+    @std.Json(omit_empty)
+    pub ranker: Option<DataVectorRanker> = .None
+    @std.Json(rename:"score_threshold",omit_empty)
+    pub scoreThreshold: Option<f64> = .None
+}
+
+pub fn DataTypedSearchRequest.WithRanking(request: DataTypedSearchRequest, ranking: DataSearchRanking) -> DataTypedSearchRequest fails {SdkError} {
+    if ranking.scoreThreshold is .Some(v) { if !std.f64.is_finite(v) { fail .InvalidRequest } }
+    let wire: Option<str> = .None
+    if ranking.ranker is .Some(item) { wire = .Some(item.Wire()) }
+    let result = request.clone()
+    result.rankingOptions = .Some(SearchVectorStoreRequestRankingOptions { ranker:move wire,scoreThreshold:ranking.scoreThreshold })
+    result
+}
+
+pub fn DataStaticChunk.Validate(x:DataStaticChunk) fails {SdkError} {
+    if x.maxChunkSizeTokens < 100 || x.maxChunkSizeTokens > 4096 || x.chunkOverlapTokens < 0 || x.chunkOverlapTokens > x.maxChunkSizeTokens / 2 { fail .InvalidRequest }
+}
+
+priv fn ValidateDataChunk(x: Option<DataChunkingRequest>) fails {SdkError} {
+    if x is .Some(.Static {settings}) { settings.Validate()? }
+}
+
+priv fn ValidateDataAttributes(attributes: Option<Option<Map<str,DataVectorAttribute>>>) fails {SdkError} {
+    if attributes is .Some(.Some(attrs)) {
+        if attrs.len() > 16 { fail .InvalidRequest }
+        for name in attrs.keys_view() {
+            if JobTextLength(name) > 64 { fail .InvalidRequest }
+            if attrs.lookup(name) is .Some(.Text(value)) { if JobTextLength(value) > 512 { fail .InvalidRequest } }
+        }
+    }
+}
+
+pub fn DataTypedSearchRequest.Validate(request: DataTypedSearchRequest) fails {SdkError} {
+    if request.maxNumResults is .Some(count) { if count < 1 || count > 50 { fail .InvalidRequest } }
+    if request.rankingOptions is .Some(ranking) {
+        if ranking.ranker is .Some(name) {
+            let ranker = try std.json.decode<DataVectorRanker>(std.json.encode(name))
+            if ranker is .Err(_) { fail .InvalidRequest }
+        }
+        if ranking.scoreThreshold is .Some(value) { if !std.f64.is_finite(value) { fail .InvalidRequest } }
+    }
+}
+
+pub fn DataTypedStoreFileRequest.Validate(request: DataTypedStoreFileRequest) fails {SdkError} {
+    if request.fileId.trim().is_empty() { fail .InvalidRequest }
+    ValidateDataChunk(request.chunkingStrategy)?
+    ValidateDataAttributes(request.attributes)?
+}
+
+pub fn DataTypedStoreBatchRequest.Validate(request: DataTypedStoreBatchRequest) fails {SdkError} {
+    if request.fileIds is .Some(ids) {
+        if request.files is .Some(_) || ids.is_empty() || ids.len() > 2000 { fail .InvalidRequest }
+        for id in ids { if id.trim().is_empty() { fail .InvalidRequest } }
+        ValidateDataChunk(request.chunkingStrategy)?
+        ValidateDataAttributes(request.attributes)?
+    } else if request.files is .Some(files) {
+        if files.is_empty() || files.len() > 2000 || request.chunkingStrategy is .Some(_) || request.attributes is .Some(_) { fail .InvalidRequest }
+        for file in files {
+            if file.fileId.trim().is_empty() { fail .InvalidRequest }
+            ValidateDataChunk(file.chunkingStrategy)?
+            ValidateDataAttributes(file.attributes)?
+        }
+    } else { fail .InvalidRequest }
+}
+
+pub fn PrepareCheckedVectorSearch(id:str, request:DataTypedSearchRequest) -> DataOperation<DataPage<DataTypedStoreSearchHit>> fails {SdkError} {
+    request.Validate()?
+    PrepareSearchTypedVectorStore(id,request)?
+}
+pub fn PrepareCheckedVectorFile(id:str, request:DataTypedStoreFileRequest) -> DataOperation<DataTypedStoreFile> fails {SdkError} {
+    request.Validate()?
+    PrepareCreateTypedVectorStoreFile(id,request)?
+}
+pub fn PrepareCheckedVectorFileBatch(id:str, request:DataTypedStoreBatchRequest) -> DataOperation<VectorStoreFileBatch> fails {SdkError} {
+    request.Validate()?
+    PrepareCreateTypedVectorStoreFileBatch(id,request)?
+}
+
+pub fn PreparePatchVectorStoreFileAttributes(vectorStoreId: str, fileId: str, patch: DataStoreFileAttributesPatch) -> DataOperation<DataTypedStoreFile> fails {SdkError} {
+    let attributes: Option<Map<str,DataVectorAttribute>> = match patch.attributes { .Null => .None, .Value(v) => .Some(v.clone()) }
+    PrepareUpdateTypedVectorStoreFile(vectorStoreId,fileId,DataTypedStoreFileUpdateRequest { attributes: move attributes })?
+}

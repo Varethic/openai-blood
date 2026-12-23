@@ -1,0 +1,108 @@
+namespace datarecord
+
+@derive(std.Json)
+priv struct OwnModel { pub id:str }
+impl openai.DataModelWireShape for OwnModel {
+    fn KnownWireFields(model:Self) -> Vec<str> { let _ = model; ["id"] }
+}
+
+priv fn Example() -> str {
+    r#"{"id":"b-1","completion_window":"24h","created_at":23,"endpoint":"/v1/responses","input_file_id":"f","object":"batch","status":"completed","metadata":null,"provider_trace":{"values":[null,9223372036854775807,"text"]},"provider_note":null,"request_counts":{"completed":1,"failed":0,"total":1,"bonus":7}}"#
+}
+priv fn Config() -> openai.SdkConfig { openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"} }
+
+test "TypedRecordKeepsExtrasAndDistinguishesAbsentFromNull" {
+    let rec = openai.ParseDataModelRecord<openai.Batch>(Example())?
+    assert rec.model.id == "b-1" && rec.model.status == "completed"
+    assert rec.statusCode is .None && rec.requestId is .None
+    let fields = rec.wire.FieldsSet()?
+    assert fields.contains_str("status") && fields.contains_str("metadata") && fields.contains_str("provider_note")
+    assert !fields.contains_str("output_file_id")
+    assert rec.wire.Field("metadata")? is .Null && rec.wire.Field("output_file_id")? is .Missing
+    let extras = rec.ModelExtra()?
+    assert extras.len() == 2 && extras.contains("provider_trace") && extras.contains("provider_note")
+    assert !extras.contains("metadata") && !extras.contains("request_counts")
+    assert rec.wire.Json().get_view("status") is .Some(_)
+    let again = openai.ParseDataModelRecord<openai.Batch>(rec.wire.Encode())?
+    assert again.wire.Field("provider_note")? is .Null && again.ModelExtra()?.len() == 2
+}
+
+test "NestedRecordsKeepExtrasAndArrayIntegersDoNotRoundThroughFloat" {
+    let rec = openai.ParseDataModelRecord<openai.DataTypedBatch>(Example())?
+    assert rec.ModelExtra()?.len() == 2
+    let .Value(counts) = rec.wire.Field("request_counts")? else { assert false; return }
+    let nested = counts.AsRecord<openai.BatchRequestCounts>()?
+    assert nested.model.completed == 1 && nested.model.total == 1
+    let ex = nested.ModelExtra()?
+    assert ex.len() == 1 && ex.contains("bonus")
+    let .Value(trace) = rec.wire.Field("provider_trace")? else { assert false; return }
+    let .Value(numbers) = trace.Field("values")? else { assert false; return }
+    assert numbers.At(0)? is .Null && numbers.At(3)? is .Missing
+    let .Value(n) = numbers.At(1)? else { assert false; return }
+    assert n.As<i64>()? == 9223372036854775807
+    assert (try n.As<str>()) is .Err(openai.SdkError.InvalidResponse)
+    let .Value(s) = numbers.At(2)? else { assert false; return }
+    assert s.As<str>()? == "text"
+}
+
+test "ExplicitlyTypedProviderSchemaAndBadRootShapes" {
+    let obj = openai.ParseDataModelRecord<OwnModel>(r#"{"id":"x","a":null,"b":0}"#)?
+    assert obj.ModelExtra()?.len() == 2
+    let filtering = obj.wire.ExceptFields(["id","a"])?
+    assert filtering.len() == 1 && filtering.contains("b")
+    let list = openai.ParseDataModelRecord<Vec<str>>(r#"["good"]"#)?
+    assert (try list.wire.FieldsSet()) is .Err(openai.SdkError.InvalidResponse)
+    assert (try list.wire.ExceptFields([])) is .Err(openai.SdkError.InvalidResponse)
+    assert (try list.wire.Field("x")) is .Err(openai.SdkError.InvalidResponse)
+    assert (try obj.wire.At(0)) is .Err(openai.SdkError.InvalidResponse)
+    assert (try openai.ParseDataModelRecord<OwnModel>(r#"{"oops":4}"#)) is .Err(openai.SdkError.InvalidResponse)
+    assert (try openai.ParseDataModelRecord<OwnModel>("broken")) is .Err(openai.SdkError.InvalidResponse)
+}
+
+test "PageRetainsItsOwnAndItsNestedItemsProviderFields" {
+    let wrapped = r#"{"object":"list","has_more":false,"pagination_rev":4,"data":["#
+    wrapped.push(Example())
+    wrapped.push("]}")
+    let page = openai.ParseDataModelRecord<openai.DataPage<openai.Batch>>(wrapped)?
+    assert page.model.data.len() == 1 && page.ModelExtra()?.contains("pagination_rev")
+    let .Value(items) = page.wire.Field("data")? else { assert false; return }
+    let .Value(first) = items.At(0)? else { assert false; return }
+    let batch = first.AsRecord<openai.Batch>()?
+    assert batch.model.id == "b-1" && batch.ModelExtra()?.len() == 2
+}
+
+test "BufferedRouteSendsOnceAndKeepsRequestId" {
+    let hdr = http.ClientHeaders.new()
+    hdr.set("X-Request-ID","req-42")?
+    let route = http.StubRoute.ok(.Get,.Url {url:"https://example.test/v1/batches/b-1"},200,move hdr,std.bytes.of_str(Example()))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let result = openai.PrepareGetBatch("b-1")?.SendRecord(Config())?
+        assert result.requestId == .Some("req-42") && result.statusCode == .Some(200)
+        assert result.model.id == "b-1" && result.ModelExtra()?.contains("provider_trace")
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+        let raw = openai.PrepareGetTypedBatch("b-1")?.SendRaw(Config())?
+        let first = raw.ParseRecord()?
+        let second = raw.ParseRecord()?
+        assert first.model.status == .Completed && second.ModelExtra()?.len() == 2
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "PreparedRequestWorksForExternalTypesAndSharesErrorAndSizeGuards" {
+    let ok = http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/own"},200,r#"{"id":"r","future":true}"#)
+    let bad = http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/404"},404,r#"{"error":"missing"}"#)
+    let malformed = http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/bad"},200,r#"{"id":3}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move ok).with_route(move bad).with_route(move malformed)
+    provide {http.Client.Stub(move stub)} {
+        let op = openai.PreparedRequest<OwnModel> {method:.Get,path:"/own"}
+        let record = op.SendDataRecord(Config())?
+        assert record.model.id == "r" && record.ModelExtra()?.contains("future") && record.statusCode == .Some(200)
+        let missing = try (openai.PreparedRequest<OwnModel> {method:.Get,path:"/404"}).SendDataRecord(Config())
+        assert missing is .Err(openai.SdkError.HttpStatus {status:404})
+        let broken = try (openai.PreparedRequest<OwnModel> {method:.Get,path:"/bad"}).SendDataRecord(Config())
+        assert broken is .Err(openai.SdkError.InvalidResponse)
+        let limited = try (openai.PreparedRequest<OwnModel> {method:.Get,path:"/own",maxResponseBytes:.Some(1)}).SendDataRecord(Config())
+        assert limited is .Err(_) && http.ClientStubCtrl.open_body_count() == 0
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}

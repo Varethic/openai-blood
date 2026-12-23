@@ -1,0 +1,162 @@
+namespace openai
+
+priv fn ValidateResponseFormatName(name: str) fails { SdkError } {
+    if name.is_empty() || name.len() > 64 { fail .InvalidRequest }
+    for i in 0..name.len() {
+        let byte = name.byte(i)
+        if !((byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 45 || byte == 95) {
+            fail .InvalidRequest
+        }
+    }
+}
+
+pub fn EncodeResponseJsonSchemaFormat(format: ResponseJsonSchemaFormat) -> std.json.Value fails { SdkError } {
+    ValidateResponseFormatName(format.name)?
+    if format.wireType != "json_schema" || !(format.schema is .Object { .. }) { fail .InvalidRequest }
+    EncodeResponseShape(format)?
+}
+
+@derive(std.Json)
+priv struct ResponseSimpleFormatWire {
+    @std.Json(rename: "type")
+    pub wireType: str
+}
+
+@derive(std.Json)
+priv struct ResponseTextOptionsWire {
+    pub format: std.json.Value
+    @std.Json(omit_empty)
+    pub verbosity: Option<str>
+}
+
+pub fn EncodeResponseTextOptions(options: ResponseTextOptions) -> std.json.Value fails { SdkError } {
+    if options.verbosity is .Some(value) && value != "low" && value != "medium" && value != "high" { fail .InvalidRequest }
+    let format = match options.format {
+        .Plain => EncodeResponseShape(ResponseSimpleFormatWire { wireType: "text" })?,
+        .JsonObject => EncodeResponseShape(ResponseSimpleFormatWire { wireType: "json_object" })?,
+        .JsonSchema { config } => EncodeResponseJsonSchemaFormat(config)?,
+    }
+    EncodeResponseShape(ResponseTextOptionsWire { format, verbosity: options.verbosity.clone() })?
+}
+
+pub fn EncodeResponseFunctionTool(tool: ResponseToolParamShapeFunctionToolParam) -> std.json.Value fails { SdkError } {
+    ValidateResponseFormatName(tool.name)?
+    if tool.wireType != "function" { fail .InvalidRequest }
+    if tool.parameters is .Some(schema) && !(schema is .Object { .. }) { fail .InvalidRequest }
+    if tool.outputSchema is .Some(schema) && !(schema is .Object { .. }) { fail .InvalidRequest }
+    EncodeResponseShape(tool)?
+}
+
+priv fn ResponseOutputArray(response: std.json.Value) -> Vec<std.json.Value> fails { SdkError } {
+    if ResponseJsonText(response, "object")? != "response" { fail .InvalidResponse }
+    let output = try { response.get("output")? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    let .List { items } = output else { fail SdkError.InvalidResponse }
+    let result: Vec<std.json.Value> = []
+    for i in 0..items.len() { result.push(items.get(i).clone()) }
+    result
+}
+
+priv fn ResponseMessageParts(item: std.json.Value) -> Vec<std.json.Value> fails { SdkError } {
+    let content = try { item.get("content")? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    let .List { items } = content else { fail SdkError.InvalidResponse }
+    let result: Vec<std.json.Value> = []
+    for i in 0..items.len() { result.push(items.get(i).clone()) }
+    result
+}
+
+pub fn GetRawResponseOutputText(response: std.json.Value) -> str fails { SdkError } {
+    let text: str = ""
+    for item in ResponseOutputArray(response)? {
+        if ResponseJsonText(item, "type")? != "message" { continue }
+        for part in ResponseMessageParts(item)? {
+            if ResponseJsonText(part, "type")? == "output_text" {
+                text.push(ResponseJsonText(part, "text")?)
+            }
+        }
+    }
+    text
+}
+
+priv fn ResponseIsFinalTextMessage(item: std.json.Value) -> bool fails { SdkError } {
+    let phase: Option<std.json.Value> = try { .Some(item.get("phase")?) } catch { NotFound {} => .None }
+    match phase {
+        .None => true,
+        .Some(value) => match value {
+            .Null => true,
+            .Str { value: text } => text == "final_answer",
+            _ => fail SdkError.InvalidResponse,
+        },
+    }
+}
+
+// Parse final-answer parts separately. Refusals, commentary and unknown
+// future phases are not parsed; raw responses remain available to the caller.
+pub fn ParseRawResponseTextParts<T: std.Json>(response: std.json.Value) -> Vec<ResponseParsedTextPart<T>> fails { SdkError } {
+    let output = ResponseOutputArray(response)?
+    let result: Vec<ResponseParsedTextPart<T>> = []
+    for i in 0..output.len() {
+        let item = output[i]
+        if ResponseJsonText(item, "type")? != "message" || !ResponseIsFinalTextMessage(item)? { continue }
+        let parts = ResponseMessageParts(item)?
+        for j in 0..parts.len() {
+            let part = parts[j]
+            if ResponseJsonText(part, "type")? != "output_text" { continue }
+            let text = ResponseJsonText(part, "text")?
+            let value = try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+            result.push(ResponseParsedTextPart<T> { outputIndex: i, contentIndex: j, rawText: text.clone(), value })
+        }
+    }
+    result
+}
+
+pub fn ParseStructuredResponse<T: std.Json>(response: std.json.Value) -> StructuredResponseResult<T> fails { SdkError } {
+    let parsedText = ParseRawResponseTextParts<T>(response)?
+    StructuredResponseResult<T> { raw: response.clone(), parsedText }
+}
+
+pub fn CreateStructuredResponse<T: std.Json>(config: SdkConfig, params: ResponseCreateParams, format: ResponseJsonSchemaFormat, verbosity: Option<str> = .None) -> StructuredResponseResult<T> needs { http.Client } fails { SdkError } {
+    let request = params.clone()
+    request.text = .Some(EncodeResponseTextOptions(ResponseTextOptions { format: .JsonSchema { config: format.clone() }, verbosity: verbosity.clone() })?)
+    let response = CreateResponseRaw(config, EncodeResponseCreateParams(request)?)?
+    ParseStructuredResponse<T>(response)?
+}
+
+pub fn CreateBetaStructuredResponse<T: std.Json>(config: SdkConfig, params: BetaResponseCreateParams, format: ResponseJsonSchemaFormat, betas: Vec<str>, verbosity: Option<str> = .None) -> StructuredResponseResult<T> needs { http.Client } fails { SdkError } {
+    let request = params.clone()
+    request.request.text = .Some(EncodeResponseTextOptions(ResponseTextOptions { format: .JsonSchema { config: format.clone() }, verbosity: verbosity.clone() })?)
+    let response = CreateBetaResponseWithParams(config, request, betas)?
+    ParseStructuredResponse<T>(response)?
+}
+
+priv fn ParseTypedResponseCall<T: std.Json>(call: ResponseOutputShapeFunctionToolCall) -> ParsedResponseFunctionCall<T> fails { SdkError } {
+    if call.callId.trim().is_empty() { fail .InvalidResponse }
+    let arguments = try { std.json.decode<T>(call.arguments)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    ParsedResponseFunctionCall<T> { call: call.clone(), arguments }
+}
+
+// An explicit name/namespace match prevents accidental decoding of unrelated
+// calls; this helper only parses arguments and never invokes the function.
+pub fn ParseResponseFunctionCall<T: std.Json>(item: std.json.Value, expectedName: str, expectedNamespace: Option<str> = .None) -> ParsedResponseFunctionCall<T> fails { SdkError } {
+    ValidateResponseFormatName(expectedName)?
+    let call = DecodeResponseOutputShapeFunctionToolCall(item)?
+    if call.name != expectedName || call.namespaceValue != expectedNamespace { fail .InvalidResponse }
+    ParseTypedResponseCall<T>(call)?
+}
+
+pub fn FindParsedResponseFunctionCalls<T: std.Json>(response: std.json.Value, expectedName: str, expectedNamespace: Option<str> = .None) -> Vec<ParsedResponseFunctionCall<T>> fails { SdkError } {
+    ValidateResponseFormatName(expectedName)?
+    let result: Vec<ParsedResponseFunctionCall<T>> = []
+    for item in ResponseOutputArray(response)? {
+        if ResponseJsonText(item, "type")? != "function_call" { continue }
+        let call = DecodeResponseOutputShapeFunctionToolCall(item)?
+        if call.name == expectedName && call.namespaceValue == expectedNamespace {
+            result.push(ParseTypedResponseCall<T>(call)?)
+        }
+    }
+    result
+}
+
+pub fn ResponseStreamAccumulator.ParseStructuredFinal<T: std.Json>(state: ResponseStreamAccumulator) -> StructuredResponseResult<T> fails { SdkError } {
+    let response = state.finalResponse ?? fail SdkError.InvalidResponse
+    ParseStructuredResponse<T>(response)?
+}

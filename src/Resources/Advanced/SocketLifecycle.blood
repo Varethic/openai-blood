@@ -1,0 +1,168 @@
+namespace openai
+
+@derive(Copy)
+pub struct SocketReconnectOptions {
+    pub maxAttempts: u32 = 5
+    pub initialDelayMs: u64 = 500
+    pub maxDelayMs: u64 = 8000
+}
+pub struct SocketReconnectEvent {
+    pub attempt: u32
+    pub maxAttempts: u32
+    pub delayMs: u64
+    pub closeCode: u16
+    pub query: Vec<QueryParam>
+    pub headers: Vec<QueryParam>
+}
+pub enum SocketReconnectDecision {
+    Continue,
+    Abort,
+    Replace { query: Option<Vec<QueryParam>>, headers: Option<Vec<QueryParam>> },
+}
+@derive(Copy)
+pub enum SocketReconnectError { InvalidOptions, NotRecoverable { code: u16 }, Aborted, Exhausted { attempts: u32 }, InvalidHandshake { error: SdkError }, RandomUnavailable }
+
+/// RFC close classifications from the pinned Python SDK. A deliberate close is never retried.
+pub fn IsRecoverableSocketClose(code: u16) -> bool {
+    code == 1001 || code == 1005 || code == 1006 || code == 1011 || code == 1012 || code == 1013 || code == 1015
+}
+
+/// Bounded exponential backoff, jittered to [75%,100%] with a caller-provided random byte.
+pub fn SocketReconnectDelay(options: SocketReconnectOptions, attempt: u32, jitter: u8) -> u64 fails { SocketReconnectError } {
+    if options.maxAttempts > 32 || attempt == 0 || attempt > options.maxAttempts ||
+        options.initialDelayMs > 60000 || options.maxDelayMs > 60000 { fail .InvalidOptions }
+    let base = std.num.min<u64>(options.initialDelayMs, options.maxDelayMs)
+    for _ in 1..attempt { base = std.num.min<u64>(base*2, options.maxDelayMs) }
+    base*(765u64+jitter.to_u64())/1020u64
+}
+
+/// Reconnect only after a caller-observed recoverable close. Never replays frames or calls tools.
+/// The policy callback may abort or replace the next handshake's query/allowlisted headers.
+pub fn ReconnectSocket(config: SdkConfig, endpoint: SocketEndpoint, closeCode: u16, initialQuery: Vec<QueryParam>,
+    initialHeaders: Vec<QueryParam>, options: SocketReconnectOptions, onReconnect: |SocketReconnectEvent| -> SocketReconnectDecision) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { SocketReconnectError } {
+    if !IsRecoverableSocketClose(closeCode) { fail .NotRecoverable { code: closeCode } }
+    if options.maxAttempts == 0 { fail .Exhausted { attempts: 0 } }
+    let _ = SocketReconnectDelay(options, 1, 0u8)?
+    let query = initialQuery.clone()
+    let headers = initialHeaders.clone()
+    for index in 0..options.maxAttempts {
+        let next: u32 = index + 1
+        let random = std.sys.Random.bytes(1) ?? fail SocketReconnectError.RandomUnavailable
+        if random.len() != 1 { fail .RandomUnavailable }
+        let delay = SocketReconnectDelay(options, next, random[0])?
+        let event = SocketReconnectEvent { attempt: next, maxAttempts: options.maxAttempts, delayMs: delay, closeCode: closeCode, query: query.clone(), headers: headers.clone() }
+        match onReconnect(event) {
+            .Abort => fail SocketReconnectError.Aborted,
+            .Continue => (),
+            .Replace { query: q, headers: h } => {
+                if q is .Some(items) { query = items.clone() }
+                if h is .Some(items) { headers = items.clone() }
+            },
+        }
+        let plan = try { BuildSocketHandshakeWithHeaders(config, endpoint, query, headers)? } catch { e => fail SocketReconnectError.InvalidHandshake { error: e } }
+        if delay > 0 { std.sys.Clock.sleep(std.time.Duration { ns: delay.to_i64()*1_000_000i64 }) }
+        try {
+            let socket = http.WsConn.connect(plan.url, plan.headers, .None, http.WsDialConfig {})?
+            return move socket
+        } catch { _ => { if next == options.maxAttempts { fail SocketReconnectError.Exhausted { attempts: next } } } }
+    }
+    fail .Exhausted { attempts: options.maxAttempts }
+}
+
+pub enum SocketRead { Message { data: http.WsMessage }, Closed { code: u16, reason: str }, EndOfStream }
+pub fn DescribeSocketClose(info: http.WsClosed) -> SocketRead {
+    match info {
+        .Abnormal => .Closed { code: 1006, reason: "" },
+        .Clean(close) => match close {
+            .NoStatus => .Closed { code: 1005, reason: "" },
+            .Status { code, reason } => .Closed { code: code, reason: reason.clone() },
+        },
+    }
+}
+/// Text and binary frames remain distinct. No-status, EOF and an explicit close are distinguishable.
+pub fn ReceiveSocketRaw(mut conn: http.WsConn, deadline: u64) -> SocketRead
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    loop {
+        let next = try { conn.next_event(deadline)? } catch { _ => fail SdkError.Transport }
+        let .Some(event) = next else { return .EndOfStream }
+        match event {
+            .Opened { .. } | .Ping(_) | .Pong(_) => (),
+            .Closed(info) => return DescribeSocketClose(info),
+            .Message(message) => return .Message { data: message.clone() },
+        }
+    }
+}
+
+@derive(std.Eq, Copy)
+pub enum SocketWriteDisposition { Written, NotSent, Indeterminate }
+pub enum SocketQueueError { InvalidLimit, InvalidFrame, Full, NotSent, Indeterminate { frame: http.WsMessage } }
+pub struct SocketSendQueue {
+    priv maxBytes: u64
+    priv maxFrames: u64
+    priv frames: Vec<http.WsMessage> = []
+    priv start: u64 = 0
+    priv size: u64 = 0
+}
+pub fn SocketSendQueue.New(maxBytes: u64 = 1048576, maxFrames: u64 = 1024) -> SocketSendQueue fails { SocketQueueError } {
+    if maxBytes == 0 || maxBytes > 67108864 || maxFrames == 0 || maxFrames > 65536 { fail .InvalidLimit }
+    SocketSendQueue { maxBytes: maxBytes, maxFrames: maxFrames }
+}
+pub fn SocketSendQueue.Count(queue: SocketSendQueue) -> u64 { queue.frames.len() - queue.start }
+pub fn SocketSendQueue.Bytes(queue: SocketSendQueue) -> u64 { queue.size }
+priv fn SocketBytes(frame: http.WsMessage) -> u64 { match frame { .Text(data) => data.len(), .Binary(data) => data.len() } }
+pub fn SocketSendQueue.Enqueue(mut queue: SocketSendQueue, frame: http.WsMessage, permit: |http.WsMessage| -> bool) fails { SocketQueueError } {
+    if !permit(frame) { fail .InvalidFrame }
+    let bytes = SocketBytes(frame)
+    if queue.Count() >= queue.maxFrames || bytes > queue.maxBytes-queue.size { fail .Full }
+    queue.frames.push(frame.clone()); queue.size += bytes
+}
+priv fn SocketSendQueue.Advance(mut queue: SocketSendQueue) {
+    queue.size -= SocketBytes(queue.frames[queue.start])
+    queue.frames[queue.start] = .Text("")
+    queue.start += 1
+    if queue.start == queue.frames.len() { queue.frames.clear(); queue.start = 0 }
+    else if queue.start >= 64 && queue.start >= queue.Count() {
+        let remaining: Vec<http.WsMessage> = []
+        remaining.reserve(queue.Count())
+        for i in queue.start..queue.frames.len() { remaining.push(queue.frames[i].clone()) }
+        queue.frames = remaining; queue.start = 0
+    }
+}
+/// Confirmed writes are removed. A definitely-unsent frame stays at the head; an indeterminate
+/// write is returned separately for caller reconciliation and is never silently replayed.
+pub fn SocketSendQueue.FlushWith(mut queue: SocketSendQueue, send: |http.WsMessage| -> SocketWriteDisposition) -> u64 fails { SocketQueueError } {
+    let count: u64 = 0
+    while queue.Count() > 0 {
+        let frame = queue.frames[queue.start].clone()
+        match send(frame) {
+            .Written => { queue.Advance(); count += 1 },
+            .NotSent => fail SocketQueueError.NotSent,
+            .Indeterminate => { queue.Advance(); fail SocketQueueError.Indeterminate { frame: move frame } },
+        }
+    }
+    count
+}
+pub fn SocketSendQueue.Drain(mut queue: SocketSendQueue) -> Vec<http.WsMessage> {
+    let out: Vec<http.WsMessage> = []
+    out.reserve(queue.Count())
+    for i in queue.start..queue.frames.len() { out.push(queue.frames[i].clone()) }
+    queue.frames.clear(); queue.start = 0; queue.size = 0
+    out
+}
+pub fn SocketSendQueue.FlushSocket(mut queue: SocketSendQueue, mut conn: http.WsConn, deadline: u64) -> u64
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SocketQueueError } {
+    let count: u64 = 0
+    while queue.Count() > 0 {
+        let frame = queue.frames[queue.start].clone()
+        try {
+            match frame {
+                .Text(text) => conn.send_text(text, deadline)?,
+                .Binary(bytes) => conn.send_binary(bytes, deadline)?,
+            }
+        } catch { _ => { queue.Advance(); fail SocketQueueError.Indeterminate { frame: move frame } } }
+        queue.Advance(); count += 1
+    }
+    count
+}

@@ -1,0 +1,191 @@
+namespace jobshape
+
+test "BatchStatusUsesExactWireLiteralsAndTerminalStates" {
+    let states: Vec<openai.DataBatchStatus> = [.Validating,.InProgress,.Finalizing,.Cancelling,.Cancelled,.Completed,.Failed,.Expired]
+    let input: Vec<str> = ["validating","in_progress","finalizing","cancelling","cancelled","completed","failed","expired"]
+    let terminal: Vec<bool> = [false,false,false,false,true,true,true,true]
+    for i in 0..input.len() {
+        let status = std.json.decode<openai.DataBatchStatus>(std.json.encode(input[i]))?
+        assert status == states[i] && status.Wire() == input[i] && status.IsTerminal() == terminal[i]
+    }
+    assert (try std.json.decode<openai.DataBatchStatus>(r#""not-a-state""#)) is .Err(_)
+}
+
+test "BatchMetadataPreservesMissingNullAndValueThroughDecodeEncodeAndTransport" {
+    let base = r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"file"}"#
+    let nullForm = r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"file","metadata":null}"#
+    let valueForm = r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"file","metadata":{"a":"b"}}"#
+    let inputs: Vec<str> = [base,nullForm,valueForm]
+    let route = http.StubRoute.text(.Post,.Target { target:"/v1/batches" },200,r#"{"id":"batch-1","completion_window":"24h","created_at":100,"endpoint":"/v1/responses","input_file_id":"file-test","object":"batch","status":"completed","completed_at":120,"output_file_id":"outfile","usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":3},"request_counts":{"total":2,"completed":1,"failed":1},"errors":{"object":"list","data":[{"code":"malformed","line":2,"message":"bad row","param":"input"}]}}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        for i in 0..inputs.len() {
+            let request = std.json.decode<openai.DataTypedBatchRequest>(inputs[i])?
+            if i == 0 { assert request.metadata is .Missing }
+            else if i == 1 { assert request.metadata is .Null }
+            else { if request.metadata is .Value(m) { assert m.lookup("a") == .Some("b") } else { assert false } }
+            assert std.json.Value.parse(std.json.encode(request))? == std.json.Value.parse(inputs[i])?
+            let result = openai.CreateTypedBatch(openai.SdkConfig {apiKey:"not-a-key",baseUrl:"https://sdk.test/v1"},request)?
+            assert result.status == openai.DataBatchStatus.Completed && result.completedAt == .Some(120)
+            assert result.outputFileId == .Some("outfile")
+            if result.usage is .Some(u) { assert u.totalTokens == 3 && u.outputTokensDetails.reasoningTokens == 1 } else { assert false }
+            if result.errors is .Some(errors) { if errors.data is .Some(list) { assert list[0].line == .Some(2) } else { assert false } } else { assert false }
+        }
+        let requests = http.ClientStubCtrl.requests()
+        for i in 0..requests.len() {
+            if requests[i].body is .Json {data} { assert std.json.Value.parse(data)? == std.json.Value.parse(inputs[i])? } else { assert false }
+        }
+    }
+}
+
+test "TypedBatchRetrievalListAndCancellationAllUseCheckedPinnedDiscriminator" {
+    let cfg = openai.SdkConfig {apiKey:"not-a-key",baseUrl:"https://sdk.test/v1"}
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/batches/b%2B1"},200,r#"{"id":"batch-1","completion_window":"24h","created_at":100,"endpoint":"/v1/responses","input_file_id":"file-test","object":"batch","status":"completed","completed_at":120,"output_file_id":"outfile","usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":3},"request_counts":{"total":2,"completed":1,"failed":1},"errors":{"object":"list","data":[{"code":"malformed","line":2,"message":"bad row","param":"input"}]}}"#)
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/batches/b%2B1/cancel"},200,r#"{"id":"batch-1","completion_window":"24h","created_at":100,"endpoint":"/v1/responses","input_file_id":"file-test","object":"batch","status":"cancelling","completed_at":120,"output_file_id":"outfile","usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":3},"request_counts":{"total":2,"completed":1,"failed":1},"errors":{"object":"list","data":[{"code":"malformed","line":2,"message":"bad row","param":"input"}]}}"#)
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/batches?limit=1"},200,r#"{"object":"list","data":[{"id":"batch-1","completion_window":"24h","created_at":100,"endpoint":"/v1/responses","input_file_id":"file-test","object":"batch","status":"completed","completed_at":120,"output_file_id":"outfile","usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":3},"request_counts":{"total":2,"completed":1,"failed":1},"errors":{"object":"list","data":[{"code":"malformed","line":2,"message":"bad row","param":"input"}]}}],"has_more":false}"#)
+        assert openai.GetTypedBatch(cfg,"b+1")?.status == openai.DataBatchStatus.Completed
+        assert openai.CancelTypedBatch(cfg,"b+1")?.status == openai.DataBatchStatus.Cancelling
+        let page = openai.ListTypedBatches(cfg,openai.ListBatchesQuery {limit:.Some(1)})?
+        assert page.data[0].id == "batch-1"
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/v1/batches/a",200,r#"{"id":"batch-1","completion_window":"24h","created_at":100,"endpoint":"/v1/responses","input_file_id":"file-test","object":"another","status":"completed","completed_at":120,"output_file_id":"outfile","usage":{"input_tokens":1,"input_tokens_details":{"cached_tokens":0},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":3},"request_counts":{"total":2,"completed":1,"failed":1},"errors":{"object":"list","data":[{"code":"malformed","line":2,"message":"bad row","param":"input"}]}}"#)
+        assert (try openai.GetTypedBatch(cfg,"a")) is .Err(openai.SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}
+
+test "BatchSchemaAcceptsKnownEndpointsAndRejectsInvalidCreateBeforeSending" {
+    let endpoints: Vec<openai.DataBatchEndpoint> = [.Responses,.ChatCompletions,.Embeddings,.Completions,.Moderations,.ImageGenerations,.ImageEdits,.RetiredVideos]
+    for end in endpoints {
+        assert std.json.decode<openai.DataBatchEndpoint>(std.json.encode(end))? == end
+    }
+    let retired = openai.DataTypedBatchRequest {endpoint:.RetiredVideos,inputFileId:"file"}
+    let blank = openai.DataTypedBatchRequest {endpoint:.Responses,inputFileId:"  "}
+    let malformed: Vec<str> = [r#"{}"#,r#"{"completion_window":"24h","endpoint":"/v1/unknown","input_file_id":"f"}"#,
+        r#"{"completion_window":"1h","endpoint":"/v1/embeddings","input_file_id":"f"}"#,r#"{"completion_window":"24h","endpoint":"/v1/embeddings","input_file_id":"f","metadata":1}"#,
+        r#"{"completion_window":"24h","endpoint":"/v1/embeddings","input_file_id":"f","output_expires_after":null}"#]
+    for doc in malformed { assert (try std.json.decode<openai.DataTypedBatchRequest>(doc)) is .Err(_) }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        assert (try openai.CreateTypedBatch(openai.SdkConfig {apiKey:"not-a-key",baseUrl:"https://sdk.test/v1"},retired)) is .Err(openai.SdkError.InvalidRequest)
+        assert (try openai.CreateTypedBatch(openai.SdkConfig {apiKey:"not-a-key",baseUrl:"https://sdk.test/v1"},blank)) is .Err(openai.SdkError.InvalidRequest)
+        for secs in [10i64,3599i64,2592001i64] {
+            let invalid = openai.DataTypedBatchRequest {endpoint:.ChatCompletions,inputFileId:"file",outputExpiresAfter:.Some(openai.DataBatchOutputExpiry {seconds:secs})}
+            assert (try openai.PrepareCreateTypedBatch(invalid)) is .Err(openai.SdkError.InvalidRequest)
+        }
+        for secs in [3600i64,2592000i64] {
+            let allowed = openai.DataTypedBatchRequest {endpoint:.ChatCompletions,inputFileId:"file",outputExpiresAfter:.Some(openai.DataBatchOutputExpiry {seconds:secs})}
+            let _ = openai.PrepareCreateTypedBatch(allowed)?
+        }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "RequiredNullableVectorAttributesRejectOmissionButEncodeExplicitNullAndFalse" {
+    assert (try std.json.decode<openai.DataStoreFileAttributesPatch>("{}")) is .Err(_)
+    assert (try std.json.decode<openai.DataStoreFileAttributesPatch>(r#"{"attributes":[]}"#)) is .Err(_)
+    let clear = std.json.decode<openai.DataStoreFileAttributesPatch>(r#"{"attributes":null}"#)?
+    assert clear.attributes is .Null && std.json.encode(clear) == r#"{"attributes":null}"#
+    let set = std.json.decode<openai.DataStoreFileAttributesPatch>(r#"{"attributes":{"is_live":false,"limit":9007199254740993}}"#)?
+    if set.attributes is .Value(attrs) {
+        assert attrs.lookup("is_live") is .Some(.Bool(false))
+        if attrs.lookup("limit") is .Some(.Number(n)) { assert n.text == "9007199254740993" } else { assert false }
+    } else { assert false }
+    let raw = r#"{"id":"file","created_at":1,"last_error":null,"object":"vector_store.file","status":"completed","usage_bytes":0,"vector_store_id":"vs"}"#
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/vector_stores/vs/files/f%2B1"},200,raw)
+        let response = openai.PreparePatchVectorStoreFileAttributes("vs","f+1",clear)?.Send(openai.SdkConfig {apiKey:"not-a-key",baseUrl:"https://sdk.test/v1"})?
+        assert response.TypedStatus()? == openai.DataFileJobStatus.Completed
+        let req = http.ClientStubCtrl.requests()[0]
+        assert req.body == http.ClientBody.Json {data:r#"{"attributes":null}"#}
+    }
+}
+
+test "VectorCheckedSearchSupportsTypedRankersBoundsAndStrictChunkSettings" {
+    let basic = openai.DataTypedSearchRequest {query:.Text("fixture"),maxNumResults:.Some(50)}
+    let rankers: Vec<openai.DataVectorRanker> = [.None,.Auto,.Default20241115]
+    for ranker in rankers {
+        let ranked = basic.WithRanking(openai.DataSearchRanking {ranker:.Some(ranker),scoreThreshold:.Some(0.5)})?
+        let _ = openai.PrepareCheckedVectorSearch("store",ranked)?
+        if ranked.rankingOptions is .Some(q) { assert q.ranker == .Some(ranker.Wire()) && q.scoreThreshold == .Some(0.5) } else { assert false }
+    }
+    let bogus = openai.DataTypedSearchRequest {query:.Text("q"),rankingOptions:.Some(openai.SearchVectorStoreRequestRankingOptions {ranker:.Some("typo")})}
+    assert (try openai.PrepareCheckedVectorSearch("store",bogus)) is .Err(openai.SdkError.InvalidRequest)
+    for count in [0i64,51i64] {
+        let outside = openai.DataTypedSearchRequest {query:.Text("query"),maxNumResults:.Some(count)}
+        assert (try openai.PrepareCheckedVectorSearch("store",outside)) is .Err(openai.SdkError.InvalidRequest)
+    }
+    let bad: Vec<openai.DataStaticChunk> = [openai.DataStaticChunk {maxChunkSizeTokens:99,chunkOverlapTokens:1},openai.DataStaticChunk {maxChunkSizeTokens:4097,chunkOverlapTokens:1},openai.DataStaticChunk {maxChunkSizeTokens:101,chunkOverlapTokens:51},openai.DataStaticChunk {maxChunkSizeTokens:800,chunkOverlapTokens:-1}]
+    for v in bad { assert (try v.Validate()) is .Err(openai.SdkError.InvalidRequest) }
+    let good = openai.DataStaticChunk {maxChunkSizeTokens:101,chunkOverlapTokens:50}
+    good.Validate()?
+}
+
+test "VectorCheckedBatchRequiresExactlyOneSelectionAndChecksAttributesWithoutTruncatingUnicode" {
+    let attrs: Map<str,openai.DataVectorAttribute> = Map.new()
+    let name = ""
+    for _ in 0..64u64 { name.push("ก") }
+    attrs.insert(name.clone(),.Text("value"))
+    let single = openai.DataTypedStoreFileRequest {fileId:"file",attributes:.Some(.Some(attrs.clone()))}
+    let _ = openai.PrepareCheckedVectorFile("vs",single)?
+    name.push("ก")
+    attrs.insert(name.clone(),.Bool(true))
+    let tooLong = openai.DataTypedStoreFileRequest {fileId:"file",attributes:.Some(.Some(move attrs))}
+    assert (try openai.PrepareCheckedVectorFile("vs",tooLong)) is .Err(openai.SdkError.InvalidRequest)
+    let valid = openai.DataTypedStoreBatchRequest {files:.Some([openai.DataTypedStoreBatchFile {fileId:"file"}])}
+    let _ = openai.PrepareCheckedVectorFileBatch("vs",valid)?
+    let both = openai.DataTypedStoreBatchRequest {fileIds:.Some(["id"]),files:.Some([openai.DataTypedStoreBatchFile {fileId:"f"}])}
+    let ignoredOptions = openai.DataTypedStoreBatchRequest {files:.Some([openai.DataTypedStoreBatchFile {fileId:"f"}]),chunkingStrategy:.Some(.Auto)}
+    assert (try openai.PrepareCheckedVectorFileBatch("vs",both)) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.PrepareCheckedVectorFileBatch("vs",ignoredOptions)) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.PrepareCheckedVectorFileBatch("vs",openai.DataTypedStoreBatchRequest {})) is .Err(openai.SdkError.InvalidRequest)
+}
+
+test "FineTuningDiscriminantsAndNumericHyperparametersRejectUnknownOrWrongTypes" {
+    let bad: Vec<str> = [r#"{"model":"m","training_file":"f","method":{"type":"custom"}}"#,
+        r#"{"model":"m","training_file":"f","method":{"type":"dpo","dpo":{"hyperparameters":{"beta":"high"}}}}"#,
+        r#"{"model":"m","training_file":"f","hyperparameters":{"n_epochs":2.5}}"#,
+        r#"{"model":"m","training_file":"f","method":{"type":"reinforcement","reinforcement":{"grader":{"type":"unknown"},"hyperparameters":{"reasoning_effort":"ultra"}}}}"#]
+    for wire in bad { assert (try std.json.decode<openai.DataTypedFineTuningRequest>(wire)) is .Err(_) }
+    let good = std.json.decode<openai.DataTypedFineTuningRequest>(r#"{"model":"m","training_file":"f","method":{"type":"dpo","dpo":{"hyperparameters":{"beta":0.25,"learning_rate_multiplier":"auto","n_epochs":2}}},"validation_file":null}"#)?
+    if good.method is .Some(.Dpo {dpo:.Some(settings)}) {
+        if settings.hyperparameters is .Some(hp) {
+            if hp.beta is .Some(.Value(beta)) { assert beta == 0.25 } else { assert false }
+            assert hp.learningRateMultiplier is .Some(.Auto) && hp.nEpochs is .Some(.Value(2))
+        } else { assert false }
+    } else { assert false }
+    let event = std.json.decode<openai.FineTuningJobEvent>(r#"{"id":"e","created_at":1,"level":"warn","message":"step","object":"fine_tuning.job.event","type":"metrics","data":{"step":1}}"#)?
+    assert event.TypedLevel()? == openai.DataTrainingEventLevel.Warn && event.TypedKind()? == .Some(openai.DataTrainingEventKind.Metrics)
+    let job = std.json.decode<openai.DataTypedFineTuningJob>(r#"{"id":"j","created_at":1,"hyperparameters":{"n_epochs":"auto"},"model":"m","object":"fine_tuning.job","organization_id":"o","result_files":[],"seed":3,"status":"running","training_file":"f"}"#)?
+    assert job.TypedStatus()? == openai.DataTrainingJobStatus.Running
+    let unknown = std.json.decode<openai.FineTuningJobEvent>(r#"{"id":"e","created_at":1,"level":"verbose","message":"step","object":"fine_tuning.job.event"}"#)?
+    assert (try unknown.TypedLevel()) is .Err(openai.SdkError.InvalidResponse)
+    assert unknown.TypedKind()? is .None
+}
+
+test "EvalRunSourcesKeepJsonlAndModelSamplingShapesDistinct" {
+    let jsonl = std.json.decode<openai.DataTypedEvalRunRequest>(r#"{"data_source":{"type":"jsonl","source":{"type":"file_content","content":[{"item":{"text":"hi"},"sample":{"answer":3}}]}}}"#)?
+    if jsonl.dataSource is .Jsonl {source:.FileContent {content}} { assert content.len() == 1 && content[0].item.contains("text") } else { assert false }
+    let alternate = std.json.decode<openai.DataTypedEvalRunRequest>(r#"{"data_source":{"type":"responses","source":{"type":"responses","model":null,"tools":["file_search"]},"sampling_params":{"text":{"format":{"type":"json_schema","name":"answer","schema":{"type":"object"},"strict":true}}}}}"#)?
+    if alternate.dataSource is .Responses { samplingParams:.Some(params),.. } {
+        if params.text is .Some(settings) { assert settings.format is .Some(.JsonSchema {name:"answer",..}) } else { assert false }
+    } else { assert false }
+    let invalid: Vec<str> = [r#"{"data_source":{"type":"jsonl","source":{"type":"stored_completions"}}}"#,r#"{"data_source":{"type":"completions","source":{"type":"responses"}}}"#,r#"{"data_source":{"type":"responses","source":{"type":"file_id"}}}"#]
+    for raw in invalid { assert (try std.json.decode<openai.DataTypedEvalRunRequest>(raw)) is .Err(_) }
+}
+
+test "BatchMetadataLimitsCountUnicodeScalarsAndRejectOversizedMaps" {
+    let label = ""
+    for _ in 0..64u64 { label.push("ก") }
+    let tags: Map<str,str> = Map.new()
+    tags.insert(label.clone(),"ok")
+    let good = openai.DataTypedBatchRequest {endpoint:.Responses,inputFileId:"f",metadata:.Value(tags.clone())}
+    good.Validate()?
+    label.push("ก")
+    tags.insert(label.clone(),"too many characters in key")
+    let bad = openai.DataTypedBatchRequest {endpoint:.Responses,inputFileId:"f",metadata:.Value(move tags)}
+    assert (try bad.Validate()) is .Err(openai.SdkError.InvalidRequest)
+    let many: Map<str,str> = Map.new()
+    for i in 0..17u64 { many.insert("k$i","value") }
+    let tooMany = openai.DataTypedBatchRequest {endpoint:.Responses,inputFileId:"f",metadata:.Value(move many)}
+    assert (try tooMany.Validate()) is .Err(openai.SdkError.InvalidRequest)
+}

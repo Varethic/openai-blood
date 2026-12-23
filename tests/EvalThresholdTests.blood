@@ -1,0 +1,32 @@
+namespace evalthreshold
+
+test "StoredEvalPreservesSimilarityPythonAndScorePassThresholds" {
+    let raw = r#"{"id":"eval-id","created_at":11,"data_source_config":{"type":"custom","schema":{"type":"object"}},"metadata":null,"name":"fixture","object":"eval","testing_criteria":[{"type":"text_similarity","name":"sim","input":"a","reference":"b","evaluation_metric":"cosine","pass_threshold":0.625},{"type":"python","name":"python","source":"fixture string only","pass_threshold":0.5},{"type":"score_model","name":"score","input":[{"role":"user","content":"hello"}],"model":"dummy","pass_threshold":0.15},{"type":"label_model","name":"label","model":"dummy","input":[],"labels":["ok","no"],"passing_labels":["ok"]}]}"#
+    let route = http.StubRoute.text(.Get,.Any,200,raw)
+    let cfg = openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"}
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let result = openai.GetTypedEval(cfg,"eval-id")?
+        let graders = result.testingCriteria
+        assert graders.len() == 4
+        if graders[0] is .TextSimilarity {passThreshold,..} { assert passThreshold == 0.625 } else { assert false }
+        if graders[1] is .Python {passThreshold,..} { assert passThreshold == .Some(0.5) } else { assert false }
+        if graders[2] is .ScoreModel {passThreshold,..} { assert passThreshold == .Some(0.15) } else { assert false }
+        assert graders[3] is .LabelModel {..}
+        let encoded = std.json.encode(graders)
+        assert encoded.contains("0.625") && encoded.contains("pass_threshold")
+    }
+}
+
+test "StoredSimilarityMissingRequiredThresholdFailsButOptionalScoreThresholdMayBeAbsent" {
+    let bad = r#"{"id":"eval-id","created_at":11,"data_source_config":{"type":"custom","schema":{"type":"object"}},"metadata":null,"name":"fixture","object":"eval","testing_criteria":[{"type":"text_similarity","name":"similarity","input":"a","reference":"b","evaluation_metric":"cosine"}]}"#
+    let optional = r#"{"id":"eval-id","created_at":11,"data_source_config":{"type":"custom","schema":{"type":"object"}},"metadata":null,"name":"fixture","object":"eval","testing_criteria":[{"type":"score_model","name":"score","input":[],"model":"dummy"},{"type":"python","name":"p","source":"s","pass_threshold":null}]}"#
+    assert (try std.json.decode<openai.DataTypedEval>(bad)) is .Err(_)
+    let result = std.json.decode<openai.DataTypedEval>(optional)?
+    assert result.testingCriteria[0] is .ScoreModel {passThreshold:.None,..}
+    assert result.testingCriteria[1] is .Python {passThreshold:.None,..}
+    let route = http.StubRoute.text(.Get,.Any,200,bad)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let failed = try openai.GetTypedEval(openai.SdkConfig {apiKey:"offline"},"e")
+        assert failed is .Err(openai.SdkError.InvalidResponse)
+    }
+}

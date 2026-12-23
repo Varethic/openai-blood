@@ -1,0 +1,41 @@
+namespace openai
+
+@derive(std.Json)
+pub struct ResponseJsonSchemaFormat {
+    @std.Json(rename: "type")
+    pub wireType: str = "json_schema"
+    pub name: str
+    pub schema: std.json.Value
+    @std.Json(omit_empty)
+    pub description: Option<str> = .None
+    @std.Json(omit_empty)
+    pub strict: Option<bool> = .Some(true)
+}
+
+pub enum ResponseTextFormat {
+    Plain,
+    JsonObject,
+    JsonSchema { config: ResponseJsonSchemaFormat },
+}
+
+pub struct ResponseTextOptions {
+    pub format: ResponseTextFormat
+    pub verbosity: Option<str> = .None
+}
+
+pub struct ResponseParsedTextPart<T> {
+    pub outputIndex: u64
+    pub contentIndex: u64
+    pub rawText: str
+    pub value: T
+}
+
+pub struct StructuredResponseResult<T> {
+    pub raw: std.json.Value
+    pub parsedText: Vec<ResponseParsedTextPart<T>>
+}
+
+pub struct ParsedResponseFunctionCall<T> {
+    pub call: ResponseOutputShapeFunctionToolCall
+    pub arguments: T
+}

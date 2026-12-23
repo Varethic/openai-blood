@@ -1,0 +1,73 @@
+namespace openai
+
+test "OpenPreparedDetailedReturnsOwnedSuccess" {
+    let config = SdkConfig {apiKey:"fixture-token",baseUrl:"https://example.test/v1"}
+    let op = PreparedRequest<ModelList> {method:.Get,path:"/models"}
+    let route = http.StubRoute.text(.Get,.Any,200,r#"{"object":"list","data":[]}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(4)
+    provide { http.Client.Stub(move stub) } {
+        let opened = op.OpenDetailed(config)?
+        let (status,_,handle) = http.OpenedResponse.into_parts(move opened)
+        let chunkResult = try http.Client.read_body(mut handle,4)
+        let count = http.ClientStubCtrl.open_body_count()
+        http.Client.close_body_quiet(move handle)
+        let .Ok(chunk) = chunkResult else { fail SdkError.Transport }
+        assert status == 200 && !chunk.done && chunk.data.len() == 4
+        assert count == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "OpenPreparedDetailedCollectsBoundedRedactedStatus" {
+    let config = SdkConfig {apiKey:"fixture-token",baseUrl:"https://example.test/v1"}
+    let op = PreparedRequest<ModelList> {method:.Get,path:"/models"}
+    let headers = http.ClientHeaders.new()
+    headers.set("X-Request-Id","req-fixture")?
+    let route = http.StubRoute.ok(.Get,.Any,429,move headers,std.bytes.of_str(r#"{"error":{"message":"provider message","code":"quota"}}"#))
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(3)
+    provide { http.Client.Stub(move stub) } {
+        let matched = try {
+            let opened = op.OpenDetailed(config)?
+            http.OpenedResponse.close_quiet(move opened)
+            false
+        } catch {
+            PreparedFailure.Status {error} => {
+                assert error.kind == .RateLimit && error.requestId == .Some("req-fixture") && error.code == .Some("quota")
+                assert error.message == .Some("provider message")
+                assert "$error" == "API status error (HTTP 429)"
+                true
+            },
+            other => fail other,
+        }
+        assert matched && http.ClientStubCtrl.open_body_count() == 0
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "OpenPreparedDetailedRejectsOversizeAndUnsafeHeaders" {
+    let config = SdkConfig {apiKey:"fixture-token",baseUrl:"https://example.test/v1"}
+    let op = PreparedRequest<ModelList> {method:.Get,path:"/models",maxResponseBytes:.Some(2)}
+    let headers = http.ClientHeaders.new()
+    headers.set("X-Request-Id","req-too-large")?
+    let route = http.StubRoute.ok(.Get,.Any,400,move headers,[1,2,3,4])
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let oversized = try {
+            let opened = op.OpenDetailed(config)?
+            http.OpenedResponse.close_quiet(move opened)
+            false
+        } catch {
+            PreparedFailure.ResponseTooLarge {statusCode,requestId,seen,limit} => statusCode == 400 && requestId == .Some("req-too-large") && seen > limit && limit == 2,
+            other => fail other,
+        }
+        assert oversized && http.ClientStubCtrl.open_body_count() == 0
+        let unsafe = op.WithOptions(RequestOptions {headers:[QueryParam {name:"Authorization",value:"unsafe"}]})?
+        let blocked = try {
+            let opened = unsafe.OpenDetailed(config)?
+            http.OpenedResponse.close_quiet(move opened)
+            false
+        } catch {
+            PreparedFailure.InvalidRequest => true,
+            other => fail other,
+        }
+        assert blocked && http.ClientStubCtrl.request_count() == 1
+    }
+}

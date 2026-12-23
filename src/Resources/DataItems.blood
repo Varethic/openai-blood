@@ -1,0 +1,303 @@
+namespace openai
+
+priv struct DataItems<P,T> {
+    priv pages: P
+    priv pending: Vec<T> = []
+    priv exhausted: bool = false
+}
+
+pub struct DataItemChunk<T> {
+    pub items: Vec<T>
+    /// True only after observing the end; the iterator never prefetches merely to fill this bit.
+    pub exhausted: bool
+    pub error: Option<SdkError> = .None
+    pub cancelled: bool = false
+}
+
+/// Returns each item once and in server order. An unread page's records are moved, not re-decoded.
+priv fn NextDataItem<P,T>(mut cursor: DataItems<P,T>, config: SdkConfig, fetchPage: |mut P,SdkConfig| -> Result<Option<DataPage<T>>,SdkError>) -> Option<T> fails { SdkError } {
+    if cursor.exhausted { return .None }
+    if cursor.pending.is_empty() {
+        let fetched = fetchPage(mut cursor.pages,config)
+        let next = match move fetched { .Ok(page) => move page, .Err(error) => fail error }
+        match move next {
+            .None => { cursor.exhausted = true; return .None },
+            .Some(page) => {
+                cursor.pending = move page.data
+                if cursor.pending.is_empty() { cursor.exhausted = true; return .None }
+                cursor.pending.reverse()
+            },
+        }
+    }
+    let item: Option<T> = try cursor.pending.pop()
+    item
+}
+
+/// Returns at most the requested item count without an extra fetch to discover if more exist.
+/// If a page fails after yielding items, the partial vector and its failure are both returned.
+priv fn TakeDataItems<P,T>(mut cursor: DataItems<P,T>, config: SdkConfig, limit: u64, fetchPage: |mut P,SdkConfig| -> Result<Option<DataPage<T>>,SdkError>, stopped: || -> bool) -> DataItemChunk<T> {
+    let result: Vec<T> = []
+    for _ in 0..limit {
+        if stopped() { return DataItemChunk<T> {items:move result,exhausted:cursor.exhausted,cancelled:true} }
+        let one = try NextDataItem(mut cursor,config,fetchPage)
+        match move one {
+            .Ok(.Some(item)) => result.push(move item),
+            .Ok(.None) => break,
+            .Err(error) => return DataItemChunk<T> { items:move result, exhausted:cursor.exhausted, error:.Some(error) },
+        }
+    }
+    DataItemChunk<T> {items:move result,exhausted:cursor.exhausted}
+}
+
+pub struct BatchesItems { priv state: DataItems<BatchesPager,Batch> }
+
+pub fn BatchesPager.Items(move pages: BatchesPager) -> BatchesItems {
+    BatchesItems { state:DataItems<BatchesPager,Batch> {pages:move pages} }
+}
+
+pub fn BatchesItems.Next(mut cursor: BatchesItems,config: SdkConfig) -> Option<Batch> needs { http.Client } fails { SdkError } {
+    NextDataItem<BatchesPager,Batch>(mut cursor.state,config,|mut p: BatchesPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn BatchesItems.Take(mut cursor: BatchesItems, config: SdkConfig, limit: u64) -> DataItemChunk<Batch> needs { http.Client } {
+    TakeDataItems<BatchesPager,Batch>(mut cursor.state,config,limit,|mut p: BatchesPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct FineTuningJobsItems { priv state: DataItems<FineTuningJobsPager,FineTuningJob> }
+
+pub fn FineTuningJobsPager.Items(move pages: FineTuningJobsPager) -> FineTuningJobsItems {
+    FineTuningJobsItems { state:DataItems<FineTuningJobsPager,FineTuningJob> {pages:move pages} }
+}
+
+pub fn FineTuningJobsItems.Next(mut cursor: FineTuningJobsItems,config: SdkConfig) -> Option<FineTuningJob> needs { http.Client } fails { SdkError } {
+    NextDataItem<FineTuningJobsPager,FineTuningJob>(mut cursor.state,config,|mut p: FineTuningJobsPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn FineTuningJobsItems.Take(mut cursor: FineTuningJobsItems, config: SdkConfig, limit: u64) -> DataItemChunk<FineTuningJob> needs { http.Client } {
+    TakeDataItems<FineTuningJobsPager,FineTuningJob>(mut cursor.state,config,limit,|mut p: FineTuningJobsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct FineTuningJobEventsItems { priv state: DataItems<FineTuningJobEventsPager,FineTuningJobEvent> }
+
+pub fn FineTuningJobEventsPager.Items(move pages: FineTuningJobEventsPager) -> FineTuningJobEventsItems {
+    FineTuningJobEventsItems { state:DataItems<FineTuningJobEventsPager,FineTuningJobEvent> {pages:move pages} }
+}
+
+pub fn FineTuningJobEventsItems.Next(mut cursor: FineTuningJobEventsItems,config: SdkConfig) -> Option<FineTuningJobEvent> needs { http.Client } fails { SdkError } {
+    NextDataItem<FineTuningJobEventsPager,FineTuningJobEvent>(mut cursor.state,config,|mut p: FineTuningJobEventsPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn FineTuningJobEventsItems.Take(mut cursor: FineTuningJobEventsItems, config: SdkConfig, limit: u64) -> DataItemChunk<FineTuningJobEvent> needs { http.Client } {
+    TakeDataItems<FineTuningJobEventsPager,FineTuningJobEvent>(mut cursor.state,config,limit,|mut p: FineTuningJobEventsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct FineTuningJobCheckpointsItems { priv state: DataItems<FineTuningJobCheckpointsPager,FineTuningJobCheckpoint> }
+
+pub fn FineTuningJobCheckpointsPager.Items(move pages: FineTuningJobCheckpointsPager) -> FineTuningJobCheckpointsItems {
+    FineTuningJobCheckpointsItems { state:DataItems<FineTuningJobCheckpointsPager,FineTuningJobCheckpoint> {pages:move pages} }
+}
+
+pub fn FineTuningJobCheckpointsItems.Next(mut cursor: FineTuningJobCheckpointsItems,config: SdkConfig) -> Option<FineTuningJobCheckpoint> needs { http.Client } fails { SdkError } {
+    NextDataItem<FineTuningJobCheckpointsPager,FineTuningJobCheckpoint>(mut cursor.state,config,|mut p: FineTuningJobCheckpointsPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn FineTuningJobCheckpointsItems.Take(mut cursor: FineTuningJobCheckpointsItems, config: SdkConfig, limit: u64) -> DataItemChunk<FineTuningJobCheckpoint> needs { http.Client } {
+    TakeDataItems<FineTuningJobCheckpointsPager,FineTuningJobCheckpoint>(mut cursor.state,config,limit,|mut p: FineTuningJobCheckpointsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct CheckpointPermissionsItems { priv state: DataItems<CheckpointPermissionsPager,CheckpointPermission> }
+
+pub fn CheckpointPermissionsPager.Items(move pages: CheckpointPermissionsPager) -> CheckpointPermissionsItems {
+    CheckpointPermissionsItems { state:DataItems<CheckpointPermissionsPager,CheckpointPermission> {pages:move pages} }
+}
+
+pub fn CheckpointPermissionsItems.Next(mut cursor: CheckpointPermissionsItems,config: SdkConfig) -> Option<CheckpointPermission> needs { http.Client } fails { SdkError } {
+    NextDataItem<CheckpointPermissionsPager,CheckpointPermission>(mut cursor.state,config,|mut p: CheckpointPermissionsPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn CheckpointPermissionsItems.Take(mut cursor: CheckpointPermissionsItems, config: SdkConfig, limit: u64) -> DataItemChunk<CheckpointPermission> needs { http.Client } {
+    TakeDataItems<CheckpointPermissionsPager,CheckpointPermission>(mut cursor.state,config,limit,|mut p: CheckpointPermissionsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct EvalsItems { priv state: DataItems<EvalsPager,Eval> }
+
+pub fn EvalsPager.Items(move pages: EvalsPager) -> EvalsItems {
+    EvalsItems { state:DataItems<EvalsPager,Eval> {pages:move pages} }
+}
+
+pub fn EvalsItems.Next(mut cursor: EvalsItems,config: SdkConfig) -> Option<Eval> needs { http.Client } fails { SdkError } {
+    NextDataItem<EvalsPager,Eval>(mut cursor.state,config,|mut p: EvalsPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn EvalsItems.Take(mut cursor: EvalsItems, config: SdkConfig, limit: u64) -> DataItemChunk<Eval> needs { http.Client } {
+    TakeDataItems<EvalsPager,Eval>(mut cursor.state,config,limit,|mut p: EvalsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct EvalRunsItems { priv state: DataItems<EvalRunsPager,EvalRun> }
+
+pub fn EvalRunsPager.Items(move pages: EvalRunsPager) -> EvalRunsItems {
+    EvalRunsItems { state:DataItems<EvalRunsPager,EvalRun> {pages:move pages} }
+}
+
+pub fn EvalRunsItems.Next(mut cursor: EvalRunsItems,config: SdkConfig) -> Option<EvalRun> needs { http.Client } fails { SdkError } {
+    NextDataItem<EvalRunsPager,EvalRun>(mut cursor.state,config,|mut p: EvalRunsPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn EvalRunsItems.Take(mut cursor: EvalRunsItems, config: SdkConfig, limit: u64) -> DataItemChunk<EvalRun> needs { http.Client } {
+    TakeDataItems<EvalRunsPager,EvalRun>(mut cursor.state,config,limit,|mut p: EvalRunsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct EvalOutputItemsItems { priv state: DataItems<EvalOutputItemsPager,EvalOutputItem> }
+
+pub fn EvalOutputItemsPager.Items(move pages: EvalOutputItemsPager) -> EvalOutputItemsItems {
+    EvalOutputItemsItems { state:DataItems<EvalOutputItemsPager,EvalOutputItem> {pages:move pages} }
+}
+
+pub fn EvalOutputItemsItems.Next(mut cursor: EvalOutputItemsItems,config: SdkConfig) -> Option<EvalOutputItem> needs { http.Client } fails { SdkError } {
+    NextDataItem<EvalOutputItemsPager,EvalOutputItem>(mut cursor.state,config,|mut p: EvalOutputItemsPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn EvalOutputItemsItems.Take(mut cursor: EvalOutputItemsItems, config: SdkConfig, limit: u64) -> DataItemChunk<EvalOutputItem> needs { http.Client } {
+    TakeDataItems<EvalOutputItemsPager,EvalOutputItem>(mut cursor.state,config,limit,|mut p: EvalOutputItemsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct VectorStoresItems { priv state: DataItems<VectorStoresPager,VectorStore> }
+
+pub fn VectorStoresPager.Items(move pages: VectorStoresPager) -> VectorStoresItems {
+    VectorStoresItems { state:DataItems<VectorStoresPager,VectorStore> {pages:move pages} }
+}
+
+pub fn VectorStoresItems.Next(mut cursor: VectorStoresItems,config: SdkConfig) -> Option<VectorStore> needs { http.Client } fails { SdkError } {
+    NextDataItem<VectorStoresPager,VectorStore>(mut cursor.state,config,|mut p: VectorStoresPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn VectorStoresItems.Take(mut cursor: VectorStoresItems, config: SdkConfig, limit: u64) -> DataItemChunk<VectorStore> needs { http.Client } {
+    TakeDataItems<VectorStoresPager,VectorStore>(mut cursor.state,config,limit,|mut p: VectorStoresPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct VectorStoreFilesItems { priv state: DataItems<VectorStoreFilesPager,VectorStoreFile> }
+
+pub fn VectorStoreFilesPager.Items(move pages: VectorStoreFilesPager) -> VectorStoreFilesItems {
+    VectorStoreFilesItems { state:DataItems<VectorStoreFilesPager,VectorStoreFile> {pages:move pages} }
+}
+
+pub fn VectorStoreFilesItems.Next(mut cursor: VectorStoreFilesItems,config: SdkConfig) -> Option<VectorStoreFile> needs { http.Client } fails { SdkError } {
+    NextDataItem<VectorStoreFilesPager,VectorStoreFile>(mut cursor.state,config,|mut p: VectorStoreFilesPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn VectorStoreFilesItems.Take(mut cursor: VectorStoreFilesItems, config: SdkConfig, limit: u64) -> DataItemChunk<VectorStoreFile> needs { http.Client } {
+    TakeDataItems<VectorStoreFilesPager,VectorStoreFile>(mut cursor.state,config,limit,|mut p: VectorStoreFilesPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub struct VectorStoreFileBatchFilesItems { priv state: DataItems<VectorStoreFileBatchFilesPager,VectorStoreFile> }
+
+pub fn VectorStoreFileBatchFilesPager.Items(move pages: VectorStoreFileBatchFilesPager) -> VectorStoreFileBatchFilesItems {
+    VectorStoreFileBatchFilesItems { state:DataItems<VectorStoreFileBatchFilesPager,VectorStoreFile> {pages:move pages} }
+}
+
+pub fn VectorStoreFileBatchFilesItems.Next(mut cursor: VectorStoreFileBatchFilesItems,config: SdkConfig) -> Option<VectorStoreFile> needs { http.Client } fails { SdkError } {
+    NextDataItem<VectorStoreFileBatchFilesPager,VectorStoreFile>(mut cursor.state,config,|mut p: VectorStoreFileBatchFilesPager,cfg: SdkConfig| { try p.NextPage(cfg) })?
+}
+
+pub fn VectorStoreFileBatchFilesItems.Take(mut cursor: VectorStoreFileBatchFilesItems, config: SdkConfig, limit: u64) -> DataItemChunk<VectorStoreFile> needs { http.Client } {
+    TakeDataItems<VectorStoreFileBatchFilesPager,VectorStoreFile>(mut cursor.state,config,limit,|mut p: VectorStoreFileBatchFilesPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| {false})
+}
+
+pub fn BatchesItems.NextCancellable(mut cursor: BatchesItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<Batch> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn BatchesItems.TakeCancellable(mut cursor: BatchesItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<Batch> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<BatchesPager,Batch>(mut cursor.state,config,limit,|mut p: BatchesPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn FineTuningJobsItems.NextCancellable(mut cursor: FineTuningJobsItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<FineTuningJob> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn FineTuningJobsItems.TakeCancellable(mut cursor: FineTuningJobsItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<FineTuningJob> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<FineTuningJobsPager,FineTuningJob>(mut cursor.state,config,limit,|mut p: FineTuningJobsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn FineTuningJobEventsItems.NextCancellable(mut cursor: FineTuningJobEventsItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<FineTuningJobEvent> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn FineTuningJobEventsItems.TakeCancellable(mut cursor: FineTuningJobEventsItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<FineTuningJobEvent> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<FineTuningJobEventsPager,FineTuningJobEvent>(mut cursor.state,config,limit,|mut p: FineTuningJobEventsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn FineTuningJobCheckpointsItems.NextCancellable(mut cursor: FineTuningJobCheckpointsItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<FineTuningJobCheckpoint> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn FineTuningJobCheckpointsItems.TakeCancellable(mut cursor: FineTuningJobCheckpointsItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<FineTuningJobCheckpoint> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<FineTuningJobCheckpointsPager,FineTuningJobCheckpoint>(mut cursor.state,config,limit,|mut p: FineTuningJobCheckpointsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn CheckpointPermissionsItems.NextCancellable(mut cursor: CheckpointPermissionsItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<CheckpointPermission> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn CheckpointPermissionsItems.TakeCancellable(mut cursor: CheckpointPermissionsItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<CheckpointPermission> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<CheckpointPermissionsPager,CheckpointPermission>(mut cursor.state,config,limit,|mut p: CheckpointPermissionsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn EvalsItems.NextCancellable(mut cursor: EvalsItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<Eval> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn EvalsItems.TakeCancellable(mut cursor: EvalsItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<Eval> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<EvalsPager,Eval>(mut cursor.state,config,limit,|mut p: EvalsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn EvalRunsItems.NextCancellable(mut cursor: EvalRunsItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<EvalRun> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn EvalRunsItems.TakeCancellable(mut cursor: EvalRunsItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<EvalRun> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<EvalRunsPager,EvalRun>(mut cursor.state,config,limit,|mut p: EvalRunsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn EvalOutputItemsItems.NextCancellable(mut cursor: EvalOutputItemsItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<EvalOutputItem> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn EvalOutputItemsItems.TakeCancellable(mut cursor: EvalOutputItemsItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<EvalOutputItem> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<EvalOutputItemsPager,EvalOutputItem>(mut cursor.state,config,limit,|mut p: EvalOutputItemsPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn VectorStoresItems.NextCancellable(mut cursor: VectorStoresItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<VectorStore> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn VectorStoresItems.TakeCancellable(mut cursor: VectorStoresItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<VectorStore> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<VectorStoresPager,VectorStore>(mut cursor.state,config,limit,|mut p: VectorStoresPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn VectorStoreFilesItems.NextCancellable(mut cursor: VectorStoreFilesItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<VectorStoreFile> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn VectorStoreFilesItems.TakeCancellable(mut cursor: VectorStoreFilesItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<VectorStoreFile> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<VectorStoreFilesPager,VectorStoreFile>(mut cursor.state,config,limit,|mut p: VectorStoreFilesPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}
+
+pub fn VectorStoreFileBatchFilesItems.NextCancellable(mut cursor: VectorStoreFileBatchFilesItems,config: SdkConfig, token: std.tasks.CancelToken) -> Option<VectorStoreFile> needs { http.Client, std.tasks.Tasks } fails { SdkError, std.tasks.Cancelled } {
+    if token.is_cancelled() || std.tasks.scope_cancelled() { fail std.tasks.Cancelled {} }
+    cursor.Next(config)?
+}
+
+pub fn VectorStoreFileBatchFilesItems.TakeCancellable(mut cursor: VectorStoreFileBatchFilesItems,config: SdkConfig, limit: u64, token: std.tasks.CancelToken) -> DataItemChunk<VectorStoreFile> needs { http.Client, std.tasks.Tasks } {
+    TakeDataItems<VectorStoreFileBatchFilesPager,VectorStoreFile>(mut cursor.state,config,limit,|mut p: VectorStoreFileBatchFilesPager,cfg: SdkConfig| { try p.NextPage(cfg) },|| { token.is_cancelled() || std.tasks.scope_cancelled() })
+}

@@ -1,0 +1,84 @@
+namespace openai
+
+@derive(std.Json)
+priv struct EmbeddingResponseWire {
+    priv data: Vec<Embedding>
+    priv model: str
+    @std.Json(rename: "object")
+    priv objectType: str
+    priv usage: EmbeddingUsage
+}
+
+priv fn BadEmbeddingJson(at: u64, expected: str, found: std.json.Token) -> std.json.Bad {
+    std.json.Bad { at, expected: expected.clone(), found }
+}
+
+priv fn ReadEmbeddingVectorJson(bytes: [u8], mut at: u64, depth: u64) -> EmbeddingVector fails { std.json.Bad } {
+    let start = at
+    let raw = std.json.raw_value_at(bytes, mut at, depth)?
+    let value = std.json.decode<std.json.Value>(raw)?
+    let vector: EmbeddingVector = if value is .Str(text) {
+        .Base64 { value: text.clone() }
+    } else {
+        .Floats { values: std.json.decode<Vec<f64>>(raw)? }
+    }
+    let _ = try { vector.GetFloats()? } catch {
+        _ => fail BadEmbeddingJson(start, "finite numeric array or base64 float32 vector", .Other)
+    }
+    vector
+}
+
+impl std.Json for EmbeddingVector {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Floats(values) => std.json.put_raw_or_null(mut out, mut at, std.json.encode(values)),
+            .Base64(value) => std.json.put_str(mut out, mut at, value),
+        }
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        ReadEmbeddingVectorJson(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        ReadEmbeddingVectorJson(bytes, mut at, depth)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail BadEmbeddingJson(0, "embedding vector", .Missing)
+    }
+}
+
+priv fn ReadEmbeddingResponseJson(bytes: [u8], mut at: u64, depth: u64) -> EmbeddingResponse fails { std.json.Bad } {
+    let start = at
+    let raw = std.json.raw_value_at(bytes, mut at, depth)?
+    let wire = std.json.decode<EmbeddingResponseWire>(raw)?
+    if wire.objectType != "list" || wire.model.is_empty() {
+        fail BadEmbeddingJson(start, "embedding response object=list and nonempty model", .Other)
+    }
+    for item in wire.data {
+        if item.objectType != "embedding" {
+            fail BadEmbeddingJson(start, "embedding object=embedding", .Other)
+        }
+    }
+    EmbeddingResponse { data: wire.data, model: wire.model, objectType: wire.objectType, usage: wire.usage }
+}
+
+impl std.Json for EmbeddingResponse {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = EmbeddingResponseWire { data: x.data.clone(), model: x.model.clone(), objectType: x.objectType.clone(), usage: x.usage }
+        std.json.put_raw_or_null(mut out, mut at, std.json.encode(wire))
+    }
+
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } {
+        ReadEmbeddingResponseJson(bytes, mut at, 0)?
+    }
+
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        ReadEmbeddingResponseJson(bytes, mut at, depth)?
+    }
+
+    fn absent() -> Self fails { std.json.Bad } {
+        fail BadEmbeddingJson(0, "embedding response", .Missing)
+    }
+}

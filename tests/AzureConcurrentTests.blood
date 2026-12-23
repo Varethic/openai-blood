@@ -1,0 +1,65 @@
+namespace azureconcurrenttest
+
+@derive(std.Json,Copy)
+priv struct Item {pub n:u64}
+priv fn Setting() -> openai.AzureSettings {openai.AzureSettings {location:.Resource {endpoint:"https://jobs.openai.azure.com",deployment:.None},apiVersion:"v"}}
+priv fn Op(p:str) -> openai.PreparedRequest<Item> {openai.PreparedRequest<Item> {method:.Get,path:p.clone()}}
+
+priv shareable service Issuances {fn count() -> u64;}
+priv layer Issuer: openai.AzureCredentialProvider,Issuances {
+    let countValue:std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn count() -> u64 {countValue.with_mutex(|mut n:u64| -> u64 {n})}
+    fn resolve(origin:str) -> openai.AzureCredential fails {openai.SdkError} {
+        if origin!="https://jobs.openai.azure.com" {fail .InvalidConfig}
+        let i=countValue.with_mutex(|mut n:u64| -> u64 {n+=1;n})
+        .Entra {token:"mock-$i"}
+    }
+}
+test "Azure task batches preserve input order rich errors and exclusive credentials per request" {
+    let client=openai.NewAzureClient(Setting(),.ApiKey {value:"dummy-key"})?
+    let ops:Vec<openai.PreparedRequest<Item>>=[Op("/b"),Op("/a"),Op("/bad")]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/openai/a?api-version=v"},200,r#"{"n":1}"#)
+        http.ClientStubCtrl.on(.Get,.Target {target:"/openai/b?api-version=v"},200,r#"{"n":2}"#)
+        http.ClientStubCtrl.on(.Get,.Target {target:"/openai/bad?api-version=v"},403,r#"{"error":{"message":"denied"}}"#)
+        let out=openai.RunAzureRequests(client,ops,openai.ConcurrentRequestOptions {maxConcurrency:2})?
+        assert out.len()==3
+        if out[0] is .Succeeded(v) {assert v.n==2} else {assert false}
+        if out[1] is .Succeeded(v) {assert v.n==1} else {assert false}
+        if out[2] is .Failed(.Status {error}) {assert error.statusCode==403 && error.message==.Some("denied")} else {assert false}
+        let rawOps:Vec<openai.PreparedRequest<Item>>=[Op("/b")]
+        let raw=openai.RunAzureRawRequests(client,rawOps)?
+        if raw[0] is .Succeeded(res) {assert res.status==200} else {assert false}
+        for req in http.ClientStubCtrl.requests() {assert req.headers.get("api-key")==.Some("dummy-key") && !req.headers.contains("Authorization")}
+    }
+}
+test "Azure cancelled or undispatched earlier-failure slots never resolve credentials or send HTTP" {
+    let conn=openai.ResolveAzure(Setting())?
+    let ops:Vec<openai.PreparedRequest<Item>>=[Op("/a"),Op("/b"),Op("/c")]
+    let cancel=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move cancel)
+    cancel.cancel()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.Tasks.Deterministic,Issuer} {
+        let out=openai.RunAzureRequestsWithProvider(conn,ops,openai.ConcurrentRequestOptions {maxConcurrency:1},.Some(cancel.token()))?
+        for e in out {assert e is .NotStarted(.Cancelled)}
+        assert Issuances.count()==0 && http.ClientStubCtrl.request_count()==0
+        http.ClientStubCtrl.on(.Get,.Target {target:"/openai/a?api-version=v"},404,"missing")
+        let stopped=openai.RunAzureRequestsWithProvider(conn,ops,openai.ConcurrentRequestOptions {maxConcurrency:1,stopAfterFailure:true})?
+        assert stopped[0] is .Failed(.Status {..})
+        assert stopped[1] is .NotStarted(.EarlierFailure)
+        assert stopped[2] is .NotStarted(.EarlierFailure)
+        assert Issuances.count()==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Azure bounded raw provider requests retain null bytes and resolve separately for each validated request" {
+    let conn=openai.ResolveAzure(Setting())?
+    let route=http.StubRoute.ok(.Get,.Any,200,http.ClientHeaders.new(),[0,255])
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.tasks.Tasks=std.tasks.Tasks.Deterministic,Issuer} {
+        let rawOps:Vec<openai.PreparedRequest<Item>>=[Op("/a"),Op("/b")]
+        let out=openai.RunAzureRawRequestsWithProvider(conn,rawOps,openai.ConcurrentRequestOptions {maxConcurrency:1})?
+        for item in out {if item is .Succeeded(res) {assert res.body==[0u8,255u8]} else {assert false}}
+        let seen=http.ClientStubCtrl.requests()
+        assert seen[0].headers.get("Authorization")==.Some("Bearer mock-1") && seen[1].headers.get("Authorization")==.Some("Bearer mock-2")
+        assert !seen[0].headers.contains("api-key") && Issuances.count()==2
+    }
+}

@@ -1,0 +1,139 @@
+namespace azurebehaviortest
+
+@derive(std.Json,Copy)
+priv struct Example { pub value:i64 }
+priv fn Setting() -> openai.AzureSettings { openai.AzureSettings {location:.Resource {endpoint:"https://case.openai.azure.com",deployment:.None},apiVersion:"v"} }
+priv fn Client() -> openai.AzureClient fails {openai.SdkError} { openai.NewAzureClient(Setting(),.ApiKey {value:"fixture-key"})? }
+priv fn Op(path:str) -> openai.PreparedRequest<Example> { openai.PreparedRequest<Example> {method:.Get,path:path.clone()} }
+priv shareable service Issuances {fn count() -> u64;}
+priv layer Issuer: openai.AzureCredentialProvider,Issuances {
+    let total:std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn count() -> u64 { total.with_mutex(|mut n:u64| -> u64 {n}) }
+    fn resolve(origin:str) -> openai.AzureCredential fails {openai.SdkError} {
+        if origin != "https://case.openai.azure.com" {fail .InvalidConfig}
+        let next = total.with_mutex(|mut n:u64| -> u64 {n+=1;n})
+        .Entra {token:"test-$next"}
+    }
+}
+
+test "Azure detailed buffered and open errors preserve server request ID code and message without reporting a request credential" {
+    let headers = http.ClientHeaders.new()
+    headers.set("x-request-id","az-req-3")?
+    let data = std.bytes.of_str(r#"{"error":{"message":"example","code":"TooManyRequests","param":"model","type":"rate_limit"}}"#)
+    let route = http.StubRoute.ok(.Get,.Any,429,move headers,move data)
+    let client = Client()?
+    let conn = openai.ResolveAzure(Setting())?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),Issuer} {
+        let result = try client.SendRawDetailed(Op("/models"))
+        if result is .Err(.Status {error}) {
+            assert error.statusCode == 429 && error.kind == .RateLimit && error.requestId == .Some("az-req-3")
+            assert error.code == .Some("TooManyRequests") && error.message == .Some("example") && error.param == .Some("model")
+            assert !"${error}".contains("fixture-key")
+        } else {assert false}
+        let ok = try {
+            let r=conn.OpenDetailedWithProvider(Op("/models"))?
+            http.OpenedResponse.close_quiet(move r)
+            false
+        } catch {openai.PreparedFailure.Status {error} => error.code == .Some("TooManyRequests"), e => fail e}
+        assert ok && Issuances.count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "Azure detailed invalid JSON and binary failures keep exact bytes, status and request ID" {
+    let hdr = http.ClientHeaders.new()
+    hdr.set("X-Request-Id","r")?
+    let route=http.StubRoute.ok(.Get,.Any,200,move hdr,[0,255,42])
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),Issuer} {
+        let conn = openai.ResolveAzure(Setting())?
+        let bad=try conn.SendDetailedWithProvider(Op("/models"))
+        if bad is .Err(.InvalidResponse {statusCode,requestId,body:.Bytes {data}}) {assert statusCode==200 && requestId==.Some("r") && data==[0u8,255u8,42u8]} else {assert false}
+        let raw=conn.SendRawDetailedWithProvider(Op("/models"))?
+        assert raw.body==[0u8,255u8,42u8]
+        let badPath=try conn.SendRawDetailedWithProvider(Op("//other.example"))
+        assert badPath is .Err(.InvalidRequest) && Issuances.count()==2 && http.ClientStubCtrl.request_count()==2
+    }
+}
+
+test "Plain and Azure media detailed opened failures enforce byte bounds and close handles" {
+    let headers=http.ClientHeaders.new()
+    headers.set("x-request-id","bounded")?
+    let route=http.StubRoute.ok(.Get,.Any,404,move headers,[1,2,3,4])
+    let plan=openai.PrepareFileContent("a")?
+    let opt=openai.MediaCallOptions {maxResponseBytes:.Some(2)}
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let bad=try {
+            let response=openai.OpenMediaCallDetailed(openai.SdkConfig {apiKey:"fixture"},plan,opt)?
+            http.OpenedResponse.close_quiet(move response)
+            false
+        } catch {openai.PreparedFailure.ResponseTooLarge {statusCode:404,requestId,limit:2,..}=>requestId==.Some("bounded"),e=>fail e}
+        assert bad && http.ClientStubCtrl.open_body_count()==0
+        let az=openai.PrepareAzureMedia<Example>(plan,opt)?
+        let client=Client()?
+        let limited=try {
+            let response=az.OpenDetailed(client)?
+            http.OpenedResponse.close_quiet(move response)
+            false
+        } catch {openai.PreparedFailure.ResponseTooLarge {statusCode:404,limit:2,..}=>true,e=>fail e}
+        assert limited && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Typed and raw detailed media opens decode successful payloads without changing wrappers" {
+    let route=http.StubRoute.text(.Get,.Any,201,r#"{"value":42}"#)
+    let plan=openai.PrepareRetrieveFile("f")?
+    let config=openai.SdkConfig {apiKey:"fixture"}
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),Issuer} {
+        assert openai.ReadMediaCallDetailed<Example>(config,plan)?.value==42
+        assert openai.SendMediaCallDetailed(config,plan)?.status==201
+        let az=openai.PrepareAzureMedia<Example>(plan)?
+        let conn=openai.ResolveAzure(Setting())?
+        assert az.SendDetailedWithProvider(conn)?.value==42 && az.SendRawDetailedWithProvider(conn)?.status==201
+        {
+            let opened=az.OpenDetailedWithProvider(conn)?
+            assert opened.status==201
+            http.OpenedResponse.close_quiet(move opened)
+        }
+        assert Issuances.count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv layer RetrySequence: http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        http.ClientStubCtrl.clear_routes()
+        let first=http.ClientStubCtrl.request_count()==0
+        http.ClientStubCtrl.set_default_reply(.Some(if first {http.StubReply.Ok {status:503,body:std.bytes.of_str("wait")}} else {http.StubReply.Ok {status:200,body:std.bytes.of_str(r#"{"value":99}"#)}}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "Opt-in static Azure retry reuses exact protected headers and URL only for permitted replays" {
+    let client=Client()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),RetrySequence,std.sim.SimClockStore,std.sim.SimClock} {
+        let policy=openai.OpenAIRetryPolicy {jitter:false,baseDelayMs:1,maxRetries:1}
+        assert client.SendWithRetry(Op("/models"),policy)?.value==99
+        let seen=http.ClientStubCtrl.requests()
+        assert seen.len()==2 && seen[0].url==seen[1].url && seen[0].headers.get("api-key")==.Some("fixture-key") && seen[1].headers.get("api-key")==.Some("fixture-key")
+        assert !seen[0].headers.contains("Authorization") && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),RetrySequence,std.sim.SimClockStore,std.sim.SimClock} {
+        let post=openai.PreparedRequest<Example> {method:.Post,path:"/responses",body:.Json {data:"{}"}}
+        let bad=try client.SendRawWithRetry(post)
+        assert bad is .Err(.Status {error}) && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Azure detailed retries do not follow redirects or leave failed opened streams alive" {
+    let headers=http.ClientHeaders.new()
+    headers.set("Location","https://other.example.invalid")?
+    let rt=http.StubRoute.ok(.Get,.Any,307,move headers,std.bytes.of_str("moved"))
+    let client=Client()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move rt)),std.sim.SimClockStore,std.sim.SimClock} {
+        let reject=try {
+            let opened=client.OpenWithRetry(Op("/models"))?
+            http.OpenedResponse.close_quiet(move opened)
+            false
+        } catch {openai.PreparedFailure.Status {error}=>error.statusCode==307,e=>fail e}
+        assert reject && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

@@ -4,6 +4,25 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.10.0] - 2026-12-24
+
+### Added
+- Credential-free generic PreparedRequest conversion for all 318 advanced bindings; detailed status/raw/open support, including bounded failure-body capture and linear cleanup from the generic OpenDetailed.
+- Typed advanced union codecs and all-arm fixtures across 327 groups and 1,308 alternatives; opt-in bounded replay-safe socket reconnect lifecycle and Agent result collection. Native live sockets and tool execution remain unverified.
+- Explicit structured Responses text/schema/function-tool encoding and caller-provided result/function argument parsing.
+- Native untagged embedding JSON codec with float/base64 vector validation; generic typed prepared send.
+- Eleven lazy data item iterators, 64 wire-field presence/unknown-field catalogs, strict data job schemas/tools/reasoning/lifecycle variants, typed Batch helpers.
+- Azure and ordinary media detailed failure/raw/owned stream handling, static-credential opt-in retry and bounded structured task batches.
+- Runtime drift checker (84 scoped advanced Blood runtime signatures and definition hashes): zero differences against the pinned 0.0.20 toolchain; deterministic direct pinned type binding inventory and checker for the v0.9 audited snapshot.
+
+### Fixed
+- Preserve response-side evaluation grader pass_threshold and honor Video poll helper headers/latched interval.
+- Clarify omitted versus nullable wire fields in newly typed facades.
+
+### Verification
+- Blood 0.0.20 native all-reaching offline SDK suite: 2,346/2,346 (1,069 fresh, 1,277 cached); independent external consumer 11/11. Check and lint exit 0 (116 SDK + 28 dependency advice, no warnings/errors).
+- Pinned declaration checks: 429/429 named HTTP methods (427 routes plus two deprecated extras), 30/30 helper names (29 bindings). Type audit: 954 direct named mapped references and 154 documented alternate representations, 144 unreconciled as of v0.9 (not necessarily absent); 1,252 distinct upstream indexed references. No full field-level, behavioral, Python async/context-manager/reflection, native TLS/WebSocket, Azure or production parity claim.
+
 ## [0.9.0] - 2026-12-24
 
 ### Added

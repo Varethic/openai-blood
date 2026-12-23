@@ -113,15 +113,18 @@ priv fn ParsePollMs(header: str) -> Option<u64> {
 
 pub fn PollVideo(config: SdkConfig, videoId: str, options: VideoPollOptions = VideoPollOptions {}) -> VideoObject needs { http.Client, std.sys.Clock } fails { SdkError, MediaPollError } {
     let id = EncodePathSegment(videoId)?
+    if options.intervalMs == .Some(0) || options.maxWaitMs > std.u64.MAX / 1000000 { fail SdkError.InvalidRequest }
+    let headers: Vec<QueryParam> = [QueryParam { name: "X-Stainless-Poll-Helper", value: "true" }]
+    if options.intervalMs is .Some(ms) { headers.push(QueryParam { name: "X-Stainless-Custom-Poll-Interval", value: "$ms" }) }
+    let interval = options.intervalMs
     let start = std.sys.Clock.now()
     loop {
-        let raw = RequestRaw(config, .Get, "/videos/$id", [], .Empty, .None)?
+        let raw = RequestRawWithHeaders(config, .Get, "/videos/$id", [], .Empty, .None, headers)?
         let video = DecodeMediaJson<VideoObject>(MediaText(raw)?)?
         if video.status == "completed" || video.status == "failed" { return video }
         if video.status != "in_progress" && video.status != "queued" { fail SdkError.InvalidResponse }
-        let serverMs = ParsePollMs(raw.headers.get("openai-poll-after-ms") ?? "")
-        let interval = options.intervalMs ?? (serverMs ?? 1000)
-        WaitMediaPoll(start, MediaPollOptions { intervalMs: interval, maxWaitMs: options.maxWaitMs })?
+        if interval is .None { interval = .Some(ParsePollMs(raw.headers.get("openai-poll-after-ms") ?? "") ?? 1000) }
+        WaitMediaPoll(start, MediaPollOptions { intervalMs: interval ?? 1000, maxWaitMs: options.maxWaitMs })?
     }
 }
 

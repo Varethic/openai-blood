@@ -1,0 +1,30 @@
+namespace openai
+
+test "Advanced credential-free request retains path and wire options while credentials remain caller-selected" {
+    let cfg = SdkConfig { apiKey: "old-test-value", baseUrl: "https://example.test/v1" }
+    let operation = PrepareBetaThreadsRetrieve(cfg, "id/a")?
+    let plain = operation.Prepared<std.json.Value>()
+    assert plain.method == .Get && plain.path == "/threads/id%2Fa"
+    assert plain.headers.len() == 1 && plain.headers[0].name == "OpenAI-Beta"
+    let changed = plain.WithOptions(RequestOptions { query: [QueryParam {name:"a",value:"b"}], maxResponseBytes: .Some(1024) })?
+    let newConfig = SdkConfig { apiKey: "new-test-value", baseUrl: "https://example.test/other" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/other/threads/id%2Fa?a=b" }, 200, r#"{"id":"id/a"}"#)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let result = changed.SendDetailed(newConfig)?
+        assert result.get("id")? == std.json.Value.Str { value: "id/a" }
+    }
+}
+test "Advanced request can opt into detailed typed status and request identifiers" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let prepared = PrepareBetaThreadsRetrieve(cfg, "id")?.Prepared<std.json.Value>()
+    let headers = http.ClientHeaders.new()
+    headers.append("X-Request-ID", "req-fixture")?
+    let body = std.bytes.of_str(r#"{"error":{"type":"invalid_request","message":"no resource","code":"missing"}}"#)
+    let route = http.StubRoute.ok(.Get, .Any, 404, move headers, move body)
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        assert try { let _ = prepared.SendDetailed(cfg)?; false } catch {
+            PreparedFailure.Status { error } => error.statusCode == 404 && error.kind is .NotFound && error.requestId == .Some("req-fixture") && error.code == .Some("missing"),
+            other => fail other,
+        }
+    }
+}

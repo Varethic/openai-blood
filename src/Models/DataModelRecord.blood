@@ -1,0 +1,96 @@
+namespace openai
+
+/// Server JSON before defaults or a typed decode drop fields. No raw credentials/headers are retained.
+pub struct DataWireNode { priv value: std.json.Value }
+
+/// A typed value plus its original logical JSON and safe response metadata (if present).
+pub struct DataModelRecord<T> {
+    pub model: T
+    pub wire: DataWireNode
+    pub statusCode: Option<u16> = .None
+    pub requestId: Option<str> = .None
+}
+
+/// Implemented for the stock data/job response models; callers may implement it for their own types.
+pub trait DataModelWireShape { fn KnownWireFields(model: Self) -> Vec<str> }
+
+pub fn DataWireNode.Json(node: DataWireNode) -> std.json.Value { node.value.clone() }
+pub fn DataWireNode.Encode(node: DataWireNode) -> str { std.json.encode(node.value) }
+
+/// No sorting or iteration-order promise. Explicit nulls are included; absent members aren't.
+pub fn DataWireNode.FieldsSet(node: DataWireNode) -> Set<str> fails {SdkError} {
+    let .Object {keys,..} = node.value else { fail .InvalidResponse }
+    let names: Set<str> = Set.new()
+    for i in 0..keys.len() { let _ = names.insert_str_view(keys[i]) }
+    names
+}
+
+pub fn DataWireNode.ExceptFields(node: DataWireNode, known: Vec<str>) -> Map<str,std.json.Value> fails {SdkError} {
+    let .Object {keys,values} = node.value else { fail .InvalidResponse }
+    let names: Set<str> = Set.new()
+    for key in known { let _ = names.insert_str_view(key) }
+    let result: Map<str,std.json.Value> = Map.new()
+    for i in 0..keys.len() { if !names.contains_str(keys[i]) { result.insert(keys[i].clone(),values[i].clone()) } }
+    result
+}
+
+pub fn DataWireNode.Field(node: DataWireNode, key:str) -> DataOptionalField<DataWireNode> fails {SdkError} {
+    if !node.value.is_object() { fail .InvalidResponse }
+    if node.value.get_view(key) is .Some(viewed) {
+        if viewed is .Null { return .Null }
+        return .Value(DataWireNode {value:viewed.to_owned()})
+    }
+    .Missing
+}
+
+pub fn DataWireNode.At(node: DataWireNode, index:u64) -> DataOptionalField<DataWireNode> fails {SdkError} {
+    if !node.value.is_array() { fail .InvalidResponse }
+    if node.value.at_view(index) is .Some(viewed) {
+        if viewed is .Null { return .Null }
+        return .Value(DataWireNode {value:viewed.to_owned()})
+    }
+    .Missing
+}
+
+pub fn DataWireNode.As<T:std.Json>(node: DataWireNode) -> T fails {SdkError} {
+    try { std.json.decode<T>(std.json.encode(node.value))? } catch { e => { let _ = e; fail .InvalidResponse } }
+}
+
+pub fn DataWireNode.AsRecord<T:std.Json>(node: DataWireNode) -> DataModelRecord<T> fails {SdkError} {
+    let parsed = node.As<T>()?
+    DataModelRecord<T> {model:move parsed,wire:node.clone()}
+}
+
+/// Unlike encoding the typed value, the wire representation includes provider extras and explicit nulls.
+pub fn DataModelRecord.ModelExtra<T:DataModelWireShape>(record: DataModelRecord<T>) -> Map<str,std.json.Value> fails {SdkError} {
+    record.wire.ExceptFields(T.KnownWireFields(record.model))?
+}
+
+pub fn ParseDataModelRecord<T:std.Json>(input:str) -> DataModelRecord<T> fails {SdkError} {
+    try {
+        let parsed = std.json.decode<T>(input)?
+        let raw = std.json.decode<std.json.Value>(input)?
+        DataModelRecord<T> {model:move parsed,wire:DataWireNode {value:move raw}}
+    } catch { e => { let _ = e; fail .InvalidResponse } }
+}
+
+priv fn DataRecordFromResponse<T:std.Json>(response:http.ClientResponse) -> DataModelRecord<T> fails {SdkError} {
+    try {
+        let parsed = response.json<T>()?
+        let raw = response.json<std.json.Value>()?
+        DataModelRecord<T> {model:move parsed,wire:DataWireNode {value:move raw},statusCode:.Some(response.status),requestId:response.headers.get("x-request-id")}
+    } catch { e => { let _ = e; fail .InvalidResponse } }
+}
+
+pub fn DataReply.ParseRecord<T:std.Json>(reply:DataReply<T>) -> DataModelRecord<T> fails {SdkError} {
+    DataRecordFromResponse<T>(reply.response)?
+}
+
+pub fn DataOperation.SendRecord<T:std.Json>(op:DataOperation<T>,config:SdkConfig) -> DataModelRecord<T> needs {http.Client} fails {SdkError} {
+    op.SendRaw(config)?.ParseRecord()?
+}
+
+/// Any prepared resource can opt in. No second HTTP request and no implicit retry.
+pub fn PreparedRequest.SendDataRecord<T:std.Json>(op:PreparedRequest<T>,config:SdkConfig) -> DataModelRecord<T> needs {http.Client} fails {SdkError} {
+    DataRecordFromResponse<T>(op.SendRaw(config)?)?
+}

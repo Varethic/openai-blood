@@ -1,0 +1,164 @@
+namespace openai
+
+/// Evals' Responses sampling uses the stable Responses ToolParam union, not Chat's function-only tools.
+pub enum DataEvalTool {
+    Function(ResponseToolParamShapeFunctionToolParam),
+    FileSearch(ResponseToolParamShapeFileSearchToolParam),
+    Computer(ResponseToolParamShapeComputerToolParam),
+    ComputerUsePreview(ResponseToolParamShapeComputerUsePreviewToolParam),
+    WebSearch(ResponseToolParamShapeWebSearchToolParam),
+    Mcp(ResponseToolParamShapeMcp),
+    CodeInterpreter(ResponseToolParamShapeCodeInterpreter),
+    Clock(ResponseToolParamShapeClockToolParam),
+    ProgrammaticToolCalling(ResponseToolParamShapeProgrammaticToolCalling),
+    ImageGeneration(ResponseToolParamShapeImageGeneration),
+    LocalShell(ResponseToolParamShapeLocalShell),
+    FunctionShell(ResponseToolParamShapeFunctionShellToolParam),
+    Custom(ResponseToolParamShapeCustomToolParam),
+    Namespace(ResponseToolParamShapeNamespaceToolParam),
+    ToolSearch(ResponseToolParamShapeToolSearchToolParam),
+    WebSearchPreview(ResponseToolParamShapeWebSearchPreviewToolParam),
+    ApplyPatch(ResponseToolParamShapeApplyPatchToolParam),
+    VideoRead(ResponseToolParamShapeVideoReadToolParam),
+    Provider(std.json.Value),
+}
+
+priv fn DataEvalToolTag(input:std.json.Value) -> str fails {SdkError} {
+    if input.get_view("type") is .Some(tag) {
+        if tag.as_str() is .Some(name) { if !name.trim().is_empty() { return name.clone() } }
+    }
+    fail .InvalidResponse
+}
+
+pub fn DecodeDataEvalTool(input:std.json.Value) -> DataEvalTool fails {SdkError} {
+    let tag = DataEvalToolTag(input)?
+    match tag {
+        "function" => .Function(DecodeResponseToolParamShapeFunctionToolParam(input)?),
+        "file_search" => .FileSearch(DecodeResponseToolParamShapeFileSearchToolParam(input)?),
+        "computer" => .Computer(DecodeResponseToolParamShapeComputerToolParam(input)?),
+        "computer_use_preview" => .ComputerUsePreview(DecodeResponseToolParamShapeComputerUsePreviewToolParam(input)?),
+        "web_search" => .WebSearch(DecodeResponseToolParamShapeWebSearchToolParam(input)?),
+        "web_search_2025_08_26" => .WebSearch(DecodeResponseToolParamShapeWebSearchToolParam(input)?),
+        "mcp" => .Mcp(DecodeResponseToolParamShapeMcp(input)?),
+        "code_interpreter" => .CodeInterpreter(DecodeResponseToolParamShapeCodeInterpreter(input)?),
+        "clock" => .Clock(DecodeResponseToolParamShapeClockToolParam(input)?),
+        "programmatic_tool_calling" => .ProgrammaticToolCalling(DecodeResponseToolParamShapeProgrammaticToolCalling(input)?),
+        "image_generation" => .ImageGeneration(DecodeResponseToolParamShapeImageGeneration(input)?),
+        "local_shell" => .LocalShell(DecodeResponseToolParamShapeLocalShell(input)?),
+        "shell" => .FunctionShell(DecodeResponseToolParamShapeFunctionShellToolParam(input)?),
+        "custom" => .Custom(DecodeResponseToolParamShapeCustomToolParam(input)?),
+        "namespace" => .Namespace(DecodeResponseToolParamShapeNamespaceToolParam(input)?),
+        "tool_search" => .ToolSearch(DecodeResponseToolParamShapeToolSearchToolParam(input)?),
+        "web_search_preview" => .WebSearchPreview(DecodeResponseToolParamShapeWebSearchPreviewToolParam(input)?),
+        "web_search_preview_2025_03_11" => .WebSearchPreview(DecodeResponseToolParamShapeWebSearchPreviewToolParam(input)?),
+        "apply_patch" => .ApplyPatch(DecodeResponseToolParamShapeApplyPatchToolParam(input)?),
+        "video_read" => .VideoRead(DecodeResponseToolParamShapeVideoReadToolParam(input)?),
+        _ => .Provider(input.clone()),
+    }
+}
+
+priv fn EncodeKnownEvalTool<T:std.Json>(value:T, tags:Vec<str>) -> std.json.Value fails {SdkError} {
+    let encoded = EncodeResponseShape<T>(value)?
+    let tag = try { DataEvalToolTag(encoded)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+    if !tags.contains(tag) { fail .InvalidRequest }
+    encoded
+}
+
+pub fn DataEvalTool.Encode(value:DataEvalTool) -> std.json.Value fails {SdkError} {
+    match value {
+        .Function(item) => EncodeKnownEvalTool(item,["function"])?,
+        .FileSearch(item) => EncodeKnownEvalTool(item,["file_search"])?,
+        .Computer(item) => EncodeKnownEvalTool(item,["computer"])?,
+        .ComputerUsePreview(item) => EncodeKnownEvalTool(item,["computer_use_preview"])?,
+        .WebSearch(item) => EncodeKnownEvalTool(item,["web_search","web_search_2025_08_26"])?,
+        .Mcp(item) => EncodeKnownEvalTool(item,["mcp"])?,
+        .CodeInterpreter(item) => EncodeKnownEvalTool(item,["code_interpreter"])?,
+        .Clock(item) => EncodeKnownEvalTool(item,["clock"])?,
+        .ProgrammaticToolCalling(item) => EncodeKnownEvalTool(item,["programmatic_tool_calling"])?,
+        .ImageGeneration(item) => EncodeKnownEvalTool(item,["image_generation"])?,
+        .LocalShell(item) => EncodeKnownEvalTool(item,["local_shell"])?,
+        .FunctionShell(item) => EncodeKnownEvalTool(item,["shell"])?,
+        .Custom(item) => EncodeKnownEvalTool(item,["custom"])?,
+        .Namespace(item) => EncodeKnownEvalTool(item,["namespace"])?,
+        .ToolSearch(item) => EncodeKnownEvalTool(item,["tool_search"])?,
+        .WebSearchPreview(item) => EncodeKnownEvalTool(item,["web_search_preview","web_search_preview_2025_03_11"])?,
+        .ApplyPatch(item) => EncodeKnownEvalTool(item,["apply_patch"])?,
+        .VideoRead(item) => EncodeKnownEvalTool(item,["video_read"])?,
+        .Provider(raw) => {
+            let parsed = try { DecodeDataEvalTool(raw)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+            if !(parsed is .Provider(_)) { fail .InvalidRequest }
+            raw.clone()
+        },
+    }
+}
+
+pub fn DataEvalResponsesSampling.TypedTools(sampling:DataEvalResponsesSampling) -> Option<Vec<DataEvalTool>> fails {SdkError} {
+    let .Some(tools) = sampling.tools else { return .None }
+    let result:Vec<DataEvalTool> = []
+    for tool in tools { result.push(DecodeDataEvalTool(tool)?) }
+    .Some(move result)
+}
+
+pub fn DataEvalResponsesSampling.WithTypedTools(sampling:DataEvalResponsesSampling,tools:Option<Vec<DataEvalTool>>) -> DataEvalResponsesSampling fails {SdkError} {
+    let result = sampling.clone()
+    result.tools = .None
+    if tools is .Some(items) {
+        let encoded:Vec<std.json.Value> = []
+        for tool in items { encoded.push(tool.Encode()?) }
+        result.tools = .Some(move encoded)
+    }
+    result
+}
+
+priv fn DataSamplingWire(value:DataOptionalField<ChatReasoningEffort>) -> Option<Option<str>> {
+    match value {
+        .Missing => .None,
+        .Null => .Some(.None),
+        .Value(effort) => .Some(.Some(match effort { .None => "none", .Minimal => "minimal", .Low => "low", .Medium => "medium", .High => "high", .XHigh => "xhigh", .Max => "max" })),
+    }
+}
+
+priv fn DataSamplingLiteral(value:Option<Option<str>>) -> DataOptionalField<ChatReasoningEffort> fails {SdkError} {
+    match value {
+        .None => .Missing,
+        .Some(.None) => .Null,
+        .Some(.Some(name)) => .Value(ParseJobLiteral<ChatReasoningEffort>(name)?),
+    }
+}
+
+pub fn DataGraderSampling.WithReasoning(sampling:DataGraderSampling,effort:DataOptionalField<ChatReasoningEffort>) -> DataGraderSampling {
+    let result = sampling.clone()
+    result.reasoningEffort = DataSamplingWire(effort)
+    result
+}
+pub fn DataGraderSampling.KnownReasoning(sampling:DataGraderSampling) -> DataOptionalField<ChatReasoningEffort> fails {SdkError} {
+    DataSamplingLiteral(sampling.reasoningEffort)?
+}
+
+pub fn DataEvalChatSampling.WithReasoning(sampling:DataEvalChatSampling,effort:DataOptionalField<ChatReasoningEffort>) -> DataEvalChatSampling {
+    let result = sampling.clone()
+    result.reasoningEffort = DataSamplingWire(effort)
+    result
+}
+pub fn DataEvalChatSampling.KnownReasoning(sampling:DataEvalChatSampling) -> DataOptionalField<ChatReasoningEffort> fails {SdkError} {
+    DataSamplingLiteral(sampling.reasoningEffort)?
+}
+
+pub fn DataEvalResponsesSampling.WithReasoning(sampling:DataEvalResponsesSampling,effort:DataOptionalField<ChatReasoningEffort>) -> DataEvalResponsesSampling {
+    let result = sampling.clone()
+    result.reasoningEffort = DataSamplingWire(effort)
+    result
+}
+pub fn DataEvalResponsesSampling.KnownReasoning(sampling:DataEvalResponsesSampling) -> DataOptionalField<ChatReasoningEffort> fails {SdkError} {
+    DataSamplingLiteral(sampling.reasoningEffort)?
+}
+
+/// Closed EvalItem form. Use DataGraderMessage directly for upstream's separate free-role message variant.
+pub fn NewGraderEvalItem(role:ChatRole,content:DataGraderContent) -> DataGraderMessage fails {SdkError} {
+    let name:str = match role { .User => "user", .Assistant => "assistant", .System => "system", .Developer => "developer", _ => fail SdkError.InvalidRequest }
+    DataGraderMessage {role: name.clone(),content:content.clone(),kind:.Some("message")}
+}
+
+pub fn DataGraderMessage.KnownEvalRole(item:DataGraderMessage) -> ChatRole fails {SdkError} {
+    match item.role { "user" => .User, "assistant" => .Assistant, "system" => .System, "developer" => .Developer, _ => fail SdkError.InvalidResponse }
+}

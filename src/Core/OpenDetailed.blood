@@ -1,0 +1,28 @@
+namespace openai
+
+/// Open the successful body without draining it. On an HTTP error, inspect only
+/// a bounded body and close it before exposing a typed, redacted failure.
+pub fn PreparedRequest.OpenDetailed<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.OpenedResponse needs { http.Client } fails { PreparedFailure } {
+    let request = try { BuildPreparedRequest(op, config)? } catch {
+        SdkError.InvalidConfig => fail PreparedFailure.InvalidConfig,
+        _ => fail PreparedFailure.InvalidRequest,
+    }
+    let opened = try { http.Client.open(request)? } catch { e => fail PreparedTransportFailure(e) }
+    if opened.is_ok() { return move opened }
+    let (status,headers,handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let body: Vec<u8> = []
+    let limit = std.num.min<u64>(request.max_response_bytes,65536)
+    loop {
+        let ask = std.num.min<u64>(http.CLIENT_READ_CHUNK_BYTES,limit - body.len() + 1)
+        let chunk = try { http.Client.read_body(mut handle,ask)? } catch { e => fail PreparedTransportFailure(e) }
+        let seen = std.u64.saturating_add(body.len(),chunk.data.len())
+        if seen > limit {
+            fail PreparedFailure.ResponseTooLarge {statusCode:status,requestId:headers.get("x-request-id"),seen,limit}
+        }
+        for byte in chunk.data { body.push(byte) }
+        if chunk.done { break }
+        if chunk.data.is_empty() { fail PreparedFailure.Connection }
+    }
+    fail PreparedFailure.Status {error:PreparedStatus(status,headers,body)}
+}

@@ -1,0 +1,63 @@
+namespace openai
+
+priv fn ResultTurnEvent(kind: str, status: str, id: str = "r", child: bool = false) -> std.json.Value fails { std.json.Bad } {
+    let k = std.json.encode(kind)
+    let s = std.json.encode(status)
+    let t = std.json.encode(id)
+    let sub = if child { "\"agent-child\"" } else { "null" }
+    std.json.Value.parse("{\"type\":${k},\"session_id\":\"s\",\"turn_id\":${t},\"turn\":{\"id\":${t},\"session_id\":\"s\",\"agent_id\":\"agent\",\"created_at\":1,\"object\":\"agents.session.turn\",\"status\":${s},\"subagent_id\":${sub}}}")?
+}
+priv fn ResultItem(id: str, index: i64, text: str, phase: str = "final_answer", turnId: str = "r") -> std.json.Value fails { std.json.Bad } {
+    let ident = std.json.encode(id)
+    let n = std.json.encode(index)
+    let t = std.json.encode(text)
+    let turn = std.json.encode(turnId)
+    let p = std.json.encode(phase)
+    std.json.Value.parse("{\"type\":\"agent.session.turn.item.done\",\"session_id\":\"s\",\"output_index\":${n},\"item\":{\"type\":\"message\",\"id\":${ident},\"turn_id\":${turn},\"status\":\"completed\",\"role\":\"assistant\",\"phase\":${p},\"content\":[{\"type\":\"output_text\",\"text\":${t}}]}}")?
+}
+test "Agent results correlate a root turn, replace repeated messages and preserve ordered typed output" {
+    let c = AgentResultCollector.New("s")?
+    c.Accept(ResultTurnEvent("agent.session.turn.created","in_progress","child",true)?)?
+    c.Accept(ResultTurnEvent("agent.session.turn.created","in_progress")?)?
+    c.Accept(ResultItem("later",2,"2")?)?
+    c.Accept(ResultItem("early",1,"0")?)?
+    c.Accept(ResultItem("early",1,"1")?)?
+    c.Accept(ResultItem("ignored",4,"4","commentary")?)?
+    c.Accept(ResultItem("wrong",0,"9","final_answer","child")?)?
+    c.Accept(ResultTurnEvent("agent.session.turn.completed","completed")?)?
+    c.Accept(std.json.Value.parse(r#"{"type":"agent.session.idle","session":{"id":"other"}}"#)?)?
+    assert !c.IsDone()
+    assert try { let _ = c.Finish()?; false } catch { AgentResultError.Incomplete => true, other => fail other }
+    c.Accept(std.json.Value.parse(r#"{"type":"agent.session.idle","session":{"id":"s"}}"#)?)?
+    assert c.IsDone()
+    let result = c.Finish()?
+    assert result.messages.len() == 2 && result.turn.id == "r"
+    assert result.OutputText()? == "12" && result.Parse<i64>()? == 1
+    c.Accept(ResultItem("after",3,"3")?)?
+    assert c.Finish()?.OutputText()? == "12"
+}
+test "Agent results preserve actionable and failed state without submitting tools" {
+    let c = AgentResultCollector.New("s")?
+    c.Accept(ResultTurnEvent("agent.session.turn.created","in_progress")?)?
+    c.Accept(std.json.Value.parse(r#"{"type":"agent.session.requires_action","session":{"id":"s","required_actions":[{"type":"function_call","name":"chosen_by_user"}]}}"#)?)?
+    c.Accept(std.json.Value.parse(r#"{"type":"agent.session.in_progress","session":{"id":"other"}}"#)?)?
+    assert !c.IsDone()
+    assert c.requiredActions.len() == 1
+    assert try { let _ = c.Finish()?; false } catch { AgentResultError.RequiresAction => true, other => fail other }
+    c.Accept(std.json.Value.parse(r#"{"type":"agent.session.in_progress","session":{"id":"s"}}"#)?)?
+    c.Accept(ResultTurnEvent("agent.session.turn.failed","failed")?)?
+    assert try { let _ = c.Finish()?; false } catch { AgentResultError.Failed => true, other => fail other }
+}
+test "Agent results bound final message retention and reject an invalid second structured answer" {
+    let c = AgentResultCollector.New("s", 2, 8192)?
+    c.Accept(ResultTurnEvent("agent.session.turn.created","in_progress")?)?
+    c.Accept(ResultItem("a",0,"1")?)?
+    c.Accept(ResultItem("b",1,"not-json")?)?
+    assert try { c.Accept(ResultItem("extra",2,"9")?)?; false } catch { AgentResultError.LimitExceeded => true, other => fail other }
+    c.Accept(ResultTurnEvent("agent.session.turn.completed","completed")?)?
+    c.Accept(std.json.Value.parse(r#"{"type":"agent.session.idle","session":{"id":"s"}}"#)?)?
+    assert c.IsDone()
+    let result = c.Finish()?
+    assert try { let _ = result.Parse<i64>()?; false } catch { AgentResultError.InvalidOutput => true, other => fail other }
+    assert result.messages.len() == 2
+}

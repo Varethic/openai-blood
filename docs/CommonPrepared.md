@@ -25,7 +25,7 @@ let completion = enriched.Send(config)?
 
 Use `.SendRaw(config)` to inspect buffered status, headers and body, `.SendRawDetailed(config)` for structured errors, or `.Open(config)` for unbuffered body access. The caller owns the linear opened body and must consume/close it on every exit path. Use the higher-level Chat stream helper for SSE decoding and automatic close.
 
-For embeddings, the result contains a wire-dependent union, so use `SendPreparedEmbedding(op, config)` for typed decoding or `SendPreparedEmbeddingDetailed(op, config)` for structured failures. The prepared embedding also supports the same raw and open modes.
+For embeddings, `EmbeddingResponse` implements a custom native `std.Json` codec for both untagged wire vector formats. Generic `.Send(config)` and `.SendDetailed(config)` preserve float/base64 results and validate response markers. The existing `SendPreparedEmbedding(op, config)` and `SendPreparedEmbeddingDetailed(op, config)` compatibility helpers remain available, as do raw and open modes.
 
 `.WithOptions` permits the shared guarded per-request query/header, body/extra JSON, content type, timeout and response-size controls. Authentication and origin stay controlled by the SDK configuration. Typed generic `.Send` uses the Blood JSON decoder; existing convenience functions may enforce additional resource-specific response markers.
 

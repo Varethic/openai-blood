@@ -12,23 +12,6 @@ priv struct WireEmbeddingRequest {
     priv user: Option<str> = .None
 }
 
-@derive(std.Json)
-priv struct WireEmbedding {
-    priv embedding: std.json.Value
-    priv index: u64
-    @std.Json(rename: "object")
-    priv objectType: str
-}
-
-@derive(std.Json)
-priv struct WireEmbeddingResponse {
-    priv data: Vec<WireEmbedding>
-    priv model: str
-    @std.Json(rename: "object")
-    priv objectType: str
-    priv usage: EmbeddingUsage
-}
-
 priv fn EncodeEmbeddingInput(input: EmbeddingInput) -> std.json.Value fails { SdkError } {
     let json = match input {
         .Text(value) => {
@@ -100,25 +83,9 @@ pub fn EmbeddingVector.GetFloats(vector: EmbeddingVector) -> Vec<f64> fails { Sd
 }
 
 pub fn DecodeEmbeddingResponse(body: str) -> EmbeddingResponse fails { SdkError } {
-    let wire = try { std.json.decode<WireEmbeddingResponse>(body)? } catch {
+    try { std.json.decode<EmbeddingResponse>(body)? } catch {
         std.json.Bad { .. } => fail SdkError.InvalidResponse
     }
-    if wire.objectType != "list" || wire.model.is_empty() { fail .InvalidResponse }
-    let data: Vec<Embedding> = []
-    for item in wire.data {
-        if item.objectType != "embedding" { fail .InvalidResponse }
-        let vector: EmbeddingVector = if item.embedding is .Str(value) {
-            .Base64 { value: value.clone() }
-        } else {
-            let values = try { std.json.decode<Vec<f64>>(std.json.encode(item.embedding))? } catch {
-                std.json.Bad { .. } => fail SdkError.InvalidResponse
-            }
-            .Floats { values }
-        }
-        let _ = vector.GetFloats()?
-        data.push(Embedding { embedding: vector, index: item.index, objectType: item.objectType.clone() })
-    }
-    EmbeddingResponse { data, model: wire.model, objectType: wire.objectType, usage: wire.usage }
 }
 
 pub fn CreateEmbedding(config: SdkConfig, request: EmbeddingRequest) -> EmbeddingResponse needs { http.Client } fails { SdkError } {

@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 1946/1946 SDK tests, 10/10 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 2346/2346 SDK tests, 11/11 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -53,3 +53,16 @@ Re-audit std.sys.Env, std.sys.Clock, task service/cancellation, http.ClientTimeo
 ### v0.9.0 source mapping and composite helpers
 
 Re-audit generated canonical models and discriminator cases from the pinned API index and AST generator, WebSocket event and handshake contracts, webhook signatures, filesystem descriptor/snapshot helpers, and pagination/stream accumulation. A committed method/helper declaration count is not behavior or exact type equivalence.
+
+### v0.10.0 runtime drift and typed lifecycle
+
+Run `python tools/Advanced/CheckBloodRuntime.py --blood /path/to/blood --sdk .`
+against a separately installed candidate toolchain and lock. It compares 84
+compiler-resolved advanced runtime signature/definition hashes against the
+verified baseline; do not treat an unchanged hash list as replacing the full
+native suite, other SDK subsystems, dependency pin review or independent
+consumer test. The pinned compiler reported zero differences. Inspect the
+changed API and review the mapped source paths before adapting; no automatic
+network, credential or deployment changes. Re-test structured outputs, untagged
+embedding codecs, detailed opened errors, item iterators, raw record presence
+and nullable fields, Azure and replay-safe socket contracts.

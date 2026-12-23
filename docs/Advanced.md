@@ -44,7 +44,7 @@ typed top-level record is not a lossless representation of unknown extra fields.
   signing secret (not an API key), honoring the timestamp window.
   `WebhookHeaders.FromHttp` reads the three case-insensitive HTTP headers.
   Use `WebhooksUnwrap` to verify before parsing. Its stable event envelope
-  retains the nested `data` object; per-event typed dispatch is not implied.
+  retains the nested `data` object; use the typed unwrap helper for per-event dispatch.
 - `ConnectSocket` opens experimental WSS connections for Realtime,
   Translations, Live, Live sideband, or Live forks. Use `ReceiveSocketEvent`,
   `SendSocketEvent`, and always consume the linear connection with
@@ -116,7 +116,7 @@ thread-create-and-run, and submit-tool-outputs. They stop on `requires_action`
 without running any tool and report exhaustion distinctly. The server's
 `openai-poll-after-ms` hint is honored up to the caller's maximum interval.
 
-Agents file helpers only upload bytes the caller explicitly supplies. A
+Agents file helpers accept explicit bytes or an explicit, bounded directory selection. A
 preparation or staging failure retains IDs of any already-created remote files
 for caller-managed cleanup. Turn artifact selection is scoped to session,
 turn, and exact path; duplicate matches and an incomplete bounded scan fail
@@ -171,3 +171,40 @@ body when the caller stops. All events, including tool calls, are delivered
 to the callback; no tool code runs automatically. A dry stream or disconnection
 before a terminal event returns an explicit error. Stopping locally does not
 cancel the remote turn.
+
+## Untagged choices and advanced request options
+
+The [explicit choice inventory](AdvancedChoices.json) covers the 1,308 declared
+alternatives across all 327 named untagged unions in this mapping. Use the
+documented `As…` method when you know which branch you need. These methods
+check the selected model and required literal tag fields, never guess between
+overlapping object shapes. Nineteen explicit null arms have `AsNull()`;
+three upstream `object` arms deliberately stay arbitrary JSON. Unknown JSON
+remains available on the original wrapper.
+
+Every advanced endpoint has a credential-free Core plan:
+`Prepare<Operation>(...).Prepared<ExpectedType>()`. Use
+`WithOptions(RequestOptions { ... })` to configure a per-call timeout,
+maximum response size, query, headers or additional body fields. Dispatch
+with `SendDetailed(config)` to retain typed status, request ID, or raw error body;
+no token from the original config is stored in the new plan.
+
+See [session and WebSocket lifecycle](AdvancedLifecycle.md) for explicit reconnect and final-answer helpers.
+
+## Follow Blood runtime changes
+
+The [runtime baseline](../tools/Advanced/RuntimeBaseline.json) records 84
+compiler-resolved signatures and definition hashes from the pinned Blood
+version and the SDK files that use them. After installing a candidate version
+and checking the new local dependency lock, run:
+
+```console
+python tools/Advanced/CheckBloodRuntime.py --blood /path/to/candidate/blood --sdk .
+```
+
+The checker does not download or install anything. It distinguishes changed
+signatures, changed implementations and disappearing symbols, lists files to
+review and exits nonzero when changes need attention. Use `--json` for a
+machine-readable report, or `--capture /new/path.json` to record a separate
+candidate after review. The list is scoped to the advanced resources, not all
+Blood APIs. Unchanged signatures and hashes do not replace tests of behavior.

@@ -1,0 +1,143 @@
+namespace openai
+
+/// Explicit, bounded observation of one root turn. It never opens a socket, runs tools or issues HTTP requests.
+pub struct AgentResultCollector {
+    pub sessionId: str
+    pub turn: Option<AdvBetaAgentsSessionsTurn> = .None
+    pub requiredActions: Vec<AdvBetaAgentSessionRequiredAction> = []
+    priv seenBoundary: bool = false
+    priv sessionFailed: bool = false
+    priv byId: Map<str, AgentObservedMessage> = Map.new()
+    priv usedBytes: u64 = 0
+    priv messageLimit: u64
+    priv bytesLimit: u64
+}
+priv struct AgentObservedMessage { pub index: i64, pub wireBytes: u64, pub message: AdvBetaAgentSessionMessage }
+pub struct AgentCollectedResult {
+    pub turn: AdvBetaAgentsSessionsTurn
+    pub messages: Vec<AdvBetaAgentSessionMessage>
+}
+@derive(Copy)
+pub enum AgentResultError { InvalidLimit, InvalidFrame, LimitExceeded, Failed, Cancelled, RequiresAction, Incomplete, InvalidOutput }
+pub fn AgentResultCollector.New(sessionId: str, maxMessages: u64 = 1024, maxOutputBytes: u64 = 4194304) -> AgentResultCollector fails { AgentResultError } {
+    if sessionId.is_empty() || maxMessages == 0 || maxMessages > 8192 || maxOutputBytes == 0 || maxOutputBytes > 67108864 { fail .InvalidLimit }
+    AgentResultCollector { sessionId: sessionId.clone(), messageLimit: maxMessages, bytesLimit: maxOutputBytes }
+}
+priv fn AgentResultField<T: std.Json>(data: std.json.Value, key: str) -> T fails { AgentResultError } {
+    let field = data.get(key) ?? fail AgentResultError.InvalidFrame
+    std.json.decode<T>(field.encode()) ?? fail AgentResultError.InvalidFrame
+}
+priv fn AgentFinalTurn(collector: AgentResultCollector) -> bool {
+    let .Some(turn) = collector.turn else { return false }
+    turn.status == "completed" || turn.status == "failed" || turn.status == "cancelled"
+}
+pub fn AgentResultCollector.Accept(mut collector: AgentResultCollector, event: std.json.Value) fails { AgentResultError } {
+    if collector.seenBoundary { return }
+    let kind = AgentResultField<str>(event, "type")?
+    if kind.starts_with("agent.session.turn.") {
+        if AgentResultField<str>(event,"session_id")? != collector.sessionId { return }
+    }
+    if kind == "agent.session.turn.created" {
+        if collector.turn is .Some(_) { return }
+        let turn = AgentResultField<AdvBetaAgentsSessionsTurn>(event, "turn")?
+        if turn.sessionId == collector.sessionId && turn.subagentId is .None { collector.turn = .Some(turn) }
+        return
+    }
+    if kind == "agent.session.turn.completed" || kind == "agent.session.turn.failed" || kind == "agent.session.turn.cancelled" {
+        let .Some(root) = collector.turn else { return }
+        let id = AgentResultField<str>(event, "turn_id")?
+        if id != root.id { return }
+        let turn = AgentResultField<AdvBetaAgentsSessionsTurn>(event, "turn")?
+        if turn.id != id || turn.sessionId != collector.sessionId || turn.subagentId is .Some(_) { fail .InvalidFrame }
+        collector.turn = .Some(turn); collector.requiredActions.clear()
+        return
+    }
+    if kind == "agent.session.turn.item.done" {
+        let .Some(turn) = collector.turn else { return }
+        let item = event.get("item") ?? fail AgentResultError.InvalidFrame
+        if AgentResultField<str>(item,"type")? != "message" || AgentResultField<str>(item,"turn_id")? != turn.id { return }
+        let size = item.encode().len()
+        if size > collector.bytesLimit { fail .LimitExceeded }
+        let message = std.json.decode<AdvBetaAgentSessionMessage>(item.encode()) ?? fail AgentResultError.InvalidFrame
+        if message.role != "assistant" || message.phase == .Some("commentary") || message.status.value != "completed" { return }
+        let .Some(id) = message.id else { fail .InvalidFrame }
+        if id.is_empty() { fail .InvalidFrame }
+        let index = AgentResultField<i64>(event, "output_index")?
+        if index < 0 { fail .InvalidFrame }
+        let prior: Option<AgentObservedMessage> = try collector.byId.get(id)
+        let oldSize: u64 = match prior { .Some(old) => old.wireBytes, .None => 0 }
+        if prior is .None && collector.byId.len() >= collector.messageLimit { fail .LimitExceeded }
+        if size > collector.bytesLimit-(collector.usedBytes-oldSize) { fail .LimitExceeded }
+        collector.usedBytes = collector.usedBytes-oldSize+size
+        collector.byId.insert(id.clone(), AgentObservedMessage { index: index, wireBytes: size, message: message.clone() })
+        return
+    }
+    if kind == "agent.session.idle" || kind == "agent.session.in_progress" {
+        let session = event.get("session") ?? fail AgentResultError.InvalidFrame
+        if AgentResultField<str>(session,"id")? != collector.sessionId { return }
+    }
+    if kind == "agent.session.idle" {
+        if AgentFinalTurn(collector) { collector.requiredActions.clear(); collector.seenBoundary = true }
+        return
+    }
+    if kind == "agent.session.in_progress" { collector.requiredActions.clear(); return }
+    if kind == "agent.session.failed" || kind == "agent.session.requires_action" || kind == "agent.session.budget_reached" || kind == "agent.session.expired" {
+        let session = event.get("session") ?? fail AgentResultError.InvalidFrame
+        if AgentResultField<str>(session,"id")? != collector.sessionId { return }
+        if kind == "agent.session.failed" { collector.sessionFailed = true; collector.seenBoundary = true }
+        else if kind == "agent.session.requires_action" {
+            let actions = session.get("required_actions") ?? fail AgentResultError.InvalidFrame
+            if actions.encode().len() > collector.bytesLimit { fail .LimitExceeded }
+            collector.requiredActions = std.json.decode<Vec<AdvBetaAgentSessionRequiredAction>>(actions.encode()) ?? fail AgentResultError.InvalidFrame
+        } else if kind == "agent.session.expired" || collector.turn is .None || AgentFinalTurn(collector) {
+            collector.requiredActions.clear(); collector.seenBoundary = true
+        }
+    }
+}
+pub fn AgentResultCollector.IsDone(collector: AgentResultCollector) -> bool { collector.seenBoundary }
+/// Snapshot completed, non-commentary assistant messages in source output order.
+pub fn AgentResultCollector.Messages(collector: AgentResultCollector) -> Vec<AdvBetaAgentSessionMessage> {
+    let indexed: Vec<AgentObservedMessage> = []
+    for (_, item) in collector.byId.entries() { indexed.push(item.clone()) }
+    indexed.sort_by(|a, b| if a.index < b.index { .Less } else if a.index > b.index { .Greater } else { .Equal })
+    let messages: Vec<AdvBetaAgentSessionMessage> = []
+    for item in indexed { messages.push(item.message.clone()) }
+    messages
+}
+pub fn AgentResultCollector.Finish(collector: AgentResultCollector) -> AgentCollectedResult fails { AgentResultError } {
+    if collector.sessionFailed { fail .Failed }
+    if collector.turn is .Some(t) {
+        if t.status == "failed" { fail .Failed }
+        if t.status == "cancelled" { fail .Cancelled }
+    }
+    if !collector.requiredActions.is_empty() { fail .RequiresAction }
+    let .Some(turn) = collector.turn else { fail .Incomplete }
+    if !collector.seenBoundary || turn.status != "completed" { fail .Incomplete }
+    AgentCollectedResult { turn: turn.clone(), messages: collector.Messages() }
+}
+pub fn AgentCollectedResult.OutputText(result: AgentCollectedResult) -> str fails { AgentResultError } {
+    let out: str = ""
+    for message in result.messages {
+        for part in message.content {
+            let kind = part.Kind() ?? fail AgentResultError.InvalidOutput
+            if kind is .OutputText { value } { out.push(value.text) }
+        }
+    }
+    out
+}
+/// All output-text blocks must decode. Like the pinned helper, return the first parsed value.
+/// On failure the caller retains the completed result; response bodies are never logged.
+pub fn AgentCollectedResult.Parse<T: std.Json>(result: AgentCollectedResult) -> T fails { AgentResultError } {
+    let first: Option<T> = .None
+    for message in result.messages {
+        for part in message.content {
+            let kind = part.Kind() ?? fail AgentResultError.InvalidOutput
+            if kind is .OutputText { value } {
+                let parsed = std.json.decode<T>(value.text) ?? fail AgentResultError.InvalidOutput
+                if first is .None { first = .Some(move parsed) }
+            }
+        }
+    }
+    let .Some(output) = first else { fail .InvalidOutput }
+    output
+}

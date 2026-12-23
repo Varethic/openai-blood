@@ -93,3 +93,11 @@ AdvancedCall captures prepared transport state, and explicit next-page functions
 ### Source-mapped types, helpers and provider adapters (v0.9.0)
 
 The Advanced schema catalog models canonical Python source shapes using Blood records and open union/literal wrappers. Explicit typed constructors and discriminant validators are tested independently; some nested shapes remain dynamic to preserve data. Agent file snapshots and event helpers bound selection, polling, body ownership and cancellation. Azure handshake planning is separate from connecting to a live service.
+
+### v0.10.0 shared detailed behavior
+
+AdvancedCall can convert to a credential-free PreparedRequest for generic
+options and typed errors. OpenDetailed returns an owned successful response
+without draining and bounds inspection of non-success bodies. Structured
+Response parsing and untagged Embedding codecs accept explicit caller schemas
+and preserve wire semantics. Retry/reconnect remain explicit and bounded.

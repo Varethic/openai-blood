@@ -1,0 +1,101 @@
+namespace openai
+
+@derive(std.Json)
+pub struct DataTypedBatch {
+    pub id: str
+    @std.Json(rename: "completion_window")
+    pub completionWindow: str
+    @std.Json(rename: "created_at")
+    pub createdAt: i64
+    pub endpoint: str
+    @std.Json(rename: "input_file_id")
+    pub inputFileId: str
+    @std.Json(rename: "object")
+    pub objectType: DataBatchObject
+    pub status: DataBatchStatus
+    @std.Json(rename: "cancelled_at")
+    pub cancelledAt: Option<i64> = .None
+    @std.Json(rename: "cancelling_at")
+    pub cancellingAt: Option<i64> = .None
+    @std.Json(rename: "completed_at")
+    pub completedAt: Option<i64> = .None
+    @std.Json(rename: "error_file_id")
+    pub errorFileId: Option<str> = .None
+    pub errors: Option<BatchErrors> = .None
+    @std.Json(rename: "expired_at")
+    pub expiredAt: Option<i64> = .None
+    @std.Json(rename: "expires_at")
+    pub expiresAt: Option<i64> = .None
+    @std.Json(rename: "failed_at")
+    pub failedAt: Option<i64> = .None
+    @std.Json(rename: "finalizing_at")
+    pub finalizingAt: Option<i64> = .None
+    @std.Json(rename: "in_progress_at")
+    pub inProgressAt: Option<i64> = .None
+    pub metadata: Option<Map<str, str>> = .None
+    pub model: Option<str> = .None
+    @std.Json(rename: "output_file_id")
+    pub outputFileId: Option<str> = .None
+    @std.Json(rename: "request_counts")
+    pub requestCounts: Option<BatchRequestCounts> = .None
+    pub usage: Option<BatchUsage> = .None
+}
+
+pub fn DataBatchStatus.IsTerminal(status: DataBatchStatus) -> bool {
+    match status { .Completed | .Cancelled | .Failed | .Expired => true, _ => false }
+}
+
+@derive(std.Json,Copy)
+pub struct DataBatchOutputExpiry { pub anchor: DataBatchExpiryAnchor = .CreatedAt, pub seconds: i64 }
+
+/// Represents exactly the pinned schema. RetiredVideos can be read from records but is not accepted
+/// by the strict create helper; use a supported endpoint for newly submitted work.
+pub struct DataTypedBatchRequest {
+    pub completionWindow: DataBatchWindow = .Hours24
+    pub endpoint: DataBatchEndpoint
+    pub inputFileId: str
+    pub metadata: DataOptionalField<Map<str,str>> = .Missing
+    pub outputExpiresAfter: Option<DataBatchOutputExpiry> = .None
+}
+
+@derive(std.Json)
+priv struct DataBatchRequestWire {
+    @std.Json(rename:"completion_window")
+    pub completionWindow: DataBatchWindow
+    pub endpoint: DataBatchEndpoint
+    @std.Json(rename:"input_file_id")
+    pub inputFileId: str
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<Map<str,str>>> = .None
+    @std.Json(rename:"output_expires_after",omit_empty)
+    pub outputExpiresAfter: Option<DataBatchOutputExpiry> = .None
+}
+
+impl std.Json for DataTypedBatchRequest {
+    fn to_json(x:Self,mut out:[u8],mut at:u64) {
+        let body = DataBatchRequestWire { completionWindow:x.completionWindow,endpoint:x.endpoint,inputFileId:x.inputFileId.clone(),metadata:EncodeDataField(x.metadata),outputExpiresAfter:x.outputExpiresAfter }
+        body.to_json(mut out,mut at)
+    }
+    fn from_json(bytes:[u8],mut at:u64) -> Self fails {std.json.Bad} { DataTypedBatchRequest.from_json_at(bytes,mut at,0)? }
+    fn from_json_at(bytes:[u8],mut at:u64,depth:u64) -> Self fails {std.json.Bad} {
+        let start = at
+        let body = DataBatchRequestWire.from_json_at(bytes,mut at,depth)?
+        let metaAt = start
+        let obj = std.json.Value.from_json_at(bytes,mut metaAt,depth)?
+        if obj.get_view("output_expires_after") is .Some(std.json.Value.Null) { fail std.json.Bad {at:start,expected:"output expiration object",found:.Null} }
+        DataTypedBatchRequest { completionWindow:body.completionWindow,endpoint:body.endpoint,inputFileId:move body.inputFileId,metadata:ReadDataField<Map<str,str>>(obj,"metadata")?,outputExpiresAfter:body.outputExpiresAfter }
+    }
+    fn absent() -> Self fails {std.json.Bad} { fail std.json.Bad {at:0,expected:"batch create object",found:.Missing} }
+}
+
+pub fn DataTypedBatchRequest.Validate(request:DataTypedBatchRequest) fails {SdkError} {
+    if request.inputFileId.trim().is_empty() || request.endpoint == DataBatchEndpoint.RetiredVideos { fail .InvalidRequest }
+    if request.metadata is .Value(tags) {
+        if tags.len() > 16 { fail .InvalidRequest }
+        for key in tags.keys_view() {
+            if JobTextLength(key) > 64 { fail .InvalidRequest }
+            if tags.lookup(key) is .Some(value) { if JobTextLength(value) > 512 { fail .InvalidRequest } }
+        }
+    }
+    if request.outputExpiresAfter is .Some(expires) { if expires.seconds < 3600 || expires.seconds > 2_592_000 { fail .InvalidRequest } }
+}

@@ -1,0 +1,45 @@
+namespace openai
+
+priv fn MediaBuildFailure(e: SdkError) -> PreparedFailure {
+    if e is .InvalidConfig { .InvalidConfig } else { .InvalidRequest }
+}
+priv fn MediaTypedDetailed<T: std.Json>(res: http.ClientResponse) -> T fails { PreparedFailure } {
+    try { res.json<T>()? } catch { _ => fail PreparedFailure.InvalidResponse { statusCode: res.status, requestId: res.headers.get("x-request-id"), body: PreparedErrorBody(res.body) } }
+}
+priv fn MediaRawDetailed(req: http.ClientRequest) -> http.ClientResponse needs { http.Client } fails { PreparedFailure } {
+    let res = try { http.Client.execute(req)? } catch { e => fail PreparedTransportFailure(e) }
+    if !res.is_ok() { fail PreparedFailure.Status { error: PreparedStatus(res.status, res.headers, res.body) } }
+    res
+}
+
+/// Bound error inspection independently of the success-body size setting. Never leak an open handle.
+priv fn MediaOpenDetailed(req: http.ClientRequest) -> http.OpenedResponse needs { http.Client } fails { PreparedFailure } {
+    let opened = try { http.Client.open(req)? } catch { e => fail PreparedTransportFailure(e) }
+    if opened.is_ok() { return move opened }
+    let (status,headers,handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let bytes: Vec<u8> = []
+    let limit = std.num.min<u64>(req.max_response_bytes,65536)
+    loop {
+        let ask = std.num.min<u64>(http.CLIENT_READ_CHUNK_BYTES,limit - bytes.len() + 1)
+        let chunk = try { http.Client.read_body(mut handle,ask)? } catch { e => fail PreparedTransportFailure(e) }
+        let seen = std.u64.saturating_add(bytes.len(),chunk.data.len())
+        if seen > limit { fail PreparedFailure.ResponseTooLarge {statusCode:status,requestId:headers.get("x-request-id"),seen,limit} }
+        for b in chunk.data { bytes.push(b) }
+        if chunk.done { break }
+        if chunk.data.is_empty() { fail PreparedFailure.Connection }
+    }
+    fail PreparedFailure.Status { error: PreparedStatus(status,headers,bytes) }
+}
+
+pub fn SendMediaCallDetailed(config:SdkConfig,plan:MediaPlan,options:MediaCallOptions = MediaCallOptions {}) -> http.ClientResponse needs {http.Client} fails {PreparedFailure} {
+    let req = try { BuildMediaCall(config,plan,options)? } catch { e => fail MediaBuildFailure(e) }
+    MediaRawDetailed(req)?
+}
+pub fn ReadMediaCallDetailed<T:std.Json>(config:SdkConfig,plan:MediaPlan,options:MediaCallOptions = MediaCallOptions {}) -> T needs {http.Client} fails {PreparedFailure} {
+    MediaTypedDetailed<T>(SendMediaCallDetailed(config,plan,options)?)?
+}
+pub fn OpenMediaCallDetailed(config:SdkConfig,plan:MediaPlan,options:MediaCallOptions = MediaCallOptions {}) -> http.OpenedResponse needs {http.Client} fails {PreparedFailure} {
+    let req = try { BuildMediaCall(config,plan,options)? } catch { e => fail MediaBuildFailure(e) }
+    MediaOpenDetailed(req)?
+}

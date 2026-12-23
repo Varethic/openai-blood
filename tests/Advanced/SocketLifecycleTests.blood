@@ -1,0 +1,93 @@
+namespace openai
+
+test "Socket reconnect classification and jitter match the pinned policy and cap exponential delays" {
+    for code in [1001u16,1005u16,1006u16,1011u16,1012u16,1013u16,1015u16] { assert IsRecoverableSocketClose(code) }
+    for code in [1000u16,1002u16,1003u16,1007u16,1008u16,1009u16,1010u16,4001u16] { assert !IsRecoverableSocketClose(code) }
+    let options = SocketReconnectOptions {}
+    assert SocketReconnectDelay(options, 1, 0u8)? == 375 && SocketReconnectDelay(options, 1, 255u8)? == 500
+    assert SocketReconnectDelay(options, 3, 255u8)? == 2000
+    assert SocketReconnectDelay(options, 5, 255u8)? == 8000
+    let fast = SocketReconnectOptions { maxAttempts: 32, initialDelayMs: 1, maxDelayMs: 5 }
+    assert SocketReconnectDelay(fast, 32, 255u8)? == 5
+    assert try { let _ = SocketReconnectDelay(options, 0, 1u8)?; false } catch { SocketReconnectError.InvalidOptions => true, other => fail other }
+}
+test "Socket outbound queue enforces byte and frame budgets while retaining definitely unsent frames" {
+    let q = SocketSendQueue.New(4, 3)?
+    q.Enqueue(.Text("น"), |_| true)?
+    q.Enqueue(.Binary([0u8]), |_| true)?
+    assert q.Count() == 2 && q.Bytes() == 4
+    assert try { q.Enqueue(.Text("x"), |_| true)?; false } catch { SocketQueueError.Full => true, other => fail other }
+    assert try { q.Enqueue(.Text(""), |_| false)?; false } catch { SocketQueueError.InvalidFrame => true, other => fail other }
+    assert try { let _ = q.FlushWith(|_| SocketWriteDisposition.NotSent)?; false } catch { SocketQueueError.NotSent => true, other => fail other }
+    assert q.Count() == 2 && q.Bytes() == 4
+    let remain = q.Drain()
+    assert remain.len() == 2 && remain[0] == http.WsMessage.Text("น") && remain[1] == http.WsMessage.Binary([0u8])
+    assert q.Count() == 0 && q.Bytes() == 0
+}
+test "Socket outbound queue never silently resends a frame with indeterminate delivery" {
+    let q = SocketSendQueue.New()?
+    q.Enqueue(.Text("confirmed"), |_| true)?
+    q.Enqueue(.Binary([7u8]), |_| true)?
+    q.Enqueue(.Text("remainder"), |_| true)?
+    assert try {
+        let _ = q.FlushWith(|frame| if frame is .Text("confirmed") { .Written } else { .Indeterminate })?
+        false
+    } catch {
+        SocketQueueError.Indeterminate { frame } => frame == http.WsMessage.Binary([7u8]),
+        other => fail other,
+    }
+    assert q.Count() == 1 && q.Bytes() == 9
+    assert q.FlushWith(|frame| if frame is .Text("remainder") { .Written } else { .NotSent })? == 1
+    assert q.Count() == 0
+}
+test "Socket outbound queue bounds empty frames and compacts head without changing order" {
+    let q = SocketSendQueue.New(2048, 100)?
+    for _ in 0..99 { q.Enqueue(.Text(""), |_| true)? }
+    q.Enqueue(.Text("tail"), |_| true)?
+    assert try { q.Enqueue(.Text(""), |_| true)?; false } catch { SocketQueueError.Full => true, other => fail other }
+    assert try { let _ = q.FlushWith(|f| if f is .Text("") { .Written } else { .NotSent })?; false } catch { SocketQueueError.NotSent => true, other => fail other }
+    let end = q.Drain()
+    assert end.len() == 1 && end[0] == http.WsMessage.Text("tail")
+}
+
+test "Socket abnormal closure, clean no-status and precise peer close are distinct" {
+    assert DescribeSocketClose(.Abnormal) is .Closed { code: 1006, .. }
+    assert DescribeSocketClose(.Clean(.NoStatus)) is .Closed { code: 1005, .. }
+    assert DescribeSocketClose(.Clean(.Status { code: 1012, reason: "restart" })) is .Closed { code: 1012, reason: "restart" }
+}
+
+/// No address is ever returned, and the in-memory network has no external peer.
+priv layer AdvancedNoSocketHosts: http.HostLookup {
+    fn resolve(host: str) -> Vec<str> fails { http.FetchError } {
+        let _ = host
+        []
+    }
+}
+test "Socket reconnect validates callback overrides and honors explicit abort without a live connection" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://example.test/v1" }
+    provide { std.sim.SimTapeStore, std.sim.SimClockStore, std.sim.SimNetStore, std.sim.NetEnv, std.sim.SimRandom, std.sys.TlsRoots.Empty, AdvancedNoSocketHosts } {
+        let opts = SocketReconnectOptions { maxAttempts: 3, initialDelayMs: 0, maxDelayMs: 0 }
+        assert try {
+            let c = ReconnectSocket(cfg,.Realtime,1000,[],[],opts,|_| SocketReconnectDecision.Abort)?
+            http.WsConn.abort(move c)
+            false
+        } catch { SocketReconnectError.NotRecoverable { code: 1000 } => true, other => fail other }
+        assert try {
+            let c = ReconnectSocket(cfg,.Realtime,1006,[],[],opts,|_| SocketReconnectDecision.Replace {
+                query: .None, headers: .Some([QueryParam { name: "Host", value: "other.invalid" }]),
+            })?
+            http.WsConn.abort(move c)
+            false
+        } catch { SocketReconnectError.InvalidHandshake { error: .InvalidRequest } => true, other => fail other }
+        assert try {
+            let c = ReconnectSocket(cfg,.Realtime,1006,[],[],opts,|e| if e.attempt==2 { SocketReconnectDecision.Abort } else { SocketReconnectDecision.Continue })?
+            http.WsConn.abort(move c)
+            false
+        } catch { SocketReconnectError.Aborted => true, other => fail other }
+        assert try {
+            let c = ReconnectSocket(cfg,.Live,1013,[],[],opts,|_| SocketReconnectDecision.Continue)?
+            http.WsConn.abort(move c)
+            false
+        } catch { SocketReconnectError.Exhausted { attempts: 3 } => true, other => fail other }
+    }
+}

@@ -1,0 +1,73 @@
+namespace openai
+
+pub fn AzureClient.SendRawDetailed<T>(client:AzureClient,op:PreparedRequest<T>,options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> http.ClientResponse needs {http.Client} fails {PreparedFailure} {
+    let req = try { client.Build(op,options,modelHint)? } catch { e => fail MediaBuildFailure(e) }
+    MediaRawDetailed(req)?
+}
+pub fn AzureMediaRequest.SendRawDetailed<T>(call:AzureMediaRequest<T>,client:AzureClient) -> http.ClientResponse needs {http.Client} fails {PreparedFailure} {
+    client.SendRawDetailed(call.operation,RequestOptions {},call.modelHint)?
+}
+
+pub fn AzureClient.SendDetailed<T:std.Json>(client:AzureClient,op:PreparedRequest<T>,options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> T needs {http.Client} fails {PreparedFailure} {
+    let req = try { client.Build(op,options,modelHint)? } catch { e => fail MediaBuildFailure(e) }
+    MediaTypedDetailed<T>(MediaRawDetailed(req)?)?
+}
+pub fn AzureMediaRequest.SendDetailed<T:std.Json>(call:AzureMediaRequest<T>,client:AzureClient) -> T needs {http.Client} fails {PreparedFailure} {
+    client.SendDetailed(call.operation,RequestOptions {},call.modelHint)?
+}
+
+pub fn AzureClient.OpenDetailed<T>(client:AzureClient,op:PreparedRequest<T>,options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> http.OpenedResponse needs {http.Client} fails {PreparedFailure} {
+    let req = try { client.Build(op,options,modelHint)? } catch { e => fail MediaBuildFailure(e) }
+    MediaOpenDetailed(req)?
+}
+pub fn AzureMediaRequest.OpenDetailed<T>(call:AzureMediaRequest<T>,client:AzureClient) -> http.OpenedResponse needs {http.Client} fails {PreparedFailure} {
+    client.OpenDetailed(call.operation,RequestOptions {},call.modelHint)?
+}
+
+pub fn AzureConnection.SendRawDetailedWithProvider<T>(client:AzureConnection,op:PreparedRequest<T>,options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> http.ClientResponse needs {http.Client,AzureCredentialProvider} fails {PreparedFailure} {
+    let req = try { client.BuildWithProvider(op,options,modelHint)? } catch { e => fail MediaBuildFailure(e) }
+    MediaRawDetailed(req)?
+}
+pub fn AzureMediaRequest.SendRawDetailedWithProvider<T>(call:AzureMediaRequest<T>,client:AzureConnection) -> http.ClientResponse needs {http.Client,AzureCredentialProvider} fails {PreparedFailure} {
+    client.SendRawDetailedWithProvider(call.operation,RequestOptions {},call.modelHint)?
+}
+
+pub fn AzureConnection.SendDetailedWithProvider<T:std.Json>(client:AzureConnection,op:PreparedRequest<T>,options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> T needs {http.Client,AzureCredentialProvider} fails {PreparedFailure} {
+    let req = try { client.BuildWithProvider(op,options,modelHint)? } catch { e => fail MediaBuildFailure(e) }
+    MediaTypedDetailed<T>(MediaRawDetailed(req)?)?
+}
+pub fn AzureMediaRequest.SendDetailedWithProvider<T:std.Json>(call:AzureMediaRequest<T>,client:AzureConnection) -> T needs {http.Client,AzureCredentialProvider} fails {PreparedFailure} {
+    client.SendDetailedWithProvider(call.operation,RequestOptions {},call.modelHint)?
+}
+
+pub fn AzureConnection.OpenDetailedWithProvider<T>(client:AzureConnection,op:PreparedRequest<T>,options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> http.OpenedResponse needs {http.Client,AzureCredentialProvider} fails {PreparedFailure} {
+    let req = try { client.BuildWithProvider(op,options,modelHint)? } catch { e => fail MediaBuildFailure(e) }
+    MediaOpenDetailed(req)?
+}
+pub fn AzureMediaRequest.OpenDetailedWithProvider<T>(call:AzureMediaRequest<T>,client:AzureConnection) -> http.OpenedResponse needs {http.Client,AzureCredentialProvider} fails {PreparedFailure} {
+    client.OpenDetailedWithProvider(call.operation,RequestOptions {},call.modelHint)?
+}
+
+priv fn AzureRetryStart<T>(client:AzureClient,op:PreparedRequest<T>,policy:OpenAIRetryPolicy,options:RequestOptions,modelHint:Option<str>) -> (http.ClientRequest,u64) needs {std.sys.Clock} fails {PreparedFailure} {
+    let req = try { client.Build(op,options,modelHint)? } catch { e => fail MediaBuildFailure(e) }
+    CheckRetryPolicy(policy,req)?
+    (move req,std.u64.saturating_add(std.sys.Clock.now(),policy.maxElapsedMs * 1_000_000u64))
+}
+
+pub fn AzureClient.SendRawWithRetry<T>(client:AzureClient,op:PreparedRequest<T>,policy:OpenAIRetryPolicy = OpenAIRetryPolicy {},options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> http.ClientResponse needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let (req,deadline) = AzureRetryStart(client,op,policy,options,modelHint)?
+    let opened = OpenRetryAttempts(req,policy,deadline)?
+    let res = BufferRetryResponse(req,move opened,deadline)?
+    if !res.is_ok() { fail PreparedFailure.Status {error: PreparedStatus(res.status,res.headers,res.body)} }
+    res
+}
+pub fn AzureClient.SendWithRetry<T:std.Json>(client:AzureClient,op:PreparedRequest<T>,policy:OpenAIRetryPolicy = OpenAIRetryPolicy {},options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> T needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    MediaTypedDetailed<T>(client.SendRawWithRetry(op,policy,options,modelHint)?)?
+}
+pub fn AzureClient.OpenWithRetry<T>(client:AzureClient,op:PreparedRequest<T>,policy:OpenAIRetryPolicy = OpenAIRetryPolicy {},options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None) -> http.OpenedResponse needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let (req,deadline) = AzureRetryStart(client,op,policy,options,modelHint)?
+    let opened = OpenRetryAttempts(req,policy,deadline)?
+    if opened.is_ok() { return move opened }
+    let res = BufferRetryResponse(req,move opened,deadline)?
+    fail PreparedFailure.Status {error: PreparedStatus(res.status,res.headers,res.body)}
+}

@@ -1,0 +1,283 @@
+namespace openai
+
+test "PaginateBatchesItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/batches?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"},{"id":"last+item","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/batches?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateBatches(ListBatchesQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateFineTuningJobsItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/jobs?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"},{"id":"last+item","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/jobs?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateFineTuningJobs(ListFineTuningJobsQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateFineTuningJobEventsItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/jobs/demo-id/events?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"level":"fixture","message":"fixture","object":"test.object"},{"id":"last+item","created_at":5,"level":"fixture","message":"fixture","object":"test.object"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/jobs/demo-id/events?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"level":"fixture","message":"fixture","object":"test.object"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateFineTuningJobEvents("demo-id", ListFineTuningJobEventsQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateFineTuningJobCheckpointsItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/jobs/demo-id/checkpoints?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","metrics":{},"object":"test.object","step_number":5},{"id":"last+item","created_at":5,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","metrics":{},"object":"test.object","step_number":5}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/jobs/demo-id/checkpoints?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","metrics":{},"object":"test.object","step_number":5}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateFineTuningJobCheckpoints("demo-id", ListFineTuningJobCheckpointsQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateCheckpointPermissionsItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/checkpoints/demo-id/permissions?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"object":"test.object","project_id":"fixture"},{"id":"last+item","created_at":5,"object":"test.object","project_id":"fixture"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/fine_tuning/checkpoints/demo-id/permissions?after=header%2Bcursor&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","project_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateCheckpointPermissions("demo-id", ListCheckpointPermissionsQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateEvalsItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/evals?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]},{"id":"last+item","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/evals?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateEvals(ListEvalsQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateEvalRunsItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/evals/demo-id/runs?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"},{"id":"last+item","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/evals/demo-id/runs?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateEvalRuns("demo-id", ListEvalRunsQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateEvalOutputItemsItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/evals/demo-id/runs/demo-id/output_items?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"datasource_item":{},"datasource_item_id":5,"eval_id":"fixture","object":"test.object","results":[],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[],"max_completion_tokens":5,"model":"test-model","output":[],"seed":5,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":5,"completion_tokens":5,"prompt_tokens":5,"total_tokens":5}},"status":"completed"},{"id":"last+item","created_at":5,"datasource_item":{},"datasource_item_id":5,"eval_id":"fixture","object":"test.object","results":[],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[],"max_completion_tokens":5,"model":"test-model","output":[],"seed":5,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":5,"completion_tokens":5,"prompt_tokens":5,"total_tokens":5}},"status":"completed"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/evals/demo-id/runs/demo-id/output_items?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"datasource_item":{},"datasource_item_id":5,"eval_id":"fixture","object":"test.object","results":[],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[],"max_completion_tokens":5,"model":"test-model","output":[],"seed":5,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":5,"completion_tokens":5,"prompt_tokens":5,"total_tokens":5}},"status":"completed"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateEvalOutputItems("demo-id", "demo-id", ListEvalOutputItemsQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateVectorStoresItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/vector_stores?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5},{"id":"last+item","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/vector_stores?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateVectorStores(ListVectorStoresQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateVectorStoreFilesItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/vector_stores/demo-id/files?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"},{"id":"last+item","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/vector_stores/demo-id/files?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateVectorStoreFiles("demo-id", ListVectorStoreFilesQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PaginateVectorStoreFileBatchFilesItemsPreserveOrderBoundedReadsAndNoImplicitNextPage" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let first = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/vector_stores/demo-id/file_batches/demo-id/files?limit=3" }, 200, r#"{"object":"list","data":[{"id":"first-item","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"},{"id":"last+item","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":true,"last_id":"header+cursor"}"#)
+    let next = http.StubRoute.text(http.Method.Get, .Target { target: "/v1/vector_stores/demo-id/file_batches/demo-id/files?after=last%2Bitem&limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move first).with_route(move next)
+    provide { http.Client.Stub(move stub) } {
+        let items = PaginateVectorStoreFileBatchFiles("demo-id", "demo-id", ListVectorStoreFileBatchFilesQuery { limit: .Some(3) }).Items()
+        let noop = items.Take(cfg,0)
+        assert noop.items.is_empty() && noop.error is .None && !noop.exhausted && http.ClientStubCtrl.request_count() == 0
+        let firstItem = items.Next(cfg)?
+        if firstItem is .Some(item) { assert item.id == "first-item" } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1
+        let restOfPage = items.Take(cfg,1)
+        assert restOfPage.items.len() == 1 && restOfPage.items[0].id == "last+item" && !restOfPage.exhausted && !restOfPage.cancelled
+        assert http.ClientStubCtrl.request_count() == 1
+        let nextPage = items.Take(cfg,3)
+        assert nextPage.items.len() == 1 && nextPage.items[0].id == "sample-id" && nextPage.exhausted && nextPage.error is .None
+        assert items.Next(cfg)? is .None
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ItemChunkKeepsItemsReadBeforeAFailedPageAndCanResumeTheSameCursor" {
+    let cfg = SdkConfig {apiKey:"offline",baseUrl:"https://sdk.test/v1"}
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/batches"},200,r#"{"object":"list","data":[{"id":"only-first","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}],"has_more":true,"last_id":"header+cursor"}"#)
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/batches?after=only-first"},503,"retry later")
+        let items = PaginateBatches().Items()
+        let part = items.Take(cfg,4)
+        assert part.items.len() == 1 && part.items[0].id == "only-first"
+        assert part.error is .Some(SdkError.HttpStatus {status:503}) && !part.exhausted
+        assert http.ClientStubCtrl.request_count() == 2
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/batches?after=only-first"},200,r#"{"object":"list","data":[{"id":"next-item","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}],"has_more":false,"last_id":"header+cursor"}"#)
+        let resumed = items.Take(cfg,2)
+        assert resumed.items.len() == 1 && resumed.items[0].id == "next-item" && resumed.exhausted
+        assert http.ClientStubCtrl.request_count() == 3
+    }
+}
+
+test "CancelledItemsNeverConsumeBufferedValuesAndContinueWithANewToken" {
+    let cfg = SdkConfig {apiKey:"offline",baseUrl:"https://sdk.test/v1"}
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    let nextToken = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move nextToken)
+    provide { http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        http.ClientStubCtrl.on_get("/v1/batches",200,r#"{"object":"list","data":[{"id":"only-first","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"},{"id":"next-item","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}],"has_more":false,"last_id":"header+cursor"}"#)
+        let items = PaginateBatches().Items()
+        let first = items.NextCancellable(cfg,stop.token())?
+        if first is .Some(item) { assert item.id == "only-first" } else { assert false }
+        stop.cancel()
+        let part = items.TakeCancellable(cfg,10,stop.token())
+        assert part.items.is_empty() && part.cancelled && !part.exhausted && part.error is .None
+        let stopped = try { let _ = items.NextCancellable(cfg,stop.token())?; false } catch { std.tasks.Cancelled {} => true, _ => ? }
+        assert stopped
+        let resumed = items.TakeCancellable(cfg,10,nextToken.token())
+        assert resumed.items.len() == 1 && resumed.items[0].id == "next-item" && resumed.exhausted && !resumed.cancelled
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}

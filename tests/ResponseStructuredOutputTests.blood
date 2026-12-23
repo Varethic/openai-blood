@@ -1,0 +1,172 @@
+namespace openai
+
+@derive(std.Json, std.Eq, Copy)
+priv struct StructuredFixture {
+    pub count: u64
+}
+
+priv fn StructuredFixtureFormat() -> ResponseJsonSchemaFormat fails { std.json.Bad } {
+    ResponseJsonSchemaFormat { name: "fixture_result", schema: std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"count":{"type":"integer"}},"required":["count"],"additionalProperties":false}"#)? }
+}
+
+priv fn StructuredFixtureBody() -> str {
+    r#"{"object":"response","id":"resp_fixture","model":"example","output":[{"type":"message","phase":"commentary","content":[{"type":"output_text","text":"Working."}]},{"type":"future_item","extra":true},{"type":"message","phase":"future_phase","content":[{"type":"output_text","text":"Future."}]},{"type":"message","phase":"final_answer","content":[{"type":"refusal","refusal":"No."},{"type":"output_text","text":"{\"count\":42}"}]},{"type":"message","content":[{"type":"output_text","text":"{\"count\":7}"}]}],"future_field":true}"#
+}
+
+test "ResponseStructuredOutputExactTextFormatWire" {
+    let format = StructuredFixtureFormat()?
+    let options = ResponseTextOptions { format: .JsonSchema { config: format.clone() }, verbosity: .Some("low") }
+    let wire = EncodeResponseTextOptions(options)?
+    let config = wire.get("format")?
+    assert std.json.encode(config.get("type")?) == r#""json_schema""#
+    assert std.json.encode(config.get("name")?) == r#""fixture_result""#
+    assert std.json.encode(config.get("strict")?) == "true"
+    assert std.json.encode(config.get("schema")?) == std.json.encode(format.schema)
+    assert std.json.encode(wire.get("verbosity")?) == r#""low""#
+    let noDescription = try config.get("description")
+    assert noDescription is .Err(NotFound {})
+    let plain = EncodeResponseTextOptions(ResponseTextOptions { format: .Plain })?
+    let json = EncodeResponseTextOptions(ResponseTextOptions { format: .JsonObject })?
+    assert std.json.encode(plain) == r#"{"format":{"type":"text"}}"#
+    assert std.json.encode(json) == r#"{"format":{"type":"json_object"}}"#
+    format.strict = .Some(false)
+    format.description = .Some("fixture")
+    let wire = EncodeResponseJsonSchemaFormat(format)?
+    assert std.json.encode(wire.get("strict")?) == "false"
+    assert std.json.encode(wire.get("description")?) == r#""fixture""#
+}
+
+test "ResponseStructuredOutputRejectsInvalidNamesSchemaKindAndVerbosity" {
+    let format = StructuredFixtureFormat()?
+    format.name = "bad name"
+    assert (try EncodeResponseJsonSchemaFormat(format)) is .Err(SdkError.InvalidRequest)
+    format.name = "ไทย"
+    assert (try EncodeResponseJsonSchemaFormat(format)) is .Err(SdkError.InvalidRequest)
+    format.name = "a123456789a123456789a123456789a123456789a123456789a123456789a123456789"
+    assert (try EncodeResponseJsonSchemaFormat(format)) is .Err(SdkError.InvalidRequest)
+    format.name = "valid-Name_1"
+    let _ = EncodeResponseJsonSchemaFormat(format)?
+    format.schema = std.json.Value.Null
+    assert (try EncodeResponseJsonSchemaFormat(format)) is .Err(SdkError.InvalidRequest)
+    format.schema = std.json.decode<std.json.Value>("{}")?
+    format.wireType = "text"
+    assert (try EncodeResponseJsonSchemaFormat(format)) is .Err(SdkError.InvalidRequest)
+    let options = ResponseTextOptions { format: .Plain, verbosity: .Some("unknown") }
+    assert (try EncodeResponseTextOptions(options)) is .Err(SdkError.InvalidRequest)
+}
+
+test "ResponseStructuredFunctionToolSchemaWire" {
+    let schema = StructuredFixtureFormat()?.schema
+    let tool = ResponseToolParamShapeFunctionToolParam { name: "fixture_tool", parameters: .Some(schema.clone()), strict: .Some(true), description: .Some("Fixture") }
+    let wire = EncodeResponseFunctionTool(tool)?
+    assert std.json.encode(wire.get("type")?) == r#""function""#
+    assert std.json.encode(wire.get("name")?) == r#""fixture_tool""#
+    assert std.json.encode(wire.get("strict")?) == "true"
+    assert std.json.encode(wire.get("parameters")?) == std.json.encode(schema)
+    tool.parameters = .None
+    tool.strict = .None
+    let wire = EncodeResponseFunctionTool(tool)?
+    assert std.json.encode(wire.get("parameters")?) == "null"
+    assert std.json.encode(wire.get("strict")?) == "null"
+    tool.parameters = .Some(std.json.Value.Str { value: "not schema" })
+    assert (try EncodeResponseFunctionTool(tool)) is .Err(SdkError.InvalidRequest)
+    tool.parameters = .None
+    tool.wireType = "file_search"
+    assert (try EncodeResponseFunctionTool(tool)) is .Err(SdkError.InvalidRequest)
+}
+
+test "ResponseStructuredOutputParsesEachFinalPartAndPreservesUnknowns" {
+    let raw = std.json.decode<std.json.Value>(StructuredFixtureBody())?
+    let result = ParseStructuredResponse<StructuredFixture>(raw)?
+    assert result.parsedText.len() == 2
+    assert result.parsedText[0].outputIndex == 3
+    assert result.parsedText[0].contentIndex == 1
+    assert result.parsedText[0].rawText == r#"{"count":42}"#
+    assert result.parsedText[0].value.count == 42
+    assert result.parsedText[1].outputIndex == 4
+    assert result.parsedText[1].value.count == 7
+    assert std.json.encode(result.raw) == std.json.encode(raw)
+    assert GetRawResponseOutputText(raw)? == "Working.Future.{\"count\":42}{\"count\":7}"
+}
+
+test "ResponseStructuredOutputRefusalMalformedAndLegacyNullPhase" {
+    let refusal = std.json.decode<std.json.Value>(r#"{"object":"response","output":[{"type":"message","content":[{"type":"refusal","refusal":"no"}]}]}"#)?
+    assert ParseRawResponseTextParts<StructuredFixture>(refusal)?.is_empty()
+    assert GetRawResponseOutputText(refusal)?.is_empty()
+    let malformed = std.json.decode<std.json.Value>(r#"{"object":"response","output":[{"type":"message","phase":"final_answer","content":[{"type":"output_text","text":"unstructured"}]}]}"#)?
+    assert (try ParseRawResponseTextParts<StructuredFixture>(malformed)) is .Err(SdkError.InvalidResponse)
+    let legacy = std.json.decode<std.json.Value>(r#"{"object":"response","output":[{"type":"message","phase":null,"content":[{"type":"output_text","text":"{\"count\":12}"}]}]}"#)?
+    assert ParseRawResponseTextParts<StructuredFixture>(legacy)?[0].value.count == 12
+    let wrong = std.json.decode<std.json.Value>(r#"{"object":"list","output":[]}"#)?
+    assert (try GetRawResponseOutputText(wrong)) is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponseStructuredFunctionArgumentsRequireExactToolAndNamespace" {
+    let raw = std.json.decode<std.json.Value>(r#"{"type":"function_call","name":"fixture_tool","namespace":"fixture_ns","call_id":"call_1","arguments":"{\"count\":13}"}"#)?
+    let parsed = ParseResponseFunctionCall<StructuredFixture>(raw, "fixture_tool", .Some("fixture_ns"))?
+    assert parsed.call.callId == "call_1"
+    assert parsed.arguments.count == 13
+    assert (try ParseResponseFunctionCall<StructuredFixture>(raw, "fixture_tool")) is .Err(SdkError.InvalidResponse)
+    assert (try ParseResponseFunctionCall<StructuredFixture>(raw, "wrong", .Some("fixture_ns"))) is .Err(SdkError.InvalidResponse)
+    let wrong = std.json.decode<std.json.Value>(r#"{"type":"function_call","name":"fixture_tool","call_id":"call_1","arguments":"oops"}"#)?
+    assert (try ParseResponseFunctionCall<StructuredFixture>(wrong, "fixture_tool")) is .Err(SdkError.InvalidResponse)
+    let response = std.json.decode<std.json.Value>(r#"{"object":"response","output":[{"type":"function_call","name":"unrelated","call_id":"call_2","arguments":"not parsed"},{"type":"function_call","name":"fixture_tool","call_id":"call_3","arguments":"{\"count\":5}"},{"type":"function_call","name":"fixture_tool","call_id":"call_4","namespace":"fixture_ns","arguments":"{\"count\":8}"}]}"#)?
+    let found = FindParsedResponseFunctionCalls<StructuredFixture>(response, "fixture_tool")?
+    assert found.len() == 1 && found[0].call.callId == "call_3" && found[0].arguments.count == 5
+    let namespaced = FindParsedResponseFunctionCalls<StructuredFixture>(response, "fixture_tool", .Some("fixture_ns"))?
+    assert namespaced.len() == 1 && namespaced[0].arguments.count == 8
+}
+
+test "ResponseStructuredOutputStableBetaEntryPointsAndValidationBeforeNetwork" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let format = StructuredFixtureFormat()?
+        let params = ResponseCreateParams { model: .Some("example"), input: .Some(std.json.Value.Str { value: "fixture" }) }
+        http.ClientStubCtrl.on_post("/v1/responses", 200, StructuredFixtureBody())
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses?beta=true" }, 200, StructuredFixtureBody())
+        let stable = CreateStructuredResponse<StructuredFixture>(config, params, format, .Some("medium"))?
+        assert stable.parsedText[0].value.count == 42
+        let beta = CreateBetaStructuredResponse<StructuredFixture>(config, BetaResponseCreateParams { request: params.clone() }, format, ["responses_multi_agent=v1"])?
+        assert beta.parsedText.len() == 2
+        assert params.text.is_none()
+        let expectedText = EncodeResponseTextOptions(ResponseTextOptions { format: .JsonSchema { config: format.clone() }, verbosity: .Some("medium") })?
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 2
+        if reqs[0].body is .Json { data } {
+            let body = std.json.decode<std.json.Value>(data)?
+            assert std.json.encode(body.get("text")?) == std.json.encode(expectedText)
+        } else { assert false }
+        assert reqs[1].headers.get("OpenAI-Beta") == .Some("responses_multi_agent=v1")
+        format.name = ""
+        assert (try CreateStructuredResponse<StructuredFixture>(config, params, format)) is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "ResponseStructuredOutputCollectorParsesOnlyFinalResponseParts" {
+    let state = NewResponseStreamAccumulator(ResponseCollectionLimits {})?
+    assert (try state.ParseStructuredFinal<StructuredFixture>()) is .Err(SdkError.InvalidResponse)
+    let eventJson = "{\"type\":\"response.completed\",\"sequence_number\":1,\"response\":"
+    eventJson.push(StructuredFixtureBody())
+    eventJson.push("}")
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: eventJson })?
+    ApplyResponseStreamEvent(mut state, event)?
+    let parsed = state.ParseStructuredFinal<StructuredFixture>()?
+    assert parsed.parsedText.len() == 2 && parsed.parsedText[0].value.count == 42
+}
+
+@derive(std.Json)
+priv struct StructuredOwnedFixture {
+    pub label: str
+    pub values: Vec<str>
+}
+
+test "ResponseStructuredOutputSupportsOwnedGenericValues" {
+    let raw = std.json.decode<std.json.Value>(r#"{"object":"response","output":[{"type":"message","content":[{"type":"output_text","text":"{\"label\":\"fixture\",\"values\":[\"a\",\"b\"]}"}]}]}"#)?
+    let parsed = ParseStructuredResponse<StructuredOwnedFixture>(raw)?
+    assert parsed.parsedText[0].value.label == "fixture"
+    assert parsed.parsedText[0].value.values.len() == 2
+    let call = std.json.decode<std.json.Value>(r#"{"type":"function_call","name":"fixture","call_id":"call_1","arguments":"{\"label\":\"fixture\",\"values\":[\"a\"]}"}"#)?
+    let args = ParseResponseFunctionCall<StructuredOwnedFixture>(call, "fixture")?
+    assert args.arguments.values.len() == 1
+}

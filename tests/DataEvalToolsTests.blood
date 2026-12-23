@@ -1,0 +1,93 @@
+namespace evaltoolset
+
+test "AllPinnedToolParamVariantsDecodeAndEncodeThroughEvalSampling" {
+    let values:Vec<std.json.Value> = std.json.decode<Vec<std.json.Value>>(r#"[{"name":"Lookup","parameters":{"type":"fixture","value":true},"strict":false,"type":"function"},{"type":"file_search","vector_store_ids":["vector_store_ids_fixture"]},{"type":"computer"},{"display_height":7,"display_width":7,"environment":"windows","type":"computer_use_preview"},{"type":"web_search"},{"server_label":"server_label_fixture","type":"mcp"},{"container":{"type":"fixture","value":true},"type":"code_interpreter"},{"type":"clock"},{"type":"programmatic_tool_calling"},{"type":"image_generation"},{"type":"local_shell"},{"type":"shell"},{"name":"Lookup","type":"custom"},{"description":"description_fixture","name":"Lookup","tools":[{"type":"fixture","value":true}],"type":"namespace"},{"type":"tool_search"},{"type":"web_search_preview"},{"type":"apply_patch"},{"execution":"client","type":"video_read"}]"#)?
+    let sampling = openai.DataEvalResponsesSampling {tools:.Some(values.clone()),temperature:.Some(0.5)}
+    let .Some(tools) = sampling.TypedTools()? else { assert false; return }
+    assert tools.len() == 18
+    assert tools[0] is .Function(_)
+    assert tools[1] is .FileSearch(_)
+    assert tools[2] is .Computer(_)
+    assert tools[3] is .ComputerUsePreview(_)
+    assert tools[4] is .WebSearch(_)
+    assert tools[5] is .Mcp(_)
+    assert tools[6] is .CodeInterpreter(_)
+    assert tools[7] is .Clock(_)
+    assert tools[8] is .ProgrammaticToolCalling(_)
+    assert tools[9] is .ImageGeneration(_)
+    assert tools[10] is .LocalShell(_)
+    assert tools[11] is .FunctionShell(_)
+    assert tools[12] is .Custom(_)
+    assert tools[13] is .Namespace(_)
+    assert tools[14] is .ToolSearch(_)
+    assert tools[15] is .WebSearchPreview(_)
+    assert tools[16] is .ApplyPatch(_)
+    assert tools[17] is .VideoRead(_)
+    let again = sampling.WithTypedTools(.Some(tools))?
+    assert again.temperature == .Some(0.5)
+    let .Some(wire) = again.tools else { assert false; return }
+    for i in 0..values.len() { assert std.json.encode(wire[i]) == std.json.encode(values[i]) }
+}
+
+test "IncompleteKnownToolsFailWhileUnknownProviderToolsRoundTripAndNoTagIsInvalid" {
+    let absent = std.json.decode<std.json.Value>(r#"{"name":"unnamed"}"#)?
+    let malformed = std.json.decode<std.json.Value>(r#"{"type":"file_search"}"#)?
+    let nontext = std.json.decode<std.json.Value>(r#"{"type":7}"#)?
+    let unknown = std.json.decode<std.json.Value>(r#"{"type":"vendor_read_only","future_options":[12,null],"label":"fixture"}"#)?
+    assert (try openai.DecodeDataEvalTool(absent)) is .Err(openai.SdkError.InvalidResponse)
+    assert (try openai.DecodeDataEvalTool(nontext)) is .Err(openai.SdkError.InvalidResponse)
+    assert (try openai.DecodeDataEvalTool(malformed)) is .Err(openai.SdkError.InvalidResponse)
+    let ext = openai.DecodeDataEvalTool(unknown)?
+    assert ext is .Provider(_)
+    assert std.json.encode(ext.Encode()?) == std.json.encode(unknown)
+    let f:openai.DataEvalTool = .Provider(malformed)
+    assert (try f.Encode()) is .Err(openai.SdkError.InvalidRequest)
+    let disguised:openai.DataEvalTool = .Provider(std.json.decode<std.json.Value>(r#"{"type":"clock"}"#)?)
+    assert (try disguised.Encode()) is .Err(openai.SdkError.InvalidRequest)
+    let wrong:openai.DataEvalTool = .FileSearch(openai.ResponseToolParamShapeFileSearchToolParam {wireType:"clock",vectorStoreIds:["v"]})
+    assert (try wrong.Encode()) is .Err(openai.SdkError.InvalidRequest)
+}
+
+test "AbsentEmptyAndDateSuffixedToolVariantsKeepTheirWireMeaning" {
+    let base = openai.DataEvalResponsesSampling {seed:.Some(42)}
+    assert base.TypedTools()? is .None
+    let empty = base.WithTypedTools(.Some([]))?
+    let .Some(emptyTools) = empty.TypedTools()? else { assert false; return }
+    assert emptyTools.len() == 0 && empty.seed == .Some(42)
+    assert empty.WithTypedTools(.None)?.TypedTools()? is .None
+    let raw = std.json.decode<openai.DataEvalResponsesSampling>(r#"{"tools":[{"type":"web_search_2025_08_26"},{"type":"web_search_preview_2025_03_11"}]}"#)?
+    let .Some(tools) = raw.TypedTools()? else { assert false; return }
+    assert tools[0] is .WebSearch(_) && tools[1] is .WebSearchPreview(_)
+    assert std.json.encode(raw.WithTypedTools(.Some(tools))?).contains("web_search_preview_2025_03_11")
+}
+
+test "GradersAndBothEvalSamplingTypesShareSevenReasoningLevelsWithoutLosingOutgoingNulls" {
+    let supported:Vec<openai.ChatReasoningEffort> = [.None,.Minimal,.Low,.Medium,.High,.XHigh,.Max]
+    let labels:Vec<str> = ["none","minimal","low","medium","high","xhigh","max"]
+    for i in 0..supported.len() {
+        let grader = (openai.DataGraderSampling {}).WithReasoning(.Value(supported[i]))
+        let chat = (openai.DataEvalChatSampling {}).WithReasoning(.Value(supported[i]))
+        let responses = (openai.DataEvalResponsesSampling {}).WithReasoning(.Value(supported[i]))
+        assert grader.reasoningEffort == .Some(.Some(labels[i].clone()))
+        if chat.KnownReasoning()? is .Value(e) { assert e == supported[i] } else { assert false }
+        if responses.KnownReasoning()? is .Value(e) { assert e == supported[i] } else { assert false }
+    }
+    let until = (openai.DataEvalResponsesSampling {}).WithReasoning(.Null)
+    assert until.KnownReasoning()? is .Null && std.json.encode(until).contains(r#""reasoning_effort":null"#)
+    assert until.WithReasoning(.Missing).KnownReasoning()? is .Missing
+    assert !std.json.encode(until.WithReasoning(.Missing)).contains("reasoning_effort")
+    let future = openai.DataGraderSampling {reasoningEffort:.Some(.Some("future"))}
+    assert (try future.KnownReasoning()) is .Err(openai.SdkError.InvalidResponse)
+}
+
+test "StrictEvalItemRejectsChatOnlyRolesWhileFreeRoleManufacturerRemainsPossible" {
+    let roles:Vec<openai.ChatRole> = [.User,.Assistant,.System,.Developer]
+    for role in roles {
+        let item = openai.NewGraderEvalItem(role,.Text("fixture"))?
+        assert item.KnownEvalRole()? == role && item.kind == .Some("message")
+    }
+    assert (try openai.NewGraderEvalItem(.Function,.Text("fixture"))) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.NewGraderEvalItem(.Tool,.Text("fixture"))) is .Err(openai.SdkError.InvalidRequest)
+    let extension = openai.DataGraderMessage {role:"future",content:.Text("fixture")}
+    assert (try extension.KnownEvalRole()) is .Err(openai.SdkError.InvalidResponse)
+}

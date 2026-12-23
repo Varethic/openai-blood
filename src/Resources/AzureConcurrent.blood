@@ -1,0 +1,45 @@
+namespace openai
+
+pub fn RunAzureRequests<T:std.Json + std.Portable>(client:AzureClient,requests:Vec<PreparedRequest<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> Vec<RequestOutcome<T>> needs {http.Client,std.tasks.Tasks} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    std.tasks.for_n_bounded<RequestOutcome<T>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<T> {
+        if StopBeforeRequest(cancel,stop,options) is .Some(reason) { return .NotStarted(reason) }
+        let result = try client.SendDetailed(requests[i])
+        MarkRequestResult(move result,stop,options)
+    })
+}
+
+pub fn RunAzureRawRequests<T>(client:AzureClient,requests:Vec<PreparedRequest<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> Vec<RequestOutcome<http.ClientResponse>> needs {http.Client,std.tasks.Tasks} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    std.tasks.for_n_bounded<RequestOutcome<http.ClientResponse>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<http.ClientResponse> {
+        if StopBeforeRequest(cancel,stop,options) is .Some(reason) { return .NotStarted(reason) }
+        let result = try client.SendRawDetailed(requests[i])
+        MarkRequestResult(move result,stop,options)
+    })
+}
+
+pub fn RunAzureRequestsWithProvider<T:std.Json + std.Portable>(client:AzureConnection,requests:Vec<PreparedRequest<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> Vec<RequestOutcome<T>> needs {http.Client,std.tasks.Tasks,AzureCredentialProvider} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    std.tasks.for_n_bounded<RequestOutcome<T>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<T> {
+        if StopBeforeRequest(cancel,stop,options) is .Some(reason) { return .NotStarted(reason) }
+        let result = try client.SendDetailedWithProvider(requests[i])
+        MarkRequestResult(move result,stop,options)
+    })
+}
+
+pub fn RunAzureRawRequestsWithProvider<T>(client:AzureConnection,requests:Vec<PreparedRequest<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> Vec<RequestOutcome<http.ClientResponse>> needs {http.Client,std.tasks.Tasks,AzureCredentialProvider} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let stop = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    std.tasks.for_n_bounded<RequestOutcome<http.ClientResponse>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<http.ClientResponse> {
+        if StopBeforeRequest(cancel,stop,options) is .Some(reason) { return .NotStarted(reason) }
+        let result = try client.SendRawDetailedWithProvider(requests[i])
+        MarkRequestResult(move result,stop,options)
+    })
+}

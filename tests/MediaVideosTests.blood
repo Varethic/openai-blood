@@ -90,3 +90,45 @@ test "Video polling returns terminal outcomes, checks a bounded wait, rejects un
         assert unknown && ParsePollMs("100") == .Some(100) && ParsePollMs("0") is .None && ParsePollMs("abc") is .None
     }
 }
+
+/// Scripted successive poll responses keep every observed HTTP request and use a fake clock.
+priv layer VideoPollFixture: http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let count=http.ClientStubCtrl.request_count()
+        let headers=http.ClientHeaders.new()
+        try { headers.set("openai-poll-after-ms",if count==0 {"25"} else {"100"})? } catch { _ => fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"invalid fixture header"}} }
+        let payload=if count<2 {VideoTestFixture().replace("completed","queued")} else {VideoTestFixture()}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status:200,headers:move headers,body:std.bytes.of_str(payload)}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "Video poll advertises helper/custom interval headers and latches the first inferred delay" {
+    let config=SdkConfig {apiKey:"dummy"}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),VideoPollFixture,std.sim.SimClockStore,std.sim.SimClock} {
+        assert PollVideo(config,"vid1")?.status=="completed"
+        assert std.sim.ClockCtrl.peek_ns()==50_000_000 && http.ClientStubCtrl.open_body_count()==0
+        let seen=http.ClientStubCtrl.requests()
+        assert seen.len()==3
+        for request in seen {
+            assert request.headers.get("X-Stainless-Poll-Helper")==.Some("true")
+            assert !request.headers.contains("X-Stainless-Custom-Poll-Interval")
+        }
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),VideoPollFixture,std.sim.SimClockStore,std.sim.SimClock} {
+        assert PollVideo(config,"vid1",VideoPollOptions {intervalMs:.Some(7)})?.status=="completed"
+        assert std.sim.ClockCtrl.peek_ns()==14_000_000
+        let seen=http.ClientStubCtrl.requests()
+        assert seen.len()==3
+        for request in seen {
+            assert request.headers.get("X-Stainless-Poll-Helper")==.Some("true")
+            assert request.headers.get("X-Stainless-Custom-Poll-Interval")==.Some("7")
+        }
+        let invalid=try {let _ = PollVideo(config,"vid1",VideoPollOptions {intervalMs:.Some(0)})?; false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert invalid && http.ClientStubCtrl.request_count()==3
+    }
+}

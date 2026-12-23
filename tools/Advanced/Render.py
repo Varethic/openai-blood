@@ -297,6 +297,10 @@ def schemaGroup(p):
     sf=pathlib.Path(p.removeprefix('src/openai/types/')).parts
     return pas(sf[0])+(pas(sf[1]) if len(sf)>2 and sf[0] in ('beta','admin') else '') if len(sf)>1 else 'Shared'
 variantRows=writeExtras(nested,wr,schemaGroup,struct)
+from ChoiceBindings import write_choices
+choiceRows=write_choices(nested,wr,schemaGroup)
+(work/'docs/AdvancedChoices.json').write_text(json.dumps(choiceRows,indent=2)+'\n')
+print('untagged unions',len(choiceRows),'explicit typed alternatives',sum(len(row['choices']) for row in choiceRows))
 typeRows=nested.write(wr,struct)
 # Every canonical type must actually serialize and decode, even if the top-level REST
 # fixtures intentionally omit an optional property or use an empty collection.
