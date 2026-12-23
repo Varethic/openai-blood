@@ -56,7 +56,8 @@ pub fn ResolveAzure(settings: AzureSettings) -> AzureConnection fails { SdkError
             deployment = .Some(d.clone())
         }
     }
-    AzureConnection { root: root.clone(), origin, version: settings.apiVersion.clone(), configuredDeployment: deployment, baseHasDeployment: HasAzureDeployment(root) }
+    let defaults = ValidateAzureDefaults(settings.defaults,root,origin)?
+    AzureConnection { root: root.clone(), origin, version: settings.apiVersion.clone(), configuredDeployment: deployment, baseHasDeployment: HasAzureDeployment(root), resourceMode:settings.location is .Resource {..}, defaults }
 }
 
 pub fn AzureConnection.Origin(connection: AzureConnection) -> str { connection.origin.clone() }
@@ -98,6 +99,7 @@ priv fn AzureVersionQuery(version: str, extra: Vec<QueryParam>) -> Vec<QueryPara
     let output: Vec<QueryParam> = [QueryParam { name: "api-version", value: version.clone() }]
     let override = false
     for q in extra {
+        CheckAzureQuery(q)?
         if q.name == "api-version" {
             if override || q.value.trim().is_empty() { fail SdkError.InvalidRequest }
             output[0] = q.clone()
@@ -108,5 +110,9 @@ priv fn AzureVersionQuery(version: str, extra: Vec<QueryParam>) -> Vec<QueryPara
 }
 
 pub fn AzureConnection.Url<T>(connection: AzureConnection, op: PreparedRequest<T>, modelHint: Option<str> = .None) -> str fails { SdkError } {
-    BuildUrl(SdkConfig { baseUrl: connection.root.clone(), apiKey: "" }, AzureResolvedPath(connection, op, modelHint)?, AzureVersionQuery(connection.version, op.query)?)?
+    BuildAzureUnauthenticated(connection,op,RequestOptions {},modelHint)?.url
+}
+
+pub fn AzureConnection.UrlWithOptions<T>(connection:AzureConnection,op:PreparedRequest<T>,options:RequestOptions,modelHint:Option<str> = .None) -> str fails {SdkError} {
+    BuildAzureUnauthenticated(connection,op,options,modelHint)?.url
 }

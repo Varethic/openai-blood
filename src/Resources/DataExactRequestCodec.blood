@@ -1,0 +1,44 @@
+namespace openai
+
+priv fn ExactDataInputObject(encoded:str) -> std.json.Value fails {SdkError} {
+    let value = try { std.json.decode<std.json.Value>(encoded)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+    if !value.is_object() { fail .InvalidRequest }
+    value
+}
+
+priv fn ExactDataBody(encoded:str,pathFields:Vec<str>) -> str fails {SdkError} {
+    if pathFields.is_empty() { return encoded.clone() }
+    let value = ExactDataInputObject(encoded)?
+    let .Object {keys,values} = value else { fail .InvalidRequest }
+    let body = std.json.object()
+    for i in 0..keys.len() {
+        if !pathFields.contains(keys[i]) { body.push(keys[i],values[i]) }
+    }
+    std.json.encode(std.json.ObjectBuilder.finish(move body))
+}
+
+priv fn ExactDataQuery(encoded:str,pathFields:Vec<str>) -> Vec<QueryParam> fails {SdkError} {
+    let value = ExactDataInputObject(encoded)?
+    let .Object {keys,values} = value else { fail .InvalidRequest }
+    let query:Vec<QueryParam> = []
+    for i in 0..keys.len() {
+        let name = keys[i]
+        if pathFields.contains(name) { continue }
+        match values[i] {
+            .Str {value:text} => query.push(QueryParam {name:name.clone(),value:text.clone()}),
+            .Number {value:number} => query.push(QueryParam {name:name.clone(),value:number.text.clone()}),
+            .Bool {value:b} => query.push(QueryParam {name:name.clone(),value:if b { "true" } else { "false" }}),
+            .Null => query.push(QueryParam {name:name.clone(),value:"null"}),
+            .Object {keys:members,values:contents} => {
+                if name != "metadata" { fail .InvalidRequest }
+                for j in 0..members.len() {
+                    let .Str {value:text} = contents[j] else { fail .InvalidRequest }
+                    let member = members[j]
+                    query.push(QueryParam {name:"metadata[$member]",value:text.clone()})
+                }
+            },
+            _ => fail .InvalidRequest,
+        }
+    }
+    query
+}

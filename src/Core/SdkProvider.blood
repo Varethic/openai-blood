@@ -1,0 +1,183 @@
+namespace openai
+
+/// Administrator routes deliberately use a separate credential scope.
+@derive(std.Eq, Copy)
+pub enum SdkCredentialScope { Bearer, Admin }
+
+pub struct SdkProvidedCredential {
+    pub value: str
+    /// Optional opaque generation for invalidating only the token actually used.
+    pub generation: Option<str> = .None
+}
+impl std.Show for SdkProvidedCredential {
+    fn show(_credential: Self,mut out: str) { out.push("SdkProvidedCredential([redacted])") }
+}
+
+/// Caller-owned credential authority. Implement caching/refresh/exchange externally.
+/// Resolve is invoked for each transport attempt, only after validation.
+pub shareable service SdkCredentialProvider {
+    fn resolve(origin: str, scope: SdkCredentialScope) -> SdkProvidedCredential fails { SdkError };
+    fn invalidate(origin: str, scope: SdkCredentialScope, generation: Option<str>);
+}
+
+pub struct SdkProviderClient {
+    priv client: SdkClient
+    priv origin: str
+    priv refreshOnUnauthorized: bool
+}
+impl std.Show for SdkProviderClient {
+    fn show(_client: Self,mut out: str) { out.push("OpenAI provider client ([redacted])") }
+}
+
+priv const ProviderRoutingPlaceholder: str = "sdk-provider-routing-pending"
+
+priv fn CanonicalSdkOrigin(base: str) -> str fails { SdkError } {
+    let parsed=try {http.parse_url(base)?} catch {_ => fail SdkError.InvalidConfig}
+    if parsed.scheme!=.Https { fail .InvalidConfig }
+    let host=std.text.ascii_lower_str(parsed.host)
+    if host.contains(":") && !host.starts_with("[") { host="[$host]" }
+    if parsed.port==443 { "https://$host" } else { "https://${host}:${parsed.port}" }
+}
+
+/// A provider client has no stored API credential and an immutable origin.
+/// Options may select a region or a base URL, but cannot contain an API key.
+pub fn NewSdkProviderClient(options: SdkClientOptions = SdkClientOptions {}, refreshOnUnauthorized: bool = false) -> SdkProviderClient fails { SdkError } {
+    if options.apiKey.is_some() || (options.baseUrl.is_some() && options.dataResidency.is_some()) { fail .InvalidConfig }
+    let base=if options.dataResidency is .Some(residency) {DataResidencyBaseUrl(residency)} else {options.baseUrl.clone() ?? "https://api.openai.com/v1"}
+    let initial=NewSdkClient(SdkConfig {apiKey:ProviderRoutingPlaceholder,baseUrl:base.clone()})?
+    let settings=options.clone()
+    settings.baseUrl=.None
+    settings.dataResidency=.None
+    let client=initial.WithOptions(settings)?
+    SdkProviderClient {client:move client,origin:CanonicalSdkOrigin(base)?,refreshOnUnauthorized}
+}
+
+pub fn SdkProviderClient.Origin(client: SdkProviderClient) -> str {client.origin.clone()}
+
+priv fn VerifyProviderScope<T>(op: PreparedRequest<T>, scope: SdkCredentialScope) fails { PreparedFailure } {
+    try {ValidateRelativePath(op.path)?} catch {_ => fail PreparedFailure.InvalidRequest}
+    // All pinned first path segments are literal. Disallow an encoded alias of an
+    // administrative prefix before deciding which authority receives the request.
+    let tail=op.path[1..op.path.len()].clone()
+    let head=tail.split("/")[0].clone()
+    if head.contains("%") { fail .InvalidRequest }
+    let admin=head=="organization" || head=="projects"
+    if (scope==.Admin)!=admin {fail .InvalidRequest}
+}
+
+priv fn ProviderMayReplay(request: http.ClientRequest,policy: OpenAIRetryPolicy) -> bool {
+    if http.is_idempotent_method(request.method) {return true}
+    if !policy.retryNonIdempotent {return false}
+    if request.headers.get("Idempotency-Key") is .Some(key) {return !key.trim().is_empty()}
+    false
+}
+
+priv fn PrepareProviderRetry<T>(client: SdkProviderClient,op: PreparedRequest<T>,scope: SdkCredentialScope,options: SdkCallOptions) -> (http.ClientRequest,OpenAIRetryPolicy,u64,bool) needs {std.sys.Clock} fails {PreparedFailure} {
+    VerifyProviderScope(op,scope)?
+    let (request,policy,deadline,autoRetryCount)=PrepareClientRetry(client.client,op,options)?
+    let origin=try {CanonicalSdkOrigin(request.url)?} catch {_ => fail PreparedFailure.InvalidConfig}
+    if origin!=client.origin || request.headers.get("Authorization")!=.Some("Bearer $ProviderRoutingPlaceholder") {fail .InvalidConfig}
+    (move request,policy,deadline,autoRetryCount)
+}
+
+priv fn OpenProviderAttempts(client: SdkProviderClient,request: http.ClientRequest,policy: OpenAIRetryPolicy,deadline: u64,autoRetryCount: bool,scope: SdkCredentialScope) -> http.OpenedResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    let mayReplay=ProviderMayReplay(request,policy)
+    let retries:u64=0
+    let refreshed=false
+    let rng=std.rand.seeded(policy.jitterSeed ?? std.sys.Clock.now())
+    loop {
+        let remaining=RetryRemainingNs(deadline)
+        if remaining==0 {fail .Timeout {phase:.Total}}
+        let provided=try {SdkCredentialProvider.resolve(client.origin,scope)?} catch {_ => fail PreparedFailure.InvalidConfig}
+        // Accounting for the provider call ensures its time counts against the shared deadline.
+        let afterAuth=RetryRemainingNs(deadline)
+        if afterAuth==0 {fail .Timeout {phase:.Total}}
+        let attempt=BoundRetryRequest(request,afterAuth)
+        if autoRetryCount {attempt=try {attempt.with_header("X-Stainless-Retry-Count","$retries")?} catch {_ => fail PreparedFailure.InvalidRequest}}
+        attempt=try {attempt.with_bearer(provided.value)?} catch {_ => fail PreparedFailure.InvalidConfig}
+        let opened=try {http.Client.open(attempt)?} catch {
+            error => {
+                if mayReplay && TransportMayRetry(error) {
+                    if NextRetryDelay(policy,retries,.Absent,deadline,mut rng) is .Some(ns) {SleepForRetry(ns);retries+=1;continue}
+                }
+                fail PreparedTransportFailure(error)
+            },
+        }
+        if opened.status==401 && client.refreshOnUnauthorized {
+            if !refreshed && mayReplay {
+                http.OpenedResponse.close_quiet(move opened)
+                SdkCredentialProvider.invalidate(client.origin,scope,provided.generation)
+                refreshed=true
+                continue
+            }
+            SdkCredentialProvider.invalidate(client.origin,scope,provided.generation)
+            return move opened
+        }
+        if opened.is_ok() || !mayReplay || retries>=policy.maxRetries || !StatusMayRetry(opened.status,opened.headers) {return move opened}
+        if NextRetryDelay(policy,retries,StatusRetryHint(opened.headers,policy),deadline,mut rng) is .Some(ns) {
+            http.OpenedResponse.close_quiet(move opened)
+            SleepForRetry(ns)
+            retries+=1
+            continue
+        }
+        return move opened
+    }
+}
+
+pub fn SdkProviderClient.SendRaw<T>(client: SdkProviderClient,op: PreparedRequest<T>,scope: SdkCredentialScope = .Bearer,options: SdkCallOptions = SdkCallOptions {}) -> http.ClientResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    let (request,policy,deadline,autoRetryCount)=PrepareProviderRetry(client,op,scope,options)?
+    let opened=OpenProviderAttempts(client,request,policy,deadline,autoRetryCount,scope)?
+    let response=BufferRetryResponse(request,move opened,deadline)?
+    if !response.is_ok() {fail .Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    response
+}
+
+pub fn SdkProviderClient.SendParsed<T:std.Json>(client: SdkProviderClient,op: PreparedRequest<T>,scope: SdkCredentialScope = .Bearer,options: SdkCallOptions = SdkCallOptions {}) -> ParsedResponse<T> needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    ParseResponseWithMetadata<T>(client.SendRaw(op,scope,options)?)?
+}
+
+pub fn SdkProviderClient.Send<T:std.Json>(client: SdkProviderClient,op: PreparedRequest<T>,scope: SdkCredentialScope = .Bearer,options: SdkCallOptions = SdkCallOptions {}) -> T needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    let decoded=client.SendParsed(op,scope,options)?
+    decoded.value
+}
+
+pub fn SdkProviderClient.Open<T>(client: SdkProviderClient,op: PreparedRequest<T>,scope: SdkCredentialScope = .Bearer,options: SdkCallOptions = SdkCallOptions {}) -> http.OpenedResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    let (request,policy,deadline,autoRetryCount)=PrepareProviderRetry(client,op,scope,options)?
+    let opened=OpenProviderAttempts(client,request,policy,deadline,autoRetryCount,scope)?
+    if opened.is_ok(){return move opened}
+    let limited=request.clone().with_max_response_bytes(std.num.min<u64>(request.max_response_bytes,65_536))
+    let response=BufferRetryResponse(limited,move opened,deadline)?
+    fail .Status {error:PreparedStatus(response.status,response.headers,response.body)}
+}
+
+/// Explicit caller-owned static credentials; neither field implicitly substitutes for the other.
+pub struct SdkCredentialSet {
+    pub bearer: Option<str> = .None
+    pub admin: Option<str> = .None
+}
+impl std.Show for SdkCredentialSet {
+    fn show(_credentials: Self,mut out: str) {out.push("SdkCredentialSet([redacted])")}
+}
+
+/// Opt-in environment adapter. Only the two official credential variables are read.
+/// A caller may configure an administrator-only credential without an ordinary API key.
+pub fn SdkCredentialsFromEnvironment() -> SdkCredentialSet needs {std.sys.Env} fails {SdkError} {
+    let bearer=ReadConfigEnvironment("OPENAI_API_KEY")?
+    let admin=ReadConfigEnvironment("OPENAI_ADMIN_KEY")?
+    if bearer.is_none() && admin.is_none() {fail .InvalidConfig}
+    SdkCredentialSet {bearer:move bearer,admin:move admin}
+}
+
+/// A convenience explicit provider for separate static keys; origin is pinned by the caller.
+pub layer StaticSdkCredentialProvider(move credentials: SdkCredentialSet,move origin: str): SdkCredentialProvider {
+    fn resolve(requestOrigin:str,scope:SdkCredentialScope) -> SdkProvidedCredential fails {SdkError} {
+        if origin!=requestOrigin {fail .InvalidConfig}
+        let selected=match scope {
+            .Bearer=>credentials.bearer.clone(),
+            .Admin=>credentials.admin.clone(),
+        }
+        let .Some(value)=selected else {fail .InvalidConfig}
+        SdkProvidedCredential {value:value.clone()}
+    }
+    fn invalidate(_origin:str,_scope:SdkCredentialScope,_generation:Option<str>) {}
+}

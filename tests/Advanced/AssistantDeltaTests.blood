@@ -1,0 +1,38 @@
+namespace openai
+
+test "Assistant delta merge preserves pinned scalar and nested-map semantics" {
+    let first = std.json.Value.parse(r#"{"text":"hel","n":2,"flag":true,"decimal":1.25,"type":"old","index":1,"map":{"x":"a"},"arr":["a"],"null":null}"#)?
+    let next = std.json.Value.parse(r#"{"text":"lo","n":3,"flag":false,"decimal":0.5,"type":"new","index":0,"map":{"x":"b","y":true},"arr":["b"],"null":{"x":1}}"#)?
+    let result = MergeAssistantDelta(first,next)?
+    let object = std.json.decode<Map<str,std.json.Value>>(result.encode())?
+    assert object.get("text")? is .Str {value:"hello"}
+    assert object.get("n")? == std.json.Value.parse("5")?
+    assert object.get("flag")? == std.json.Value.parse("1")?
+    assert std.json.decode<f64>(object.get("decimal")?.encode())? == 1.75
+    assert object.get("type")? is .Str {value:"new"} && object.get("index")? == std.json.Value.parse("0")?
+    assert object.get("map")? == std.json.Value.parse(r#"{"x":"ab","y":true}"#)?
+    assert object.get("arr")? == std.json.Value.parse(r#"["a","b"]"#)?
+    assert object.get("null")? == std.json.Value.parse(r#"{"x":1}"#)?
+}
+test "Assistant delta merge combines repeated indexed fragments from the first and later chunks" {
+    let initial = std.json.Value.parse("{}")?
+    let delta = std.json.Value.parse(r#"{"content":[{"index":0,"type":"text","text":{"value":"a","annotations":[{"index":0,"type":"file_path","text":"x"}]}},{"index":0,"text":{"value":"b","annotations":[{"index":0,"text":"y"}]}},{"index":1,"type":"image_file","image_file":{"file_id":"f"}}]}"#)?
+    let a = MergeAssistantDelta(initial,delta)?
+    let next = std.json.Value.parse(r#"{"content":[{"index":0,"text":{"value":"c","annotations":[{"index":1,"type":"file_citation","text":"z"}]}}]}"#)?
+    let b = MergeAssistantDelta(a,next)?
+    assert b == std.json.Value.parse(r#"{"content":[{"index":0,"type":"text","text":{"value":"abc","annotations":[{"index":0,"type":"file_path","text":"xy"},{"index":1,"type":"file_citation","text":"z"}]}},{"index":1,"type":"image_file","image_file":{"file_id":"f"}}]}"#)?
+}
+test "Assistant delta merge rejects malformed sparse indices, duplicate keys and integer overflow" {
+    let initial = std.json.Value.parse(r#"{"items":[],"n":9223372036854775807}"#)?
+    for raw in [r#"{"items":[{"index":2,"v":"x"}]}"#,r#"{"items":[{"index":-1,"v":"x"}]}"#,r#"{"items":[{"index":"0","v":"x"}]}"#] {
+        assert try { let _ = MergeAssistantDelta(initial,std.json.Value.parse(raw)?)?; false }
+               catch { AssistantDeltaError.InvalidIndex => true, other => fail other }
+    }
+    assert try { let _ = MergeAssistantDelta(initial,std.json.Value.parse(r#"{"n":1}"#)?)?; false }
+           catch { AssistantDeltaError.Overflow => true, other => fail other }
+    assert try { let _ = MergeAssistantDelta(initial,std.json.Value.parse(r#"{"n":1,"n":2}"#)?)?; false }
+           catch { AssistantDeltaError.InvalidDelta => true, other => fail other }
+    let small = AssistantDeltaLimits {maxArrayItems:1}
+    assert try { let _ = MergeAssistantDelta(std.json.Value.parse(r#"{"items":[{"index":0}]}"#)?,std.json.Value.parse(r#"{"items":[{"index":1}]}"#)?,small)?; false }
+           catch { AssistantDeltaError.LimitExceeded => true, other => fail other }
+}

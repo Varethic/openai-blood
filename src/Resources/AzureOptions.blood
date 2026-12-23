@@ -1,0 +1,131 @@
+namespace openai
+
+priv fn CheckAzureQuery(param:QueryParam) fails {SdkError} {
+    if param.name.is_empty() {fail .InvalidRequest}
+    let lower=std.text.ascii_lower_str(param.name)
+    let root=lower.split("[")[0].split(".")[0]
+    if root=="api-version" && param.name!="api-version" {fail .InvalidRequest}
+    for blocked in ["authorization","api-key","api_key","x-api-key","access_token","access-token","token","client_secret","client-secret","subscription-key","ocp-apim-subscription-key","sig","signature"] {
+        if root==blocked {fail SdkError.InvalidRequest}
+    }
+    let _=EncodeQueryComponent(param.name)?
+    let _=EncodeQueryComponent(param.value)?
+}
+
+priv fn CheckAzureHeaders(headers:Vec<QueryParam>) fails {SdkError} {
+    for header in headers {
+        let lower=std.text.ascii_lower_str(header.name)
+        if lower.starts_with("x-ms-token-") || lower.starts_with("x-ms-client-principal") {fail SdkError.InvalidRequest}
+        for blocked in ["authorization","api-key","api_key","x-api-key","openai-api-key","openai-admin-key","ocp-apim-subscription-key","x-ms-authorization-auxiliary","authentication","host","cookie","set-cookie"] {
+            if lower==blocked {fail SdkError.InvalidRequest}
+        }
+    }
+}
+
+priv fn CheckAzureApiVersion(version:str) fails {SdkError} {
+    if version.trim().is_empty() {fail .InvalidConfig}
+    let _=try {EncodeQueryComponent(version)?} catch {_=>fail SdkError.InvalidConfig}
+}
+
+priv fn AzureWebsocketRoot(custom:str,origin:str) -> str fails {SdkError} {
+    if !custom.starts_with("wss://") {fail .InvalidConfig}
+    let https="https://${custom[6..custom.len()]}"
+    if AzureOrigin(https,false)?!=origin {fail .InvalidConfig}
+    AzureTrimSlash(https)
+}
+
+priv fn AzureDefaultHeaders(defaults:AzureDefaults) -> Vec<QueryParam> {
+    let standard:Vec<QueryParam>=[]
+    if defaults.organization is .Some(org) {standard.push(QueryParam {name:"OpenAI-Organization",value:org.clone()})}
+    if defaults.project is .Some(project) {standard.push(QueryParam {name:"OpenAI-Project",value:project.clone()})}
+    PreparedMergeParams(standard,defaults.defaultHeaders,true)
+}
+
+priv fn AzureDefaultConfig(root:str,defaults:AzureDefaults) -> SdkConfig {
+    SdkConfig {
+        baseUrl:root.clone(),apiKey:"azure-auth-pending",
+        defaultHeaders:AzureDefaultHeaders(defaults),defaultQuery:defaults.defaultQuery.clone(),
+        timeout:defaults.timeout,allowCustomHeaders:defaults.allowCustomHeaders,
+    }
+}
+
+priv fn ValidateAzureDefaults(defaults:AzureDefaults,root:str,origin:str) -> AzureDefaults fails {SdkError} {
+    let safe=defaults.clone()
+    let query:Vec<QueryParam>=[]
+    for item in defaults.defaultQuery {
+        try {CheckAzureQuery(item)?} catch {_=>fail SdkError.InvalidConfig}
+        // The dedicated API-version setting wins over inherited query defaults.
+        if item.name!="api-version" {query.push(item.clone())}
+    }
+    safe.defaultQuery=move query
+    try {CheckAzureHeaders(safe.defaultHeaders)?} catch {_=>fail SdkError.InvalidConfig}
+    if safe.websocketBaseUrl is .Some(base) {let _=AzureWebsocketRoot(base,origin)?}
+    let _=try {BuildHttpRequest(AzureDefaultConfig(root,safe),.Get,"/models",[],.Empty,.None)?} catch {_=>fail SdkError.InvalidConfig}
+    safe
+}
+
+priv fn AzureSettingValue<T:std.Clone>(before:Option<T>,change:ClientSetting<T>) -> Option<T> {
+    match change {
+        .Inherit=>before.clone(),
+        .Set(value)=>.Some(value.clone()),
+        .Clear=>.None,
+    }
+}
+
+pub fn AzureConnection.Defaults(connection:AzureConnection) -> AzureDefaults {connection.defaults.clone()}
+pub fn AzureClient.Connection(client:AzureClient) -> AzureConnection {client.connection.clone()}
+
+pub fn AzureConnection.WithOptions(connection:AzureConnection,options:AzureCopyOptions) -> AzureConnection fails {SdkError} {
+    let version=(options.apiVersion ?? connection.version).clone()
+    CheckAzureApiVersion(version)?
+    let deployment=connection.configuredDeployment.clone()
+    if !(options.deployment is .Inherit) {
+        if !connection.resourceMode || connection.baseHasDeployment {fail .InvalidConfig}
+        deployment=AzureSettingValue(connection.configuredDeployment,options.deployment)
+        if deployment is .Some(name) {let _=try {EncodePathSegment(name)?} catch {_=>fail SdkError.InvalidConfig}}
+    }
+    let defaults=connection.defaults.clone()
+    defaults.organization=AzureSettingValue(defaults.organization,options.organization)
+    defaults.project=AzureSettingValue(defaults.project,options.project)
+    defaults.timeout=AzureSettingValue(defaults.timeout,options.timeout)
+    defaults.maxResponseBytes=AzureSettingValue(defaults.maxResponseBytes,options.maxResponseBytes)
+    defaults.websocketBaseUrl=AzureSettingValue(defaults.websocketBaseUrl,options.websocketBaseUrl)
+    if options.setDefaultHeaders is .Some(replacement) {
+        if !options.defaultHeaders.is_empty() {fail SdkError.InvalidConfig}
+        defaults.defaultHeaders=replacement.clone()
+    } else {
+        defaults.defaultHeaders=PreparedMergeParams(defaults.defaultHeaders,options.defaultHeaders,true)
+    }
+    if options.setDefaultQuery is .Some(replacement) {
+        if !options.defaultQuery.is_empty() {fail SdkError.InvalidConfig}
+        defaults.defaultQuery=replacement.clone()
+    } else {
+        defaults.defaultQuery=PreparedMergeParams(defaults.defaultQuery,options.defaultQuery,false)
+    }
+    defaults.allowCustomHeaders=options.allowCustomHeaders ?? defaults.allowCustomHeaders
+    let validated=ValidateAzureDefaults(defaults,connection.root,connection.origin)?
+    AzureConnection {
+        root:connection.root.clone(),origin:connection.origin.clone(),version,configuredDeployment:deployment,
+        baseHasDeployment:connection.baseHasDeployment,resourceMode:connection.resourceMode,defaults:validated,
+    }
+}
+
+pub fn AzureConnection.Copy(connection:AzureConnection,options:AzureCopyOptions=AzureCopyOptions {}) -> AzureConnection fails {SdkError} {
+    connection.WithOptions(options)?
+}
+pub fn AzureClient.WithOptions(client:AzureClient,options:AzureCopyOptions) -> AzureClient fails {SdkError} {
+    AzureClient {connection:client.connection.WithOptions(options)?,credential:client.credential.clone()}
+}
+pub fn AzureClient.Copy(client:AzureClient,options:AzureCopyOptions=AzureCopyOptions {}) -> AzureClient fails {SdkError} {
+    client.WithOptions(options)?
+}
+
+// Resolve a credential-free connection from explicit Azure environment inputs, suitable for a provider.
+pub fn ResolveAzureFromEnvironment(deployment:Option<str> = .None,trustedCustomOrigin:Option<str> = .None,defaults:AzureDefaults=AzureDefaults {}) -> AzureConnection needs {std.sys.Env} fails {SdkError} {
+    let .Some(endpoint)=ReadConfigEnvironment("AZURE_OPENAI_ENDPOINT")? else {fail .InvalidConfig}
+    let .Some(version)=ReadConfigEnvironment("OPENAI_API_VERSION")? else {fail .InvalidConfig}
+    let values=defaults.clone()
+    if values.organization is .None {values.organization=ReadConfigEnvironment("OPENAI_ORG_ID")?}
+    if values.project is .None {values.project=ReadConfigEnvironment("OPENAI_PROJECT_ID")?}
+    ResolveAzure(AzureSettings {location:.Resource {endpoint:endpoint.clone(),deployment:deployment.clone()},apiVersion:version.clone(),trustedCustomOrigin:trustedCustomOrigin.clone(),defaults:move values})?
+}

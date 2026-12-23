@@ -6,6 +6,9 @@ pub struct AzureRealtimeOptions {
     pub model: str
     pub query: Vec<QueryParam> = []
     pub websocketBaseUrl: Option<str> = .None
+    pub headers: Vec<QueryParam> = []
+    pub omitDefaultHeaders: Vec<str> = []
+    pub omitDefaultQuery: Vec<str> = []
 }
 
 /// Contains a credential. Its printable representation is redacted; only its URL is public.
@@ -21,20 +24,21 @@ pub fn AzureRealtimeHandshake.Url(plan: AzureRealtimeHandshake) -> str { plan.ur
 
 /// Return a credential-free URL, validating all caller input before consulting any provider.
 pub fn AzureConnection.RealtimeUrl(connection: AzureConnection, options: AzureRealtimeOptions) -> str fails { SdkError } {
-    let root = connection.root.clone()
-    if options.websocketBaseUrl is .Some(custom) {
-        if !custom.starts_with("wss://") { fail .InvalidConfig }
-        let httpBase = "https://${custom[6..custom.len()]}"
-        if AzureOrigin(httpBase, false)? != connection.origin { fail .InvalidConfig }
-        root = AzureTrimSlash(httpBase)
-    }
+    let root=connection.root.clone()
+    let base:Option<str>=if options.websocketBaseUrl is .Some(value) {.Some(value.clone())} else {connection.defaults.websocketBaseUrl.clone()}
+    if base is .Some(custom) {root=AzureWebsocketRoot(custom,connection.origin)?}
     let deployment = connection.configuredDeployment ?? options.model
     if deployment.trim().is_empty() { fail .InvalidRequest }
-    let query: Vec<QueryParam> = []
-    for item in options.query {
-        let name = std.text.ascii_lower_str(item.name)
-        if name == "authorization" || name == "api-key" || name == "api_key" || name == "access_token" || name == "token" { fail SdkError.InvalidRequest }
-        if name != "api-version" && name != "deployment" { query.push(item.clone()) }
+    let query:Vec<QueryParam>=[]
+    let omitted=MergePreparedOmissions([],options.omitDefaultQuery,false)?
+    let inherited=OmitPreparedDefaults(connection.defaults.defaultQuery,omitted,false)
+    let merged=PreparedMergeParams(inherited,options.query,false)
+    for item in merged {
+        let name=std.text.ascii_lower_str(item.name)
+        if name=="api-version" || name=="deployment" {continue}
+        if name.starts_with("deployment[") || name.starts_with("deployment.") {fail SdkError.InvalidRequest}
+        CheckAzureQuery(item)?
+        query.push(item.clone())
     }
     query.push(QueryParam { name: "api-version", value: connection.version.clone() })
     query.push(QueryParam { name: "deployment", value: deployment.clone() })
@@ -42,22 +46,40 @@ pub fn AzureConnection.RealtimeUrl(connection: AzureConnection, options: AzureRe
     "wss://${https[8..https.len()]}"
 }
 
-priv fn AzureUpgrade(url: str, credential: AzureCredential) -> AzureRealtimeHandshake fails { SdkError } {
-    CheckAzureCredential(credential)?
-    let headers: Vec<(str, str)> = match credential {
-        .ApiKey { value } => [("api-key", value.clone())],
-        .Entra { token } => [("Authorization", "Bearer $token")],
+priv fn AzureRealtimeHeaders(connection:AzureConnection,options:AzureRealtimeOptions) -> Vec<(str,str)> fails {SdkError} {
+    let omitted=MergePreparedOmissions([],options.omitDefaultHeaders,true)?
+    let inherited=OmitPreparedDefaults(AzureDefaultHeaders(connection.defaults),omitted,true)
+    let merged=PreparedMergeParams(inherited,options.headers,true)
+    CheckAzureHeaders(merged)?
+    let request=ApplySafeHeaders(http.ClientRequest.new(.Get,connection.root),merged,connection.defaults.allowCustomHeaders)?
+    let output:Vec<(str,str)>=[]
+    for header in request.headers.entries() {
+        let text=try {std.text.from_utf8_slice(header.value)?} catch {_=>fail SdkError.InvalidRequest}
+        output.push((header.name.clone(),text))
     }
-    AzureRealtimeHandshake { url: url.clone(), headers: move headers }
+    output
+}
+
+priv fn AzureUpgrade(url:str,credential:AzureCredential,extra:Vec<(str,str)>) -> AzureRealtimeHandshake fails {SdkError} {
+    CheckAzureCredential(credential)?
+    let headers:Vec<(str,str)>=match credential {
+        .ApiKey {value}=>[("api-key",value.clone())],
+        .Entra {token}=>[("Authorization","Bearer $token")],
+    }
+    for header in extra {headers.push(header.clone())}
+    AzureRealtimeHandshake {url:url.clone(),headers:move headers}
 }
 
 pub fn AzureClient.RealtimeHandshake(client: AzureClient, options: AzureRealtimeOptions) -> AzureRealtimeHandshake fails { SdkError } {
-    AzureUpgrade(client.connection.RealtimeUrl(options)?, client.credential)?
+    let url=client.connection.RealtimeUrl(options)?
+    let headers=AzureRealtimeHeaders(client.connection,options)?
+    AzureUpgrade(url,client.credential,headers)?
 }
 pub fn AzureConnection.RealtimeHandshakeWithProvider(connection: AzureConnection, options: AzureRealtimeOptions) -> AzureRealtimeHandshake needs { AzureCredentialProvider } fails { SdkError } {
     let url = connection.RealtimeUrl(options)?
+    let headers=AzureRealtimeHeaders(connection,options)?
     let credential = AzureCredentialProvider.resolve(connection.origin)?
-    AzureUpgrade(url, credential)?
+    AzureUpgrade(url,credential,headers)?
 }
 
 /// Native Blood WSS with system roots and default dial policy. The returned socket is linear:

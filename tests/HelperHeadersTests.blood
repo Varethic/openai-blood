@@ -1,0 +1,23 @@
+namespace openai
+
+@derive(std.Json)
+priv struct HelperHeaderFixture {pub id:str}
+
+test "PinnedChatHelperMethodHeadersAreAllowedOnlyForExactKnownValues" {
+    let config=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+    let op=PreparedRequest<HelperHeaderFixture> {method:.Post,path:"/chat/completions",body:.Json {data:"{}"}}
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,r#"{"id":"fixture"}"#)))} {
+        for helper in ["chat.completions.parse","chat.completions.stream"] {
+            let call=op.WithOptions(RequestOptions {headers:[QueryParam {name:"X-Stainless-Helper-Method",value:helper.clone()}]})?
+            assert call.SendDetailed(config)?.id=="fixture"
+        }
+        let requests=http.ClientStubCtrl.requests()
+        assert requests[0].headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        assert requests[1].headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.stream")
+        let custom=config.clone();custom.allowCustomHeaders=true
+        let malformed=op.WithOptions(RequestOptions {headers:[QueryParam {name:"x-stainless-helper-method",value:"unrecognized-helper"}]})?
+        assert (try malformed.SendDetailed(config)) is .Err(.InvalidRequest)
+        assert (try malformed.SendDetailed(custom)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==2
+    }
+}

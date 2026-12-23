@@ -1,0 +1,84 @@
+namespace exactmodels
+
+priv fn SameBody(body:http.ClientBody,expected:Option<str>) -> bool {
+    if expected is .Some(payload) {
+        if body is .Json {data} {
+            let a = try std.json.decode<std.json.Value>(payload)
+            let b = try std.json.decode<std.json.Value>(data)
+            if a is .Ok(left) {
+                if b is .Ok(right) { return ExactFixtureEqual(left,right) }
+            }
+        }
+        return false
+    }
+    body is .Empty
+}
+
+priv fn CheckExactRoute<T:std.Json>(op:openai.DataOperation<T>,method:http.Method,path:str,url:str,operation:str,body:Option<str>,payload:str,beta:bool) -> openai.DataModelRecord<T> fails {openai.SdkError,openai.DataContractFailure,std.json.Bad} {
+    let catalog = openai.LoadPinnedDataContracts()?
+    let raw = std.json.decode<std.json.Value>(payload)?
+    let route = http.StubRoute.text(method,.Exact {path:path.clone()},200,payload)
+    let (ok,result) = provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let config = openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"}
+        let record = op.SendVerifiedRecord(config,catalog)?
+        let sent = http.ClientStubCtrl.requests()
+        let good = record.statusCode == .Some(200) && op.ContractName() == operation && ExactFixtureEqual(record.wire.Json(),raw)
+        good = good && sent.len() == 1 && http.ClientStubCtrl.open_body_count() == 0
+        if sent.len() == 1 {
+            good = good && sent[0].method == method && sent[0].url == url && SameBody(sent[0].body,body)
+            good = good && sent[0].headers.get("Authorization") == .Some("Bearer offline")
+            if beta { good = good && sent[0].headers.get("OpenAI-Beta") == .Some("assistants=v2") }
+        }
+        (good,move record)
+    }
+    assert ok
+    move result
+}
+
+test "ExactBatchPresenceRoundTripsAndDirectCallUsesNativeTypedStatus" {
+    let nil = std.json.decode<openai.DataExactBatch>(r#"{"id":"batch","completion_window":"24h","created_at":1,"endpoint":"/v1/responses","input_file_id":"f","object":"batch","status":"completed","metadata":null}"#)?
+    let missing = std.json.decode<openai.DataExactBatch>(r#"{"id":"batch","completion_window":"24h","created_at":1,"endpoint":"/v1/responses","input_file_id":"f","object":"batch","status":"completed"}"#)?
+    assert nil.metadata is .Null && missing.metadata is .Missing
+    assert std.json.encode(nil).contains(r#""metadata":null"#)
+    assert !std.json.encode(missing).contains("metadata")
+    let route = http.StubRoute.text(.Get,.Exact {path:"/v1/batches/batch"},200,std.json.encode(nil))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let result = openai.ExactGetBatch(openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"},"batch")?
+        assert result.id == "batch" && result.status == .Completed && result.metadata is .Null
+    }
+}
+
+test "ExactOptionalNonNullAndRequiredNullableCannotBeConfused" {
+    let request = std.json.decode<openai.DataExactBatchCreateParams>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"f","metadata":null}"#)?
+    assert request.metadata is .Null && request.outputExpiresAfter is .None
+    assert (try std.json.decode<openai.DataExactBatchCreateParams>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"f","output_expires_after":null}"#)) is .Err(_)
+    assert (try std.json.decode<openai.DataExactFileUpdateParams>(r#"{"vector_store_id":"vs"}"#)) is .Err(_)
+    let attrs = openai.DataExactFileUpdateParams {vectorStoreId:"vector/id",attributes:.Null}
+    let op = openai.PrepareExactUpdateVectorStoreFile("file/id",attrs)?
+    let catalog = openai.LoadPinnedDataContracts()?
+    let route = http.StubRoute.text(.Post,.Any,200,r#"{"id":"file","created_at":1,"object":"vector_store.file","status":"completed","usage_bytes":12,"vector_store_id":"vector/id","attributes":null,"future_provider_field":7}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let record = op.SendVerifiedRecord(openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"},catalog)?
+        assert record.model.id == "file" && record.model.attributes is .Null
+        assert record.wire.Field("future_provider_field")? is .Value(_)
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.url == "https://example.test/v1/vector_stores/vector%2Fid/files/file%2Fid"
+        assert SameBody(sent.body,.Some(r#"{"attributes":null}"#))
+    }
+}
+
+test "ExactFineTuningMetadataNullQueryAndOmittedQueryAreDistinct" {
+    let cfg = openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"}
+    let request = std.json.decode<openai.DataExactJobListParams>(r#"{"metadata":null,"limit":5}"#)?
+    let catalog = openai.LoadPinnedDataContracts()?
+    let op = openai.PrepareExactListFineTuningJobs(request)?
+    let route = http.StubRoute.text(.Get,.Any,200,r#"{"data":[],"has_more":null}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let result = op.SendVerifiedRecord(cfg,catalog)?
+        assert result.model.hasMore is .Null
+        assert http.ClientStubCtrl.requests()[0].url == "https://example.test/v1/fine_tuning/jobs?limit=5&metadata=null"
+        let second = openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {limit:.Some(5)})?
+        let _ = second.SendVerifiedRecord(cfg,catalog)?
+        assert http.ClientStubCtrl.requests()[1].url == "https://example.test/v1/fine_tuning/jobs?limit=5"
+    }
+}

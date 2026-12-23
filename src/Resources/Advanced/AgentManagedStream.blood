@@ -1,0 +1,369 @@
+namespace openai
+
+pub struct AgentManagedOptions {
+    pub reader: AdvancedEventReaderOptions = AdvancedEventReaderOptions {}
+    pub maxRememberedEvents: u64 = 100000
+    pub maxMessages: u64 = 1024
+    pub maxOutputBytes: u64 = 4194304
+    pub maxSubmissionBytes: u64 = 4194304
+    pub includeObfuscation: Option<bool> = .None
+    pub headers: Vec<QueryParam> = []
+}
+pub enum AgentManagedError {
+    InvalidOptions, InvalidInput, NotIdle { status: str }, InvalidFrame, ConflictingEvent,
+    LimitExceeded, PrematureEnd, NotPending, IdempotencyConflict,
+    Reader { error: AdvancedEventReaderError }, Collector { error: AgentResultError },
+    Request { error: SdkError },
+}
+@derive(Copy, std.Eq)
+pub enum AgentManagedDrain { Completed, RequiresAction, Failed, Cancelled, Incomplete }
+@derive(Copy, std.Eq)
+pub enum AgentSubmissionOutcome { Accepted, AlreadyAccepted }
+pub enum AgentFunctionOutputPart { Text { text: str }, Image { imageUrl: str } }
+pub enum AgentFunctionOutput { Text { text: str }, Parts { parts: Vec<AgentFunctionOutputPart> } }
+pub enum AgentFunctionCompletion { Succeeded { output: AgentFunctionOutput }, Failed { error: str } }
+pub struct AgentFunctionSubmission {
+    pub callId: str
+    pub turnId: str
+    pub completion: AgentFunctionCompletion
+}
+@derive(Copy)
+priv struct AgentSubmissionAttempt { pub fingerprint: [u8;32], pub accepted: bool = false }
+pub struct AgentManagedSnapshot {
+    pub sessionId: str
+    pub turn: Option<AdvBetaAgentsSessionsTurn>
+    pub messages: Vec<AdvBetaAgentSessionMessage>
+    pub pendingActions: Vec<AdvBetaAgentSessionRequiredAction>
+    pub terminal: bool
+    pub lastEventId: Option<str>
+    pub observed: u64
+}
+pub linear struct AgentManagedStream {
+    priv reader: AdvancedEventReader
+    priv config: SdkConfig
+    priv sessionId: str
+    priv options: AgentManagedOptions
+    priv collector: AgentResultCollector
+    priv firstEvent: Option<AdvBetaAgentSessionEvent> = .None
+    priv creationMayHaveNoTurn: bool = false
+    priv terminalWithoutTurn: bool = false
+    priv seen: Map<str,[u8;32]> = Map.new()
+    priv lastEventId: Option<str> = .None
+    priv inputKey: Option<str> = .None
+    priv attempts: Map<str,AgentSubmissionAttempt> = Map.new()
+    priv callAttempts: Map<str,str> = Map.new()
+    priv failed: bool = false
+}
+priv fn AgentManagedKey(key: str) fails { AgentManagedError } {
+    if key.is_empty() || key.len() > 255 { fail .InvalidInput }
+    for i in 0..key.len() { if key.byte(i) < 33 || key.byte(i) > 126 { fail AgentManagedError.InvalidInput } }
+}
+priv fn AgentManagedSettings(config: SdkConfig, options: AgentManagedOptions) fails { AgentManagedError } {
+    if options.maxRememberedEvents == 0 || options.maxRememberedEvents > 200000 ||
+        options.maxSubmissionBytes == 0 || options.maxSubmissionBytes > 16777216 ||
+        options.maxMessages == 0 || options.maxMessages > 8192 || options.maxOutputBytes == 0 || options.maxOutputBytes > 67108864 { fail .InvalidOptions }
+    try { CheckAdvancedEventLimits(options.reader)? } catch { _ => fail AgentManagedError.InvalidOptions }
+    for header in config.defaultHeaders {
+        if std.text.ascii_lower_str(header.name) == "idempotency-key" { fail AgentManagedError.InvalidOptions }
+    }
+    for header in options.headers {
+        let name = std.text.ascii_lower_str(header.name)
+        if name == "idempotency-key" || name == "openai-beta" || name == "accept" { fail AgentManagedError.InvalidOptions }
+    }
+}
+priv fn OpenManagedAgentFeed(config: SdkConfig, sessionId: str, options: AgentManagedOptions) -> AdvancedEventReader
+    needs { http.Client } fails { AgentManagedError } {
+    let query: Vec<QueryParam> = []
+    if options.includeObfuscation is .Some(value) { query.push(QueryParam { name:"include_obfuscation",value:if value { "true" } else { "false" } }) }
+    let opened = try {
+        let call = PrepareBetaAgentsSessionsEventsStream(config,sessionId,query)?
+        call.WithHeaders(options.headers).Open()?
+    } catch { e => fail AgentManagedError.Request { error:e } }
+    try { AdvancedEventReader.Open(move opened,options.reader)? }
+    catch { e => fail AgentManagedError.Reader { error:e } }
+}
+// Prepare input and validate settings before opening a stream. Only one input writer may use the session.
+pub fn AgentManagedStream.Start(config: SdkConfig, sessionId: str, input: AgentTurnInput, idempotencyKey: str,
+    options: AgentManagedOptions = AgentManagedOptions {}) -> AgentManagedStream needs { http.Client } fails { AgentManagedError } {
+    AgentManagedKey(idempotencyKey)?
+    AgentManagedSettings(config,options)?
+    let collector = try { AgentResultCollector.New(sessionId,options.maxMessages,options.maxOutputBytes)? }
+                    catch { e => fail AgentManagedError.Collector { error:e } }
+    let event = try { EncodeAgentTurnInput(input)? } catch { _ => fail AgentManagedError.InvalidInput }
+    let post = try {
+        let plan = PrepareBetaAgentsSessionsEventsCreate(config,sessionId,BetaAgentsSessionsEventsCreateRequest { events:[event] })?
+        plan.WithHeaders(options.headers).WithHeaders([QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}])
+    } catch { e => fail AgentManagedError.Request { error:e } }
+    let preflight = try {
+        let plan = PrepareBetaAgentsSessionsRetrieve(config,sessionId)?
+        plan.WithHeaders(options.headers).Decode<AgentTurnPreflight>()?
+    } catch { e => fail AgentManagedError.Request { error:e } }
+    if preflight.id != sessionId { fail .InvalidFrame }
+    if preflight.status != "idle" { fail .NotIdle { status:preflight.status.clone() } }
+    let reader = OpenManagedAgentFeed(config,sessionId,options)?
+    let error: Option<SdkError> = try { let _ = post.Raw()?; .None } catch { e => .Some(e) }
+    if error is .Some(e) { reader.Close(); fail .Request { error:e } }
+    AgentManagedStream { reader:move reader,config:config.clone(),sessionId:sessionId.clone(),
+        options:options.clone(),collector:move collector,inputKey:.Some(idempotencyKey.clone()) }
+}
+// Follow live events without submitting input. A late subscriber cannot prove an unobserved result.
+pub fn AgentManagedStream.Follow(config: SdkConfig, sessionId: str, options: AgentManagedOptions = AgentManagedOptions {}) -> AgentManagedStream
+    needs { http.Client } fails { AgentManagedError } {
+    AgentManagedSettings(config,options)?
+    let collector = try { AgentResultCollector.New(sessionId,options.maxMessages,options.maxOutputBytes)? }
+                    catch { e => fail AgentManagedError.Collector { error:e } }
+    let reader = OpenManagedAgentFeed(config,sessionId,options)?
+    AgentManagedStream { reader:move reader,config:config.clone(),sessionId:sessionId.clone(),
+        options:options.clone(),collector:move collector }
+}
+priv fn AgentCreationHasInput(request: BetaAgentsSessionsCreateRequest) -> bool {
+    if request.input is .Some(.Some(value)) && !(value is .Null) { return true }
+    if request.events is .Some(.Some(events)) {
+        for event in events {
+            if event.value.get_view("type") is .Some(kind) && kind is .Str { value:"agent.session.input.message" } { return true }
+        }
+    }
+    false
+}
+// The caller supplies JSON Schema explicitly; Blood does not reflect arbitrary model definitions.
+pub fn WithAgentOutputSchema(request: BetaAgentsSessionsCreateRequest, schema: std.json.Value) -> BetaAgentsSessionsCreateRequest fails { SdkError } {
+    if !(schema is .Object { .. }) { fail .InvalidRequest }
+    let budget: u64 = 100000
+    try { WireTree(schema,0,64,"",mut budget)? } catch { _ => fail SdkError.InvalidRequest }
+    let encoded = schema.encode()
+    if encoded.len() > 1048576 { fail .InvalidRequest }
+    let fields = std.json.decode<Map<str,std.json.Value>>(encoded) ?? fail SdkError.InvalidRequest
+    let agent = request.agent ?? AdvBetaAgentsSessionCreateParamsAgent {}
+    let text = if agent.text is .Some(.Some(existing)) { existing.clone() } else { AdvBetaAgentTextParam {} }
+    if text.format is .Some(.Some(_)) { fail .InvalidRequest }
+    let format = AdvBetaTextFormatParamJSONSchema {schema:move fields,typeValue:"json_schema"}
+    text.format = .Some(.Some(AdvBetaTextFormatParam {value:std.json.Value.parse(std.json.encode(format)) ?? fail SdkError.InvalidRequest}))
+    agent.text = .Some(.Some(text.clone()))
+    let updated = request.clone()
+    updated.agent = .Some(agent.clone())
+    updated
+}
+// Creation streaming returns its new session ID from the first session-created frame.
+pub fn AgentManagedStream.Create(config: SdkConfig, request: BetaAgentsSessionsCreateRequest, idempotencyKey: str,
+    options: AgentManagedOptions = AgentManagedOptions {}) -> AgentManagedStream needs { http.Client } fails { AgentManagedError } {
+    AgentManagedSettings(config,options)?
+    AgentManagedKey(idempotencyKey)?
+    let extras: Map<str,std.json.Value> = Map.new()
+    extras.insert("stream",std.json.Value.Bool {value:true})
+    let opened = try {
+        let prepared = PrepareBetaAgentsSessionsCreate(config,request)?
+        prepared.WithBodyFields(extras)?.WithHeaders(options.headers).WithHeaders([
+            QueryParam {name:"Accept",value:"text/event-stream"},QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}
+        ]).Open()?
+    } catch { e => fail AgentManagedError.Request {error:e} }
+    let reader = try { AdvancedEventReader.Open(move opened,options.reader)? }
+                 catch { e => fail AgentManagedError.Reader {error:e} }
+    let first = try { reader.Next()? }
+                catch { e => { reader.Close(); fail AgentManagedError.Reader {error:e} } }
+    let .Some(event) = first else { reader.Close(); fail .PrematureEnd }
+    let raw = event.data
+    let kind = try { AgentManagedString(raw,"type")? } catch { e => { reader.Close(); fail e } }
+    if kind != "agent.session.created" { reader.Close(); fail .InvalidFrame }
+    let session = try { raw.get("session")? } catch { _ => { reader.Close(); fail AgentManagedError.InvalidFrame } }
+    let sessionId = try { AgentManagedString(session,"id")? } catch { e => { reader.Close(); fail e } }
+    let matches = try { AgentFrameForSession(raw,kind,sessionId)? } catch { e => { reader.Close(); fail e } }
+    if !matches { reader.Close(); fail .InvalidFrame }
+    let id = try { AgentManagedString(raw,"event_id")? } catch { e => { reader.Close(); fail e } }
+    if id.is_empty() || id.len() > 1024 || sessionId.is_empty() { reader.Close(); fail .InvalidFrame }
+    let collector = try { AgentResultCollector.New(sessionId,options.maxMessages,options.maxOutputBytes)? }
+                    catch { e => { reader.Close(); fail AgentManagedError.Collector {error:e} } }
+    let seen: Map<str,[u8;32]> = Map.new()
+    seen.insert(id.clone(),std.crypto.sha256(std.bytes.of_str(raw.encode())))
+    AgentManagedStream {reader:move reader,config:config.clone(),sessionId:sessionId.clone(),options:options.clone(),
+        collector:move collector,inputKey:.Some(idempotencyKey.clone()),seen:move seen,lastEventId:.Some(id.clone()),
+        firstEvent:.Some(AdvBetaAgentSessionEvent {value:raw.clone()}),creationMayHaveNoTurn:!AgentCreationHasInput(request)}
+}
+pub fn AgentManagedStream.Close(move stream: AgentManagedStream) needs { http.Client } {
+    let AgentManagedStream { reader, .. } = move stream
+    reader.Close()
+}
+priv fn AgentManagedString(value: std.json.Value, key: str) -> str fails { AgentManagedError } {
+    let raw = value.get(key) ?? fail AgentManagedError.InvalidFrame
+    let .Str { value:text } = raw else { fail .InvalidFrame }
+    text.clone()
+}
+priv fn AgentFrameForSession(event: std.json.Value, kind: str, sessionId: str) -> bool fails { AgentManagedError } {
+    if event.get_view("session_id") is .Some(id) {
+        let .Str { value:value } = id else { fail .InvalidFrame }
+        if value != sessionId { return false }
+    } else if kind.starts_with("agent.session.turn.") { fail .InvalidFrame }
+    if event.get_view("turn") is .Some(turn) {
+        if AgentManagedString(turn,"session_id")? != sessionId ||
+           AgentManagedString(turn,"id")? != AgentManagedString(event,"turn_id")? { fail .InvalidFrame }
+    }
+    if event.get_view("session") is .Some(session) {
+        if AgentManagedString(session,"id")? != sessionId { return false }
+    } else if kind == "agent.session.idle" || kind == "agent.session.in_progress" || kind == "agent.session.requires_action" ||
+              kind == "agent.session.failed" || kind == "agent.session.expired" || kind == "agent.session.budget_reached" {
+        fail .InvalidFrame
+    }
+    true
+}
+pub fn AgentManagedStream.Next(mut stream: AgentManagedStream) -> Option<AdvBetaAgentSessionEvent>
+    needs { http.Client } fails { AgentManagedError } {
+    if stream.failed { fail .PrematureEnd }
+    if stream.firstEvent is .Some(_) { let first = stream.firstEvent.clone(); stream.firstEvent = .None; return first }
+    if stream.collector.IsDone() || stream.terminalWithoutTurn { return .None }
+    loop {
+        let next = try { stream.reader.Next()? } catch { e => { stream.failed = true; fail AgentManagedError.Reader { error:e } } }
+        let .Some(event) = next else {
+            if stream.creationMayHaveNoTurn && stream.collector.turn is .None {
+                stream.terminalWithoutTurn = true
+                return .None
+            }
+            stream.failed = true; fail .PrematureEnd
+        }
+        let raw = event.data
+        let kind = try { AgentManagedString(raw,"type")? } catch { e => { stream.failed = true; fail e } }
+        if kind.is_empty() { stream.failed = true; fail .InvalidFrame }
+        let matches = try { AgentFrameForSession(raw,kind,stream.sessionId)? } catch { e => { stream.failed = true; fail e } }
+        if !matches { continue }
+        let id = try { AgentManagedString(raw,"event_id")? } catch { e => { stream.failed = true; fail e } }
+        if id.is_empty() || id.len() > 1024 { stream.failed = true; fail .InvalidFrame }
+        let signature = std.crypto.sha256(std.bytes.of_str(raw.encode()))
+        if stream.seen.lookup(id) is .Some(prior) {
+            if prior != signature { stream.failed = true; fail .ConflictingEvent }
+            continue
+        }
+        if stream.seen.len() >= stream.options.maxRememberedEvents { stream.failed = true; fail .LimitExceeded }
+        stream.seen.insert(id.clone(),signature)
+        stream.lastEventId = .Some(id.clone())
+        try { stream.collector.Accept(raw)? } catch { e => { stream.failed = true; fail AgentManagedError.Collector { error:e } } }
+        if stream.creationMayHaveNoTurn && stream.collector.turn is .None && kind == "agent.session.idle" {
+            stream.terminalWithoutTurn = true
+        }
+        return .Some(AdvBetaAgentSessionEvent { value:raw.clone() })
+    }
+}
+priv fn AgentCallKey(turnId: str, callId: str) -> str { let pair: Vec<str> = [turnId.clone(),callId.clone()]; std.json.encode(pair) }
+pub fn AgentManagedStream.PendingActions(stream: AgentManagedStream) -> Vec<AdvBetaAgentSessionRequiredAction> fails { AgentManagedError } {
+    let result: Vec<AdvBetaAgentSessionRequiredAction> = []
+    for action in stream.collector.requiredActions {
+        let kind = try { action.Kind()? } catch { _ => fail AgentManagedError.InvalidFrame }
+        if kind is .FunctionCall { value } {
+            let composite = AgentCallKey(value.turnId,value.callId)
+            if stream.callAttempts.lookup(composite) is .Some(key) {
+                if stream.attempts.lookup(key) is .Some(attempt) && attempt.accepted { continue }
+            }
+        }
+        result.push(action.clone())
+    }
+    result
+}
+pub fn AgentManagedStream.Snapshot(stream: AgentManagedStream) -> AgentManagedSnapshot fails { AgentManagedError } {
+    AgentManagedSnapshot { sessionId:stream.sessionId.clone(),turn:stream.collector.turn.clone(),messages:stream.collector.Messages(),
+        pendingActions:stream.PendingActions()?,terminal:stream.collector.IsDone() || stream.terminalWithoutTurn,
+        lastEventId:stream.lastEventId.clone(),observed:stream.seen.len() }
+}
+pub fn AgentManagedStream.FinalResult(stream: AgentManagedStream) -> AgentCollectedResult fails { AgentResultError } {
+    if stream.failed { fail .Incomplete }
+    stream.collector.Finish()?
+}
+// Drain available events; stop at actions which require an explicit caller decision.
+pub fn AgentManagedStream.Drain(mut stream: AgentManagedStream) -> AgentManagedDrain
+    needs { http.Client } fails { AgentManagedError } {
+    if stream.failed { fail .PrematureEnd }
+    loop {
+        if stream.collector.turn is .Some(turn) {
+            if turn.status == "failed" { return .Failed }
+            if turn.status == "cancelled" { return .Cancelled }
+        }
+        if stream.terminalWithoutTurn { return .Incomplete }
+        if stream.collector.IsDone() {
+            return try { let _ = stream.FinalResult()?; .Completed }
+            catch { AgentResultError.Failed => .Failed, AgentResultError.Cancelled => .Cancelled,
+                AgentResultError.Incomplete => .Incomplete, other => fail AgentManagedError.Collector { error:other } }
+        }
+        if !stream.PendingActions()?.is_empty() { return .RequiresAction }
+        let next = stream.Next()?
+        if next is .None && !stream.collector.IsDone() && !stream.terminalWithoutTurn { fail .PrematureEnd }
+    }
+}
+pub fn EncodeAgentFunctionSubmission(result: AgentFunctionSubmission) -> AdvBetaAgentSessionInputParam fails { AgentManagedError } {
+    if result.callId.is_empty() || result.turnId.is_empty() || result.callId.len() > 1024 || result.turnId.len() > 1024 { fail .InvalidInput }
+    let event = AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputToolResult {
+        callId:result.callId.clone(),turnId:result.turnId.clone(),typeValue:"agent.session.input.tool_result",success:false }
+    match result.completion {
+        .Failed { error } => {
+            if error.is_empty() { fail AgentManagedError.InvalidInput }
+            event.error = .Some(.Some(error.clone()))
+        },
+        .Succeeded { output } => {
+            event.success = true
+            let wire: std.json.Value = match output {
+                .Text { text } => .Str { value:text.clone() },
+                .Parts { parts } => {
+                    let entries: Vec<std.json.Value> = []
+                    for part in parts {
+                        let encoded = match part {
+                            .Text { text } => std.json.encode(AdvBetaAgentFunctionCallOutputParamInputContentParamInputText {text:text.clone(),typeValue:"input_text"}),
+                            .Image { imageUrl } => {
+                                if imageUrl.is_empty() { fail AgentManagedError.InvalidInput }
+                                std.json.encode(AdvBetaAgentFunctionCallOutputParamInputContentParamInputImage {imageUrl:imageUrl.clone(),typeValue:"input_image"})
+                            },
+                        }
+                        entries.push(std.json.Value.parse(encoded) ?? fail AgentManagedError.InvalidInput)
+                    }
+                    std.json.Value.parse(std.json.encode(entries)) ?? fail AgentManagedError.InvalidInput
+                },
+            }
+            event.output = .Some(.Some(AdvBetaAgentFunctionCallOutputParam {value:move wire}))
+        },
+    }
+    AdvBetaAgentSessionInputParam {value:std.json.Value.parse(std.json.encode(event)) ?? fail AgentManagedError.InvalidInput }
+}
+pub fn AgentManagedStream.SubmitFunctionResults(mut stream: AgentManagedStream, submissions: Vec<AgentFunctionSubmission>, idempotencyKey: str)
+    -> AgentSubmissionOutcome needs { http.Client } fails { AgentManagedError } {
+    AgentManagedKey(idempotencyKey)?
+    if stream.inputKey is .Some(key) && key == idempotencyKey { fail .IdempotencyConflict }
+    if stream.failed || stream.collector.IsDone() || stream.terminalWithoutTurn || submissions.is_empty() || submissions.len() > 1024 { fail .InvalidInput }
+    let events: Vec<AdvBetaAgentSessionInputParam> = []
+    let keys: Set<str> = Set.new()
+    for result in submissions {
+        let key = AgentCallKey(result.turnId,result.callId)
+        if !keys.insert(key) { fail AgentManagedError.InvalidInput }
+        events.push(EncodeAgentFunctionSubmission(result)?)
+    }
+    let body = BetaAgentsSessionsEventsCreateRequest {events:move events}
+    let wire = std.json.encode(body)
+    if wire.len() > stream.options.maxSubmissionBytes { fail .LimitExceeded }
+    let fingerprint = std.crypto.sha256(std.bytes.of_str(wire))
+    if stream.attempts.lookup(idempotencyKey) is .Some(prior) {
+        if prior.fingerprint != fingerprint { fail .IdempotencyConflict }
+        if prior.accepted { return .AlreadyAccepted }
+    } else if stream.attempts.len() >= 1024 || stream.callAttempts.len()+keys.len() > 8192 { fail .LimitExceeded }
+    let pending: Set<str> = Set.new()
+    for action in stream.collector.requiredActions {
+        let kind = try { action.Kind()? } catch { _ => fail AgentManagedError.InvalidFrame }
+        if kind is .FunctionCall { value } { let _ = pending.insert(AgentCallKey(value.turnId,value.callId)) }
+    }
+    for key in keys.items_view() {
+        if !pending.contains(key) { fail AgentManagedError.NotPending }
+        if stream.callAttempts.lookup(key) is .Some(original) && original != idempotencyKey { fail AgentManagedError.IdempotencyConflict }
+    }
+    let plan = try {
+        let prepared = PrepareBetaAgentsSessionsEventsCreate(stream.config,stream.sessionId,body)?
+        prepared.WithHeaders(stream.options.headers).WithHeaders([QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}])
+    } catch { e => fail AgentManagedError.Request { error:e } }
+    // Reserve the exact key/payload before sending. Ambiguous failures can retry only the same request.
+    stream.attempts.insert(idempotencyKey.clone(),AgentSubmissionAttempt {fingerprint:fingerprint})
+    for key in keys.items_view() { stream.callAttempts.insert(key.clone(),idempotencyKey.clone()) }
+    try { let _ = plan.Raw()? } catch { e => fail AgentManagedError.Request { error:e } }
+    stream.attempts.insert(idempotencyKey.clone(),AgentSubmissionAttempt {fingerprint:fingerprint,accepted:true})
+    .Accepted
+}
+
+pub fn PrepareAgentTurnCancellation(config: SdkConfig, sessionId: str, idempotencyKey: str) -> AdvancedCall fails { AgentManagedError } {
+    AgentManagedKey(idempotencyKey)?
+    let event = AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputCancel {typeValue:"agent.session.input.cancel"}
+    let input = AdvBetaAgentSessionInputParam {value:std.json.Value.parse(std.json.encode(event)) ?? fail AgentManagedError.InvalidInput}
+    try {
+        let call = PrepareBetaAgentsSessionsEventsCreate(config,sessionId,BetaAgentsSessionsEventsCreateRequest {events:[input]})?
+        call.WithHeaders([QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}])
+    } catch { e => fail AgentManagedError.Request {error:e} }
+}

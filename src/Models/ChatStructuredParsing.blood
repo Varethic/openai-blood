@@ -1,0 +1,51 @@
+namespace openai
+
+/// Explicit caller schema. Blood 0.0.20 has no Pydantic-style automatic
+/// type-to-schema reflection; T is decoded using its native std.Json codec.
+pub struct ChatStrictResponseSchema {
+    pub name: str
+    pub schema: std.json.Value
+    pub description: Option<str> = .None
+}
+
+@derive(Copy,std.Eq)
+pub enum TypedChatToolPolicyMode { ParseOnlyStrict, StreamAllowNonStrict }
+
+pub struct TypedChatParsePolicy {
+    pub parseContent: bool = false
+    pub strictToolNames: Vec<str> = []
+}
+
+pub enum TypedChatParseError {
+    InvalidTools,
+    Length { choiceIndex:i64, completion:Option<CommonTypedChatCompletion> },
+    ContentFilter { choiceIndex:i64, completion:Option<CommonTypedChatCompletion> },
+    InvalidContent { choiceIndex:i64 },
+    InvalidArguments { choiceIndex:i64, name:str },
+    PartialJson { choiceIndex:i64, error:ChatPartialJsonError },
+    StreamLimit,
+}
+
+pub struct TypedChatParsedFunctionCall {
+    pub call: CommonTypedChatCompletionMessageFunctionToolCall
+    /// None means the requested tools did not declare this name as strict.
+    /// Some(Null) is a deliberate, successfully decoded JSON null.
+    pub parsedArguments: Option<std.json.Value>
+}
+
+pub struct TypedChatParsedChoice<T> {
+    pub choice: CommonTypedChatCompletionChoice
+    pub parsed: Option<T>
+    /// Function calls only; original custom calls remain in choice.message.
+    pub functionCalls: Vec<TypedChatParsedFunctionCall>
+}
+
+pub struct TypedChatParsedCompletion<T> {
+    pub completion: CommonTypedChatCompletion
+    pub choices: Vec<TypedChatParsedChoice<T>>
+}
+
+pub struct TypedChatParsePlan<T> {
+    pub request: PreparedRequest<CommonTypedChatCompletion>
+    pub policy: TypedChatParsePolicy
+}

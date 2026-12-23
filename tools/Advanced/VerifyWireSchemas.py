@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run all pinned wire-schema fixtures in a local native package using SDK source unchanged."""
 import argparse
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -35,7 +36,9 @@ def Main():
         subprocess.run([args.blood, "check"], cwd=root, check=True)
         subprocess.run([args.blood, "test", "-k", "Every pinned Advanced wire schema"], cwd=root, check=True)
         subprocess.run([args.blood, "lint"], cwd=root, check=True)
-    print("32,126 pinned source-derived validation checks passed (3,649 named schemas).")
+    counts = json.loads((checkout / variants[2]).read_text(encoding="utf-8"))["expected"]
+    total = sum(counts.values()) + counts["extra"] + counts["tagged"]
+    print(f"{total:,} pinned source-derived validation checks passed ({counts['positive']:,} named schemas).")
 
 if __name__ == "__main__":
     Main()

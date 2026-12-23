@@ -1,0 +1,104 @@
+namespace openai
+
+pub struct AssistantManagedOptions {
+    pub reader: AdvancedEventReaderOptions = AdvancedEventReaderOptions {}
+    pub accumulator: AssistantAccumulatorLimits = AssistantAccumulatorLimits {}
+    pub headers: Vec<QueryParam> = []
+}
+pub linear struct AssistantManagedStream {
+    priv reader: AdvancedEventReader
+    priv collector: AssistantStreamCollector
+    priv ended: bool = false
+    priv failed: bool = false
+}
+priv fn OpenManagedAssistant(call: AdvancedCall,threadId: Option<str>,runId: Option<str>,options: AssistantManagedOptions) -> AssistantManagedStream
+    needs { http.Client } fails { AssistantStreamError } {
+    try { CheckAdvancedEventLimits(options.reader)? } catch { _ => fail AssistantStreamError.InvalidOptions }
+    for header in options.headers {
+        let name = std.text.ascii_lower_str(header.name)
+        if name == "openai-beta" || name == "accept" { fail AssistantStreamError.InvalidOptions }
+    }
+    let collector = AssistantStreamCollector.New(threadId,runId,options.accumulator)?
+    let fields: Map<str,std.json.Value> = Map.new()
+    fields.insert("stream",std.json.Value.Bool {value:true})
+    let opened = try {
+        let stream = call.clone().WithBodyFields(fields)?
+        stream.WithHeaders(options.headers).WithHeaders([QueryParam {name:"Accept",value:"text/event-stream"}]).Open()?
+    } catch { e => fail AssistantStreamError.Request {error:e} }
+    let reader = try { AdvancedEventReader.Open(move opened,options.reader)? }
+                 catch { e => fail AssistantStreamError.Reader {error:e} }
+    AssistantManagedStream {reader:move reader,collector:move collector}
+}
+pub fn AssistantManagedStream.CreateThreadAndRun(config: SdkConfig,request: BetaThreadsCreateAndRunRequest,
+    options: AssistantManagedOptions = AssistantManagedOptions {}) -> AssistantManagedStream
+    needs { http.Client } fails { AssistantStreamError } {
+    let call = try { PrepareBetaThreadsCreateAndRun(config,request)? } catch { e => fail AssistantStreamError.Request {error:e} }
+    OpenManagedAssistant(call,.None,.None,options)?
+}
+pub fn AssistantManagedStream.CreateRun(config: SdkConfig,threadId: str,request: BetaThreadsRunsCreateRequest,
+    query: Vec<QueryParam> = [], options: AssistantManagedOptions = AssistantManagedOptions {}) -> AssistantManagedStream
+    needs { http.Client } fails { AssistantStreamError } {
+    let call = try { PrepareBetaThreadsRunsCreate(config,threadId,request,query)? } catch { e => fail AssistantStreamError.Request {error:e} }
+    OpenManagedAssistant(call,.Some(threadId.clone()),.None,options)?
+}
+pub fn AssistantManagedStream.SubmitToolOutputs(config: SdkConfig,threadId: str,runId: str,request: BetaThreadsRunsSubmitToolOutputsRequest,
+    options: AssistantManagedOptions = AssistantManagedOptions {}) -> AssistantManagedStream
+    needs { http.Client } fails { AssistantStreamError } {
+    if request.toolOutputs.is_empty() { fail .InvalidOptions }
+    let calls: Set<str> = Set.new()
+    for output in request.toolOutputs {
+        let .Some(id) = output.toolCallId else { fail .InvalidOptions }
+        if id.is_empty() || output.output is .None || !calls.insert(id.clone()) { fail AssistantStreamError.InvalidOptions }
+    }
+    let call = try { PrepareBetaThreadsRunsSubmitToolOutputs(config,threadId,runId,request)? } catch { e => fail AssistantStreamError.Request {error:e} }
+    OpenManagedAssistant(call,.Some(threadId.clone()),.Some(runId.clone()),options)?
+}
+pub fn AssistantManagedStream.Close(move stream: AssistantManagedStream) needs { http.Client } {
+    let AssistantManagedStream {reader,..} = move stream
+    reader.Close()
+}
+pub fn AssistantManagedStream.Next(mut stream: AssistantManagedStream) -> Option<AdvBetaAssistantStreamEvent>
+    needs { http.Client } fails { AssistantStreamError } {
+    if stream.failed { fail .Incomplete }
+    if stream.ended { return .None }
+    let next = try { stream.reader.Next()? }
+               catch { e => { stream.failed = true; fail AssistantStreamError.Reader {error:e} } }
+    let .Some(event) = next else { stream.ended = true; return .None }
+    let typed = try { stream.collector.Accept(event)? }
+                catch { e => { stream.failed = true; fail e } }
+    .Some(typed)
+}
+pub fn AssistantManagedStream.Snapshot(stream: AssistantManagedStream) -> AssistantStreamCollector { stream.collector.clone() }
+pub fn AssistantManagedStream.LastTextDeltas(stream: AssistantManagedStream) -> Vec<str> { stream.collector.LastTextDeltas() }
+pub fn AssistantManagedStream.ReadState(stream: AssistantManagedStream) -> AdvancedEventReaderState { stream.reader.State() }
+pub fn AssistantManagedStream.FinalRun(stream: AssistantManagedStream) -> AdvBetaThreadsRun fails { AssistantStreamError } {
+    if !stream.ended || stream.failed { fail .Incomplete }
+    stream.collector.FinalRun()?
+}
+pub fn AssistantManagedStream.UntilDone(mut stream: AssistantManagedStream) -> AdvBetaThreadsRun
+    needs { http.Client } fails { AssistantStreamError } {
+    loop {
+        if stream.collector.ErrorSnapshot() is .Some(_) { fail .RemoteError }
+        if stream.Next()? is .None { break }
+    }
+    stream.FinalRun()?
+}
+
+pub fn AssistantManagedStream.GetFinalRun(mut stream: AssistantManagedStream) -> AdvBetaThreadsRun
+    needs { http.Client } fails { AssistantStreamError } {
+    stream.UntilDone()?
+}
+pub fn AssistantManagedStream.GetFinalMessages(mut stream: AssistantManagedStream) -> Vec<AdvBetaThreadsMessage>
+    needs { http.Client } fails { AssistantStreamError } {
+    let _ = stream.UntilDone()?
+    let result: Vec<AdvBetaThreadsMessage> = []
+    for row in stream.collector.MessageSnapshots() { result.push(row.Typed()?) }
+    result
+}
+pub fn AssistantManagedStream.GetFinalRunSteps(mut stream: AssistantManagedStream) -> Vec<AdvBetaThreadsRunsRunStep>
+    needs { http.Client } fails { AssistantStreamError } {
+    let _ = stream.UntilDone()?
+    let result: Vec<AdvBetaThreadsRunsRunStep> = []
+    for row in stream.collector.StepSnapshots() { result.push(row.Typed()?) }
+    result
+}

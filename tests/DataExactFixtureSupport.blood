@@ -1,0 +1,34 @@
+namespace exactmodels
+
+priv fn ExactFixtureEqual(left:std.json.Value,right:std.json.Value) -> bool {
+    if left.kind() != right.kind() { return false }
+    match left {
+        .Object {keys,values} => {
+            if right.len() != keys.len() { return false }
+            for i in 0..keys.len() {
+                if right.get_view(keys[i]) is .Some(value) {
+                    if !ExactFixtureEqual(values[i],value) { return false }
+                } else { return false }
+            }
+            true
+        },
+        .List {items} => {
+            if right.len() != items.len() { return false }
+            for i in 0..items.len() {
+                if right.at_view(i) is .Some(value) {
+                    if !ExactFixtureEqual(items[i],value) { return false }
+                } else { return false }
+            }
+            true
+        },
+        .Number {..} => left.as_f64() == right.as_f64(),
+        _ => std.json.encode(left) == std.json.encode(right),
+    }
+}
+
+priv fn CheckExact<T:std.Json>(raw:str) fails {std.json.Bad} {
+    let expected = std.json.decode<std.json.Value>(raw)?
+    let value = std.json.decode<T>(raw)?
+    let actual = std.json.decode<std.json.Value>(std.json.encode(value))?
+    assert ExactFixtureEqual(expected,actual)
+}

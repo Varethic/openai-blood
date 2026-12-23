@@ -1,0 +1,165 @@
+namespace sdkprovidertest
+
+@derive(std.Json)
+priv struct ProviderModel {pub id:str}
+
+priv shareable service ProviderFixtureCtrl {
+    fn count() -> u64;
+    fn invalidated() -> Vec<str>;
+}
+priv layer SdkProviderFixture(move tokens:Vec<str>, expectedScope:openai.SdkCredentialScope): openai.SdkCredentialProvider, ProviderFixtureCtrl {
+    let resolutions: std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    let invalidations: std.sync.Shared<std.sync.Mutex<Vec<str>>> = std.sync.Shared.new_mutex<Vec<str>>([])
+    fn resolve(origin:str,scope:openai.SdkCredentialScope) -> openai.SdkProvidedCredential fails {openai.SdkError} {
+        if origin!="https://example.test" || scope!=expectedScope {fail .InvalidConfig}
+        let index=resolutions.with_mutex(|mut n:u64| -> u64 {let i=n;n+=1;i})
+        if index>=tokens.len() {fail .InvalidConfig}
+        openai.SdkProvidedCredential {value:tokens[index].clone(),generation:.Some("generation-$index")}
+    }
+    fn invalidate(origin:str,scope:openai.SdkCredentialScope,generation:Option<str>) {
+        let tag=if origin=="https://example.test" && scope==expectedScope {generation ?? "missing"} else {"unexpected"}
+        invalidations.with_mutex(|mut v:Vec<str>| {v.push(tag.clone())})
+    }
+    fn count() -> u64 {resolutions.with_mutex(|mut n:u64| -> u64 {n})}
+    fn invalidated() -> Vec<str> {invalidations.with_mutex(|mut v:Vec<str>| -> Vec<str> {v.clone()})}
+}
+
+priv layer SdkProviderSequence(move statuses:Vec<u16>): http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let i=http.ClientStubCtrl.request_count()
+        if http.ClientStubCtrl.open_body_count()!=0 || i>=statuses.len() {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"fixture unexpected dispatch"}}}
+        let status=statuses[i]
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status,body:std.bytes.of_str(if status==200 {r#"{"id":"fixture"}"#} else {r#"{"error":{"code":"fixture-error","message":"fixture"}}"#})}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+priv fn ProviderClient(refresh:bool=false,maxRetries:u64=2) -> openai.SdkProviderClient fails {openai.SdkError} {
+    openai.NewSdkProviderClient(openai.SdkClientOptions {baseUrl:.Some("https://example.test/v1"),retryPolicy:.Some(openai.OpenAIRetryPolicy {maxRetries,jitter:false})},refresh)?
+}
+priv fn ProviderOp(method:http.Method=.Get,path:str="/models") -> openai.PreparedRequest<ProviderModel> {openai.PreparedRequest<ProviderModel> {method,path:path.clone()}}
+
+test "SdkProviderRefreshesCredentialOnEachActualTransportAttempt" {
+    let client=ProviderClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([503,429,200]),SdkProviderFixture(["fixture-a","fixture-b","fixture-c"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        assert client.Send(ProviderOp())?.id=="fixture"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==3 && ProviderFixtureCtrl.count()==3
+        assert requests[0].headers.get("Authorization")==.Some("Bearer fixture-a") && requests[1].headers.get("Authorization")==.Some("Bearer fixture-b") && requests[2].headers.get("Authorization")==.Some("Bearer fixture-c")
+        for i in 0..3u64 {assert requests[i].headers.get("X-Stainless-Retry-Count")==.Some("$i")}
+        assert ProviderFixtureCtrl.invalidated().len()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "SdkProvider401ReplayInvalidatesOnlyUsedGenerationAndStaysInAttempt" {
+    let client=ProviderClient(true,0)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([401,200]),SdkProviderFixture(["fixture-old","fixture-new"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        assert client.Send(ProviderOp())?.id=="fixture"
+        let invalidated=ProviderFixtureCtrl.invalidated()
+        let requests=http.ClientStubCtrl.requests()
+        assert invalidated==["generation-0"] && requests.len()==2
+        assert requests[0].headers.get("Authorization")==.Some("Bearer fixture-old") && requests[1].headers.get("Authorization")==.Some("Bearer fixture-new")
+        assert requests[0].headers.get("X-Stainless-Retry-Count")==.Some("0") && requests[1].headers.get("X-Stainless-Retry-Count")==.Some("0")
+        assert std.sim.ClockCtrl.sleeps()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([401,401]),SdkProviderFixture(["fixture-old","fixture-new"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        let got=try client.Send(ProviderOp())
+        assert got is .Err(.Status {error}) && error.statusCode==401
+        assert ProviderFixtureCtrl.invalidated()==["generation-0","generation-1"] && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "SdkProviderAuthReplayRemainsSafeForNonIdempotentMethods" {
+    let client=ProviderClient(true,0)?
+    let post=ProviderOp(.Post,"/responses")
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([401,200]),SdkProviderFixture(["fixture-old","fixture-new"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        let options=openai.SdkCallOptions {retryPolicy:.Some(openai.OpenAIRetryPolicy {retryNonIdempotent:true,maxRetries:0,jitter:false})}
+        assert (try client.Send(post,.Bearer,options)) is .Err(.Status {..})
+        assert ProviderFixtureCtrl.count()==1 && http.ClientStubCtrl.request_count()==1
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([401,200]),SdkProviderFixture(["fixture-old","fixture-new"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        let options=openai.SdkCallOptions {retryPolicy:.Some(openai.OpenAIRetryPolicy {retryNonIdempotent:true,maxRetries:0,jitter:false}),request:openai.RequestOptions {headers:[openai.QueryParam {name:"Idempotency-Key",value:"fixture-stable-key"}]}}
+        assert client.Send(post,.Bearer,options)?.id=="fixture"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests[0].headers.get("Idempotency-Key")==requests[1].headers.get("Idempotency-Key") && requests.len()==2
+    }
+}
+
+test "SdkProviderRejectsWrongScopeAndUnsafeOriginsBeforeResolution" {
+    let client=ProviderClient()?
+    assert client.Origin()=="https://example.test" && "$client"=="OpenAI provider client ([redacted])"
+    assert (try openai.NewSdkProviderClient(openai.SdkClientOptions {apiKey:.Some("fixture-forbidden")})) is .Err(openai.SdkError.InvalidConfig)
+    assert (try openai.NewSdkProviderClient(openai.SdkClientOptions {baseUrl:.Some("http://example.test/v1")})) is .Err(openai.SdkError.InvalidConfig)
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderFixture(["fixture-admin"],.Admin),std.sim.SimClockStore,std.sim.SimClock} {
+        for path in ["/models","/%6Frganization/users","https://evil.invalid/organization/users","/organization/../models"] {
+            assert (try client.Send(ProviderOp(.Get,path),.Admin)) is .Err(.InvalidRequest)
+        }
+        assert (try client.Send(ProviderOp(.Get,"/organization/users"),.Bearer)) is .Err(.InvalidRequest)
+        assert ProviderFixtureCtrl.count()==0 && http.ClientStubCtrl.request_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([200]),SdkProviderFixture(["fixture-admin"],.Admin),std.sim.SimClockStore,std.sim.SimClock} {
+        assert client.Send(ProviderOp(.Get,"/organization/users"),.Admin)?.id=="fixture"
+        assert http.ClientStubCtrl.requests()[0].headers.get("Authorization")==.Some("Bearer fixture-admin")
+    }
+}
+
+test "SdkProviderInvalidCredentialsFailClosedAndNo401ReplayByDefault" {
+    let client=ProviderClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderFixture(["invalid\nfixture"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try client.Send(ProviderOp())) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([401,200]),SdkProviderFixture(["fixture-only","unused"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try client.Send(ProviderOp())) is .Err(.Status {..})
+        assert http.ClientStubCtrl.request_count()==1 && ProviderFixtureCtrl.invalidated().len()==0
+    }
+}
+
+test "SdkProviderOpenSuccessRemainsOwnedAndCallerCanClose" {
+    let client=ProviderClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([200]),SdkProviderFixture(["fixture-stream"],.Bearer),std.sim.SimClockStore,std.sim.SimClock} {
+        let opened=client.Open(ProviderOp())?
+        assert opened.status==200 && http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move opened)
+        assert http.ClientStubCtrl.open_body_count()==0 && ProviderFixtureCtrl.count()==1
+    }
+}
+
+priv layer SlowSdkProvider: openai.SdkCredentialProvider needs {std.sys.Clock} {
+    fn resolve(_origin:str,_scope:openai.SdkCredentialScope) -> openai.SdkProvidedCredential fails {openai.SdkError} {
+        std.sys.Clock.sleep(std.time.Duration {ns:2_000_000_000})
+        openai.SdkProvidedCredential {value:"slow-fixture"}
+    }
+    fn invalidate(_origin:str,_scope:openai.SdkCredentialScope,_generation:Option<str>) {}
+}
+
+test "SdkProviderCredentialResolutionTimeCountsAgainstRetryDeadline" {
+    let client=openai.NewSdkProviderClient(openai.SdkClientOptions {baseUrl:.Some("https://example.test/v1"),retryPolicy:.Some(openai.OpenAIRetryPolicy {maxElapsedMs:500,jitter:false})})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SlowSdkProvider,std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try client.Send(ProviderOp())) is .Err(.Timeout {phase:.Total})
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "SdkProviderStaticCredentialsKeepAdminAndBearerDistinctAndEnvironmentIsExplicit" {
+    let entries:Vec<(str,str)>=[("OPENAI_ADMIN_KEY","fixture-admin"),("Token","unrecognized-fixture")]
+    let env=std.sys.EnvMap.from(entries)?
+    let credentials=provide {std.sys.Env.Fixed(move env)} {openai.SdkCredentialsFromEnvironment()?}
+    assert credentials.bearer.is_none() && "$credentials"=="SdkCredentialSet([redacted])"
+    let client=ProviderClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkProviderSequence([200]),openai.StaticSdkCredentialProvider(credentials.clone(),client.Origin()),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try client.Send(ProviderOp())) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==0
+        assert client.Send(ProviderOp(.Get,"/projects/example/roles"),.Admin)?.id=="fixture"
+        assert http.ClientStubCtrl.requests()[0].headers.get("Authorization")==.Some("Bearer fixture-admin")
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),openai.StaticSdkCredentialProvider(move credentials,"https://different.test"),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try client.Send(ProviderOp(.Get,"/organization/users"),.Admin)) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+    provide {std.sys.Env.Empty} {assert (try openai.SdkCredentialsFromEnvironment()) is .Err(openai.SdkError.InvalidConfig)}
+}

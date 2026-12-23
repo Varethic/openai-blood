@@ -133,3 +133,14 @@ The opt-in advanced and data wire-contract registries validate the declared
 pinned annotation graph before typed projection, retaining raw JSON and field
 presence without hidden fetching or executing Python. Media typed/reader/upload
 facades preserve owned body lifetimes and explicit acknowledged progress.
+
+### v0.14.0 scoped authentication, observers and strict lifecycle helpers
+
+`SdkProviderClient` retains an immutable endpoint and injects separate bearer or
+admin credential authority for each attempted send. Explicit refresh and retry
+honor replay safety. Observed configured sends report typed redacted retry and
+completion events and check cooperative cancellation without replaying a handed
+out body. The strict JSON Schema normalizer is shared by explicit native parse
+and stream helpers. Managed Agent/Assistant readers retain linear lifecycle,
+manual action correlation and ordered typed/raw snapshots. Exact data-native
+models and audited wire catalogs complement the permissive original interfaces.

@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 3958/3958 native SDK tests (fresh exact-name discovery/execution shards), 6/6 independent consumer tests, and type checking passed. Lint exited 0 with 126 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 4522/4522 native SDK tests (fresh exact-name discovery/execution shards), 10/10 independent consumer tests, and type checking passed. Lint exited 0 with 141 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -109,3 +109,29 @@ exact-name shards when the unfiltered compiler process exceeds memory. Match
 every explicit SDK test declaration one-to-one to the compiler-discovered native
 choice and require every test to pass (no omissions, refusals or skips), then
 exercise the separate public consumer. Do not count terminated processes as passes.
+
+### v0.14.0 scoped provider, observed calls and larger runtime baseline
+
+The scoped runtime checker now records 185 compiler-resolved signatures and
+actual definition hashes across 20 review groups (53 additions; all 132 prior
+symbols unchanged). It covers the new configured provider/observer and Azure
+options, strict media and schema codecs, Common/data exact shapes and managed
+Agent/Assistant stream ownership. The pinned toolchain reports zero drift.
+Revalidate these definitions and mapped SDK source files before upgrading;
+check/lint and complete offline native/consumer gates are still required.
+
+Use the portable sharded native gate when the compiler's unfiltered discovery
+or test process exceeds memory:
+
+```sh
+python -B tools/tests/TestNativeShards.py
+python -B tools/TestNativeShards.py --repo . --blood /path/to/blood --report-dir /path/to/new/offline-reports --chunk 160
+```
+
+It checks every explicit SDK test declaration against an exact compiler-native
+choice, requires disjoint execution/cache accounting and no failed, skipped or
+refused tests, and verifies a stable compiler graph, source and manifest hashes.
+It never treats a memory-killed subprocess as passing. Also run the separate
+consumer package and all source-generation/contract audit scripts. The
+AST-only `CheckTypeCrosswalk.py` verifies the exact pinned direct/alternate
+public-type mappings, not arbitrary runtime behavior or Pydantic semantics.

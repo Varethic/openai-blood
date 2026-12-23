@@ -11,8 +11,21 @@ priv struct WireFixture {
     pub alternatives: Vec<std.json.Value> = []
     pub discriminator: Option<str> = .None
 }
+@derive(std.Json, Copy)
+priv struct WireFixtureCounts {
+    pub positive: u64
+    pub alternatives: u64
+    pub omissions: u64
+    pub nullable: u64
+    pub nonnullable: u64
+    pub extra: u64
+    pub tagged: u64
+}
 @derive(std.Json)
-priv struct WireFixtures { pub valid: Vec<WireFixture> }
+priv struct WireFixtures {
+    pub valid: Vec<WireFixture>
+    pub expected: WireFixtureCounts
+}
 priv fn InvalidWireFixture(registry: AdvancedWireRegistry, typeName: str, wire: std.json.Value, options: AdvancedWireOptions = AdvancedWireOptions {}) -> bool
     fails { AdvancedWireError } {
     try { registry.ValidateValue(typeName,wire,options)?; false }
@@ -29,7 +42,7 @@ test "Every pinned Advanced wire schema accepts source-derived fixtures and enfo
         let catalog = std.sys.Fs.read_text("fixtures/AdvancedWireSchemas.json")?
         let registry = AdvancedWireRegistry.New(catalog)?
         let samples = std.json.decode<WireFixtures>(std.sys.Fs.read_text("fixtures/WireSchemaSamples.json")?)?
-        assert registry.Count() == samples.valid.len() && registry.Count() == 3649
+        assert registry.Count() == samples.valid.len() && registry.Count() == samples.expected.positive
         let positive: u64 = 0
         let alternatives: u64 = 0
         let omissions: u64 = 0
@@ -86,8 +99,8 @@ test "Every pinned Advanced wire schema accepts source-derived fixtures and enfo
             assert InvalidWireFixture(registry,fixture.typeName,dom,AdvancedWireOptions { rejectUnknownFields:true })?
             extra += 1
         }
-        assert positive == 3649 && alternatives == 2259 && omissions == 6156
-        assert nullable == 4184 && nonnullable == 7606 && extra == 3146 && tagged == 990
+        assert positive == samples.expected.positive && alternatives == samples.expected.alternatives && omissions == samples.expected.omissions
+        assert nullable == samples.expected.nullable && nonnullable == samples.expected.nonnullable && extra == samples.expected.extra && tagged == samples.expected.tagged
         std.sys.Stdio.write_out(std.bytes.of_str("Positive roots=${positive}, union arms=${alternatives}, missing required=${omissions}, nullable accepted=${nullable}, null rejected=${nonnullable}, extension preserved/rejected=${extra}, tag checks=${tagged}\n"))?
     }
 }

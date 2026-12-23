@@ -63,18 +63,17 @@ class Graph:
         if b:return self.Define(b)
         return self.Unknown(p,name)
     def IsTypedDict(self,p,cls,active=()):
-        if (p,cls.name) in active:return False
-        for base in cls.bases:
-            if self.res.bare(base).split('.')[-1]=='TypedDict':return True
-            b=self.res.bound(p,self.res.bare(base))
-            if b and b[2]=='class' and self.IsTypedDict(b[0],b[3],active+((p,cls.name),)):return True
-        return False
+        return self.res.IsTypedDict(p,cls,active)
+    def FunctionalRecord(self,p,decl):
+        return {key:{"name":key,"schema":self.Annotation(p,ann),"required":required}
+                for key,ann,required in self.res.FunctionalAnnotations(decl)}
     def Record(self,p,cls,active=()):
         by={}
         if (p,cls.name) in active:return by
         for base in cls.bases:
             b=self.res.bound(p,self.res.bare(base))
             if b and b[2]=='class': by.update(self.Record(b[0],b[3],active+((p,cls.name),)))
+            elif b and b[2]=='alias' and self.res.FunctionalTypedDict(b[3]):by.update(self.FunctionalRecord(b[0],b[3]))
         td=self.IsTypedDict(p,cls)
         total=not any(x.arg=='total' and isinstance(x.value,ast.Constant) and x.value.value is False for x in cls.keywords)
         for a in cls.body:
@@ -123,7 +122,10 @@ class Graph:
             fields=list(self.Record(p,x).values())
             row={'kind':'object','fields':fields}
         elif k=='alias':
-            row={'kind':'ref','items':[self.Annotation(p,x)]}
+            if self.res.FunctionalTypedDict(x):
+                row={'kind':'object','fields':list(self.FunctionalRecord(p,x).values())}
+            else:
+                row={'kind':'ref','items':[self.Annotation(p,x)]}
         else: raise ValueError(key)
         self.nodes[nid]=row
         return nid
@@ -256,7 +258,84 @@ def Fixtures(catalog):
         tests.append(test)
     return tests,excluded
 
-def TestCatalog(catalog):
+def FunctionalInherited(catalog, graph):
+    """Cross-check pinned functional TypedDict source and generated record policies."""
+    entries = []
+    for name, node in catalog["roots"].items():
+        binding = next((key for key, value in graph.named.items() if value == node), None)
+        if binding is None:
+            continue
+        p, klass = binding
+        entry = graph.res.bound(p, klass)
+        if entry is None or entry[2] != "class":
+            continue
+        cls = entry[3]
+        for base in cls.bases:
+            ref = graph.res.bound(p, graph.res.bare(base))
+            if not ref or ref[2] != "alias" or not graph.res.FunctionalTypedDict(ref[3]):
+                continue
+            # At the pinned revision each of these reserved-key bases declares
+            # exactly a nonrequired boolean 'async'. Reject source drift rather
+            # than silently continuing a fixture with incorrect assumptions.
+            declaration = ref[3]
+            keys = [k.value for k in declaration.args[1].keys]
+            assert keys == ["async"]
+            assert ast.unparse(declaration.args[1].values[0]) == "bool"
+            assert any(kw.arg == "total" and isinstance(kw.value, ast.Constant)
+                       and kw.value.value is False for kw in declaration.keywords)
+            fields = {f["name"]: f for f in Resolve(catalog["nodes"], node)["fields"]}
+            assert fields["async"]["required"] is False
+            assert Resolve(catalog["nodes"], fields["async"]["schema"])["kind"] == "boolean"
+            for ann in cls.body:
+                if not isinstance(ann, ast.AnnAssign) or not isinstance(ann.target, ast.Name):
+                    continue
+                # All direct inheritors at the exact pin are total=False.
+                assert any(kw.arg == "total" and isinstance(kw.value, ast.Constant)
+                           and kw.value.value is False for kw in cls.keywords)
+                source = ann.annotation
+                expected = isinstance(source, ast.Subscript) and ast.unparse(source.value) == "Required"
+                assert fields[ann.target.id]["required"] is expected, (name, ann.target.id)
+            entries.append(name)
+    assert len(entries) == 16 and len(set(entries)) == 16
+    return entries
+
+def FunctionalFixturesText(catalog, names):
+    lines = ["namespace openai"]
+    for name in names:
+        wire = Sample(catalog["nodes"], catalog["roots"][name])
+        assert "async" not in wire
+        omit = Encode(wire)
+        yes = Encode({**wire, "async": True})
+        no = Encode({**wire, "async": False})
+        null = Encode({**wire, "async": None})
+        required = next(f for f in Resolve(catalog["nodes"], catalog["roots"][name])["fields"] if f["required"])
+        missing = dict(wire)
+        del missing[required["name"]]
+        lines.append(f'''test "Functional TypedDict {name} preserves reserved optional bool and required fields" {{
+    let registry = AdvancedWireTestRegistry()?
+    let name = "{name}"
+    let omitted = registry.Decode(name,r#"{omit}"#)?
+    assert omitted.Presence([.Field {{ name:"async" }}]) is .Missing
+    let omittedModel = omitted.Project<{name}>()?
+    assert omittedModel.asyncValue is .None
+    let encoded = std.json.Value.parse(std.json.encode(omittedModel))?
+    assert encoded.get_view("async") is .None
+    let yes = registry.Decode(name,r#"{yes}"#)?.Project<{name}>()?
+    assert yes.asyncValue is .Some(true)
+    let yesWire = registry.Decode(name,std.json.encode(yes))?
+    assert yesWire.Presence([.Field {{ name:"async" }}]) is .Present {{ value }} && value is .Bool {{ value:true }}
+    let no = registry.Decode(name,r#"{no}"#)?.Project<{name}>()?
+    assert no.asyncValue is .Some(false)
+    let noWire = registry.Decode(name,std.json.encode(no))?
+    assert noWire.Presence([.Field {{ name:"async" }}]) is .Present {{ value }} && value is .Bool {{ value:false }}
+    assert try {{ let _ = registry.Decode(name,r#"{null}"#)?; false }}
+           catch {{ AdvancedWireError.InvalidValue {{ kind:.ExpectedBoolean,.. }} => true, other => fail other }}
+    assert try {{ let _ = registry.Decode(name,r#"{Encode(missing)}"#)?; false }}
+           catch {{ AdvancedWireError.InvalidValue {{ kind:.MissingField,.. }} => true, other => fail other }}
+}}''')
+    return "\n\n".join(lines)+"\n"
+
+def TestCatalog(catalog, functionalNames):
     names = [
         "AdvSharedDecisionQuestionInputPart", "AdvSharedDecisionQuestionInputImage",
         "AdvSharedParamsDecisionQuestionInputImage", "AdvSharedDecisionInputJSON",
@@ -266,6 +345,7 @@ def TestCatalog(catalog):
         "AdvRealtimeRealtimeToolsConfig", "AdvRealtimeClientSecretCreateParams",
         "AdvRealtimeClientSecretCreateResponse", "AdvSkillCreateParams",
     ]
+    names.extend(functionalNames)
     nodes = catalog["nodes"]
     selected={}
     def Include(i):
@@ -282,14 +362,23 @@ def TestCatalog(catalog):
         sample.append(node)
     return {"format":1,"pin":Pin,"roots":{k:selected[catalog["roots"][k]] for k in names},"nodes":sample}
 
-def TestCatalogText(catalog):
-    value=Encode(TestCatalog(catalog))
+def TestCatalogText(catalog, functionalNames):
+    value=Encode(TestCatalog(catalog,functionalNames))
     # Raw string literal prevents escapes becoming a second JSON encoding.
     assert '"#' not in value
     return 'namespace openai\n\npriv fn AdvancedWireTestRegistry() -> AdvancedWireRegistry fails { AdvancedWireError } {\n    AdvancedWireRegistry.New(r#"'+value+'"#)?\n}\n'
 
+def FixtureCounts(tests):
+    return dict(positive=len(tests),
+                alternatives=sum(len(f.get("alternatives", [])) for f in tests),
+                omissions=sum(len(f.get("mustPresent", [])) for f in tests),
+                nullable=sum(len(f.get("allowsNull", [])) for f in tests),
+                nonnullable=sum(len(f.get("rejectNull", [])) for f in tests),
+                extra=sum(bool(f.get("record")) for f in tests),
+                tagged=sum(isinstance(arm,dict) for f in tests if f.get("discriminator") for arm in f.get("alternatives", [])))
+
 def FixturesText(tests,excluded):
-    return '{"valid":[\n' + ",\n".join(Encode(f) for f in tests) + '\n],"excluded":'+Encode(excluded)+'}\n'
+    return '{"expected":'+Encode(FixtureCounts(tests))+',"valid":[\n' + ",\n".join(Encode(f) for f in tests) + '\n],"excluded":'+Encode(excluded)+'}\n'
 
 def Run():
     parser=argparse.ArgumentParser(description=__doc__)
@@ -303,9 +392,11 @@ def Run():
         source=VerifySource(args.source.resolve(),Path(tmp)/"source")
         graph,catalog=Build(source,args.sdk.resolve())
         valid,excluded=Fixtures(catalog)
+        functionalNames=FunctionalInherited(catalog,graph)
         files={"docs/AdvancedWireSchemas.json":CatalogText(catalog),
               "tools/Advanced/Fixtures/WireSchemaSamples.json":FixturesText(valid,excluded),
-               "tests/Advanced/WireValidationFixture.blood":TestCatalogText(catalog)}
+               "tests/Advanced/WireValidationFixture.blood":TestCatalogText(catalog,functionalNames),
+               "tests/Advanced/FunctionalTypedDictFixture.blood":FunctionalFixturesText(catalog,functionalNames)}
         if args.output:
             directory=args.output.resolve()
             if directory.exists() and (not directory.is_dir() or any(directory.iterdir())):
@@ -318,6 +409,8 @@ def Run():
                 actual=(args.sdk/path).read_text(encoding="utf-8")
                 if actual!=data:raise ValueError("Wire schema catalog or fixtures differ: "+path)
         print(f"{len(catalog['roots'])} named wire schemas, {len(catalog['nodes'])} nodes, {len(valid)} positive fixtures, {len(excluded)} excluded multipart-only/unsupported fixtures")
+        print("Functional TypedDict inheritors:", len(functionalNames))
+        print("Fixture counts:", FixtureCounts(valid))
         print("Unsupported JSON annotations:", dict(graph.unsupported))
 
 if __name__=="__main__":

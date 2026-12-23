@@ -1,0 +1,90 @@
+namespace openai
+
+@derive(std.Json)
+priv struct ChatTypedAnswerFixture {
+    priv answer: str
+}
+
+@derive(std.Json,Copy)
+priv struct ChatTypedArgsFixture {
+    priv number:i64
+}
+
+priv fn ParsedTypedChatFixture(body:str) -> CommonTypedChatCompletion fails {std.json.Bad} {
+    std.json.decode<CommonTypedChatCompletion>(body)?
+}
+
+test "TypedChatParseMultipleChoicesRefusalAndStrictToolArguments" {
+    let completion=ParsedTypedChatFixture(r##"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"answer\":\"yes\"}"}},{"index":1,"finish_reason":"stop","message":{"role":"assistant","content":"not JSON","refusal":"not appropriate"}},{"index":2,"finish_reason":"stop","message":{"role":"assistant","content":""}},{"index":3,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"f1","type":"function","function":{"name":"lookup","arguments":"{\"number\":42}"}},{"id":"f2","type":"function","function":{"name":"unknown","arguments":"not JSON"}},{"id":"c1","type":"custom","custom":{"name":"custom","input":"payload"}}]}}]}"##)?
+    let policy=TypedChatParsePolicy {parseContent:true,strictToolNames:["lookup"]}
+    let result=ParseTypedChatCompletion<ChatTypedAnswerFixture>(completion,policy)?
+    assert result.choices.len()==4
+    let .Some(answer)=result.choices[0].parsed else {assert false;return}
+    assert answer.answer=="yes"
+    assert result.choices[1].parsed.is_none()
+    assert result.choices[2].parsed.is_none()
+    assert result.choices[3].parsed.is_none()
+    assert result.choices[3].functionCalls.len()==2
+    let .Some(args)=result.choices[3].functionCalls[0].DecodeArguments<ChatTypedArgsFixture>(3)? else {assert false;return}
+    assert args.number==42
+    assert result.choices[3].functionCalls[1].parsedArguments.is_none()
+    assert (result.choices[3].choice.message.toolCalls??[]).len()==3
+    assert result.GetChoice(1).is_some()
+    assert result.GetChoice(7).is_none()
+}
+
+test "TypedChatParseFinishReasonAndStrictJsonErrors" {
+    let length=ParsedTypedChatFixture(r#"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":2,"finish_reason":"length","message":{"role":"assistant","content":"partial"}}]}"#)?
+    let filter=ParsedTypedChatFixture(r#"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":3,"finish_reason":"content_filter","message":{"role":"assistant","content":null}}]}"#)?
+    let malformed=ParsedTypedChatFixture(r#"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":1,"finish_reason":"stop","message":{"role":"assistant","content":"not JSON"}}]}"#)?
+    let invalidArgs=ParsedTypedChatFixture(r#"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":4,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"f","type":"function","function":{"name":"lookup","arguments":"{"}}]}}]}"#)?
+    let nullArgs=ParsedTypedChatFixture(r#"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":4,"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"f","type":"function","function":{"name":"lookup","arguments":"null"}}]}}]}"#)?
+    let policy=TypedChatParsePolicy {parseContent:true,strictToolNames:["lookup"]}
+    assert (try ParseTypedChatCompletion<ChatTypedAnswerFixture>(length,policy)) is .Err(TypedChatParseError.Length {choiceIndex:2,completion:.Some(_)})
+    assert (try ParseTypedChatCompletion<ChatTypedAnswerFixture>(filter,policy)) is .Err(TypedChatParseError.ContentFilter {choiceIndex:3,completion:.Some(_)})
+    assert (try ParseTypedChatCompletion<ChatTypedAnswerFixture>(malformed,policy)) is .Err(TypedChatParseError.InvalidContent {choiceIndex:1})
+    assert (try ParseTypedChatCompletion<ChatTypedAnswerFixture>(invalidArgs,policy)) is .Err(TypedChatParseError.InvalidArguments {choiceIndex:4,..})
+    let parsed=ParseTypedChatCompletion<ChatTypedAnswerFixture>(nullArgs,policy)?
+    assert parsed.choices[0].functionCalls[0].parsedArguments is .Some(std.json.Value.Null)
+    let disabled=ParseTypedChatCompletion<ChatTypedAnswerFixture>(malformed,TypedChatParsePolicy {})?
+    assert disabled.choices[0].parsed.is_none()
+}
+
+test "TypedChatParseStrictToolInputValidationAndSchemaNormalization" {
+    let schema=std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"number":{"type":"integer","default":null}}}"#)?
+    let tool=BuildStrictTypedChatTool("lookup",schema,.Some("fixture"))?
+    let nonstrict=std.json.decode<CommonTypedChatCompletionToolUnionParam>(r#"{"type":"function","function":{"name":"ordinary","strict":false}}"#)?
+    let custom=std.json.decode<CommonTypedChatCompletionToolUnionParam>(r#"{"type":"custom","custom":{"name":"fixture"}}"#)?
+    let good=BuildTypedChatParsePolicy(.Some([tool.clone()]),true)?
+    assert good.strictToolNames==["lookup"]
+    assert (try BuildTypedChatParsePolicy(.Some([nonstrict.clone()]),true)) is .Err(TypedChatParseError.InvalidTools)
+    assert (try BuildTypedChatParsePolicy(.Some([custom.clone()]),true)) is .Err(TypedChatParseError.InvalidTools)
+    let streamPolicy=BuildTypedChatParsePolicy(.Some([tool.clone(),nonstrict,custom]),true,.StreamAllowNonStrict)?
+    assert streamPolicy.strictToolNames==["lookup"]
+    let encoded=std.json.encode(tool)
+    assert encoded.contains(r#""additionalProperties":false"#)
+    assert encoded.contains(r#""required":["number"]"#)
+    assert !encoded.contains("default")
+    assert (try BuildStrictTypedChatTool("invalid name",schema)) is .Err(SdkError.InvalidRequest)
+}
+
+test "TypedChatParseActualPreparedRequestAndHelperHeader" {
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}]}"#)?
+    let format=ChatStrictResponseSchema {name:"Answer",schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"answer":{"type":"string"}}}"#)?}
+    let response=r##"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"answer\":\"ok\"}"}}]}"##
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,response))
+    provide {http.Client.Stub(move stub)} {
+        let parsed=CreateParsedTypedChatCompletion<ChatTypedAnswerFixture>(config,params,.Some(format))?
+        let .Some(answer)=parsed.choices[0].parsed else {assert false;return}
+        assert answer.answer=="ok"
+        let req=http.ClientStubCtrl.requests()[0]
+        assert req.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        if req.body is .Json(body) {
+            assert body.contains(r#""type":"json_schema""#)
+            assert body.contains(r#""strict":true"#)
+            assert body.contains(r#""additionalProperties":false"#)
+            assert body.contains(r#""required":["answer"]"#)
+        }else{assert false}
+    }
+}

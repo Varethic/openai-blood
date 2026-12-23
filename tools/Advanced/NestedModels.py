@@ -108,6 +108,39 @@ class Nested:
         if 'str' in types and all(t=='str' or t in self.wire_enums for t in types):return 'str'
         if all(t in ('i64','f64') for t in types) and types:return 'f64'
         return 'std.json.Value'
+    def FunctionalTypedDict(self,decl):
+        return isinstance(decl,ast.Call) and self.bare(decl.func).split('.')[-1]=='TypedDict' and len(decl.args)>1 and isinstance(decl.args[1],ast.Dict)
+    def TypedDictRequired(self,ann,total):
+        outer=ann
+        while isinstance(outer,ast.Subscript) and self.bare(outer.value).split('.')[-1]=='Annotated':
+            outer=self.args(outer)[0]
+        label=self.bare(outer.value).split('.')[-1] if isinstance(outer,ast.Subscript) else ''
+        return label=='Required' or (total and label!='NotRequired')
+    def TypedDictTotal(self,decl):
+        return not any(kw.arg=='total' and isinstance(kw.value,ast.Constant) and kw.value.value is False for kw in decl.keywords)
+    def FunctionalAnnotations(self,decl):
+        if not self.FunctionalTypedDict(decl):return []
+        fields=decl.args[1]
+        if not all(isinstance(key,ast.Constant) and isinstance(key.value,str) for key in fields.keys):
+            raise ValueError("Unexpected functional TypedDict keys")
+        total=self.TypedDictTotal(decl)
+        return [(key.value,ann,self.TypedDictRequired(ann,total)) for key,ann in zip(fields.keys,fields.values)]
+    def IsTypedDict(self,p,cls,active=()):
+        if (p,cls.name) in active:return False
+        for base in cls.bases:
+            if self.bare(base).split('.')[-1]=='TypedDict':return True
+            ref=self.bound(p,self.bare(base))
+            if not ref:continue
+            if ref[2]=='alias' and self.FunctionalTypedDict(ref[3]):return True
+            if ref[2]=='class' and self.IsTypedDict(ref[0],ref[3],active+((p,cls.name),)):return True
+        return False
+    def FunctionalRows(self,p,decl):
+        rows=[]
+        for key,ann,required in self.FunctionalAnnotations(decl):
+            optional=not required;null=self.nullable(ann);t=self.type(p,ann)
+            if optional and null:t='Option<'+t+'>'
+            rows.append(self.Field(key,self.camel(key),t,optional,not optional and null))
+        return rows
     def field_rows(self,p,cls,path=()):
         if (p,cls.name) in path:return []
         rows={}
@@ -115,8 +148,12 @@ class Nested:
             ref=self.bound(p,self.bare(base))
             if ref and ref[2]=='class':
                 for f in self.field_rows(ref[0],ref[3],path+((p,cls.name),)):rows[f.key]=f
-        tt=any(self.bare(b).endswith('TypedDict') for b in cls.bases) or p.endswith('_param.py') or p.endswith('_params.py') or any('Param' in self.bare(b) for b in cls.bases)
-        total=not any(kw.arg=='total' and isinstance(kw.value,ast.Constant) and kw.value.value is False for kw in cls.keywords)
+            elif ref and ref[2]=='alias' and self.FunctionalTypedDict(ref[3]):
+                for f in self.FunctionalRows(ref[0],ref[3]):rows[f.key]=f
+        # Preserve existing projection encodings for Pydantic models with historical
+        # *_param names. Exact wire presence is independently enforced by Graph.
+        tt=self.IsTypedDict(p,cls) or p.endswith('_param.py') or p.endswith('_params.py') or any('Param' in self.bare(b) for b in cls.bases)
+        total=self.TypedDictTotal(cls)
         for v in cls.body:
             if not isinstance(v,ast.AnnAssign) or not isinstance(v.target,ast.Name):continue
             k=v.target.id
@@ -124,15 +161,18 @@ class Nested:
             ann=v.annotation;wire=k
             for node in list(ast.walk(ann))+(list(ast.walk(v.value)) if v.value else []):
                 if isinstance(node,ast.keyword) and node.arg=='alias' and isinstance(node.value,ast.Constant) and isinstance(node.value.value,str):wire=node.value.value
-            wrappers=[self.bare(z.value).rsplit('.',1)[-1] for z in ast.walk(ann) if isinstance(z,ast.Subscript)]
             if tt:
-                optional=('NotRequired' in wrappers or (not total and 'Required' not in wrappers));null=self.nullable(ann)
+                optional=not self.TypedDictRequired(ann,total);null=self.nullable(ann)
             else:
                 optional=(isinstance(v.value,ast.Constant) and v.value.value is None) or self.nullable(ann)
                 null=False
             t=self.type(p,ann)
             if optional and null:t='Option<'+t+'>'
-            rows[wire]=self.Field(wire,self.camel(k),t,optional,not optional and null)
+            default=None
+            if not tt and isinstance(v.value,ast.Call) and self.bare(v.value.func).split('.')[-1] in ('Field','FieldInfo'):
+                factory=next((kw.value for kw in v.value.keywords if kw.arg=='default_factory'),None)
+                if factory and self.bare(factory)=='dict' and t.startswith('Map<'):default='Map.new()'
+            rows[wire]=self.Field(wire,self.camel(k),t,optional,not optional and null,default)
         return list(rows.values())
     def declare(self,b,depth=0):
         p,n,k,decl=b
@@ -143,6 +183,9 @@ class Nested:
         self.active.add(ident)
         try:
             if k=='alias':
+                if self.FunctionalTypedDict(decl):
+                    public=self.name(p,n);self.model_fields[public]=self.FunctionalRows(p,decl);self.aliases[ident]=public
+                    return public
                 from EnrichModels import literal_values
                 values=literal_values(decl)
                 if values:

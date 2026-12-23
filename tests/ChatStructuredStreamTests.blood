@@ -1,0 +1,131 @@
+namespace openai
+
+@derive(std.Json)
+priv struct TypedChatStreamAnswer {
+    priv answer:str
+}
+
+priv fn TypedChatStreamChunkFixture(choices:str) -> CommonTypedChatCompletionChunk fails {std.json.Bad} {
+    std.json.decode<CommonTypedChatCompletionChunk>("{\"id\":\"chat_fixture\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fixture\",\"choices\":$choices}")?
+}
+
+test "TypedChatParsedStreamAllPartialAndDoneContentRefusalLogprobs" {
+    let policy=TypedChatParsePolicy {parseContent:true}
+    let state=NewTypedChatParsedStream<TypedChatStreamAnswer>(policy)?
+    let first=TypedChatStreamChunkFixture(r##"[{"index":0,"delta":{"role":"assistant","content":"{\"answer\":"},"finish_reason":null,"logprobs":{"content":[{"token":"a","logprob":-0.2,"bytes":[97],"top_logprobs":[]}]}},{"index":1,"delta":{"role":"assistant","refusal":"No"},"finish_reason":null,"logprobs":{"refusal":[{"token":"N","logprob":-0.1,"bytes":[78],"top_logprobs":[]}]}}]"##)?
+    let events=state.Accept(first)?
+    assert events.len()==5
+    assert events[0] is .Chunk {..}
+    let .ContentDelta {choiceIndex,parsed,..}=events[1] else {assert false;return}
+    assert choiceIndex==0
+    let .Some(value)=parsed else {assert false;return}
+    assert std.json.encode(value)=="{}"
+    assert events[2] is .LogprobsContentDelta {choiceIndex:0,..}
+    assert events[3] is .RefusalDelta {choiceIndex:1,..}
+    assert events[4] is .LogprobsRefusalDelta {choiceIndex:1,..}
+    let second=TypedChatStreamChunkFixture(r##"[{"index":0,"delta":{"content":"\"yes\"}"},"finish_reason":"stop","logprobs":{"content":[{"token":"b","logprob":-0.1,"bytes":[98],"top_logprobs":[]}]}},{"index":1,"delta":{"refusal":" thanks"},"finish_reason":"stop"}]"##)?
+    let finalEvents=state.Accept(second)?
+    let contentDone:u64=0
+    let refusalDone:u64=0
+    let contentProbDone:u64=0
+    let refusalProbDone:u64=0
+    for event in finalEvents {
+        match event {
+            .ContentDone {choiceIndex,parsed,..}=>{
+                assert choiceIndex==0
+                let .Some(answer)=parsed else {assert false;return}
+                assert answer.answer=="yes"
+                contentDone+=1
+            },
+            .RefusalDone {choiceIndex,refusal}=>{assert choiceIndex==1 && refusal=="No thanks";refusalDone+=1},
+            .LogprobsContentDone {content,..}=>{assert content.len()==2;contentProbDone+=1},
+            .LogprobsRefusalDone {refusal,..}=>{assert refusal.len()==1;refusalProbDone+=1},
+            _=>{},
+        }
+    }
+    assert contentDone==1 && refusalDone==1 && contentProbDone==1 && refusalProbDone==1
+    let result=state.Finish()?
+    assert result.choices.len()==2
+    assert result.choices[0].parsed.is_some()
+    assert result.choices[1].parsed.is_none()
+}
+
+test "TypedChatParsedStreamFunctionArgumentDeltaAndToolTransition" {
+    let state=NewTypedChatParsedStream<TypedChatStreamAnswer>(TypedChatParsePolicy {strictToolNames:["lookup","other"]})?
+    let first=TypedChatStreamChunkFixture(r##"[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call1","type":"function","function":{"name":"lookup","arguments":"{\"city\":"}}]},"finish_reason":null}]"##)?
+    let events=state.Accept(first)?
+    let .FunctionArgumentsDelta {toolIndex,parsedArguments,argumentsDelta,..}=events[1] else {assert false;return}
+    assert toolIndex==0 && argumentsDelta==r#"{"city":"#
+    let .Some(prefix)=parsedArguments else {assert false;return}
+    assert std.json.encode(prefix)=="{}"
+    let second=TypedChatStreamChunkFixture(r##"[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Bangkok\"}"}},{"index":1,"id":"call2","type":"function","function":{"name":"other","arguments":"{\"x\":1"}}]},"finish_reason":null}]"##)?
+    let ev2=state.Accept(second)?
+    let done1:u64=0
+    for event in ev2 {
+        if event is .FunctionArgumentsDone {toolIndex,name,parsedArguments,..} {
+            assert toolIndex==0 && name=="lookup"
+            let .Some(value)=parsedArguments else {assert false;return}
+            assert std.json.encode(value)==r#"{"city":"Bangkok"}"#
+            done1+=1
+        }
+    }
+    assert done1==1
+    let third=TypedChatStreamChunkFixture(r##"[{"index":0,"delta":{"tool_calls":[{"index":1,"function":{"arguments":"}"}}]},"finish_reason":"tool_calls"}]"##)?
+    let ev3=state.Accept(third)?
+    let done2:u64=0
+    for event in ev3 {
+        if event is .FunctionArgumentsDone {toolIndex,name,parsedArguments,..} {
+            assert toolIndex==1 && name=="other"
+            let .Some(value)=parsedArguments else {assert false;return}
+            assert std.json.encode(value)==r#"{"x":1}"#
+            done2+=1
+        }
+    }
+    assert done2==1
+    let result=state.Finish()?
+    assert result.choices[0].functionCalls.len()==2
+}
+
+test "TypedChatParsedStreamLimitsAndPoisonedFinishes" {
+    let state=NewTypedChatParsedStream<TypedChatStreamAnswer>(TypedChatParsePolicy {parseContent:true})?
+    let length=TypedChatStreamChunkFixture(r#"[{"index":0,"delta":{"role":"assistant","content":"{"},"finish_reason":"length"}]"#)?
+    let rejected=try {let _=state.Accept(length)?;false} catch {TypedChatParseError.Length {choiceIndex:0,completion:.None}=>true,_=>?}
+    assert rejected
+    let poisoned=try {let _=state.Finish()?;false} catch {SdkError.InvalidResponse=>true,_=>?}
+    assert poisoned
+    let filter=TypedChatStreamChunkFixture(r#"[{"index":0,"delta":{"role":"assistant","content":null},"finish_reason":"content_filter"}]"#)?
+    let filtered=NewTypedChatParsedStream<TypedChatStreamAnswer>(TypedChatParsePolicy {strictToolNames:["lookup"]})?
+    assert (try {let _=filtered.Accept(filter)?;false} catch {TypedChatParseError.ContentFilter {choiceIndex:0,..}=>true,_=>?})
+    let malformed=NewTypedChatParsedStream<TypedChatStreamAnswer>(TypedChatParsePolicy {parseContent:true})?
+    let bad=TypedChatStreamChunkFixture(r#"[{"index":0,"delta":{"role":"assistant","content":"oops"},"finish_reason":null}]"#)?
+    assert (try {let _=malformed.Accept(bad)?;false} catch {TypedChatParseError.PartialJson {choiceIndex:0,..}=>true,_=>?})
+    let bounded=NewTypedChatParsedStream<TypedChatStreamAnswer>(TypedChatParsePolicy {},TypedChatStreamLimits {maxAccumulatedBytes:2})?
+    assert (try {let _=bounded.Accept(length)?;false} catch {TypedChatParseError.StreamLimit=>true,_=>?})
+}
+
+test "TypedChatParsedStreamActualPreparedRouteEarlyStopAndFinal" {
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let params=std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"stream":true}"#)?
+    let format=ChatStrictResponseSchema {name:"Answer",schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"answer":{"type":"string"}}}"#)?}
+    let chunk=TypedChatStreamChunkFixture(r##"[{"index":0,"delta":{"role":"assistant","content":"{\"answer\":\"ok\"}"},"finish_reason":"stop"}]"##)?
+    let body="data: ${std.json.encode(chunk)}\n\ndata: [DONE]\n\n"
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body)).with_chunk_size(3)
+    provide {http.Client.Stub(move stub)} {
+        let plan=PrepareParsedTypedChatStream<TypedChatStreamAnswer>(params,.Some(format))?
+        let count:u64=0
+        let outcome=plan.Stream(config) {event=>
+            count+=1
+            let _=event
+            true
+        }?
+        let .Some(final)=outcome else {assert false;return}
+        assert count==3
+        let .Some(value)=final.choices[0].parsed else {assert false;return}
+        assert value.answer=="ok"
+        assert http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.stream")
+        assert http.ClientStubCtrl.open_body_count()==0
+        let cancelled=plan.Stream(config) {event=>let _=event;false}?
+        assert cancelled.is_none()
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}

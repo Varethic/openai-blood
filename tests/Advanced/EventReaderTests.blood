@@ -1,0 +1,72 @@
+namespace openai
+
+priv fn EventReaderStub(text: str, media: str = "text/event-stream; charset=utf-8", chunk: u64 = 2) -> http.ClientStubConfig {
+    let headers = http.ClientHeaders.new()
+    headers.append("Content-Type",media) ?? ()
+    let route = http.StubRoute.ok(.Get,.Target { target:"/v1/events" },200,move headers,std.bytes.of_str(text))
+    http.ClientStubConfig { routes:[move route],chunk_size:chunk }
+}
+test "Advanced linear SSE iterator preserves split Unicode multiline events and done" {
+    let stub = EventReaderStub(": heartbeat\r\nid: event-1\r\nevent: message\r\ndata: {\"content\":\r\ndata: \"สวัสดี\"}\r\n\r\ndata: {\"next\":true}\n\ndata: [DONE]\n\n")
+    let config = SdkConfig { apiKey:"fixture",baseUrl:"https://example.test/v1" }
+    provide { http.Client.Stub(move stub) } {
+        let opened = OpenRaw(config,.Get,"/events",[],.Empty,.None)?
+        let reader = AdvancedEventReader.Open(move opened)?
+        defer reader.Close()
+        let .Some(first) = reader.Next()? else { fail SdkError.InvalidResponse }
+        assert first.eventType == "message" && first.eventId == .Some("event-1")
+        assert first.data.get("content")? is .Str { value:"สวัสดี" }
+        let .Some(second) = reader.Next()? else { fail SdkError.InvalidResponse }
+        assert second.data.get("next")? is .Bool { value:true }
+        assert reader.Next()? is .None && reader.State() == .Done && reader.Events() == 2
+        assert reader.Next()? is .None
+    }
+}
+test "Advanced linear SSE iterator distinguishes EOF, malformed frame and resource budget" {
+    let config = SdkConfig { apiKey:"fixture",baseUrl:"https://example.test/v1" }
+    let eofStub = EventReaderStub("data: {\"ok\":true}\n\n")
+    provide { http.Client.Stub(move eofStub) } {
+        let opened = OpenRaw(config,.Get,"/events",[],.Empty,.None)?
+        let reader = AdvancedEventReader.Open(move opened)?
+        defer reader.Close()
+        assert reader.Next()? is .Some(_)
+        assert reader.Next()? is .None && reader.State() == .EndOfStream
+    }
+    let malformedStub = EventReaderStub("data: not-json\n\n")
+    provide { http.Client.Stub(move malformedStub) } {
+        let opened = OpenRaw(config,.Get,"/events",[],.Empty,.None)?
+        let reader = AdvancedEventReader.Open(move opened)?
+        defer reader.Close()
+        assert try { let _ = reader.Next()?; false } catch { AdvancedEventReaderError.InvalidEvent => true, other => fail other }
+        assert reader.State() == .Failed
+        assert try { let _ = reader.Next()?; false } catch { AdvancedEventReaderError.AlreadyFailed => true, other => fail other }
+    }
+    let maximum = EventReaderStub("data: {}\n\ndata: {}\n\n", "text/event-stream", 500)
+    provide { http.Client.Stub(move maximum) } {
+        let opened = OpenRaw(config,.Get,"/events",[],.Empty,.None)?
+        let reader = AdvancedEventReader.Open(move opened,AdvancedEventReaderOptions { maxEvents:1 })?
+        defer reader.Close()
+        assert reader.Next()? is .Some(_)
+        assert try { let _ = reader.Next()?; false } catch { AdvancedEventReaderError.LimitExceeded => true, other => fail other }
+    }
+}
+test "Advanced linear SSE iterator consumes invalid media and enforces bytes before parsing" {
+    let config = SdkConfig { apiKey:"fixture",baseUrl:"https://example.test/v1" }
+    let media = EventReaderStub("{}", "application/json")
+    provide { http.Client.Stub(move media) } {
+        let opened = OpenRaw(config,.Get,"/events",[],.Empty,.None)?
+        assert try {
+            let reader = AdvancedEventReader.Open(move opened)?
+            reader.Close()
+            false
+        } catch { AdvancedEventReaderError.InvalidMediaType => true, other => fail other }
+    }
+    let budget = EventReaderStub("data: {}\n\n","text/event-stream",500)
+    provide { http.Client.Stub(move budget) } {
+        let opened = OpenRaw(config,.Get,"/events",[],.Empty,.None)?
+        let reader = AdvancedEventReader.Open(move opened,AdvancedEventReaderOptions { maxBytes:2 })?
+        defer reader.Close()
+        assert try { let _ = reader.Next()?; false } catch { AdvancedEventReaderError.LimitExceeded => true, other => fail other }
+        assert reader.Bytes() <= 2
+    }
+}

@@ -1,0 +1,145 @@
+namespace openai
+
+priv fn AssistantFixtureConfig() -> SdkConfig { SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"} }
+priv fn AssistantSse(kind: str, raw: str) -> str { "event: ${kind}\ndata: ${raw}\n\n" }
+priv fn AssistantRunFixture(status: str, threadId: str = "th", runId: str = "r", extra: str = "") -> str {
+    "{\"id\":${std.json.encode(runId)},\"assistant_id\":\"a\",\"created_at\":1,\"instructions\":\"fixture\",\"model\":\"fixture\",\"object\":\"thread.run\",\"parallel_tool_calls\":true,\"status\":${std.json.encode(status)},\"thread_id\":${std.json.encode(threadId)},\"tools\":[]${extra}}"
+}
+priv fn AssistantMessageFixture(id: str,status: str,content: str = "[]") -> str {
+    "{\"id\":${std.json.encode(id)},\"content\":${content},\"created_at\":1,\"object\":\"thread.message\",\"role\":\"assistant\",\"status\":${std.json.encode(status)},\"thread_id\":\"th\",\"run_id\":\"r\"}"
+}
+priv fn AssistantStepFixture(status: str, details: str = r#"{"type":"tool_calls","tool_calls":[]}"#) -> str {
+    "{\"id\":\"step\",\"assistant_id\":\"a\",\"created_at\":1,\"object\":\"thread.run.step\",\"run_id\":\"r\",\"status\":${std.json.encode(status)},\"step_details\":${details},\"thread_id\":\"th\",\"type\":\"tool_calls\"}"
+}
+priv fn AssistantStreamStub(path: str, stream: str) -> http.ClientStubConfig {
+    let headers = http.ClientHeaders.new()
+    headers.append("Content-Type","text/event-stream") ?? ()
+    let route = http.StubRoute.ok(.Post,.Target {target:path.clone()},200,move headers,std.bytes.of_str(stream))
+    http.ClientStubConfig {routes:[move route],chunk_size:9}
+}
+priv fn AssistantFixtureEvent(kind: str,raw: str) -> AdvancedStreamEvent fails { std.json.Bad } {
+    AdvancedStreamEvent {eventType:kind.clone(),data:std.json.Value.parse(raw)?}
+}
+
+test "Assistant managed stream accumulates indexed text and tool arguments then replaces snapshots with authoritative terminal events" {
+    let wire = AssistantSse("thread.run.created",AssistantRunFixture("queued"))
+    wire.push(AssistantSse("thread.message.created",AssistantMessageFixture("m","in_progress")))
+    wire.push(AssistantSse("thread.run.step.created",AssistantStepFixture("in_progress")))
+    wire.push(AssistantSse("thread.message.delta",r#"{"id":"m","object":"thread.message.delta","delta":{"content":[{"index":0,"type":"text","text":{"value":"hel","annotations":[]}}]}}"#))
+    wire.push(AssistantSse("thread.run.step.delta",r#"{"id":"step","object":"thread.run.step.delta","delta":{"step_details":{"type":"tool_calls","tool_calls":[{"index":0,"id":"c","type":"function","function":{"name":"f","arguments":"{\"x\":"}}]}}}"#))
+    wire.push(AssistantSse("thread.message.delta",r#"{"id":"m","object":"thread.message.delta","delta":{"content":[{"index":0,"type":"text","text":{"value":"lo"}}]}}"#))
+    wire.push(AssistantSse("thread.run.step.delta",r#"{"id":"step","object":"thread.run.step.delta","delta":{"step_details":{"type":"tool_calls","tool_calls":[{"index":0,"type":"function","function":{"arguments":"1}"}}]}}}"#))
+    wire.push(AssistantSse("thread.message.completed",AssistantMessageFixture("m","completed",r#"[{"type":"text","text":{"value":"hello","annotations":[]}}]"#)))
+    wire.push(AssistantSse("thread.run.step.completed",AssistantStepFixture("completed",r#"{"type":"tool_calls","tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{\"x\":1}","output":"fixture"}}]}"#)))
+    wire.push(AssistantSse("thread.run.completed",AssistantRunFixture("completed")))
+    wire.push("event: done\ndata: [DONE]\n\n")
+    provide { http.Client.Stub(AssistantStreamStub("/v1/threads/th/runs",wire)) } {
+        {
+            let stream = AssistantManagedStream.CreateRun(AssistantFixtureConfig(),"th",BetaThreadsRunsCreateRequest {assistantId:"a"})?
+            defer stream.Close()
+            assert stream.Next()? is .Some(_)
+            assert stream.Next()? is .Some(_)
+            assert stream.Next()? is .Some(_)
+            assert stream.Next()? is .Some(_) && stream.LastTextDeltas() == ["hel"]
+            assert stream.Next()? is .Some(_)
+            assert stream.Next()? is .Some(_) && stream.LastTextDeltas() == ["lo"]
+            assert stream.Next()? is .Some(_)
+            let snapshot = stream.Snapshot()
+            let .Some(message) = snapshot.CurrentMessage() else { fail SdkError.InvalidResponse }
+            let text = std.json.decode<Vec<std.json.Value>>(message.raw.get("content")?.encode())?
+            assert text[0].get("text")?.get("value")? is .Str {value:"hello"}
+            let .Some(step) = snapshot.CurrentStep() else { fail SdkError.InvalidResponse }
+            let tools = step.ToolCalls()?
+            assert tools.len() == 1 && tools[0].value.get("function")?.get("arguments")? is .Str {value:"{\"x\":1}"}
+            assert stream.UntilDone()?.status.value == "completed" && stream.ReadState() == .Done
+            let done = stream.Snapshot()
+            let messages = done.MessageSnapshots()
+            let steps = done.StepSnapshots()
+            assert messages.len() == 1 && messages[0].terminal && messages[0].Typed()?.status == "completed"
+            assert steps.len() == 1 && steps[0].terminal && steps[0].Typed()?.status == "completed"
+            assert done.CurrentStep() is .None
+            assert stream.GetFinalMessages()?.len() == 1 && stream.GetFinalRunSteps()?.len() == 1
+            assert stream.GetFinalRun()?.id == "r"
+            assert steps[0].ToolCalls()?[0].value.get("function")?.get("output")? is .Str {value:"fixture"}
+            let requests = http.ClientStubCtrl.requests()
+            let .Json {data} = requests[0].body else { fail SdkError.InvalidResponse }
+            assert requests.len() == 1 && requests[0].headers.get("OpenAI-Beta") == .Some("assistants=v2")
+            assert std.json.Value.parse(data)?.get("stream")? is .Bool {value:true}
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "Assistant managed create-and-run and explicit submit-tool-outputs use separate source streaming routes" {
+    let text = AssistantSse("thread.created",r#"{"id":"th","object":"thread","created_at":1,"metadata":{}}"#)
+    text.push(AssistantSse("thread.run.created",AssistantRunFixture("queued")))
+    text.push(AssistantSse("thread.run.requires_action",AssistantRunFixture("requires_action", "th","r",
+        r#","required_action":{"type":"submit_tool_outputs","submit_tool_outputs":{"tool_calls":[{"id":"c","type":"function","function":{"name":"f","arguments":"{}"}}]}}"#)))
+    text.push("data: [DONE]\n\n")
+    provide { http.Client.Stub(AssistantStreamStub("/v1/threads/runs",text)) } {
+        {
+            let stream = AssistantManagedStream.CreateThreadAndRun(AssistantFixtureConfig(),BetaThreadsCreateAndRunRequest {assistantId:"a"})?
+            defer stream.Close()
+            let run = stream.UntilDone()?
+            assert run.status.value == "requires_action" && run.requiredAction is .Some(_)
+            assert http.ClientStubCtrl.request_count() == 1
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    let complete = AssistantSse("thread.run.completed",AssistantRunFixture("completed"))
+    complete.push("data: [DONE]\n\n")
+    provide { http.Client.Stub(AssistantStreamStub("/v1/threads/th/runs/r/submit_tool_outputs",complete)) } {
+        {
+            let request = BetaThreadsRunsSubmitToolOutputsRequest {toolOutputs:[AdvBetaThreadsRunSubmitToolOutputsParamsToolOutput {toolCallId:.Some("c"),output:.Some("caller result")}]}
+            let stream = AssistantManagedStream.SubmitToolOutputs(AssistantFixtureConfig(),"th","r",request)?
+            defer stream.Close()
+            assert stream.UntilDone()?.status.value == "completed"
+            let requests = http.ClientStubCtrl.requests()
+            assert requests.len() == 1
+            let .Json {data} = requests[0].body else { fail SdkError.InvalidResponse }
+            let body = std.json.Value.parse(data)?
+            assert body.get("stream")? is .Bool {value:true}
+            assert body.get("tool_outputs")? == std.json.Value.parse(r#"[{"output":"caller result","tool_call_id":"c"}]"#)?
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "Assistant collector associates interleaved messages, rejects missing snapshots and cross-run events" {
+    let collector = AssistantStreamCollector.New(.Some("th"),.Some("r"))?
+    let _ = collector.Accept(AssistantFixtureEvent("thread.message.created",AssistantMessageFixture("m1","in_progress"))?)?
+    let _ = collector.Accept(AssistantFixtureEvent("thread.message.created",AssistantMessageFixture("m2","in_progress"))?)?
+    let _ = collector.Accept(AssistantFixtureEvent("thread.message.delta",r#"{"id":"m1","object":"thread.message.delta","delta":{"content":[{"index":0,"type":"text","text":{"value":"first"}}]}}"#)?)?
+    assert collector.CurrentMessage() is .Some(row) && row.id == "m1"
+    assert collector.MessageSnapshots().len() == 2
+    assert collector.LastTextDeltas() == ["first"]
+    assert try { let _ = collector.Accept(AssistantFixtureEvent("thread.message.delta",r#"{"id":"missing","object":"thread.message.delta","delta":{}}"#)?)?; false }
+           catch { AssistantStreamError.MissingSnapshot => true, other => fail other }
+    assert try { let _ = collector.Accept(AssistantFixtureEvent("thread.run.created",AssistantRunFixture("queued","other","r"))?)?; false }
+           catch { AssistantStreamError.WrongThread => true, other => fail other }
+    assert try { let _ = collector.Accept(AssistantFixtureEvent("thread.run.created",AssistantRunFixture("queued","th","other"))?)?; false }
+           catch { AssistantStreamError.WrongRun => true, other => fail other }
+    let unknown = collector.Accept(AssistantFixtureEvent("thread.future",r#"{"kind":"unknown"}"#)?)?
+    assert unknown.value.get("event")? is .Str {value:"thread.future"}
+    assert try { let _ = collector.FinalRun()?; false } catch { AssistantStreamError.Incomplete => true, other => fail other }
+}
+test "Assistant managed streams distinguish incomplete EOF and remote errors and close handles" {
+    let incomplete = AssistantSse("thread.run.created",AssistantRunFixture("queued"))
+    provide { http.Client.Stub(AssistantStreamStub("/v1/threads/th/runs",incomplete)) } {
+        {
+            let stream = AssistantManagedStream.CreateRun(AssistantFixtureConfig(),"th",BetaThreadsRunsCreateRequest {assistantId:"a"})?
+            defer stream.Close()
+            assert try { let _ = stream.UntilDone()?; false } catch { AssistantStreamError.Incomplete => true, other => fail other }
+            assert stream.ReadState() == .EndOfStream
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    let errorWire = AssistantSse("error",r#"{"error":{"message":"fixture","type":"api_error"}}"#)
+    provide { http.Client.Stub(AssistantStreamStub("/v1/threads/th/runs",errorWire)) } {
+        {
+            let stream = AssistantManagedStream.CreateRun(AssistantFixtureConfig(),"th",BetaThreadsRunsCreateRequest {assistantId:"a"})?
+            defer stream.Close()
+            assert try { let _ = stream.UntilDone()?; false } catch { AssistantStreamError.RemoteError => true, other => fail other }
+            assert stream.Snapshot().ErrorSnapshot() is .Some(_)
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

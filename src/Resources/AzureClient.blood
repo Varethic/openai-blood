@@ -17,15 +17,15 @@ pub fn NewAzureClient(settings: AzureSettings, credential: AzureCredential) -> A
 
 /// Reads Azure-specific credentials only. Call this explicitly to opt into ambient environment.
 /// A custom host must still be authorized through an exact HTTPS origin argument.
-pub fn AzureClientFromEnvironment(deployment: Option<str> = .None, trustedCustomOrigin: Option<str> = .None) -> AzureClient needs { std.sys.Env } fails { SdkError } {
-    let .Some(endpoint) = std.sys.Env.var_non_empty("AZURE_OPENAI_ENDPOINT") else { fail .InvalidConfig }
-    let .Some(version) = std.sys.Env.var_non_empty("OPENAI_API_VERSION") else { fail .InvalidConfig }
-    let credential: AzureCredential = if std.sys.Env.var_non_empty("AZURE_OPENAI_AD_TOKEN") is .Some(token) {
-        .Entra { token: token.clone() }
-    } else if std.sys.Env.var_non_empty("AZURE_OPENAI_API_KEY") is .Some(key) {
-        .ApiKey { value: key.clone() }
-    } else { fail SdkError.InvalidConfig }
-    NewAzureClient(AzureSettings { location: .Resource { endpoint: endpoint.clone(), deployment: deployment.clone() }, apiVersion: version.clone(), trustedCustomOrigin: trustedCustomOrigin.clone() }, credential)?
+pub fn AzureClientFromEnvironment(deployment: Option<str> = .None, trustedCustomOrigin: Option<str> = .None, defaults:AzureDefaults = AzureDefaults {}) -> AzureClient needs { std.sys.Env } fails { SdkError } {
+    let connection=ResolveAzureFromEnvironment(deployment,trustedCustomOrigin,defaults)?
+    let credential:AzureCredential=if ReadConfigEnvironment("AZURE_OPENAI_AD_TOKEN")? is .Some(token) {
+        .Entra {token:token.clone()}
+    } else if ReadConfigEnvironment("AZURE_OPENAI_API_KEY")? is .Some(key) {
+        .ApiKey {value:key.clone()}
+    } else {fail SdkError.InvalidConfig}
+    CheckAzureCredential(credential)?
+    AzureClient {connection,credential:move credential}
 }
 
 pub fn AzureClient.WithCredential(client: AzureClient, credential: AzureCredential) -> AzureClient fails { SdkError } {
@@ -41,7 +41,9 @@ priv fn BuildAzureUnauthenticated<T>(connection: AzureConnection, op: PreparedRe
     let query = AzureVersionQuery(connection.version, call.query)?
     call.path = path
     call.query = query
-    let req = BuildPreparedRequest(call, SdkConfig { baseUrl: connection.root.clone(), apiKey: "azure-auth-pending" })?
+    CheckAzureHeaders(call.headers)?
+    if call.maxResponseBytes is .None {call.maxResponseBytes=connection.defaults.maxResponseBytes}
+    let req = BuildPreparedRequest(call, AzureDefaultConfig(connection.root,connection.defaults))?
     req.headers.remove("Authorization")
     req.headers.remove("api-key")
     req

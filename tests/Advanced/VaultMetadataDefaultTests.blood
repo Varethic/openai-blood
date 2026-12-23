@@ -1,0 +1,19 @@
+namespace openai
+
+test "Vault credential source default factory supplies an empty metadata map to canonical and endpoint records" {
+    let registry = AdvancedWireTestRegistry()?
+    let raw = r#"{"id":"fixture","auth":{"mcp_server_url":"fixture","type":"mcp_oauth"},"created_at":1,"name":"fixture","object":"vault.credential","updated_at":1,"vault_id":"fixture"}"#
+    let checked = registry.Decode("AdvBetaAgentsVaultsCredential",raw)?
+    assert checked.Presence([.Field { name:"metadata" }]) is .Missing
+    assert checked.Project<AdvBetaAgentsVaultsCredential>()?.metadata.len() == 0
+    assert checked.Project<BetaAgentsVaultsCredentialsCreateResult>()?.metadata.len() == 0
+    assert checked.Project<BetaAgentsVaultsCredentialsRetrieveResult>()?.metadata.len() == 0
+    assert checked.Project<BetaAgentsVaultsCredentialsUpdateResult>()?.metadata.len() == 0
+    assert checked.Project<BetaAgentsVaultsCredentialsListResult>()?.metadata.len() == 0
+    let populated = r#"{"id":"fixture","auth":{"mcp_server_url":"fixture","type":"mcp_oauth"},"created_at":1,"metadata":{"fixture":"value"},"name":"fixture","object":"vault.credential","updated_at":1,"vault_id":"fixture"}"#
+    let withMetadata = registry.Decode("AdvBetaAgentsVaultsCredential",populated)?.Project<AdvBetaAgentsVaultsCredential>()?
+    assert withMetadata.metadata.lookup("fixture") is .Some(value) && value=="value"
+    let null = r#"{"id":"fixture","auth":{"mcp_server_url":"fixture","type":"mcp_oauth"},"created_at":1,"metadata":null,"name":"fixture","object":"vault.credential","updated_at":1,"vault_id":"fixture"}"#
+    assert try { let _ = registry.Decode("AdvBetaAgentsVaultsCredential",null)?; false }
+           catch { AdvancedWireError.InvalidValue { kind:.ExpectedObject,.. } => true, other => fail other }
+}

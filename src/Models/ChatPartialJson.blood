@@ -1,0 +1,234 @@
+namespace openai
+
+/// Limits are charged per parse of the accumulated JSON string. A caller
+/// may choose lower limits; hard caps prevent an unbounded parser request.
+@derive(Copy)
+pub struct ChatPartialJsonLimits {
+    pub maxBytes: u64 = 1048576
+    pub maxDepth: u64 = 64
+    pub maxNodes: u64 = 50000
+}
+
+@derive(Copy)
+pub enum ChatPartialJsonError {
+    Malformed { offset: u64 },
+    Limit,
+}
+
+pub struct ChatPartialJsonResult {
+    pub parsed: Option<std.json.Value>
+    pub complete: bool
+    pub consumedBytes: u64
+}
+
+priv struct ChatJsonPrefixReader {
+    priv text: str
+    priv at: u64 = 0
+    priv nodes: u64 = 0
+    priv limits: ChatPartialJsonLimits
+}
+
+priv enum ChatJsonPrefixValue {
+    Pending,
+    Parsed { value:std.json.Value, complete:bool },
+}
+
+priv fn ChatJsonWhitespace(byte:u8) -> bool { byte==32 || byte==9 || byte==10 || byte==13 }
+
+priv fn ChatJsonSkip(mut reader:ChatJsonPrefixReader) {
+    while reader.at<reader.text.len() && ChatJsonWhitespace(reader.text.byte(reader.at)) {reader.at+=1}
+}
+
+priv fn ChatJsonDigit(byte:u8) -> bool {byte>=48 && byte<=57}
+
+priv fn ChatJsonHex(byte:u8) -> bool {
+    ChatJsonDigit(byte) || (byte>=65 && byte<=70) || (byte>=97 && byte<=102)
+}
+
+priv fn ChatJsonComplete(value:std.json.Value) -> ChatJsonPrefixValue {
+    .Parsed {value:value.clone(),complete:true}
+}
+
+priv fn ChatJsonReadString(mut reader:ChatJsonPrefixReader) -> Option<str> fails {ChatPartialJsonError} {
+    let start=reader.at
+    if reader.text.byte(reader.at)!=34 {fail .Malformed {offset:reader.at}}
+    reader.at+=1
+    while reader.at<reader.text.len() {
+        let byte=reader.text.byte(reader.at)
+        reader.at+=1
+        if byte==34 {
+            let raw="${reader.text[start..reader.at]}"
+            return .Some(try {std.json.decode<str>(raw)?} catch {_=>fail ChatPartialJsonError.Malformed {offset:start}})
+        }
+        if byte<32 {fail .Malformed {offset:reader.at-1}}
+        if byte==92 {
+            if reader.at==reader.text.len(){return .None}
+            let escape=reader.text.byte(reader.at)
+            reader.at+=1
+            if escape==117 {
+                for _ in 0..4 {
+                    if reader.at==reader.text.len(){return .None}
+                    if !ChatJsonHex(reader.text.byte(reader.at)){fail .Malformed {offset:reader.at}}
+                    reader.at+=1
+                }
+            } else if !(escape==34 || escape==92 || escape==47 || escape==98 || escape==102 || escape==110 || escape==114 || escape==116) {
+                fail .Malformed {offset:reader.at-1}
+            }
+        }
+    }
+    .None
+}
+
+priv fn ChatJsonValueFromRange(reader:ChatJsonPrefixReader,start:u64) -> std.json.Value fails {ChatPartialJsonError} {
+    let raw="${reader.text[start..reader.at]}"
+    try {std.json.decode<std.json.Value>(raw)?} catch {_=>fail ChatPartialJsonError.Malformed {offset:start}}
+}
+
+priv fn ChatJsonReadLiteral(mut reader:ChatJsonPrefixReader,literal:str,value:std.json.Value) -> ChatJsonPrefixValue fails {ChatPartialJsonError} {
+    for i in 0..literal.len() {
+        if reader.at==reader.text.len(){return .Pending}
+        if reader.text.byte(reader.at)!=literal.byte(i){fail .Malformed {offset:reader.at}}
+        reader.at+=1
+    }
+    ChatJsonComplete(value)
+}
+
+priv fn ChatJsonReadNumber(mut reader:ChatJsonPrefixReader) -> ChatJsonPrefixValue fails {ChatPartialJsonError} {
+    let start=reader.at
+    if reader.text.byte(reader.at)==45 {
+        reader.at+=1
+        if reader.at==reader.text.len(){return .Pending}
+    }
+    let first=reader.text.byte(reader.at)
+    if first==48 {
+        reader.at+=1
+        if reader.at<reader.text.len() && ChatJsonDigit(reader.text.byte(reader.at)){fail .Malformed {offset:reader.at}}
+    } else {
+        if !ChatJsonDigit(first){fail .Malformed {offset:reader.at}}
+        while reader.at<reader.text.len() && ChatJsonDigit(reader.text.byte(reader.at)){reader.at+=1}
+    }
+    if reader.at<reader.text.len() && reader.text.byte(reader.at)==46 {
+        reader.at+=1
+        if reader.at==reader.text.len(){return .Pending}
+        if !ChatJsonDigit(reader.text.byte(reader.at)){fail .Malformed {offset:reader.at}}
+        while reader.at<reader.text.len() && ChatJsonDigit(reader.text.byte(reader.at)){reader.at+=1}
+    }
+    if reader.at<reader.text.len() && (reader.text.byte(reader.at)==101 || reader.text.byte(reader.at)==69) {
+        reader.at+=1
+        if reader.at==reader.text.len(){return .Pending}
+        if reader.text.byte(reader.at)==43 || reader.text.byte(reader.at)==45 {
+            reader.at+=1
+            if reader.at==reader.text.len(){return .Pending}
+        }
+        if !ChatJsonDigit(reader.text.byte(reader.at)){fail .Malformed {offset:reader.at}}
+        while reader.at<reader.text.len() && ChatJsonDigit(reader.text.byte(reader.at)){reader.at+=1}
+    }
+    ChatJsonComplete(ChatJsonValueFromRange(reader,start)?)
+}
+
+priv fn ChatJsonList(values:Vec<std.json.Value>,complete:bool) -> ChatJsonPrefixValue fails {ChatPartialJsonError} {
+    let value=try {std.json.decode<std.json.Value>(std.json.encode(values))?} catch {_=>fail ChatPartialJsonError.Limit}
+    .Parsed {value,complete}
+}
+
+priv fn ChatJsonObject(values:Map<str,std.json.Value>,complete:bool) -> ChatJsonPrefixValue fails {ChatPartialJsonError} {
+    let value=try {std.json.decode<std.json.Value>(std.json.encode(values))?} catch {_=>fail ChatPartialJsonError.Limit}
+    .Parsed {value,complete}
+}
+
+priv fn ChatJsonReadList(mut reader:ChatJsonPrefixReader,depth:u64) -> ChatJsonPrefixValue fails {ChatPartialJsonError} {
+    reader.at+=1
+    ChatJsonSkip(mut reader)
+    let values:Vec<std.json.Value>=[]
+    if reader.at==reader.text.len(){return ChatJsonList(values,false)?}
+    if reader.text.byte(reader.at)==93 {reader.at+=1;return ChatJsonList(values,true)?}
+    loop {
+        match ChatJsonReadValue(mut reader,depth+1)? {
+            .Pending => return ChatJsonList(values,false)?,
+            .Parsed {value,complete}=>{
+                values.push(value.clone())
+                if !complete{return ChatJsonList(values,false)?}
+            },
+        }
+        ChatJsonSkip(mut reader)
+        if reader.at==reader.text.len(){return ChatJsonList(values,false)?}
+        let byte=reader.text.byte(reader.at)
+        reader.at+=1
+        if byte==93{return ChatJsonList(values,true)?}
+        if byte!=44{fail .Malformed {offset:reader.at-1}}
+        ChatJsonSkip(mut reader)
+        if reader.at==reader.text.len(){return ChatJsonList(values,false)?}
+        if reader.text.byte(reader.at)==93{fail .Malformed {offset:reader.at}}
+    }
+}
+
+priv fn ChatJsonReadObject(mut reader:ChatJsonPrefixReader,depth:u64) -> ChatJsonPrefixValue fails {ChatPartialJsonError} {
+    reader.at+=1
+    ChatJsonSkip(mut reader)
+    let values=Map.new<str,std.json.Value>()
+    if reader.at==reader.text.len(){return ChatJsonObject(values,false)?}
+    if reader.text.byte(reader.at)==125{reader.at+=1;return ChatJsonObject(values,true)?}
+    loop {
+        if reader.text.byte(reader.at)!=34{fail .Malformed {offset:reader.at}}
+        let .Some(key)=ChatJsonReadString(mut reader)? else {return ChatJsonObject(values,false)?}
+        ChatJsonSkip(mut reader)
+        if reader.at==reader.text.len(){return ChatJsonObject(values,false)?}
+        if reader.text.byte(reader.at)!=58{fail .Malformed {offset:reader.at}}
+        reader.at+=1
+        ChatJsonSkip(mut reader)
+        match ChatJsonReadValue(mut reader,depth+1)? {
+            .Pending=>return ChatJsonObject(values,false)?,
+            .Parsed {value,complete}=>{
+                values.insert(key,value.clone())
+                if !complete{return ChatJsonObject(values,false)?}
+            },
+        }
+        ChatJsonSkip(mut reader)
+        if reader.at==reader.text.len(){return ChatJsonObject(values,false)?}
+        let byte=reader.text.byte(reader.at)
+        reader.at+=1
+        if byte==125{return ChatJsonObject(values,true)?}
+        if byte!=44{fail .Malformed {offset:reader.at-1}}
+        ChatJsonSkip(mut reader)
+        if reader.at==reader.text.len(){return ChatJsonObject(values,false)?}
+        if reader.text.byte(reader.at)==125{fail .Malformed {offset:reader.at}}
+    }
+}
+
+priv fn ChatJsonReadValue(mut reader:ChatJsonPrefixReader,depth:u64) -> ChatJsonPrefixValue fails {ChatPartialJsonError} {
+    ChatJsonSkip(mut reader)
+    if reader.at==reader.text.len(){return .Pending}
+    if depth>=reader.limits.maxDepth || reader.nodes>=reader.limits.maxNodes{fail .Limit}
+    reader.nodes+=1
+    let byte=reader.text.byte(reader.at)
+    if byte==123{return ChatJsonReadObject(mut reader,depth)?}
+    if byte==91{return ChatJsonReadList(mut reader,depth)?}
+    if byte==34 {
+        let .Some(value)=ChatJsonReadString(mut reader)? else {return .Pending}
+        return ChatJsonComplete(.Str {value})
+    }
+    if byte==116{return ChatJsonReadLiteral(mut reader,"true",.Bool {value:true})?}
+    if byte==102{return ChatJsonReadLiteral(mut reader,"false",.Bool {value:false})?}
+    if byte==110{return ChatJsonReadLiteral(mut reader,"null",.Null)?}
+    if byte==45 || ChatJsonDigit(byte){return ChatJsonReadNumber(mut reader)?}
+    fail .Malformed {offset:reader.at}
+}
+
+/// Decode a valid JSON prefix without inventing values. Incomplete scalar
+/// tokens remain absent; incomplete containers retain completed children.
+/// Unlike forgiving partial parsers, reject non-whitespace trailing garbage.
+pub fn ParseChatPartialJson(text:str,limits:ChatPartialJsonLimits=ChatPartialJsonLimits {}) -> ChatPartialJsonResult fails {ChatPartialJsonError} {
+    if limits.maxBytes==0 || limits.maxBytes>4194304 || limits.maxDepth==0 || limits.maxDepth>128 || limits.maxNodes==0 || limits.maxNodes>200000 || text.len()>limits.maxBytes {
+        fail .Limit
+    }
+    let reader=ChatJsonPrefixReader {text:text.clone(),limits}
+    let part=ChatJsonReadValue(mut reader,0)?
+    ChatJsonSkip(mut reader)
+    match part {
+        .Pending=>ChatPartialJsonResult {parsed:.None,complete:false,consumedBytes:reader.at},
+        .Parsed {value,complete}=>{
+            if complete && reader.at!=reader.text.len(){fail .Malformed {offset:reader.at}}
+            ChatPartialJsonResult {parsed:.Some(value.clone()),complete,consumedBytes:reader.at}
+        },
+    }
+}

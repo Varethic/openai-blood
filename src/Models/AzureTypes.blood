@@ -6,10 +6,35 @@ pub enum AzureLocation {
     Resource { endpoint: str, deployment: Option<str> }
     BaseUrl { url: str }
 }
+pub struct AzureDefaults {
+    pub organization: Option<str> = .None
+    pub project: Option<str> = .None
+    pub defaultHeaders: Vec<QueryParam> = []
+    pub defaultQuery: Vec<QueryParam> = []
+    pub timeout: Option<http.ClientTimeout> = .None
+    pub maxResponseBytes: Option<u64> = .None
+    pub websocketBaseUrl: Option<str> = .None
+    pub allowCustomHeaders: bool = false
+}
+pub struct AzureCopyOptions {
+    pub apiVersion: Option<str> = .None
+    pub deployment: ClientSetting<str> = .Inherit
+    pub organization: ClientSetting<str> = .Inherit
+    pub project: ClientSetting<str> = .Inherit
+    pub timeout: ClientSetting<http.ClientTimeout> = .Inherit
+    pub maxResponseBytes: ClientSetting<u64> = .Inherit
+    pub websocketBaseUrl: ClientSetting<str> = .Inherit
+    pub defaultHeaders: Vec<QueryParam> = []
+    pub setDefaultHeaders: Option<Vec<QueryParam>> = .None
+    pub defaultQuery: Vec<QueryParam> = []
+    pub setDefaultQuery: Option<Vec<QueryParam>> = .None
+    pub allowCustomHeaders: Option<bool> = .None
+}
 pub struct AzureSettings {
     pub location: AzureLocation
     pub apiVersion: str
     pub trustedCustomOrigin: Option<str> = .None
+    pub defaults: AzureDefaults = AzureDefaults {}
 }
 /// Exactly one Azure principal; a generic OpenAI key is never consulted by this adapter.
 pub enum AzureCredential {
@@ -26,6 +51,8 @@ pub struct AzureConnection {
     priv version: str
     priv configuredDeployment: Option<str>
     priv baseHasDeployment: bool
+    priv resourceMode: bool
+    priv defaults: AzureDefaults
 }
 pub struct AzureClient {
     priv connection: AzureConnection

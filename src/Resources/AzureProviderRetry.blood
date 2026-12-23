@@ -1,0 +1,94 @@
+namespace openai
+
+priv fn AzureProviderFailure(error:SdkError) -> PreparedFailure {
+    match error {
+        .InvalidConfig=>.InvalidConfig,
+        .Transport=>.Connection,
+        _=>.InvalidRequest,
+    }
+}
+
+priv fn AzureProviderRetryStart<T>(connection:AzureConnection,op:PreparedRequest<T>,policy:OpenAIRetryPolicy,options:RequestOptions,modelHint:Option<str>) -> (http.ClientRequest,u64) needs {std.sys.Clock} fails {PreparedFailure} {
+    let base=try {BuildAzureUnauthenticated(connection,op,options,modelHint)?} catch {error=>fail AzureProviderFailure(error)}
+    // Validate replay policy and request before calling a credential service at all.
+    CheckRetryPolicy(policy,base)?
+    (move base,std.u64.saturating_add(std.sys.Clock.now(),policy.maxElapsedMs*1_000_000u64))
+}
+
+priv fn OpenAzureProviderAttempts(connection:AzureConnection,base:http.ClientRequest,policy:OpenAIRetryPolicy,deadline:u64,refreshUnauthorized:bool) -> http.OpenedResponse needs {http.Client,std.sys.Clock,AzureCredentialProvider} fails {PreparedFailure} {
+    let replay=http.is_idempotent_method(base.method) || policy.retryNonIdempotent
+    let retries:u64=0
+    let refreshed=false
+    let rng=std.rand.seeded(policy.jitterSeed ?? std.sys.Clock.now())
+    let injectRetryCount=!base.headers.contains("X-Stainless-Retry-Count")
+    loop {
+        if RetryRemainingNs(deadline)==0 {fail PreparedFailure.Timeout {phase:.Total}}
+        // Each new transport attempt uses a freshly resolved principal scoped to the same origin.
+        let credential=try {AzureCredentialProvider.resolve(connection.origin)?} catch {error=>fail AzureProviderFailure(error)}
+        let remaining=RetryRemainingNs(deadline)
+        if remaining==0 {fail PreparedFailure.Timeout {phase:.Total}}
+        let attempt=BoundRetryRequest(base,remaining)
+        if injectRetryCount {attempt=try {attempt.with_header("X-Stainless-Retry-Count","$retries")?} catch {_=>fail PreparedFailure.InvalidRequest}}
+        let authorized=try {ApplyAzureCredential(move attempt,credential)?} catch {error=>fail AzureProviderFailure(error)}
+        let opened=try {http.Client.open(authorized)?} catch {
+            error=>{
+                if replay && TransportMayRetry(error) {
+                    if NextRetryDelay(policy,retries,.Absent,deadline,mut rng) is .Some(ns) {
+                        SleepForRetry(ns)
+                        retries+=1
+                        continue
+                    }
+                }
+                fail PreparedTransportFailure(error)
+            },
+        }
+        if opened.is_ok() || !replay || retries>=policy.maxRetries {return move opened}
+        let unauthorized=opened.status==401 && refreshUnauthorized && !refreshed && opened.headers.get("x-should-retry")!=.Some("false")
+        if !unauthorized && !StatusMayRetry(opened.status,opened.headers) {return move opened}
+        if NextRetryDelay(policy,retries,StatusRetryHint(opened.headers,policy),deadline,mut rng) is .Some(ns) {
+            http.OpenedResponse.close_quiet(move opened)
+            if unauthorized {refreshed=true}
+            SleepForRetry(ns)
+            retries+=1
+            continue
+        }
+        return move opened
+    }
+}
+
+pub fn AzureConnection.SendRawRetryWithProvider<T>(connection:AzureConnection,op:PreparedRequest<T>,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {},options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None,refreshUnauthorized:bool=false) -> http.ClientResponse needs {http.Client,std.sys.Clock,AzureCredentialProvider} fails {PreparedFailure} {
+    let (base,deadline)=AzureProviderRetryStart(connection,op,policy,options,modelHint)?
+    let opened=OpenAzureProviderAttempts(connection,base,policy,deadline,refreshUnauthorized)?
+    let response=BufferRetryResponse(base,move opened,deadline)?
+    if !response.is_ok() {fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    response
+}
+pub fn AzureConnection.SendRetryWithProvider<T:std.Json>(connection:AzureConnection,op:PreparedRequest<T>,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {},options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None,refreshUnauthorized:bool=false) -> T needs {http.Client,std.sys.Clock,AzureCredentialProvider} fails {PreparedFailure} {
+    MediaTypedDetailed<T>(connection.SendRawRetryWithProvider(op,policy,options,modelHint,refreshUnauthorized)?)?
+}
+pub fn AzureConnection.OpenRetryWithProvider<T>(connection:AzureConnection,op:PreparedRequest<T>,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {},options:RequestOptions=RequestOptions {},modelHint:Option<str> = .None,refreshUnauthorized:bool=false) -> http.OpenedResponse needs {http.Client,std.sys.Clock,AzureCredentialProvider} fails {PreparedFailure} {
+    let (base,deadline)=AzureProviderRetryStart(connection,op,policy,options,modelHint)?
+    let opened=OpenAzureProviderAttempts(connection,base,policy,deadline,refreshUnauthorized)?
+    if opened.is_ok() {return move opened}
+    let response=BufferRetryResponse(base,move opened,deadline)?
+    fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}
+}
+
+pub fn AzureMediaRequest.SendRawRetryWithProvider<T>(call:AzureMediaRequest<T>,connection:AzureConnection,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {},refreshUnauthorized:bool=false) -> http.ClientResponse needs {http.Client,std.sys.Clock,AzureCredentialProvider} fails {PreparedFailure} {
+    connection.SendRawRetryWithProvider(call.operation,policy,RequestOptions {},call.modelHint,refreshUnauthorized)?
+}
+pub fn AzureMediaRequest.SendRetryWithProvider<T:std.Json>(call:AzureMediaRequest<T>,connection:AzureConnection,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {},refreshUnauthorized:bool=false) -> T needs {http.Client,std.sys.Clock,AzureCredentialProvider} fails {PreparedFailure} {
+    connection.SendRetryWithProvider(call.operation,policy,RequestOptions {},call.modelHint,refreshUnauthorized)?
+}
+pub fn AzureMediaRequest.OpenRetryWithProvider<T>(call:AzureMediaRequest<T>,connection:AzureConnection,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {},refreshUnauthorized:bool=false) -> http.OpenedResponse needs {http.Client,std.sys.Clock,AzureCredentialProvider} fails {PreparedFailure} {
+    connection.OpenRetryWithProvider(call.operation,policy,RequestOptions {},call.modelHint,refreshUnauthorized)?
+}
+pub fn AzureMediaRequest.SendRawWithRetry<T>(call:AzureMediaRequest<T>,client:AzureClient,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {}) -> http.ClientResponse needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    client.SendRawWithRetry(call.operation,policy,RequestOptions {},call.modelHint)?
+}
+pub fn AzureMediaRequest.SendWithRetry<T:std.Json>(call:AzureMediaRequest<T>,client:AzureClient,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {}) -> T needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    client.SendWithRetry(call.operation,policy,RequestOptions {},call.modelHint)?
+}
+pub fn AzureMediaRequest.OpenWithRetry<T>(call:AzureMediaRequest<T>,client:AzureClient,policy:OpenAIRetryPolicy=OpenAIRetryPolicy {}) -> http.OpenedResponse needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    client.OpenWithRetry(call.operation,policy,RequestOptions {},call.modelHint)?
+}

@@ -1,0 +1,155 @@
+namespace openai
+
+@derive(std.Json)
+priv struct AzureRetryValue {pub id:str}
+priv fn AzureProviderSettings() -> AzureSettings {
+    AzureSettings {location:.Resource {endpoint:"https://retry.openai.azure.com",deployment:.None},apiVersion:"preview"}
+}
+priv fn AzureProviderOp(method:http.Method=.Get,path:str="/models") -> PreparedRequest<AzureRetryValue> {
+    PreparedRequest<AzureRetryValue> {method,path:path.clone(),body:if method==http.Method.Post {.Json {data:"{}"}} else {.Empty}}
+}
+priv shareable service AzureRetryIssueCounter {fn count()->u64;}
+priv layer AzureRotatingRetryIssuer:AzureCredentialProvider,AzureRetryIssueCounter {
+    let countValue:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn resolve(origin:str)->AzureCredential fails {SdkError} {
+        if origin!="https://retry.openai.azure.com" {fail .InvalidConfig}
+        let n=countValue.with_mutex(|mut value:u64|->u64{value+=1;value})
+        if n%2==1 {.ApiKey {value:"fixture-key-$n"}} else {.Entra {token:"fixture-token-$n"}}
+    }
+    fn count()->u64 {countValue.with_mutex(|mut value:u64|->u64{value})}
+}
+priv layer AzureRetryScript(move replies:Vec<http.StubReply>):http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(request:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let i=http.ClientStubCtrl.request_count()
+        if http.ClientStubCtrl.open_body_count()!=0 || i>=replies.len() {fail http.ClientError.Request {method:request.method,url:request.url.clone(),kind:.Transport {detail:"fixture unexpected open"}}}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(replies[i].clone()))
+        http.Client.open(request)?
+    }
+    fn read_body(mut h:http.BodyHandle,n:u64)->http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,n)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn RetrySuccess()->http.StubReply {.Ok {status:200,body:std.bytes.of_str(r#"{"id":"ok"}"#)}}
+priv fn RetryStatus(status:u16,headers:http.ClientHeaders=http.ClientHeaders.new())->http.StubReply {
+    .Ok {status,headers:headers.clone(),body:std.bytes.of_str(r#"{"error":{"message":"fixture","code":"retry"}} "#)}
+}
+
+test "AzureProviderRetryRefreshesPrincipalEveryAttemptAndDoesNotKeepOldAuth" {
+    let headers=http.ClientHeaders.new()
+    headers.set("Retry-After-Ms","5")?
+    let replies:Vec<http.StubReply>=[RetryStatus(429,headers),RetryStatus(503),RetrySuccess()]
+    let conn=ResolveAzure(AzureProviderSettings())?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move replies),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let policy=OpenAIRetryPolicy {maxRetries:2,baseDelayMs:1,jitter:false}
+        assert conn.SendRetryWithProvider(AzureProviderOp(),policy)?.id=="ok"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==3 && AzureRetryIssueCounter.count()==3 && http.ClientStubCtrl.open_body_count()==0 && std.sim.ClockCtrl.peek_ns()==7_000_000
+        assert requests[0].headers.get("api-key")==.Some("fixture-key-1") && !requests[0].headers.contains("Authorization")
+        assert requests[1].headers.get("Authorization")==.Some("Bearer fixture-token-2") && !requests[1].headers.contains("api-key")
+        assert requests[2].headers.get("api-key")==.Some("fixture-key-3") && !requests[2].headers.contains("Authorization")
+        for i in 0..3 {
+            assert requests[i].url=="https://retry.openai.azure.com/openai/models?api-version=preview"
+            assert requests[i].headers.get("X-Stainless-Retry-Count")==.Some("$i")
+        }
+    }
+}
+
+test "AzureProviderExplicitUnauthorizedRefreshIsBoundedAndOffByDefault" {
+    let conn=ResolveAzure(AzureProviderSettings())?
+    let policy=OpenAIRetryPolicy {maxRetries:3,baseDelayMs:1,jitter:false}
+    let noRefresh:Vec<http.StubReply>=[RetryStatus(401),RetrySuccess()]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move noRefresh),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let failed=try conn.SendRetryWithProvider(AzureProviderOp(),policy)
+        assert failed is .Err(.Status {error}) && error.statusCode==401
+        assert AzureRetryIssueCounter.count()==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    let refresh:Vec<http.StubReply>=[RetryStatus(401),RetrySuccess()]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move refresh),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        assert conn.SendRetryWithProvider(AzureProviderOp(),policy,RequestOptions {},.None,true)?.id=="ok"
+        assert AzureRetryIssueCounter.count()==2 && http.ClientStubCtrl.request_count()==2
+    }
+    let twice:Vec<http.StubReply>=[RetryStatus(401),RetryStatus(401),RetrySuccess()]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move twice),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let failed=try conn.SendRetryWithProvider(AzureProviderOp(),policy,RequestOptions {},.None,true)
+        assert failed is .Err(.Status {error}) && error.statusCode==401 && AzureRetryIssueCounter.count()==2 && http.ClientStubCtrl.request_count()==2
+    }
+}
+
+test "AzureProviderRetriesRejectNonIdempotentReplayBeforeIssuingCredentialsUnlessStableKeyOptedIn" {
+    let conn=ResolveAzure(AzureProviderSettings())?
+    let op=AzureProviderOp(.Post,"/responses")
+    let policy=OpenAIRetryPolicy {maxRetries:2,baseDelayMs:1,jitter:false,retryNonIdempotent:true}
+    let replies:Vec<http.StubReply>=[RetryStatus(401),RetrySuccess()]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move replies),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let bad=try conn.SendRetryWithProvider(op,policy,RequestOptions {},.None,true)
+        assert bad is .Err(.InvalidRequest) && AzureRetryIssueCounter.count()==0 && http.ClientStubCtrl.request_count()==0
+        let opts=RequestOptions {headers:[QueryParam {name:"Idempotency-Key",value:"stable-fixture"}]}
+        let result=conn.SendRetryWithProvider(op,policy,opts,.None,true)?
+        assert result.id=="ok" && AzureRetryIssueCounter.count()==2
+        for r in http.ClientStubCtrl.requests() {assert r.headers.get("Idempotency-Key")==.Some("stable-fixture")}
+    }
+    let neverReplay:Vec<http.StubReply>=[RetryStatus(503),RetrySuccess()]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move neverReplay),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let bad=try conn.SendRetryWithProvider(op,OpenAIRetryPolicy {maxRetries:2},RequestOptions {},.None,true)
+        assert bad is .Err(.Status {error}) && error.statusCode==503 && AzureRetryIssueCounter.count()==1
+    }
+}
+test "AzureProviderRetriesNeverFollowRedirectAndCloseFailedOpenedResponse" {
+    let conn=ResolveAzure(AzureProviderSettings())?
+    let headers=http.ClientHeaders.new()
+    headers.set("Location","https://elsewhere.openai.azure.com")?
+    let replies:Vec<http.StubReply>=[RetryStatus(307,headers),RetrySuccess()]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move replies),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let failed=try {
+            let response=conn.OpenRetryWithProvider(AzureProviderOp())?
+            http.OpenedResponse.close_quiet(move response)
+            false
+        } catch {PreparedFailure.Status {error}=>error.statusCode==307,other=>fail other}
+        assert failed && AzureRetryIssueCounter.count()==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+priv layer SlowAzureIssuer:AzureCredentialProvider needs {std.sys.Clock} {
+    fn resolve(origin:str)->AzureCredential fails {SdkError} {
+        if origin!="https://retry.openai.azure.com" {fail .InvalidConfig}
+        std.sys.Clock.sleep(std.time.Duration {ns:2_000_000})
+        .ApiKey {value:"fixture"}
+    }
+}
+test "AzureProviderDeadlineAfterCredentialResolutionPreventsAnyLateRequest" {
+    let connection=ResolveAzure(AzureProviderSettings())?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,SlowAzureIssuer} {
+        let bad=try connection.SendRetryWithProvider(AzureProviderOp(),OpenAIRetryPolicy {maxElapsedMs:1,maxRetries:2})
+        assert bad is .Err(.Timeout {phase:.Total}) && http.ClientStubCtrl.request_count()==0
+    }
+}
+test "AzureProviderPreflightRejectsMalformedOriginPathOrAuthBeforeCredentialOrRetry" {
+    let connection=ResolveAzure(AzureProviderSettings())?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let path=try connection.SendRetryWithProvider(AzureProviderOp(.Get,"//elsewhere.example"))
+        let bad=try connection.SendRetryWithProvider(AzureProviderOp(),OpenAIRetryPolicy {},RequestOptions {headers:[QueryParam{name:"api-key",value:"fake"}]})
+        let invalid=try connection.SendRetryWithProvider(AzureProviderOp(),OpenAIRetryPolicy {maxElapsedMs:0})
+        assert path is .Err(.InvalidRequest) && bad is .Err(.InvalidRequest) && invalid is .Err(.InvalidRequest)
+        assert AzureRetryIssueCounter.count()==0 && http.ClientStubCtrl.request_count()==0
+    }
+}
+test "AzureMediaProviderRetryPreservesBinaryAndOwnedSuccessStopsReplaying" {
+    let connection=ResolveAzure(AzureProviderSettings())?
+    let plan=PrepareAzureMedia<std.json.Value>(PrepareFileContent("file")?)?
+    let replies:Vec<http.StubReply>=[RetryStatus(503),.Ok {status:200,body:[0,255,1]}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move replies),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let response=plan.SendRawRetryWithProvider(connection,OpenAIRetryPolicy {baseDelayMs:1,jitter:false})?
+        assert response.body==[0u8,255u8,1u8] && AzureRetryIssueCounter.count()==2
+        for req in http.ClientStubCtrl.requests() {
+            assert req.url=="https://retry.openai.azure.com/openai/files/file/content?api-version=preview" && req.headers.get("Accept")==.Some("application/binary")
+        }
+    }
+    let success:Vec<http.StubReply>=[.Ok {status:200,body:[0,255]}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),AzureRetryScript(move success),AzureRotatingRetryIssuer,std.sim.SimClockStore,std.sim.SimClock} {
+        let opened=plan.OpenRetryWithProvider(connection)?
+        let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body_quiet(move handle)
+        assert status==200 && http.Client.read_body(mut handle,2)?.data==[0u8,255u8]
+        assert AzureRetryIssueCounter.count()==1 && http.ClientStubCtrl.request_count()==1
+    }
+}

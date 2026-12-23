@@ -67,13 +67,13 @@ def fixture(t):
     return ('std.json.Value.Null',None)
 @dataclass
 class Field:
-    key:str; name:str; t:str; optional:bool; nullable:bool=False
+    key:str; name:str; t:str; optional:bool; nullable:bool=False; default:Optional[str]=None
     def decl(self):
         attrs=[]
         if self.key!=self.name:attrs.append('rename: '+quote(self.key))
         if self.optional:attrs.append('omit_empty')
         line=('    @std.Json('+', '.join(attrs)+')\n') if attrs else ''
-        return line+'    pub '+self.name+': '+('Option<'+self.t+'> = .None' if self.optional or self.nullable else self.t)
+        return line+'    pub '+self.name+': '+('Option<'+self.t+'> = .None' if self.optional or self.nullable else self.t + (' = '+self.default if self.default is not None else ''))
 def getclass(p,name):
     return next((v for v in module(p).body if isinstance(v,ast.ClassDef) and v.name==name),None)
 def getfields(p,cls):

@@ -1,0 +1,94 @@
+namespace openai
+
+@derive(Copy)
+pub struct TypedChatStreamLimits {
+    pub maxAccumulatedBytes:u64 = 4194304
+    pub maxChunks:u64 = 100000
+    pub maxChoices:u64 = 128
+    pub maxToolsPerChoice:u64 = 512
+    pub partialJson:ChatPartialJsonLimits = ChatPartialJsonLimits {}
+}
+
+pub struct TypedChatToolSnapshot {
+    pub index:u64
+    pub id:Option<str>
+    pub kind:Option<ChatToolCallKind>
+    pub name:Option<str>
+    pub arguments:Option<str>
+    pub parsedArguments:Option<std.json.Value>
+    pub customName:Option<str>
+    pub customInput:Option<str>
+}
+
+pub struct TypedChatAudioSnapshot {
+    pub id:Option<str>
+    pub expiresAt:Option<u64>
+    pub dataParts:Vec<str>
+    pub transcript:Option<str>
+}
+
+pub struct TypedChatChoiceSnapshot {
+    pub index:u64
+    pub finishReason:Option<str>
+    pub content:Option<str>
+    pub refusal:Option<str>
+    pub parsed:Option<std.json.Value>
+    pub tools:Vec<TypedChatToolSnapshot>
+    pub functionName:Option<str>
+    pub functionArguments:Option<str>
+    pub audio:Option<TypedChatAudioSnapshot>
+    pub contentLogprobs:Option<Vec<CommonTypedChatCompletionTokenLogprob>>
+    pub refusalLogprobs:Option<Vec<CommonTypedChatCompletionTokenLogprob>>
+}
+
+pub struct TypedChatStreamSnapshot {
+    pub id:Option<str>
+    pub model:Option<str>
+    pub created:Option<u64>
+    pub choices:Vec<TypedChatChoiceSnapshot>
+    pub usage:Option<ChatCompletionUsage>
+    pub moderation:Option<ChatModerationReport>
+    pub serviceTier:Option<str>
+    pub systemFingerprint:Option<str>
+}
+
+/// The pinned stream's eleven event forms, with explicit choice indices for
+/// multi-choice streams. Parsed deltas are JSON prefixes; done content uses T.
+pub enum TypedChatParsedStreamEvent<T> {
+    Chunk {chunk:CommonTypedChatCompletionChunk,snapshot:TypedChatStreamSnapshot},
+    ContentDelta {choiceIndex:u64,delta:str,snapshot:str,parsed:Option<std.json.Value>},
+    ContentDone {choiceIndex:u64,content:str,parsed:Option<T>},
+    RefusalDelta {choiceIndex:u64,delta:str,snapshot:str},
+    RefusalDone {choiceIndex:u64,refusal:str},
+    FunctionArgumentsDelta {choiceIndex:u64,toolIndex:u64,name:str,arguments:str,argumentsDelta:str,parsedArguments:Option<std.json.Value>},
+    FunctionArgumentsDone {choiceIndex:u64,toolIndex:u64,name:str,arguments:str,parsedArguments:Option<std.json.Value>},
+    LogprobsContentDelta {choiceIndex:u64,content:Vec<CommonTypedChatCompletionTokenLogprob>,snapshot:Vec<CommonTypedChatCompletionTokenLogprob>},
+    LogprobsContentDone {choiceIndex:u64,content:Vec<CommonTypedChatCompletionTokenLogprob>},
+    LogprobsRefusalDelta {choiceIndex:u64,refusal:Vec<CommonTypedChatCompletionTokenLogprob>,snapshot:Vec<CommonTypedChatCompletionTokenLogprob>},
+    LogprobsRefusalDone {choiceIndex:u64,refusal:Vec<CommonTypedChatCompletionTokenLogprob>},
+}
+
+priv struct TypedChatChoiceEvents {
+    priv index:u64
+    priv contentDone:bool = false
+    priv refusalDone:bool = false
+    priv contentLogprobsDone:bool = false
+    priv refusalLogprobsDone:bool = false
+    priv activeTool:Option<u64> = .None
+    priv doneTools:Vec<u64> = []
+}
+
+pub struct TypedChatParsedStreamState<T> {
+    priv state:ChatStreamAccumulator
+    priv policy:TypedChatParsePolicy
+    priv limits:TypedChatStreamLimits
+    priv choices:Vec<TypedChatChoiceEvents> = []
+    priv chunks:u64 = 0
+    priv bytes:u64 = 0
+    priv failed:bool = false
+}
+
+pub struct TypedChatParsedStreamPlan<T> {
+    pub request:PreparedRequest<CommonTypedChatCompletionChunk>
+    pub policy:TypedChatParsePolicy
+}

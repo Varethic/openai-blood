@@ -1,0 +1,311 @@
+namespace openai
+
+@derive(Copy)
+pub struct ResponseSchemaLimits {
+    pub maxDepth: u64 = 64
+    pub maxNodes: u64 = 10000
+    pub maxRefExpansions: u64 = 256
+    pub maxBytes: u64 = 16777216
+    pub normalizeDiscriminatedUnions: bool = true
+}
+
+@derive(Copy)
+priv struct ResponseSchemaWork {
+    pub limits: ResponseSchemaLimits
+    pub nodes: u64 = 0
+    pub expansions: u64 = 0
+    pub expansionBytes: u64 = 0
+}
+
+priv fn ResponseSchemaEnter(mut work: ResponseSchemaWork, depth: u64) fails { SdkError } {
+    if depth >= work.limits.maxDepth || work.nodes >= work.limits.maxNodes { fail .InvalidRequest }
+    work.nodes += 1
+}
+
+priv fn ResponseSchemaGet(obj: std.json.Value, key: str) -> Option<std.json.Value> {
+    if obj.get_view(key) is .Some(value) { return .Some(value.to_owned()) }
+    .None
+}
+
+priv fn ResponseSchemaArray<T: std.Json>(items: Vec<T>) -> std.json.Value fails { SdkError } {
+    EncodeTypedResponseValue(items)?
+}
+
+priv fn ResponseSchemaSet(obj: std.json.Value, key: str, next: std.json.Value) -> std.json.Value fails { SdkError } {
+    let .Object { keys, values } = obj else { fail .InvalidRequest }
+    let out=std.json.object()
+    let found=false
+    for i in 0..keys.len() {
+        if keys[i]==key {
+            if found { fail .InvalidRequest }
+            out.push(keys[i],next)
+            found=true
+        } else { out.push(keys[i],values[i]) }
+    }
+    if !found { out.push(key,next) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn ResponseSchemaRemove(obj: std.json.Value, key: str) -> std.json.Value fails { SdkError } {
+    let .Object { keys, values } = obj else { fail .InvalidRequest }
+    let out=std.json.object()
+    for i in 0..keys.len() {
+        if keys[i]!=key { out.push(keys[i],values[i]) }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn ResponseSchemaMerge(base: std.json.Value, overlay: std.json.Value) -> std.json.Value fails { SdkError } {
+    let .Object {keys,values}=base else { fail .InvalidRequest }
+    let .Object {keys:otherKeys,values:otherValues}=overlay else { fail .InvalidRequest }
+    let out=std.json.object()
+    for i in 0..keys.len() {
+        if overlay.get_view(keys[i]) is .Some(value) { out.push(keys[i],value.to_owned()) }
+        else { out.push(keys[i],values[i]) }
+    }
+    for i in 0..otherKeys.len() {
+        if base.get_view(otherKeys[i]).is_none() { out.push(otherKeys[i],otherValues[i]) }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn ResponseSchemaFill(base: std.json.Value, defaults: std.json.Value) -> std.json.Value fails { SdkError } {
+    let .Object {keys,values}=base else { fail .InvalidRequest }
+    let .Object {keys:otherKeys,values:otherValues}=defaults else { fail .InvalidRequest }
+    let out=std.json.object()
+    for i in 0..keys.len() { out.push(keys[i],values[i]) }
+    for i in 0..otherKeys.len() {
+        if base.get_view(otherKeys[i]).is_none() { out.push(otherKeys[i],otherValues[i]) }
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn ResponseSchemaResolve(root: std.json.Value, reference: str) -> std.json.Value fails { SdkError } {
+    // Only local object paths are expanded. No reference is ever fetched.
+    if !reference.starts_with("#/") || reference.len() <= 2 { fail .InvalidRequest }
+    let current=root.clone()
+    let path=reference[2..reference.len()].clone()
+    for key in path.split("/") {
+        if !(current is .Object { .. }) { fail .InvalidRequest }
+        current=ResponseSchemaGet(current,key) ?? fail SdkError.InvalidRequest
+    }
+    if !(current is .Object { .. }) { fail .InvalidRequest }
+    current
+}
+
+priv fn ResponseSchemaCheckUnique(obj: std.json.Value) fails { SdkError } {
+    let .Object { keys,.. }=obj else { fail .InvalidRequest }
+    let seen: Set<str>=Set.new()
+    for i in 0..keys.len() {
+        if seen.contains_str(keys[i]) { fail .InvalidRequest }
+        let _=seen.insert_str_view(keys[i])
+    }
+}
+
+priv fn ResponseSchemaNormalizeMap(value: std.json.Value, root: std.json.Value, depth: u64, mut work: ResponseSchemaWork) -> std.json.Value fails { SdkError } {
+    let .Object { keys,values }=value else { fail .InvalidRequest }
+    ResponseSchemaCheckUnique(value)?
+    let out=std.json.object()
+    for i in 0..keys.len() { out.push(keys[i],ResponseSchemaNormalizeNode(values[i],root,depth,mut work)?) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn ResponseSchemaNormalizeArray(value: std.json.Value, root: std.json.Value, depth: u64, mut work: ResponseSchemaWork) -> std.json.Value fails { SdkError } {
+    let .List { items }=value else { fail .InvalidRequest }
+    let out:Vec<std.json.Value>=[]
+    for i in 0..items.len() { out.push(ResponseSchemaNormalizeNode(items.get(i),root,depth,mut work)?) }
+    ResponseSchemaArray(out)?
+}
+
+priv fn ResponseSchemaNormalizeNode(schema: std.json.Value, root: std.json.Value, depth: u64, mut work: ResponseSchemaWork) -> std.json.Value fails { SdkError } {
+    ResponseSchemaEnter(mut work,depth)?
+    ResponseSchemaCheckUnique(schema)?
+    let node=schema.clone()
+    for keyword in [r#"$defs"#,"definitions"] {
+        if ResponseSchemaGet(node,keyword) is .Some(value) && value.is_object() {
+            node=ResponseSchemaSet(node,keyword,ResponseSchemaNormalizeMap(value,root,depth+1,mut work)?)?
+        }
+    }
+    if ResponseSchemaString(node,"type")==.Some("object") && node.get_view("additionalProperties").is_none() {
+        node=ResponseSchemaSet(node,"additionalProperties",.Bool {value:false})?
+    }
+    if ResponseSchemaGet(node,"properties") is .Some(value) && value is .Object {keys,..} {
+        let required:Vec<str>=[]
+        for i in 0..keys.len() { required.push(keys[i].clone()) }
+        node=ResponseSchemaSet(node,"required",ResponseSchemaArray(required)?)?
+        node=ResponseSchemaSet(node,"properties",ResponseSchemaNormalizeMap(value,root,depth+1,mut work)?)?
+    }
+    if ResponseSchemaGet(node,"items") is .Some(value) && value.is_object() {
+        node=ResponseSchemaSet(node,"items",ResponseSchemaNormalizeNode(value,root,depth+1,mut work)?)?
+    }
+    if ResponseSchemaGet(node,"anyOf") is .Some(value) && value.is_array() {
+        node=ResponseSchemaSet(node,"anyOf",ResponseSchemaNormalizeArray(value,root,depth+1,mut work)?)?
+    }
+    if ResponseSchemaGet(node,"allOf") is .Some(value) && value is .List {items} {
+        if items.len()==1 {
+            let single=ResponseSchemaNormalizeNode(items.get(0),root,depth+1,mut work)?
+            node=ResponseSchemaRemove(ResponseSchemaMerge(node,single)?,"allOf")?
+        } else {
+            node=ResponseSchemaSet(node,"allOf",ResponseSchemaNormalizeArray(value,root,depth+1,mut work)?)?
+        }
+    }
+    if node.get_view("default") is .Some(std.json.Value.Null) { node=ResponseSchemaRemove(node,"default")? }
+    if ResponseSchemaGet(node,r#"$ref"#) is .Some(refValue) && !refValue.is_null() && node.len()>1 {
+        let reference=refValue.as_str() ?? fail SdkError.InvalidRequest
+        if !reference.is_empty() {
+            if work.expansions >= work.limits.maxRefExpansions { fail .InvalidRequest }
+            work.expansions += 1
+            let resolved=ResponseSchemaResolve(root,reference)?
+            let bytes=std.json.encode(resolved).len()
+            if work.expansionBytes>work.limits.maxBytes || bytes>work.limits.maxBytes-work.expansionBytes { fail .InvalidRequest }
+            work.expansionBytes += bytes
+            // Sibling overrides retain precedence; the merged result is normalized again.
+            let result=ResponseSchemaRemove(ResponseSchemaFill(node,resolved)?,r#"$ref"#)?
+            return ResponseSchemaNormalizeNode(result,root,depth+1,mut work)?
+        }
+    }
+    node
+}
+
+priv fn ResponseSchemaDefinitionKey(reference: str) -> Option<str> {
+    if !reference.starts_with(r#"#/$defs/"#) || reference.len()<=8 { return .None }
+    let key=reference[8..reference.len()]
+    if key.is_empty() || key.contains("/") || key.contains("~") || key.contains("%") { return .None }
+    .Some(key.clone())
+}
+
+priv fn ResponseSchemaString(obj: std.json.Value,key: str) -> Option<str> {
+    if obj.get_view(key) is .Some(value) { return value.as_str() }
+    .None
+}
+
+priv fn ResponseSchemaListContains(value: std.json.Value, text: str) -> bool {
+    let .List {items}=value else { return false }
+    for i in 0..items.len() {
+        if items.get(i).as_str()==.Some(text.clone()) { return true }
+    }
+    false
+}
+
+priv fn ResponseSchemaDisjointTags(schema: std.json.Value, defs: std.json.Value) -> bool {
+    if schema.get_view("anyOf").is_some() { return false }
+    let .Some(branches)=ResponseSchemaGet(schema,"oneOf") else { return false }
+    let .List {items}=branches else { return false }
+    if items.len()<2 { return false }
+    let .Some(discriminator)=ResponseSchemaGet(schema,"discriminator") else { return false }
+    if !discriminator.is_object() { return false }
+    let .Some(name)=ResponseSchemaString(discriminator,"propertyName") else { return false }
+    let .Some(mapping)=ResponseSchemaGet(discriminator,"mapping") else { return false }
+    if !mapping.is_object() || mapping.len()!=items.len() { return false }
+    let tags:Set<str>=Set.new()
+    for i in 0..items.len() {
+        let branch=items.get(i)
+        if !branch.is_object() || branch.len()!=1 { return false }
+        let .Some(reference)=ResponseSchemaString(branch,r#"$ref"#) else { return false }
+        let .Some(key)=ResponseSchemaDefinitionKey(reference) else { return false }
+        let .Some(variant)=ResponseSchemaGet(defs,key) else { return false }
+        if !variant.is_object() || ResponseSchemaString(variant,"type")!=.Some("object") || variant.get_view(r#"$ref"#).is_some() { return false }
+        let .Some(required)=ResponseSchemaGet(variant,"required") else { return false }
+        if !ResponseSchemaListContains(required,name) { return false }
+        let .Some(properties)=ResponseSchemaGet(variant,"properties") else { return false }
+        let .Some(tag)=ResponseSchemaGet(properties,name) else { return false }
+        if !tag.is_object() || ResponseSchemaString(tag,"type")!=.Some("string") || tag.get_view(r#"$ref"#).is_some() { return false }
+        let .Some(value)=ResponseSchemaString(tag,"const") else { return false }
+        if tags.contains_str(value) || ResponseSchemaString(mapping,value)!=.Some(reference) { return false }
+        if ResponseSchemaGet(tag,"enum") is .Some(enumValues) {
+            if !enumValues.is_array() || enumValues.len()!=1 || !ResponseSchemaListContains(enumValues,value) { return false }
+        }
+        let _=tags.insert_str_view(value)
+    }
+    true
+}
+
+priv fn ResponseSchemaKnownContainer(key: str) -> bool {
+    key==r#"$defs"# || key=="properties"
+}
+
+priv fn ResponseSchemaKnownBranches(key: str) -> bool {
+    key=="anyOf" || key=="oneOf"
+}
+
+priv fn ResponseSchemaGuard(node: std.json.Value, depth: u64, mut work: ResponseSchemaWork) -> bool fails { SdkError } {
+    ResponseSchemaEnter(mut work,depth)?
+    let .Object {keys,values}=node else { return true }
+    if node.get_view(r#"$id"#).is_some() || node.get_view(r#"$dynamicRef"#).is_some() { return false }
+    if ResponseSchemaString(node,r#"$ref"#) is .Some(reference) && reference!="#" && ResponseSchemaDefinitionKey(reference).is_none() { return false }
+    let exempt:Vec<str>=["const","default","discriminator","enum","examples","required","type"]
+    for i in 0..keys.len() {
+        let key=keys[i]
+        let value=values[i]
+        if ResponseSchemaKnownContainer(key) && value is .Object {values:children,..} {
+            for j in 0..children.len() {
+                if !ResponseSchemaGuard(children[j],depth+1,mut work)? { return false }
+            }
+        } else if key=="items" && value.is_object() {
+            if !ResponseSchemaGuard(value,depth+1,mut work)? { return false }
+        } else if ResponseSchemaKnownBranches(key) && value is .List {items} {
+            for j in 0..items.len() {
+                if !ResponseSchemaGuard(items.get(j),depth+1,mut work)? { return false }
+            }
+        } else if value.is_object() || value.is_array() {
+            if !exempt.contains(key) { return false }
+        }
+    }
+    true
+}
+
+priv fn ResponseSchemaRewriteOneOf(node: std.json.Value, defs: std.json.Value, depth: u64, mut work: ResponseSchemaWork) -> std.json.Value fails { SdkError } {
+    ResponseSchemaEnter(mut work,depth)?
+    let .Object {keys,values}=node else { return node.clone() }
+    let out=std.json.object()
+    for i in 0..keys.len() {
+        let key=keys[i]
+        let value=values[i]
+        if ResponseSchemaKnownContainer(key) && value is .Object {keys:childKeys,values:children} {
+            let childOut=std.json.object()
+            for j in 0..childKeys.len() { childOut.push(childKeys[j],ResponseSchemaRewriteOneOf(children[j],defs,depth+1,mut work)?) }
+            out.push(key,std.json.ObjectBuilder.finish(move childOut))
+        } else if key=="items" && value.is_object() {
+            out.push(key,ResponseSchemaRewriteOneOf(value,defs,depth+1,mut work)?)
+        } else if ResponseSchemaKnownBranches(key) && value is .List {items} {
+            let parts:Vec<std.json.Value>=[]
+            for j in 0..items.len() { parts.push(ResponseSchemaRewriteOneOf(items.get(j),defs,depth+1,mut work)?) }
+            out.push(key,ResponseSchemaArray(parts)?)
+        } else { out.push(key,value) }
+    }
+    let result=std.json.ObjectBuilder.finish(move out)
+    if depth>0 && ResponseSchemaDisjointTags(result,defs) {
+        let branches=ResponseSchemaGet(result,"oneOf") ?? fail SdkError.InvalidRequest
+        result=ResponseSchemaSet(ResponseSchemaRemove(result,"oneOf")?,"anyOf",branches)?
+    }
+    result
+}
+
+// This accepts an explicitly supplied JSON Schema; no Blood type reflection or network resolution occurs.
+pub fn NormalizeStrictJsonSchema(schema: std.json.Value, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> std.json.Value fails { SdkError } {
+    if limits.maxDepth==0 || limits.maxDepth>128 || limits.maxNodes==0 || limits.maxBytes==0 ||
+        std.json.encode(schema).len()>limits.maxBytes { fail .InvalidRequest }
+    let work=ResponseSchemaWork {limits}
+    let normalized=ResponseSchemaNormalizeNode(schema,schema,0,mut work)?
+    if limits.normalizeDiscriminatedUnions {
+        if ResponseSchemaGet(normalized,r#"$defs"#) is .Some(defs) && defs.is_object() && defs.len()>=2 {
+            if ResponseSchemaGuard(normalized,0,mut work)? {
+                normalized=ResponseSchemaRewriteOneOf(normalized,defs,0,mut work)?
+            }
+        }
+    }
+    if std.json.encode(normalized).len()>limits.maxBytes { fail .InvalidRequest }
+    normalized
+}
+
+pub fn NormalizeResponseJsonSchema(schema: std.json.Value, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> std.json.Value fails { SdkError } {
+    NormalizeStrictJsonSchema(schema,limits)?
+}
+
+pub fn PrepareStrictResponseSchema(format: ResponseJsonSchemaFormat, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> ResponseJsonSchemaFormat fails { SdkError } {
+    let result=format.clone()
+    result.strict=.Some(true)
+    result.schema=NormalizeStrictJsonSchema(result.schema,limits)?
+    let _=EncodeResponseJsonSchemaFormat(result)?
+    result
+}

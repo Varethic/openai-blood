@@ -1,0 +1,137 @@
+namespace observedtest
+
+@derive(std.Json)
+priv struct ObservationModel {pub id:str}
+
+priv shareable service ObserverFixtureCtrl {
+    fn retries() -> Vec<openai.RetryEvent>;
+    fn completions() -> Vec<openai.CallFinishedEvent>;
+}
+priv layer ObserverFixture(cancel:bool): openai.SdkCallObserver, ObserverFixtureCtrl {
+    let events:std.sync.Shared<std.sync.Mutex<Vec<openai.RetryEvent>>> = std.sync.Shared.new_mutex<Vec<openai.RetryEvent>>([])
+    let finished:std.sync.Shared<std.sync.Mutex<Vec<openai.CallFinishedEvent>>> = std.sync.Shared.new_mutex<Vec<openai.CallFinishedEvent>>([])
+    fn onRetry(event:openai.RetryEvent) -> openai.RetryObservationDecision {
+        events.with_mutex(|mut v:Vec<openai.RetryEvent>| {v.push(event.clone())})
+        if cancel {.Cancel} else {.Continue}
+    }
+    fn onFinished(event:openai.CallFinishedEvent) {finished.with_mutex(|mut v:Vec<openai.CallFinishedEvent>| {v.push(event.clone())})}
+    fn retries()->Vec<openai.RetryEvent> {events.with_mutex(|mut v:Vec<openai.RetryEvent>| -> Vec<openai.RetryEvent> {v.clone()})}
+    fn completions()->Vec<openai.CallFinishedEvent> {finished.with_mutex(|mut v:Vec<openai.CallFinishedEvent>| -> Vec<openai.CallFinishedEvent> {v.clone()})}
+}
+
+priv layer ObservationSequence(move replies:Vec<http.StubReply>): http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let i=http.ClientStubCtrl.request_count()
+        if i>=replies.len() || http.ClientStubCtrl.open_body_count()!=0 {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"unexpected fixture request"}}}
+        http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.set_default_reply(.Some(replies[i].clone()))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+priv fn ObservedClient(maxRetries:u64=2,maxElapsedMs:u64=30_000) -> openai.SdkClient fails {openai.SdkError} {
+    openai.NewSdkClient(openai.SdkConfig {apiKey:"fixture-observed",baseUrl:"https://example.test/v1"})?.WithOptions(openai.SdkClientOptions {retryPolicy:.Some(openai.OpenAIRetryPolicy {maxRetries,maxElapsedMs,jitter:false})})?
+}
+priv fn ObservedOp(method:http.Method=.Get) -> openai.PreparedRequest<ObservationModel> {openai.PreparedRequest<ObservationModel> {method,path:"/models"}}
+priv fn ObserveId() -> openai.SdkObservationOptions {openai.SdkObservationOptions {callId:"fixture-call-1"}}
+priv fn ObserveReply(status:u16,id:str,header:Option<(str,str)>=.None,body:str=r#"{"id":"fixture"}"#) -> http.StubReply fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new();headers.set("x-request-id",id)?
+    if header is .Some((name,value)) {headers.set(name,value)?}
+    .Ok {status,headers:move headers,body:std.bytes.of_str(body)}
+}
+
+test "ObservedRetriesReportExactServerDelaySourcesAttemptsAndFinalMetadata" {
+    let replies:Vec<http.StubReply>=[ObserveReply(503,"first",.Some(("retry-after-ms","250")))?,ObserveReply(429,"second",.Some(("retry-after","0.5")))?,ObserveReply(200,"third")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert ObservedClient()?.SendObserved(ObservedOp(),ObserveId())?.id=="fixture"
+        let events=ObserverFixtureCtrl.retries()
+        assert events.len()==2 && events[0].callId=="fixture-call-1" && events[0].requestId==.Some("first")
+        assert events[0].statusCode==.Some(503u16) && events[0].attempt==1 && events[0].nextAttempt==2 && events[0].maxAttempts==3
+        assert events[0].reason==.Http && events[0].delaySource==.RetryAfterMs && events[0].serverDelay==.Some(0.25) && events[0].plannedDelay==0.25
+        assert events[1].statusCode==.Some(429u16) && events[1].delaySource==.RetryAfter && events[1].serverDelay==.Some(0.5) && events[1].plannedDelay==0.5
+        let c=ObserverFixtureCtrl.completions()
+        assert c.len()==1 && c[0].outcome==.Success && c[0].stopReason==.Success && c[0].statusCode==.Some(200u16) && c[0].requestId==.Some("third")
+        assert c[0].attemptsSent==3 && c[0].retriesSent==2 && c[0].totalWait==0.75 && c[0].elapsed==0.75
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ObservedTimeoutRetryReportsBackoffAndNoSyntheticStatus" {
+    let replies:Vec<http.StubReply>=[.Err {kind:.Timeout {phase:.Connect}},ObserveReply(200,"ok")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert ObservedClient()?.SendRawObserved(ObservedOp(),ObserveId())?.status==200
+        let r=ObserverFixtureCtrl.retries()
+        assert r.len()==1 && r[0].reason==.Timeout && r[0].statusCode.is_none() && r[0].requestId.is_none() && r[0].serverDelay.is_none() && r[0].delaySource==.Backoff && r[0].plannedDelay==0.5
+        assert ObserverFixtureCtrl.completions()[0].attemptsSent==2 && http.ClientStubCtrl.request_count()==2
+    }
+}
+
+test "ObservedCallbackCancelsBeforeRetryAndClosesFailedBody" {
+    let replies:Vec<http.StubReply>=[ObserveReply(429,"rate")?,ObserveReply(200,"unused")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(true),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert (try ObservedClient()?.SendObserved(ObservedOp(),ObserveId())) is .Err(openai.ObservedFailure.Cancelled)
+        assert ObserverFixtureCtrl.retries().len()==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let f=ObserverFixtureCtrl.completions()
+        assert f.len()==1 && f[0].stopReason==.Cancelled && f[0].outcome==.Cancelled && f[0].attemptsSent==1 && f[0].totalWait==0.0
+    }
+}
+
+test "ObservedPreCancellationAndTransportCancellationAreNotDispatchedOrRetried" {
+    let stop=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    stop.cancel()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let opts=openai.SdkObservationOptions {callId:"pre-cancel",cancellation:.Some(stop.token())}
+        assert (try ObservedClient()?.SendObserved(ObservedOp(),opts)) is .Err(openai.ObservedFailure.Cancelled)
+        assert http.ClientStubCtrl.request_count()==0 && ObserverFixtureCtrl.completions()[0].attemptsSent==0
+    }
+    let replies:Vec<http.StubReply>=[.Err {kind:.Cancelled},ObserveReply(200,"unused")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert (try ObservedClient()?.SendObserved(ObservedOp(),ObserveId())) is .Err(openai.ObservedFailure.Cancelled)
+        assert http.ClientStubCtrl.request_count()==1 && ObserverFixtureCtrl.retries().len()==0 && ObserverFixtureCtrl.completions()[0].outcome==.Cancelled
+    }
+}
+
+test "ObservedStatusExhaustionDelayLimitAndNonReplayableMutation" {
+    let reply=ObserveReply(503,"last")?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence([reply.clone()]),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert (try ObservedClient(0)?.SendObserved(ObservedOp(),ObserveId())) is .Err(.Failure(.Status {..}))
+        assert ObserverFixtureCtrl.completions()[0].stopReason==.RetriesExhausted
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence([reply.clone()]),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert (try ObservedClient()?.SendObserved(ObservedOp(.Post),ObserveId())) is .Err(.Failure(.Status {..}))
+        assert ObserverFixtureCtrl.completions()[0].stopReason==.NonRetryable
+    }
+    let slow=ObserveReply(429,"rate",.Some(("retry-after","120")))?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence([move slow]),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert (try ObservedClient(2,1000)?.SendObserved(ObservedOp(),ObserveId())) is .Err(.Failure(.Status {..}))
+        assert ObserverFixtureCtrl.completions()[0].stopReason==.RetryDelayExceeded && ObserverFixtureCtrl.retries().len()==0
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ObservedDecodeFailureAndInvalidCallIdFinishExactlyOnceWithoutLeaks" {
+    let replies:Vec<http.StubReply>=[ObserveReply(200,"malformed",.None,"not-json")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert (try ObservedClient()?.SendObserved(ObservedOp(),ObserveId())) is .Err(.Failure(.InvalidResponse {..}))
+        let f=ObserverFixtureCtrl.completions()
+        assert f.len()==1 && f[0].outcome==.Error && f[0].stopReason==.Error && f[0].requestId==.Some("malformed")
+        assert http.ClientStubCtrl.open_body_count()==0
+        let invalid=openai.SdkObservationOptions {callId:"not valid call id"}
+        assert (try ObservedClient()?.SendObserved(ObservedOp(),invalid)) is .Err(.Failure(.InvalidRequest))
+        assert ObserverFixtureCtrl.completions().len()==2 && ObserverFixtureCtrl.completions()[1].callId=="invalid-call-id" && http.ClientStubCtrl.request_count()==1
+    }
+}
+
+test "ObservedOpenReportsSuccessAtLinearHandoffAndNeverReplaysBody" {
+    let replies:Vec<http.StubReply>=[ObserveReply(200,"opened")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let opened=ObservedClient()?.OpenObserved(ObservedOp(),ObserveId())?
+        assert ObserverFixtureCtrl.completions().len()==1 && ObserverFixtureCtrl.completions()[0].outcome==.Success
+        assert http.ClientStubCtrl.open_body_count()==1 && http.ClientStubCtrl.request_count()==1
+        http.OpenedResponse.close_quiet(move opened)
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}

@@ -1,0 +1,138 @@
+namespace openai
+
+@derive(std.Json)
+priv struct AzureOptionResult {pub id:str}
+priv fn AzureOptionSettings(defaults:AzureDefaults=AzureDefaults {},deployment:Option<str>=.None) -> AzureSettings {
+    AzureSettings {location:.Resource {endpoint:"https://options.openai.azure.com",deployment:deployment.clone()},apiVersion:"2024-10-21",defaults:defaults.clone()}
+}
+priv fn AzureOptionOp(path:str="/models") -> PreparedRequest<AzureOptionResult> {
+    PreparedRequest<AzureOptionResult> {method:.Get,path:path.clone()}
+}
+priv shareable service AzureOptionCounter {fn count()->u64;}
+priv layer AzureOptionProvider:AzureCredentialProvider,AzureOptionCounter {
+    let value:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn resolve(origin:str)->AzureCredential fails {SdkError} {
+        if origin!="https://options.openai.azure.com" {fail .InvalidConfig}
+        value.with_mutex(|mut n:u64|{n+=1})
+        .Entra {token:"provider-fixture"}
+    }
+    fn count()->u64 {value.with_mutex(|mut n:u64|->u64{n})}
+}
+
+test "AzureDefaultsAndPerCallOverridesMatchActualUrlHeadersTimeoutAndByteLimit" {
+    let defaults=AzureDefaults {
+        organization:.Some("org-1"),project:.Some("project-1"),
+        defaultHeaders:[QueryParam{name:"User-Agent",value:"azure-fixture"},QueryParam{name:"X-Customer-Trace",value:"trace-1"}],
+        defaultQuery:[QueryParam{name:"api-version",value:"ignored"},QueryParam{name:"persist",value:"p"},QueryParam{name:"after",value:"default"},QueryParam{name:"filter[old]",value:"old"}],
+        timeout:.Some(http.ClientTimeout {total_ms:900}),maxResponseBytes:.Some(1024),allowCustomHeaders:true,
+    }
+    let client=NewAzureClient(AzureOptionSettings(defaults),.ApiKey {value:"fixture-key"})?
+    let op=AzureOptionOp()
+    let req=client.Build(op)?
+    assert req.url=="https://options.openai.azure.com/openai/models?persist=p&after=default&filter%5Bold%5D=old&api-version=2024-10-21"
+    assert client.Connection().Url(op)?==req.url
+    assert req.headers.get("OpenAI-Organization")==.Some("org-1") && req.headers.get("OpenAI-Project")==.Some("project-1")
+    assert req.headers.get("X-Customer-Trace")==.Some("trace-1") && req.headers.get("api-key")==.Some("fixture-key")
+    assert req.timeout.total_ms==900 && req.max_response_bytes==1024
+    let changed=op.clone()
+    changed.replaceQueryRoots=["filter"]
+    let options=RequestOptions {
+        query:[QueryParam{name:"after",value:"next"},QueryParam{name:"api-version",value:"preview"}],
+        headers:[QueryParam{name:"X-Customer-Trace",value:"trace-2"}],
+        omitDefaultQuery:["persist","api-version"],omitDefaultHeaders:["OpenAI-Organization"],
+        timeout:.Some(http.ClientTimeout {total_ms:500}),maxResponseBytes:.Some(12),
+    }
+    let next=client.Build(changed,options)?
+    assert next.url=="https://options.openai.azure.com/openai/models?api-version=preview&after=next"
+    assert client.Connection().UrlWithOptions(changed,options)?==next.url
+    assert !next.headers.contains("OpenAI-Organization") && next.headers.get("OpenAI-Project")==.Some("project-1")
+    assert next.headers.get("X-Customer-Trace")==.Some("trace-2") && next.timeout.total_ms==500 && next.max_response_bytes==12
+    assert client.Build(op)?.url==req.url && client.Build(op)?.headers.get("X-Customer-Trace")==.Some("trace-1")
+}
+
+test "AzureCopyPreservesOriginAndCredentialButChangesSafeDefaultsVersionAndResourceDeployment" {
+    let initial=AzureDefaults {organization:.Some("org"),project:.Some("proj"),defaultHeaders:[QueryParam{name:"User-Agent",value:"old"},QueryParam{name:"X-Client-Request-Id",value:"inherited"}],defaultQuery:[QueryParam{name:"q",value:"one"}],timeout:.Some(http.ClientTimeout {total_ms:123})}
+    let client=NewAzureClient(AzureOptionSettings(initial,.Some("primary")),.Entra {token:"fixture-token"})?
+    let op=PreparedRequest<AzureOptionResult> {method:.Post,path:"/chat/completions",body:.Json {data:r#"{"model":"body-model"}"#}}
+    let old=client.Build(op)?
+    let copied=client.Copy(AzureCopyOptions {apiVersion:.Some("preview"),deployment:.Set("copy deploy"),organization:.Clear,defaultHeaders:[QueryParam{name:"user-agent",value:"new"}],setDefaultQuery:.Some([QueryParam{name:"r",value:"two"}]),timeout:.Set(http.ClientTimeout {total_ms:555})})?
+    let newReq=copied.Build(op)?
+    assert old.url.contains("/deployments/primary/chat/completions?q=one&api-version=2024-10-21")
+    assert newReq.url=="https://options.openai.azure.com/openai/deployments/copy%20deploy/chat/completions?r=two&api-version=preview"
+    assert copied.Connection().Origin()==client.Connection().Origin()
+    assert copied.Build(AzureOptionOp())?.url=="https://options.openai.azure.com/openai/models?r=two&api-version=preview"
+    assert newReq.headers.get("Authorization")==.Some("Bearer fixture-token") && !newReq.headers.contains("OpenAI-Organization")
+    assert newReq.headers.get("User-Agent")==.Some("new") && newReq.headers.get("X-Client-Request-Id")==.Some("inherited") && newReq.timeout.total_ms==555
+    let cleared=copied.WithOptions(AzureCopyOptions {deployment:.Clear,setDefaultHeaders:.Some([]),project:.Clear})?
+    assert cleared.Build(op)?.url.contains("/deployments/body-model/chat/completions")
+    assert !cleared.Build(op)?.headers.contains("X-Client-Request-Id") && !cleared.Build(op)?.headers.contains("OpenAI-Project")
+    assert client.Build(op)?.url==old.url
+    let conflict=try client.Copy(AzureCopyOptions {defaultHeaders:[QueryParam{name:"User-Agent",value:"x"}],setDefaultHeaders:.Some([])})
+    assert conflict is .Err(SdkError.InvalidConfig)
+    let explicit=ResolveAzure(AzureSettings {location:.BaseUrl {url:"https://options.openai.azure.com/openai/deployments/fixed"},apiVersion:"v"})?
+    let refused=try explicit.WithOptions(AzureCopyOptions {deployment:.Set("other")})
+    assert refused is .Err(SdkError.InvalidConfig)
+}
+
+test "AzureBlocksAuthLookingCustomHeadersAndQueryParametersBeforeResolvingCredential" {
+    for name in ["Authorization","api-key","Host","x-api-key","Ocp-Apim-Subscription-Key","X-MS-Authorization-Auxiliary","X-MS-Token-AAD-Access-Token"] {
+        let defaults=AzureDefaults {allowCustomHeaders:true,defaultHeaders:[QueryParam{name:name.clone(),value:"fake"}]}
+        let bad=try ResolveAzure(AzureOptionSettings(defaults))
+        assert bad is .Err(SdkError.InvalidConfig)
+    }
+    for name in ["access_token","Authorization","subscription-key","api_key","token[value]","sig","API-Version"] {
+        let defaults=AzureDefaults {defaultQuery:[QueryParam{name:name.clone(),value:"fake"}]}
+        let bad=try ResolveAzure(AzureOptionSettings(defaults))
+        assert bad is .Err(SdkError.InvalidConfig)
+    }
+    let conn=ResolveAzure(AzureOptionSettings(AzureDefaults {allowCustomHeaders:true}))?
+    provide {AzureOptionProvider,http.Client.Stub(http.ClientStubConfig.empty())} {
+        let auth=try conn.BuildWithProvider(AzureOptionOp(),RequestOptions {headers:[QueryParam{name:"ocp-apim-subscription-key",value:"fake"}]})
+        let query=try conn.BuildWithProvider(AzureOptionOp(),RequestOptions {query:[QueryParam{name:"Access_Token",value:"fake"}]})
+        let path=try conn.BuildWithProvider(AzureOptionOp("//other.example"))
+        assert auth is .Err(SdkError.InvalidRequest) && query is .Err(SdkError.InvalidRequest) && path is .Err(SdkError.InvalidRequest)
+        assert AzureOptionCounter.count()==0 && http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "AzureRealtimeDefaultsStaySameOriginAndProtectedVersionDeploymentAndAuthWin" {
+    let defaults=AzureDefaults {organization:.Some("org-socket"),websocketBaseUrl:.Some("wss://options.openai.azure.com/alternate"),defaultQuery:[QueryParam{name:"mode",value:"base"},QueryParam{name:"deployment",value:"wrong"}],defaultHeaders:[QueryParam{name:"X-Client-Request-Id",value:"default-req"}]}
+    let client=NewAzureClient(AzureOptionSettings(defaults,.Some("deploy")),.ApiKey {value:"fixture-key"})?
+    let options=AzureRealtimeOptions {model:"wrong",query:[QueryParam{name:"api-version",value:"wrong"},QueryParam{name:"mode",value:"changed"}],headers:[QueryParam{name:"OpenAI-Beta",value:"realtime=v1"}],omitDefaultHeaders:["x-client-request-id"]}
+    let plan=client.RealtimeHandshake(options)?
+    assert plan.Url()=="wss://options.openai.azure.com/alternate/realtime?mode=changed&api-version=2024-10-21&deployment=deploy"
+    let found:Map<str,str>=Map.new()
+    for header in plan.headers {found.insert(std.text.ascii_lower_str(header.0),header.1.clone())}
+    assert found.lookup("api-key")==.Some("fixture-key") && !found.contains("authorization")
+    assert found.lookup("openai-beta")==.Some("realtime=v1") && found.lookup("openai-organization")==.Some("org-socket") && !found.contains("x-client-request-id")
+    let url=client.Connection().RealtimeUrl(AzureRealtimeOptions {model:"ignored",omitDefaultQuery:["mode"]})?
+    assert url=="wss://options.openai.azure.com/alternate/realtime?api-version=2024-10-21&deployment=deploy"
+    let bad=try client.Copy(AzureCopyOptions {websocketBaseUrl:.Set("wss://elsewhere.openai.azure.com")})
+    assert bad is .Err(SdkError.InvalidConfig)
+    let connection=client.Connection()
+    provide {AzureOptionProvider} {
+        let invalid=try connection.RealtimeHandshakeWithProvider(AzureRealtimeOptions {model:"m",headers:[QueryParam{name:"Authorization",value:"bad"}]})
+        assert invalid is .Err(SdkError.InvalidRequest) && AzureOptionCounter.count()==0
+        let valid=connection.RealtimeHandshakeWithProvider(AzureRealtimeOptions {model:"m"})?
+        assert valid.headers[0].0=="Authorization" && valid.headers[0].1=="Bearer provider-fixture" && AzureOptionCounter.count()==1
+    }
+}
+test "AzureEnvironmentResolutionReadsOnlySelectedAzureIdentityAndExistingMetadataDefaults" {
+    provide {std.sys.Env.Test,AzureOptionProvider} {
+        std.sys.Env.Test.set("AZURE_OPENAI_ENDPOINT","https://options.openai.azure.com")
+        std.sys.Env.Test.set("OPENAI_API_VERSION","v")
+        std.sys.Env.Test.set("OPENAI_API_KEY","generic-not-used")
+        std.sys.Env.Test.set("OPENAI_ORG_ID","env-org")
+        std.sys.Env.Test.set("OPENAI_PROJECT_ID","env-project")
+        let conn=ResolveAzureFromEnvironment()?
+        let dynamic=conn.BuildWithProvider(AzureOptionOp())?
+        assert dynamic.headers.get("Authorization")==.Some("Bearer provider-fixture") && dynamic.headers.get("OpenAI-Project")==.Some("env-project")
+        let noAzure=try AzureClientFromEnvironment()
+        assert noAzure is .Err(SdkError.InvalidConfig)
+        std.sys.Env.Test.set("AZURE_OPENAI_API_KEY","azure-fixture")
+        let client=AzureClientFromEnvironment(.None,.None,AzureDefaults {organization:.Some("explicit-org")})?
+        let req=client.Build(AzureOptionOp())?
+        assert req.headers.get("api-key")==.Some("azure-fixture") && req.headers.get("OpenAI-Organization")==.Some("explicit-org")
+        assert !req.headers.contains("Authorization")
+    }
+}

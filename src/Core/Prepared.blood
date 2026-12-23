@@ -56,7 +56,7 @@ pub struct APIStatusError {
 /// No variant includes the request, authorization, URL, or request headers.
 /// Detailed server-supplied error content is available only through explicit field access.
 pub enum PreparedFailure {
-    InvalidConfig, InvalidRequest, Connection,
+    InvalidConfig, InvalidRequest, Connection, Cancelled,
     Timeout { phase: http.TimeoutPhase },
     Status { error: APIStatusError },
     InvalidResponse { statusCode: u16, requestId: Option<str>, body: APIErrorBody },
@@ -73,6 +73,7 @@ impl std.Show for PreparedFailure {
             .InvalidConfig => s.push("Invalid SDK configuration"),
             .InvalidRequest => s.push("Invalid SDK request"),
             .Connection => s.push("API connection error"),
+            .Cancelled => s.push("API request cancelled"),
             .Timeout { .. } => s.push("API request timed out"),
             .Status { error } => error.show(mut s),
             .InvalidResponse { statusCode, .. } => s.push("Invalid API response (HTTP $statusCode)"),
@@ -132,6 +133,7 @@ priv fn PreparedStatus(status: u16, headers: http.ClientHeaders, bytes: Vec<u8>)
 priv fn PreparedTransportFailure(error: http.ClientError) -> PreparedFailure {
     match error {
         .Request { kind: .Timeout { phase }, .. } => .Timeout { phase },
+        .Request { kind: .Cancelled, .. } => .Cancelled,
         .Request { .. } => .Connection,
         .Response { status, headers, body, kind: .Status, .. } => .Status { error: PreparedStatus(status, headers, body) },
         .Response { status, headers, kind: .BodyTooLarge { seen, max }, .. } => .ResponseTooLarge { statusCode: status, requestId: headers.get("x-request-id"), seen, limit: max },

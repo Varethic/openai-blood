@@ -1,0 +1,64 @@
+namespace openai
+
+@derive(Copy)
+pub enum DataExactNull { Null }
+
+impl std.Json for DataExactNull {
+    fn to_json(x:Self,mut out:[u8],mut at:u64) {
+        let _ = x
+        std.json.put(mut out,mut at,"null")
+    }
+    fn from_json(bytes:[u8],mut at:u64) -> Self fails {std.json.Bad} { DataExactNull.from_json_at(bytes,mut at,0)? }
+    fn from_json_at(bytes:[u8],mut at:u64,depth:u64) -> Self fails {std.json.Bad} {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes,mut at,depth)?
+        if value is .Null { return .Null }
+        fail std.json.Bad {at:begin,expected:"null",found:.Other}
+    }
+    fn absent() -> Self fails {std.json.Bad} { fail std.json.Bad {at:0,expected:"required null",found:.Missing} }
+}
+
+priv fn ExactWriteField<T:std.Json>(mut out:[u8],mut at:u64,mut first:bool,name:str,value:T) {
+    if !first { std.json.put(mut out,mut at,",") }
+    first = false
+    std.json.put_str(mut out,mut at,name)
+    std.json.put(mut out,mut at,":")
+    value.to_json(mut out,mut at)
+}
+
+priv fn ExactWriteOptional<T:std.Json>(mut out:[u8],mut at:u64,mut first:bool,name:str,value:Option<T>) {
+    if value is .Some(v) { ExactWriteField(mut out,mut at,mut first,name,v) }
+}
+
+priv fn ExactWriteNullable<T:std.Json>(mut out:[u8],mut at:u64,mut first:bool,name:str,value:DataOptionalField<T>) {
+    match value {
+        .Missing => {},
+        .Null => ExactWriteField(mut out,mut at,mut first,name,std.json.Value.Null),
+        .Value(v) => ExactWriteField(mut out,mut at,mut first,name,v),
+    }
+}
+
+priv fn ExactReadObject(bytes:[u8],mut at:u64,depth:u64) -> std.json.Value fails {std.json.Bad} {
+    let begin = at
+    let value = std.json.Value.from_json_at(bytes,mut at,depth)?
+    let .Object {keys,..} = value else { fail std.json.Bad {at:begin,expected:"object",found:.Other} }
+    let seen:Set<str> = Set.new()
+    for i in 0..keys.len() {
+        if seen.contains_str(keys[i]) { fail std.json.Bad {at:begin,expected:"unique object keys",found:.Other} }
+        let _ = seen.insert_str_view(keys[i])
+    }
+    value
+}
+
+priv fn ExactReadRequired<T:std.Json>(object:std.json.Value,key:str) -> T fails {std.json.Bad} {
+    if object.get_view(key) is .Some(value) { return std.json.decode<T>(std.json.encode(value.to_owned()))? }
+    fail std.json.Bad {at:0,field:.Some(key.clone()),expected:"required field",found:.Missing}
+}
+
+priv fn ExactReadOptional<T:std.Json>(object:std.json.Value,key:str) -> Option<T> fails {std.json.Bad} {
+    match ReadDataField<T>(object,key)? {
+        .Missing => .None,
+        .Null => fail std.json.Bad {at:0,field:.Some(key.clone()),expected:"non-null optional value",found:.Null},
+        .Value(v) => .Some(move v),
+    }
+}

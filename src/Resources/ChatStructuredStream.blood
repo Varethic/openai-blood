@@ -1,0 +1,245 @@
+namespace openai
+
+pub fn PrepareParsedTypedChatStream<T>(params:CommonTypedCompletionCreateParamsStreaming,format:Option<ChatStrictResponseSchema>=.None) -> TypedChatParsedStreamPlan<T> fails {SdkError,TypedChatParseError} {
+    let request=params.clone()
+    let policy=BuildTypedChatParsePolicy(request.tools,format.is_some(),.StreamAllowNonStrict)?
+    if format is .Some(schema){request.responseFormat=.Some(BuildStrictChatResponseFormat(schema)?)}
+    let prepared=PrepareTypedChatStream(request)
+    prepared.headers.push(QueryParam {name:"X-Stainless-Helper-Method",value:"chat.completions.stream"})
+    TypedChatParsedStreamPlan<T> {request:prepared,policy}
+}
+
+pub fn TypedChatParsedStreamPlan.WithOptions<T>(plan:TypedChatParsedStreamPlan<T>,options:RequestOptions) -> TypedChatParsedStreamPlan<T> fails {SdkError} {
+    TypedChatParsedStreamPlan<T> {request:plan.request.WithOptions(options)?,policy:plan.policy.clone()}
+}
+
+pub fn NewTypedChatParsedStream<T>(policy:TypedChatParsePolicy,limits:TypedChatStreamLimits=TypedChatStreamLimits {}) -> TypedChatParsedStreamState<T> fails {TypedChatParseError} {
+    if limits.maxAccumulatedBytes==0 || limits.maxAccumulatedBytes>16777216 || limits.maxChunks==0 || limits.maxChunks>200000 ||
+       limits.maxChoices==0 || limits.maxChoices>1024 || limits.maxToolsPerChoice==0 || limits.maxToolsPerChoice>4096 {
+        fail .StreamLimit
+    }
+    if (try ParseChatPartialJson("",limits.partialJson)) is .Err(_){fail .StreamLimit}
+    TypedChatParsedStreamState<T> {state:NewChatStreamAccumulator(),policy:policy.clone(),limits}
+}
+
+priv fn PartialTypedChatValue(content:Option<str>,index:u64,limits:ChatPartialJsonLimits) -> Option<std.json.Value> fails {TypedChatParseError} {
+    let .Some(text)=content else {return .None}
+    let value=try {ParseChatPartialJson(text,limits)?} catch {
+        e=>fail TypedChatParseError.PartialJson {choiceIndex:index.to_i64(),error:e}
+    }
+    value.parsed
+}
+
+priv fn TypedChatSnapshotProbs(values:Option<Vec<ChatTokenLogprob>>) -> Option<Vec<CommonTypedChatCompletionTokenLogprob>> fails {SdkError} {
+    if values is .Some(items) {
+        return .Some(try {std.json.decode<Vec<CommonTypedChatCompletionTokenLogprob>>(std.json.encode(items))?} catch {_=>fail SdkError.InvalidResponse})
+    }
+    .None
+}
+
+priv fn BuildTypedChatSnapshot(state:ChatStreamAccumulator,policy:TypedChatParsePolicy,limits:ChatPartialJsonLimits) -> TypedChatStreamSnapshot fails {SdkError,TypedChatParseError} {
+    let choices:Vec<TypedChatChoiceSnapshot>=[]
+    for choice in state.choices {
+        let parsed:Option<std.json.Value>=if policy.parseContent && (choice.refusal??"").is_empty() {PartialTypedChatValue(choice.content,choice.index,limits)?} else {.None}
+        let tools:Vec<TypedChatToolSnapshot>=[]
+        for tool in choice.tools {
+            let parsedArguments:Option<std.json.Value>=if tool.functionName is .Some(name) && StrictTypedChatTool(policy,name) {
+                PartialTypedChatValue(tool.functionArguments,choice.index,limits)?
+            } else {.None}
+            tools.push(TypedChatToolSnapshot {
+                index:tool.index,id:tool.id.clone(),kind:tool.kind,name:tool.functionName.clone(),arguments:tool.functionArguments.clone(),parsedArguments,
+                customName:tool.customName.clone(),customInput:tool.customInput.clone(),
+            })
+        }
+        let audio:Option<TypedChatAudioSnapshot>=if choice.audio is .Some(value) {
+            .Some(TypedChatAudioSnapshot {id:value.id.clone(),expiresAt:value.expiresAt,dataParts:value.dataParts.clone(),transcript:value.transcript.clone()})
+        }else{.None}
+        choices.push(TypedChatChoiceSnapshot {
+            index:choice.index,finishReason:choice.finishReason.clone(),content:choice.content.clone(),refusal:choice.refusal.clone(),parsed,tools,
+            functionName:choice.functionName.clone(),functionArguments:choice.functionArguments.clone(),audio,
+            contentLogprobs:TypedChatSnapshotProbs(choice.contentLogprobs)?,refusalLogprobs:TypedChatSnapshotProbs(choice.refusalLogprobs)?,
+        })
+    }
+    TypedChatStreamSnapshot {
+        id:state.id.clone(),model:state.model.clone(),created:state.created,choices,usage:state.usage.clone(),moderation:state.moderation.clone(),
+        serviceTier:state.serviceTier.clone(),systemFingerprint:state.systemFingerprint.clone(),
+    }
+}
+
+pub fn TypedChatParsedStreamState.Snapshot<T>(state:TypedChatParsedStreamState<T>) -> TypedChatStreamSnapshot fails {SdkError,TypedChatParseError} {
+    BuildTypedChatSnapshot(state.state,state.policy,state.limits.partialJson)?
+}
+
+priv fn FindTypedChatChoiceEvent(states:Vec<TypedChatChoiceEvents>,index:u64) -> Option<u64> {
+    for i in 0..states.len(){if states[i].index==index{return .Some(i)}}
+    .None
+}
+
+priv fn FindTypedChatSnapshotTool(tools:Vec<TypedChatToolSnapshot>,index:u64) -> Option<u64> {
+    for i in 0..tools.len(){if tools[i].index==index{return .Some(i)}}
+    .None
+}
+
+priv fn EmitTypedChatContentDone<T:std.Json>(mut state:TypedChatChoiceEvents,choice:TypedChatChoiceSnapshot,policy:TypedChatParsePolicy,mut events:Vec<TypedChatParsedStreamEvent<T>>) fails {TypedChatParseError} {
+    if !state.contentDone {
+        if choice.content is .Some(content) && !content.is_empty() {
+            let parsed=ParseTypedChatContent<T>(policy,choice.index.to_i64(),choice.content,choice.refusal)?
+            events.push(.ContentDone {choiceIndex:choice.index,content:content.clone(),parsed})
+            state.contentDone=true
+        }
+    }
+    if !state.refusalDone && choice.refusal is .Some(refusal) {
+        events.push(.RefusalDone {choiceIndex:choice.index,refusal:refusal.clone()})
+        state.refusalDone=true
+    }
+    if !state.contentLogprobsDone && choice.contentLogprobs is .Some(probs) {
+        events.push(.LogprobsContentDone {choiceIndex:choice.index,content:probs.clone()})
+        state.contentLogprobsDone=true
+    }
+    if !state.refusalLogprobsDone && choice.refusalLogprobs is .Some(probs) {
+        events.push(.LogprobsRefusalDone {choiceIndex:choice.index,refusal:probs.clone()})
+        state.refusalLogprobsDone=true
+    }
+}
+
+priv fn EmitTypedChatToolDone<T>(mut state:TypedChatChoiceEvents,choice:TypedChatChoiceSnapshot,policy:TypedChatParsePolicy,toolIndex:u64,mut events:Vec<TypedChatParsedStreamEvent<T>>) fails {SdkError,TypedChatParseError} {
+    for index in state.doneTools{if index==toolIndex{return}}
+    let .Some(offset)=FindTypedChatSnapshotTool(choice.tools,toolIndex) else {fail SdkError.InvalidResponse}
+    let tool=choice.tools[offset]
+    if tool.kind!=.Some(.Custom) && tool.customName.is_none() {
+        let .Some(name)=tool.name else {fail SdkError.InvalidResponse}
+        let args=tool.arguments??""
+        let parsed=ParseTypedChatArguments(policy,choice.index.to_i64(),name,args)?
+        events.push(.FunctionArgumentsDone {choiceIndex:choice.index,toolIndex,name:name.clone(),arguments:args.clone(),parsedArguments:parsed})
+    }
+    state.doneTools.push(toolIndex)
+}
+
+priv fn CheckTypedChatStreamLimits<T>(state:TypedChatParsedStreamState<T>,chunk:CommonTypedChatCompletionChunk,bytes:u64) fails {TypedChatParseError} {
+    if state.chunks>=state.limits.maxChunks || bytes>state.limits.maxAccumulatedBytes-state.bytes || chunk.choices.len()>state.limits.maxChoices {
+        fail .StreamLimit
+    }
+    for choice in chunk.choices {
+        if choice.index<0 || choice.index.to_u64()>=state.limits.maxChoices{fail .StreamLimit}
+        if choice.delta.toolCalls is .Some(calls) {
+            if calls.len()>state.limits.maxToolsPerChoice{fail .StreamLimit}
+            for call in calls{if call.index<0 || call.index.to_u64()>=state.limits.maxToolsPerChoice{fail .StreamLimit}}
+        }
+    }
+}
+
+priv fn EmitTypedChatEvents<T:std.Json>(mut state:TypedChatParsedStreamState<T>,chunk:CommonTypedChatCompletionChunk,broad:ChatCompletionChunk,snapshot:TypedChatStreamSnapshot) -> Vec<TypedChatParsedStreamEvent<T>> fails {SdkError,TypedChatParseError} {
+    let policy=state.policy.clone()
+    let events:Vec<TypedChatParsedStreamEvent<T>>=[]
+    events.push(.Chunk {chunk:chunk.clone(),snapshot:snapshot.clone()})
+    for i in 0..broad.choices.len() {
+        let delta=broad.choices[i]
+        let typed=chunk.choices[i]
+        let .Some(offset)=FindChatChoice(state.state.choices,delta.index) else {fail SdkError.InvalidResponse}
+        let choice=snapshot.choices[offset]
+        let eventOffset=if FindTypedChatChoiceEvent(state.choices,choice.index) is .Some(existing){existing}else{
+            let newOffset=state.choices.len()
+            state.choices.push(TypedChatChoiceEvents {index:choice.index})
+            newOffset
+        }
+        if delta.delta.content is .Some(text) {
+            events.push(.ContentDelta {choiceIndex:choice.index,delta:text.clone(),snapshot:(choice.content??"").clone(),parsed:choice.parsed.clone()})
+        }
+        if delta.delta.refusal is .Some(text) {
+            events.push(.RefusalDelta {choiceIndex:choice.index,delta:text.clone(),snapshot:(choice.refusal??"").clone()})
+        }
+        let toolDeltas=delta.delta.GetToolCallDeltas()?
+        for toolDelta in toolDeltas {
+            let .Some(tOffset)=FindTypedChatSnapshotTool(choice.tools,toolDelta.index) else {fail SdkError.InvalidResponse}
+            let tool=choice.tools[tOffset]
+            if tool.kind!=.Some(.Custom) && tool.customName.is_none() && toolDelta.function is .Some(function) {
+                events.push(.FunctionArgumentsDelta {
+                    choiceIndex:choice.index,toolIndex:tool.index,name:(tool.name??"").clone(),arguments:(tool.arguments??"").clone(),
+                    argumentsDelta:(function.arguments??"").clone(),parsedArguments:tool.parsedArguments.clone(),
+                })
+            }
+        }
+        if typed.logprobs is .Some(probs) {
+            if probs.content is .Some(content) && !content.is_empty() {
+                events.push(.LogprobsContentDelta {choiceIndex:choice.index,content:content.clone(),snapshot:(choice.contentLogprobs??[]).clone()})
+            }
+            if probs.refusal is .Some(refusal) && !refusal.is_empty() {
+                events.push(.LogprobsRefusalDelta {choiceIndex:choice.index,refusal:refusal.clone(),snapshot:(choice.refusalLogprobs??[]).clone()})
+            }
+        }
+        // A transition to the next sequential tool also ends prior content,
+        // refusal/logprob sequences and the former tool's arguments.
+        for toolDelta in toolDeltas {
+            if state.choices[eventOffset].activeTool!=.Some(toolDelta.index) {
+                EmitTypedChatContentDone<T>(mut state.choices[eventOffset],choice,policy,mut events)?
+                if state.choices[eventOffset].activeTool is .Some(previous) {
+                    EmitTypedChatToolDone<T>(mut state.choices[eventOffset],choice,policy,previous,mut events)?
+                }
+            }
+            state.choices[eventOffset].activeTool=.Some(toolDelta.index)
+        }
+        if delta.finishReason.is_some() {
+            EmitTypedChatContentDone<T>(mut state.choices[eventOffset],choice,policy,mut events)?
+            for tool in choice.tools {
+                EmitTypedChatToolDone<T>(mut state.choices[eventOffset],choice,policy,tool.index,mut events)?
+            }
+        }
+    }
+    events
+}
+
+priv fn AcceptTypedChatChunk<T:std.Json>(mut state:TypedChatParsedStreamState<T>,chunk:CommonTypedChatCompletionChunk) -> Vec<TypedChatParsedStreamEvent<T>> fails {SdkError,TypedChatParseError} {
+    let wire=std.json.encode(chunk)
+    CheckTypedChatStreamLimits(state,chunk,wire.len())?
+    state.chunks+=1
+    state.bytes+=wire.len()
+    let broad=DecodeChatCompletionChunk(wire)?
+    state.state.PushChunk(broad)?
+    if state.policy.parseContent || !state.policy.strictToolNames.is_empty() {
+        for choice in chunk.choices {
+            if choice.finishReason is .Some(.Length){fail TypedChatParseError.Length {choiceIndex:choice.index,completion:.None}}
+            if choice.finishReason is .Some(.ContentFilter){fail TypedChatParseError.ContentFilter {choiceIndex:choice.index,completion:.None}}
+        }
+    }
+    let snapshot=state.Snapshot()?
+    EmitTypedChatEvents<T>(mut state,chunk,broad,snapshot)?
+}
+
+/// A failed transition invalidates the collector. Begin a new collector
+/// for a distinct stream rather than silently reusing partial failed state.
+pub fn TypedChatParsedStreamState.Accept<T:std.Json>(mut state:TypedChatParsedStreamState<T>,chunk:CommonTypedChatCompletionChunk) -> Vec<TypedChatParsedStreamEvent<T>> fails {SdkError,TypedChatParseError} {
+    if state.failed{fail SdkError.InvalidResponse}
+    state.failed=true
+    let events=AcceptTypedChatChunk<T>(mut state,chunk)?
+    state.failed=false
+    events
+}
+
+pub fn TypedChatParsedStreamState.Finish<T:std.Json>(state:TypedChatParsedStreamState<T>) -> TypedChatParsedCompletion<T> fails {SdkError,TypedChatParseError} {
+    if state.failed{fail SdkError.InvalidResponse}
+    let completion=state.state.GetCompletion()?
+    let strict=try {std.json.decode<CommonTypedChatCompletion>(std.json.encode(completion))?} catch {_=>fail SdkError.InvalidResponse}
+    ParseTypedChatCompletion<T>(strict,state.policy)?
+}
+
+pub fn TypedChatParsedStreamPlan.StreamWithLimits<T:std.Json>(plan:TypedChatParsedStreamPlan<T>,config:SdkConfig,limits:TypedChatStreamLimits,onEvent:|TypedChatParsedStreamEvent<T>|->bool fails E) -> Option<TypedChatParsedCompletion<T>> needs {http.Client} fails {SdkError,TypedChatParseError,E} {
+    let state=NewTypedChatParsedStream<T>(plan.policy,limits)?
+    let done=StreamPreparedTypedChatCompletion(plan.request,config) {chunk=>
+        for event in state.Accept(chunk)? {if !onEvent(event)?{return false}}
+        true
+    }?
+    if !done{return .None}
+    .Some(state.Finish()?)
+}
+
+pub fn TypedChatParsedStreamPlan.Stream<T:std.Json>(plan:TypedChatParsedStreamPlan<T>,config:SdkConfig,onEvent:|TypedChatParsedStreamEvent<T>|->bool fails E) -> Option<TypedChatParsedCompletion<T>> needs {http.Client} fails {SdkError,TypedChatParseError,E} {
+    plan.StreamWithLimits(config,TypedChatStreamLimits {},onEvent)?
+}
+
+pub fn StreamParsedTypedChatCompletionWithLimits<T:std.Json>(config:SdkConfig,params:CommonTypedCompletionCreateParamsStreaming,format:Option<ChatStrictResponseSchema>,limits:TypedChatStreamLimits,onEvent:|TypedChatParsedStreamEvent<T>|->bool fails E) -> Option<TypedChatParsedCompletion<T>> needs {http.Client} fails {SdkError,TypedChatParseError,E} {
+    PrepareParsedTypedChatStream<T>(params,format)?.StreamWithLimits(config,limits,onEvent)?
+}
+
+pub fn StreamParsedTypedChatCompletion<T:std.Json>(config:SdkConfig,params:CommonTypedCompletionCreateParamsStreaming,format:Option<ChatStrictResponseSchema>,onEvent:|TypedChatParsedStreamEvent<T>|->bool fails E) -> Option<TypedChatParsedCompletion<T>> needs {http.Client} fails {SdkError,TypedChatParseError,E} {
+    PrepareParsedTypedChatStream<T>(params,format)?.Stream(config,onEvent)?
+}

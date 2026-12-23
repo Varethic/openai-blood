@@ -1,0 +1,89 @@
+namespace openai
+
+@derive(Copy)
+pub struct AdvancedEventReaderOptions {
+    pub maxBytes: u64 = 67108864
+    pub maxEvents: u64 = 100000
+    pub maxEventBytes: u64 = 1048576
+}
+@derive(Copy, std.Eq)
+pub enum AdvancedEventReaderError {
+    InvalidLimit, InvalidMediaType, Transport, InvalidEvent, LimitExceeded, AlreadyFailed,
+    HttpStatus { status: u16 },
+}
+@derive(Copy, std.Eq)
+pub enum AdvancedEventReaderState { Active, Done, EndOfStream, Failed }
+pub linear struct AdvancedEventReader {
+    priv handle: http.BodyHandle
+    priv parser: http.SseParser
+    priv chunk: Vec<u8> = []
+    priv offset: u64 = 0
+    priv eof: bool = false
+    priv state: AdvancedEventReaderState = .Active
+    priv options: AdvancedEventReaderOptions
+    priv received: u64 = 0
+    priv delivered: u64 = 0
+}
+priv fn CheckAdvancedEventLimits(options: AdvancedEventReaderOptions) fails { AdvancedEventReaderError } {
+    if options.maxBytes == 0 || options.maxBytes > 1073741824 ||
+        options.maxEvents == 0 || options.maxEvents > 1000000 ||
+        options.maxEventBytes == 0 || options.maxEventBytes > 16777216 {
+        fail .InvalidLimit
+    }
+}
+pub fn AdvancedEventReader.Open(move opened: http.OpenedResponse, options: AdvancedEventReaderOptions = AdvancedEventReaderOptions {}) -> AdvancedEventReader
+    needs { http.Client } fails { AdvancedEventReaderError } {
+    let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    let invalid: Option<AdvancedEventReaderError> = try { CheckAdvancedEventLimits(options)?; .None } catch { e => .Some(e) }
+    if invalid is .Some(error) { http.Client.close_body_quiet(move handle); fail error }
+    if status < 200 || status >= 300 { http.Client.close_body_quiet(move handle); fail .HttpStatus { status:status } }
+    let ct = std.text.ascii_lower_str(headers.get("Content-Type") ?? "")
+    let media = ct.split(";")
+    if media.is_empty() || media[0].trim() != "text/event-stream" {
+        http.Client.close_body_quiet(move handle)
+        fail .InvalidMediaType
+    }
+    AdvancedEventReader { handle:move handle,parser:http.SseParser.new(),options:options }
+}
+pub fn AdvancedEventReader.State(reader: AdvancedEventReader) -> AdvancedEventReaderState { reader.state }
+pub fn AdvancedEventReader.Events(reader: AdvancedEventReader) -> u64 { reader.delivered }
+pub fn AdvancedEventReader.Bytes(reader: AdvancedEventReader) -> u64 { reader.received }
+// The linear owner must close after EOF, consumer stop, or failure; none of these cancels a server turn.
+pub fn AdvancedEventReader.Close(move reader: AdvancedEventReader) needs { http.Client } {
+    let AdvancedEventReader { handle, .. } = move reader
+    http.Client.close_body_quiet(move handle)
+}
+pub fn AdvancedEventReader.Next(mut reader: AdvancedEventReader) -> Option<AdvancedStreamEvent>
+    needs { http.Client } fails { AdvancedEventReaderError } {
+    if reader.state == .Failed { fail .AlreadyFailed }
+    if reader.state != .Active { return .None }
+    loop {
+        if reader.offset < reader.chunk.len() {
+            let next = try { reader.parser.step(reader.chunk.view_of(),mut reader.offset)? }
+                       catch { _ => { reader.state = .Failed; fail AdvancedEventReaderError.InvalidEvent } }
+            if next is .Some(wire) {
+                if wire.data == "[DONE]" { reader.state = .Done; return .None }
+                if wire.data.len() > reader.options.maxEventBytes || reader.delivered >= reader.options.maxEvents {
+                    reader.state = .Failed
+                    fail .LimitExceeded
+                }
+                let raw = try { std.json.Value.parse(wire.data)? }
+                          catch { _ => { reader.state = .Failed; fail AdvancedEventReaderError.InvalidEvent } }
+                reader.delivered += 1
+                return .Some(AdvancedStreamEvent { eventType:wire.event.clone(),data:move raw,
+                    eventId:if wire.id.is_empty() { .None } else { .Some(wire.id.clone()) } })
+            }
+        }
+        if reader.eof { reader.state = .EndOfStream; return .None }
+        let remaining = reader.options.maxBytes - reader.received
+        let size = std.num.min<u64>(remaining+1,16384)
+        let next = try { http.Client.read_body(mut reader.handle,size)? }
+                   catch { _ => { reader.state = .Failed; fail AdvancedEventReaderError.Transport } }
+        if next.data.len() > remaining { reader.state = .Failed; fail .LimitExceeded }
+        if next.data.is_empty() && !next.done { reader.state = .Failed; fail .Transport }
+        reader.received += next.data.len()
+        reader.eof = next.done
+        reader.chunk = next.data.clone()
+        reader.offset = 0
+    }
+}

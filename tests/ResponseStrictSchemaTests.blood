@@ -1,0 +1,141 @@
+namespace openai
+
+priv fn SchemaFixture(text: str) -> std.json.Value fails { std.json.Bad } {
+    std.json.decode<std.json.Value>(text)?
+}
+
+test "ResponseStrictSchemaRequiredAndAdditionalPropertiesAreRecursive" {
+    let schema=SchemaFixture(r##"{"type":"object","required":["old"],"properties":{"z":{"type":"string","default":null},"a":{"type":"object","additionalProperties":true,"properties":{"nested":{"type":"integer","default":7}}},"items":{"type":"array","items":{"anyOf":[{"type":"object","properties":{"ok":{"type":"boolean"}}},{"type":"null"}]}}}}"##)?
+    let original=std.json.encode(schema)
+    let normalized=NormalizeStrictJsonSchema(schema)?
+    assert normalized.get("additionalProperties")?.as_bool()==.Some(false)
+    assert std.json.encode(normalized.get("required")?)==r##"["z","a","items"]"##
+    let properties=normalized.get("properties")?
+    assert properties.get("z")?.get_view("default").is_none()
+    let inner=properties.get("a")?
+    assert inner.get("additionalProperties")?.as_bool()==.Some(true)
+    assert std.json.encode(inner.get("required")?)==r##"["nested"]"##
+    assert inner.get("properties")?.get("nested")?.get("default")?.as_i64()==.Some(7)
+    let branch=properties.get("items")?.get("items")?.get("anyOf")?.at(0)?
+    assert branch.get("additionalProperties")?.as_bool()==.Some(false)
+    assert std.json.encode(branch.get("required")?)==r##"["ok"]"##
+    assert std.json.encode(schema)==original
+}
+
+test "ResponseStrictSchemaInlineRefPreservesSiblingPrecedenceAndPureRefs" {
+    let schema=SchemaFixture(r##"{"$defs":{"Fixture":{"type":"object","description":"base","properties":{"count":{"type":"integer"}}}},"type":"object","properties":{"inline":{"$ref":"#/$defs/Fixture","description":"override"},"pure":{"$ref":"#/$defs/Fixture"},"legacy":{"$ref":"#/definitions/Legacy","description":"legacy override"}},"definitions":{"Legacy":{"type":"string","default":null}}}"##)?
+    let normalized=NormalizeStrictJsonSchema(schema)?
+    let definitions=normalized.get(r##"$defs"##)?
+    let defn=definitions.get("Fixture")?
+    assert defn.get("additionalProperties")?.as_bool()==.Some(false)
+    let props=normalized.get("properties")?
+    let inline=props.get("inline")?
+    assert inline.get("description")?.as_str()==.Some("override")
+    assert inline.get("type")?.as_str()==.Some("object")
+    assert inline.get_view(r##"$ref"##).is_none()
+    assert std.json.encode(inline.get("required")?)==r##"["count"]"##
+    assert inline.get("additionalProperties")?.as_bool()==.Some(false)
+    assert std.json.encode(props.get("pure")?)==r##"{"$ref":"#/$defs/Fixture"}"##
+    let legacy=props.get("legacy")?
+    assert legacy.get("description")?.as_str()==.Some("legacy override")
+    assert legacy.get("type")?.as_str()==.Some("string")
+    assert legacy.get_view("default").is_none()
+}
+
+test "ResponseStrictSchemaAllOfSingleFlattensAndMultiplePreserves" {
+    let schema=SchemaFixture(r##"{"type":"object","properties":{"single":{"description":"parent","allOf":[{"description":"child","type":"object","properties":{"n":{"type":"integer"}}}]},"multiple":{"allOf":[{"type":"object","properties":{"x":{"type":"string"}}},{"type":"object","properties":{"y":{"type":"boolean"}}}]}}}"##)?
+    let props=NormalizeResponseJsonSchema(schema)?.get("properties")?
+    let single=props.get("single")?
+    assert single.get_view("allOf").is_none()
+    assert single.get("description")?.as_str()==.Some("child")
+    assert std.json.encode(single.get("required")?)==r##"["n"]"##
+    let multiple=props.get("multiple")?.get("allOf")?
+    assert multiple.len()==2
+    assert std.json.encode(multiple.at(0)?.get("required")?)==r##"["x"]"##
+    assert std.json.encode(multiple.at(1)?.get("required")?)==r##"["y"]"##
+}
+
+priv fn DiscriminatedSchemaFixture() -> str {
+    r##"{"$defs":{"A":{"type":"object","properties":{"kind":{"type":"string","const":"a"},"x":{"type":"integer"}}},"B":{"type":"object","properties":{"kind":{"type":"string","const":"b","enum":["b"]},"y":{"type":"string"}}}},"type":"object","properties":{"choice":{"oneOf":[{"$ref":"#/$defs/A"},{"$ref":"#/$defs/B"}],"discriminator":{"propertyName":"kind","mapping":{"a":"#/$defs/A","b":"#/$defs/B"}}}}}"##
+}
+
+test "ResponseStrictSchemaDisjointTaggedUnionBecomesAnyOf" {
+    let raw=SchemaFixture(DiscriminatedSchemaFixture())?
+    let normalized=NormalizeStrictJsonSchema(raw)?
+    let choice=normalized.get("properties")?.get("choice")?
+    assert choice.get_view("oneOf").is_none()
+    assert std.json.encode(choice.get("anyOf")?)==r##"[{"$ref":"#/$defs/A"},{"$ref":"#/$defs/B"}]"##
+    assert choice.get("discriminator")?.get("propertyName")?.as_str()==.Some("kind")
+    let a=normalized.get(r##"$defs"##)?.get("A")?
+    assert std.json.encode(a.get("required")?)==r##"["kind","x"]"##
+    let disabled=NormalizeStrictJsonSchema(raw,ResponseSchemaLimits {normalizeDiscriminatedUnions:false})?
+    assert disabled.get("properties")?.get("choice")?.get_view("oneOf").is_some()
+}
+
+test "ResponseStrictSchemaUnsafeUnionReferencesAndMappingAreNotRewritten" {
+    let raw=SchemaFixture(DiscriminatedSchemaFixture())?
+    let guarded=ResponseSchemaSet(raw,r##"$id"##,.Str {value:"fixture"})?
+    assert NormalizeStrictJsonSchema(guarded)?.get("properties")?.get("choice")?.get_view("oneOf").is_some()
+    let props=raw.get("properties")?
+    let choice=props.get("choice")?
+    let discriminator=choice.get("discriminator")?
+    let mapping=SchemaFixture(r##"{"a":"#/$defs/B","b":"#/$defs/A"}"##)?
+    let badDiscriminator=ResponseSchemaSet(discriminator,"mapping",mapping)?
+    let badChoice=ResponseSchemaSet(choice,"discriminator",badDiscriminator)?
+    let badProps=ResponseSchemaSet(props,"choice",badChoice)?
+    let bad=ResponseSchemaSet(raw,"properties",badProps)?
+    assert NormalizeStrictJsonSchema(bad)?.get("properties")?.get("choice")?.get_view("oneOf").is_some()
+    let rootChoice=ResponseSchemaMerge(raw,choice)?
+    assert NormalizeStrictJsonSchema(rootChoice)?.get_view("oneOf").is_some()
+}
+
+test "ResponseStrictSchemaNoExternalResolutionAndBoundedWork" {
+    let wrong=SchemaFixture(r##"[]"##)?
+    assert (try NormalizeStrictJsonSchema(wrong)) is .Err(SdkError.InvalidRequest)
+    let property=SchemaFixture(r##"{"type":"object","properties":{"bad":7}}"##)?
+    assert (try NormalizeStrictJsonSchema(property)) is .Err(SdkError.InvalidRequest)
+    let external=SchemaFixture(r##"{"$ref":"https://example.test/schema","description":"fixture"}"##)?
+    assert (try NormalizeStrictJsonSchema(external)) is .Err(SdkError.InvalidRequest)
+    let pure=SchemaFixture(r##"{"$ref":"https://example.test/schema"}"##)?
+    assert std.json.encode(NormalizeStrictJsonSchema(pure)?)==std.json.encode(pure)
+    let missing=SchemaFixture(r##"{"$ref":"#/$defs/missing","description":"fixture"}"##)?
+    assert (try NormalizeStrictJsonSchema(missing)) is .Err(SdkError.InvalidRequest)
+    let inline=SchemaFixture(r##"{"$defs":{"A":{"type":"string"}},"type":"object","properties":{"x":{"$ref":"#/$defs/A","description":"fixture"}}}"##)?
+    assert (try NormalizeStrictJsonSchema(inline,ResponseSchemaLimits {maxRefExpansions:0})) is .Err(SdkError.InvalidRequest)
+    assert (try NormalizeStrictJsonSchema(inline,ResponseSchemaLimits {maxDepth:1})) is .Err(SdkError.InvalidRequest)
+    assert (try NormalizeStrictJsonSchema(inline,ResponseSchemaLimits {maxNodes:1})) is .Err(SdkError.InvalidRequest)
+    assert (try NormalizeStrictJsonSchema(inline,ResponseSchemaLimits {maxBytes:10})) is .Err(SdkError.InvalidRequest)
+}
+
+@derive(std.Json, Copy)
+priv struct StrictSchemaCountFixture { pub count: u64 }
+
+test "ResponseStrictSchemaPreparedFormatUsesActualStructuredResponseRoute" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        let format=ResponseJsonSchemaFormat {name:"fixture_result",schema:SchemaFixture(r##"{"type":"object","properties":{"count":{"type":"integer"}}}"##)?,strict:.Some(false)}
+        let normalized=PrepareStrictResponseSchema(format)?
+        assert normalized.strict==.Some(true) && format.strict==.Some(false)
+        assert normalized.schema.get("additionalProperties")?.as_bool()==.Some(false)
+        http.ClientStubCtrl.on_post("/v1/responses",200,r##"{"object":"response","id":"resp_fixture","model":"example","output":[{"type":"message","phase":"final_answer","content":[{"type":"output_text","text":"{\"count\":42}"}]}]}"##)
+        let result=CreateStructuredResponse<StrictSchemaCountFixture>(config,ResponseCreateParams {},normalized)?
+        assert result.parsedText[0].value.count==42
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==1
+        if requests[0].body is .Json {data} {
+            let wire=SchemaFixture(data)?.get("text")?.get("format")?
+            assert wire.get("strict")?.as_bool()==.Some(true)
+            let schema=wire.get("schema")?
+            assert std.json.encode(schema.get("required")?)==r##"["count"]"##
+            assert schema.get("additionalProperties")?.as_bool()==.Some(false)
+        } else { assert false }
+    }
+}
+
+test "ResponseStrictSchemaCyclicSiblingRefAndExpansionBytesAreBounded" {
+    let recursive=SchemaFixture(r##"{"$defs":{"Loop":{"type":"object","properties":{"child":{"$ref":"#/$defs/Loop","description":"recurse"}}}},"type":"object","properties":{"root":{"$ref":"#/$defs/Loop","description":"root"}}}"##)?
+    assert (try NormalizeStrictJsonSchema(recursive,ResponseSchemaLimits {maxRefExpansions:3})) is .Err(SdkError.InvalidRequest)
+    let repeated=SchemaFixture(r##"{"$defs":{"A":{"type":"object","description":"long fixture description included in each expansion","properties":{"count":{"type":"integer"}}}},"type":"object","properties":{"one":{"$ref":"#/$defs/A","title":"one"},"two":{"$ref":"#/$defs/A","title":"two"},"three":{"$ref":"#/$defs/A","title":"three"}}}"##)?
+    let maxBytes=std.json.encode(repeated).len()+10
+    assert (try NormalizeStrictJsonSchema(repeated,ResponseSchemaLimits {maxBytes})) is .Err(SdkError.InvalidRequest)
+}

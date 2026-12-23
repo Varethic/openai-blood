@@ -1,0 +1,61 @@
+namespace openai
+
+priv fn VerifyChatJsonPrefix(input:str,expected:str,complete:bool) fails {ChatPartialJsonError,std.json.Bad} {
+    let result=ParseChatPartialJson(input)?
+    let .Some(value)=result.parsed else {assert false;return}
+    let decoded=std.json.decode<std.json.Value>(expected)?
+    assert std.json.encode(value)==std.json.encode(decoded)
+    assert result.complete==complete
+    assert result.consumedBytes==input.len()
+}
+
+test "ChatPartialJsonRetainsCompletedFieldsAndNestedContainers" {
+    VerifyChatJsonPrefix("{","{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":1"#,r#"{"a":1}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":1,"#,r#"{"a":1}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":"one"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":"one""#,r#"{"a":"one"}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":[1,2"#,r#"{"a":[1,2]}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":[{"x":1"#,r#"{"a":[{"x":1}]}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":{"b":"#,r#"{"a":{}}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":[1,"#,r#"{"a":[1]}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":[1,2]}"#,r#"{"a":[1,2]}"#,true)?
+}
+
+test "ChatPartialJsonNeverInventsIncompleteScalars" {
+    VerifyChatJsonPrefix(r#"{"a":tru"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":true"#,r#"{"a":true}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":nul"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":null"#,r#"{"a":null}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":1."#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":1e"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":1e+"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":1e+2"#,r#"{"a":1e+2}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":-"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"["abc"#,"[]",false)?
+    VerifyChatJsonPrefix(r#"{"bad""#,"{}",false)?
+    assert ParseChatPartialJson(r#""abc"#)?.parsed.is_none()
+    assert ParseChatPartialJson("   ")?.parsed.is_none()
+    assert ParseChatPartialJson("1.")?.parsed.is_none()
+    VerifyChatJsonPrefix("1","1",true)?
+}
+
+test "ChatPartialJsonEscapeUnicodeAndDuplicateKey" {
+    VerifyChatJsonPrefix(r#"{"a":"é"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":"\u00e"#,"{}",false)?
+    VerifyChatJsonPrefix(r#"{"a":"\u00e9""#,r#"{"a":"é"}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":"quote\"x""#,r#"{"a":"quote\"x"}"#,false)?
+    VerifyChatJsonPrefix(r#"{"a":1,"a":2}"#,r#"{"a":2}"#,true)?
+    VerifyChatJsonPrefix(r#"{"a":1,"a":"x"#,r#"{"a":1}"#,false)?
+}
+
+test "ChatPartialJsonRejectsMalformedAndLimits" {
+    for input in [r#"{"a":1,}"#,"[1,]",r#"{"a":01"#,r#"{"a":wat"#,r#"{"a":1}extra"#,r#"{"a":"\x"#,r#"{"a":"\u00zz"#,r#"{"a" 1"#,"[1 2","[+2","1eX"] {
+        assert (try ParseChatPartialJson(input)) is .Err(ChatPartialJsonError.Malformed {..})
+    }
+    assert (try ParseChatPartialJson("[1,2]",ChatPartialJsonLimits {maxBytes:3})) is .Err(ChatPartialJsonError.Limit)
+    assert (try ParseChatPartialJson("[[[1]]]",ChatPartialJsonLimits {maxDepth:2})) is .Err(ChatPartialJsonError.Limit)
+    assert (try ParseChatPartialJson("[1,2,3]",ChatPartialJsonLimits {maxNodes:2})) is .Err(ChatPartialJsonError.Limit)
+    assert (try ParseChatPartialJson("{}",ChatPartialJsonLimits {maxDepth:0})) is .Err(ChatPartialJsonError.Limit)
+}

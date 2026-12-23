@@ -1,0 +1,131 @@
+namespace openai
+
+/// For parse() all supplied tools must be strict function tools. For stream()
+/// ordinary/custom tools remain permitted but are not auto-parsed.
+pub fn BuildTypedChatParsePolicy(tools:Option<Vec<CommonTypedChatCompletionToolUnionParam>>,parseContent:bool,mode:TypedChatToolPolicyMode=.ParseOnlyStrict) -> TypedChatParsePolicy fails {TypedChatParseError} {
+    let names:Vec<str>=[]
+    if tools is .Some(values) {
+        for tool in values {
+            match tool {
+                .ChatCompletionFunctionToolParam(function)=>{
+                    if function.function.strict is .Value(true) {
+                        names.push(function.function.name.clone())
+                    } else if mode==.ParseOnlyStrict {fail .InvalidTools}
+                },
+                .ChatCompletionCustomToolParam(_)=>{
+                    if mode==.ParseOnlyStrict{fail .InvalidTools}
+                },
+            }
+        }
+    }
+    TypedChatParsePolicy {parseContent,strictToolNames:names}
+}
+
+priv fn StrictTypedChatTool(policy:TypedChatParsePolicy,name:str) -> bool {
+    for strictName in policy.strictToolNames {if strictName==name{return true}}
+    false
+}
+
+priv fn ParseTypedChatContent<T:std.Json>(policy:TypedChatParsePolicy,index:i64,content:Option<str>,refusal:Option<str>) -> Option<T> fails {TypedChatParseError} {
+    if !policy.parseContent || !(refusal??"").is_empty(){return .None}
+    let .Some(text)=content else {return .None}
+    if text.is_empty(){return .None}
+    let parsed=try {std.json.decode<T>(text)?} catch {_=>fail TypedChatParseError.InvalidContent {choiceIndex:index}}
+    .Some(parsed)
+}
+
+priv fn ParseTypedChatArguments(policy:TypedChatParsePolicy,index:i64,name:str,arguments:str) -> Option<std.json.Value> fails {TypedChatParseError} {
+    if !StrictTypedChatTool(policy,name){return .None}
+    let value=try {std.json.decode<std.json.Value>(arguments)?} catch {_=>fail TypedChatParseError.InvalidArguments {choiceIndex:index,name:name.clone()}}
+    .Some(value)
+}
+
+pub fn ParseTypedChatCompletion<T:std.Json>(completion:CommonTypedChatCompletion,policy:TypedChatParsePolicy) -> TypedChatParsedCompletion<T> fails {TypedChatParseError} {
+    let choices:Vec<TypedChatParsedChoice<T>>=[]
+    for choice in completion.choices {
+        if choice.finishReason==.Length{fail .Length {choiceIndex:choice.index,completion:.Some(completion.clone())}}
+        if choice.finishReason==.ContentFilter{fail .ContentFilter {choiceIndex:choice.index,completion:.Some(completion.clone())}}
+        let functionCalls:Vec<TypedChatParsedFunctionCall>=[]
+        if choice.message.toolCalls is .Some(calls) {
+            for call in calls {
+                if call is .ChatCompletionMessageFunctionToolCall(function) {
+                    let parsedArguments=ParseTypedChatArguments(policy,choice.index,function.function.name,function.function.arguments)?
+                    functionCalls.push(TypedChatParsedFunctionCall {call:function.clone(),parsedArguments})
+                }
+            }
+        }
+        let parsed=ParseTypedChatContent<T>(policy,choice.index,choice.message.content,choice.message.refusal)?
+        choices.push(TypedChatParsedChoice<T> {choice:choice.clone(),parsed,functionCalls})
+    }
+    TypedChatParsedCompletion<T> {completion:completion.clone(),choices}
+}
+
+pub fn TypedChatParsedFunctionCall.DecodeArguments<T:std.Json>(entry:TypedChatParsedFunctionCall,choiceIndex:i64) -> Option<T> fails {TypedChatParseError} {
+    let .Some(parsed)=entry.parsedArguments else {return .None}
+    let value=try {std.json.decode<T>(std.json.encode(parsed))?} catch {_=>fail TypedChatParseError.InvalidArguments{choiceIndex,name:entry.call.function.name.clone()}}
+    .Some(value)
+}
+
+pub fn TypedChatParsedCompletion.GetChoice<T:std.Clone>(result:TypedChatParsedCompletion<T>,index:i64) -> Option<TypedChatParsedChoice<T>> {
+    for choice in result.choices {if choice.choice.index==index{return .Some(choice.clone())}}
+    .None
+}
+
+/// Normalize an explicit caller JSON Schema before embedding it in the strict
+/// Chat response-format schema. Reuse the bounded common Responses normalizer.
+pub fn BuildStrictChatResponseFormat(format:ChatStrictResponseSchema) -> CommonTypedCompletionCreateParamsResponseFormat fails {SdkError} {
+    ValidateResponseFormatName(format.name)?
+    let normalized=NormalizeStrictJsonSchema(format.schema)?
+    let fields=try {std.json.decode<Map<str,std.json.Value>>(std.json.encode(normalized))?} catch {_=>fail SdkError.InvalidRequest}
+    .ResponseFormatJSONSchema(CommonTypedResponseFormatJSONSchema {
+        wireType:.JsonSchema,
+        jsonSchema:CommonTypedResponseFormatJsonSchemaJSONSchema {
+            name:format.name.clone(),
+            description:format.description.clone(),
+            schema:.Some(fields),
+            strict:.Value(true),
+        },
+    })
+}
+
+/// Build a strict function tool with an explicit caller schema. The caller
+/// remains responsible for choosing its argument type and executing tools.
+pub fn BuildStrictTypedChatTool(name:str,schema:std.json.Value,description:Option<str>=.None) -> CommonTypedChatCompletionToolUnionParam fails {SdkError} {
+    ValidateResponseFormatName(name)?
+    let normalized=NormalizeStrictJsonSchema(schema)?
+    let fields=try {std.json.decode<Map<str,std.json.Value>>(std.json.encode(normalized))?} catch {_=>fail SdkError.InvalidRequest}
+    .ChatCompletionFunctionToolParam(CommonTypedChatCompletionFunctionToolParam {
+        wireType:.Function,
+        function:CommonTypedFunctionDefinitionABEA7131 {
+            name:name.clone(),
+            description:description.clone(),
+            parameters:.Some(CommonTypedFunctionParameters {value:fields}),
+            strict:.Value(true),
+        },
+    })
+}
+
+pub fn PrepareParsedTypedChatCompletion<T>(params:CommonTypedCompletionCreateParamsNonStreaming,format:Option<ChatStrictResponseSchema>=.None) -> TypedChatParsePlan<T> fails {SdkError,TypedChatParseError} {
+    let request=params.clone()
+    let policy=BuildTypedChatParsePolicy(request.tools,format.is_some(),.ParseOnlyStrict)?
+    if format is .Some(schema) {request.responseFormat=.Some(BuildStrictChatResponseFormat(schema)?)}
+    let prepared=PrepareTypedChatCompletion(request)
+    prepared.headers.push(QueryParam {name:"X-Stainless-Helper-Method",value:"chat.completions.parse"})
+    TypedChatParsePlan<T> {request:prepared,policy}
+}
+
+pub fn TypedChatParsePlan.Send<T:std.Json>(plan:TypedChatParsePlan<T>,config:SdkConfig) -> TypedChatParsedCompletion<T> needs {http.Client} fails {SdkError,TypedChatParseError} {
+    ParseTypedChatCompletion<T>(plan.request.Send(config)?,plan.policy)?
+}
+
+pub fn TypedChatParsePlan.SendDetailed<T:std.Json>(plan:TypedChatParsePlan<T>,config:SdkConfig) -> TypedChatParsedCompletion<T> needs {http.Client} fails {PreparedFailure,TypedChatParseError} {
+    ParseTypedChatCompletion<T>(plan.request.SendDetailed(config)?,plan.policy)?
+}
+
+pub fn TypedChatParsePlan.WithOptions<T>(plan:TypedChatParsePlan<T>,options:RequestOptions) -> TypedChatParsePlan<T> fails {SdkError} {
+    TypedChatParsePlan<T> {request:plan.request.WithOptions(options)?,policy:plan.policy.clone()}
+}
+
+pub fn CreateParsedTypedChatCompletion<T:std.Json>(config:SdkConfig,params:CommonTypedCompletionCreateParamsNonStreaming,format:Option<ChatStrictResponseSchema>=.None) -> TypedChatParsedCompletion<T> needs {http.Client} fails {SdkError,TypedChatParseError} {
+    PrepareParsedTypedChatCompletion<T>(params,format)?.Send(config)?
+}

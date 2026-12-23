@@ -1,0 +1,282 @@
+namespace openai
+
+@derive(Copy)
+pub struct AssistantAccumulatorLimits {
+    pub delta: AssistantDeltaLimits = AssistantDeltaLimits {}
+    pub maxSnapshots: u64 = 4096
+    pub maxStoredBytes: u64 = 16777216
+}
+pub enum AssistantStreamError {
+    InvalidOptions, InvalidFrame, WrongThread, WrongRun, MissingSnapshot, LimitExceeded, Incomplete, RemoteError,
+    Delta {error: AssistantDeltaError}, Reader {error: AdvancedEventReaderError}, Request {error: SdkError},
+}
+pub struct AssistantMessageSnapshot {
+    pub id: str
+    pub raw: std.json.Value
+    pub terminal: bool
+}
+pub struct AssistantStepSnapshot {
+    pub id: str
+    pub raw: std.json.Value
+    pub terminal: bool
+}
+priv struct AssistantStoredSnapshot {
+    pub raw: std.json.Value
+    pub bytes: u64
+    pub terminal: bool
+}
+priv struct AssistantSnapshotGroup {
+    pub rows: Map<str,AssistantStoredSnapshot> = Map.new()
+    pub order: Vec<str> = []
+    pub bytes: u64 = 0
+}
+pub struct AssistantStreamCollector {
+    priv limits: AssistantAccumulatorLimits
+    pub threadId: Option<str> = .None
+    pub runId: Option<str> = .None
+    priv run: Option<std.json.Value> = .None
+    priv runBytes: u64 = 0
+    priv messages: AssistantSnapshotGroup = AssistantSnapshotGroup {}
+    priv steps: AssistantSnapshotGroup = AssistantSnapshotGroup {}
+    priv remoteError: Option<std.json.Value> = .None
+    priv errorBytes: u64 = 0
+    priv finalRun: bool = false
+    priv irreversibleRun: bool = false
+    priv currentMessageId: Option<str> = .None
+    priv currentStepId: Option<str> = .None
+    priv lastText: Vec<str> = []
+}
+pub fn AssistantStreamCollector.New(threadId: Option<str> = .None, runId: Option<str> = .None,
+    limits: AssistantAccumulatorLimits = AssistantAccumulatorLimits {}) -> AssistantStreamCollector fails { AssistantStreamError } {
+    if limits.maxSnapshots == 0 || limits.maxSnapshots > 32768 || limits.maxStoredBytes == 0 || limits.maxStoredBytes > 134217728 {
+        fail .InvalidOptions
+    }
+    try { CheckAssistantDeltaLimits(limits.delta)? } catch { _ => fail AssistantStreamError.InvalidOptions }
+    if threadId is .Some(id) && (id.is_empty() || id.len() > 1024) { fail .InvalidOptions }
+    if runId is .Some(id) && (id.is_empty() || id.len() > 1024) { fail .InvalidOptions }
+    AssistantStreamCollector {limits:limits,threadId:threadId.clone(),runId:runId.clone()}
+}
+priv fn AssistantFrameString(raw: std.json.Value,key: str) -> str fails { AssistantStreamError } {
+    let field = raw.get_view(key) ?? fail AssistantStreamError.InvalidFrame
+    let .Str {value} = field else { fail .InvalidFrame }
+    value.clone()
+}
+priv fn CheckAssistantThread(collect: AssistantStreamCollector,id: str) fails { AssistantStreamError } {
+    if id.is_empty() || id.len() > 1024 { fail .InvalidFrame }
+    if collect.threadId is .Some(existing) && existing != id { fail .WrongThread }
+}
+priv fn CheckAssistantRunId(collect: AssistantStreamCollector,id: str) fails { AssistantStreamError } {
+    if id.is_empty() || id.len() > 1024 { fail .InvalidFrame }
+    if collect.runId is .Some(existing) && existing != id { fail .WrongRun }
+}
+priv fn AssistantThread(mut collect: AssistantStreamCollector,id: str) fails { AssistantStreamError } {
+    CheckAssistantThread(collect,id)?
+    collect.threadId = .Some(id.clone())
+}
+priv fn AssistantGroupPut(mut group: AssistantSnapshotGroup,id: str,raw: std.json.Value,terminal: bool,
+    maxSnapshots: u64,maxBytes: u64) fails { AssistantStreamError } {
+    if id.is_empty() || id.len() > 1024 { fail .InvalidFrame }
+    let size = raw.encode().len()
+    let prior = group.rows.lookup(id)
+    let oldBytes: u64 = if prior is .Some(existing) { existing.bytes } else { 0 }
+    if prior is .Some(existing) && existing.terminal && !terminal { fail .InvalidFrame }
+    if prior is .None && group.order.len() >= maxSnapshots { fail .LimitExceeded }
+    if group.bytes-oldBytes > maxBytes || size > maxBytes-(group.bytes-oldBytes) { fail .LimitExceeded }
+    if prior is .None { group.order.push(id.clone()) }
+    group.bytes = group.bytes-oldBytes+size
+    group.rows.insert(id.clone(),AssistantStoredSnapshot {raw:raw.clone(),bytes:size,terminal:terminal})
+}
+priv fn AssistantCheckedRaw(raw: std.json.Value,limits: AssistantDeltaLimits) fails { AssistantStreamError } {
+    let budget = limits.maxVisits
+    try { WireTree(raw,0,limits.maxDepth,"",mut budget)? } catch {
+        AdvancedWireError.ResourceLimit => fail AssistantStreamError.LimitExceeded,
+        _ => fail AssistantStreamError.InvalidFrame,
+    }
+    try { CheckAssistantArrayBounds(raw,limits.maxArrayItems)? } catch { _ => fail AssistantStreamError.LimitExceeded }
+    if raw.encode().len() > limits.maxBytes { fail .LimitExceeded }
+}
+priv fn AssistantTerminalStatus(status: str) -> bool {
+    status == "completed" || status == "failed" || status == "cancelled" || status == "expired" || status == "incomplete" || status == "requires_action"
+}
+priv fn AssistantCollectRun(mut collect: AssistantStreamCollector,raw: std.json.Value,kind: str) fails { AssistantStreamError } {
+    let run = std.json.decode<AdvBetaThreadsRun>(raw.encode()) ?? fail AssistantStreamError.InvalidFrame
+    if run.objectValue != "thread.run" || (kind != "thread.run.created" && kind != "thread.run.${run.status.value}") { fail .InvalidFrame }
+    CheckAssistantThread(collect,run.threadId)?
+    CheckAssistantRunId(collect,run.id)?
+    let terminal = AssistantTerminalStatus(run.status.value)
+    if collect.irreversibleRun && (!terminal || collect.run is .Some(old) && AssistantFrameString(old,"status")? != run.status.value) {
+        fail .InvalidFrame
+    }
+    let size = raw.encode().len()
+    let other = collect.messages.bytes + collect.steps.bytes + collect.errorBytes
+    if other > collect.limits.maxStoredBytes || size > collect.limits.maxStoredBytes-other { fail .LimitExceeded }
+    collect.threadId = .Some(run.threadId.clone()); collect.runId = .Some(run.id.clone())
+    collect.run = .Some(raw.clone()); collect.runBytes = size
+    collect.finalRun = terminal
+    collect.irreversibleRun = terminal && run.status.value != "requires_action"
+}
+priv fn AssistantCheckMessageIdentity(collect: AssistantStreamCollector,raw: std.json.Value) fails { AssistantStreamError } {
+    if AssistantFrameString(raw,"object")? != "thread.message" { fail .InvalidFrame }
+    CheckAssistantThread(collect,AssistantFrameString(raw,"thread_id")?)?
+    if raw.get_view("run_id") is .Some(run) && !(run is .Null) {
+        let .Str {value} = run else { fail .InvalidFrame }
+        CheckAssistantRunId(collect,value)?
+    }
+}
+priv fn AssistantCheckStepIdentity(collect: AssistantStreamCollector,raw: std.json.Value) fails { AssistantStreamError } {
+    if AssistantFrameString(raw,"object")? != "thread.run.step" { fail .InvalidFrame }
+    CheckAssistantThread(collect,AssistantFrameString(raw,"thread_id")?)?
+    CheckAssistantRunId(collect,AssistantFrameString(raw,"run_id")?)?
+}
+priv fn AssistantMessageDeltas(delta: std.json.Value) -> Vec<str> fails { AssistantStreamError } {
+    let result: Vec<str> = []
+    if delta.get_view("content") is .Some(content) && !(content is .Null) {
+        let .List {items} = content else { fail .InvalidFrame }
+        for i in 0..items.len() {
+            let item = items[i]
+            if item.get_view("type") is .Some(kind) && kind is .Str {value:"text"} {
+                if item.get_view("text") is .Some(text) && text.get_view("value") is .Some(value) {
+                    if value is .Str {value:fragment} { result.push(fragment.clone()) }
+                }
+            }
+        }
+    }
+    result
+}
+priv fn AssistantCollectMessage(mut collect: AssistantStreamCollector,raw: std.json.Value,kind: str) fails { AssistantStreamError } {
+    let id = AssistantFrameString(raw,"id")?
+    let terminal = kind == "thread.message.completed" || kind == "thread.message.incomplete"
+    let value = if kind == "thread.message.delta" {
+        if AssistantFrameString(raw,"object")? != "thread.message.delta" { fail .InvalidFrame }
+        let prior = collect.messages.rows.lookup(id) ?? fail AssistantStreamError.MissingSnapshot
+        if prior.terminal { fail .InvalidFrame }
+        let delta = raw.get_view("delta") ?? fail AssistantStreamError.InvalidFrame
+        if !(delta is .Object { .. }) { fail .InvalidFrame }
+        collect.lastText = AssistantMessageDeltas(delta)?
+        let fields: Map<str,std.json.Value> = Map.new()
+        // The pinned message accumulator only merges content; role and identifying fields come from snapshots.
+        if delta.get_view("content") is .Some(content) && !(content is .Null) { fields.insert("content",content.to_owned()) }
+        let patch = try { AssistantDeltaDom(fields)? } catch { e => fail AssistantStreamError.Delta {error:e} }
+        try { MergeAssistantDelta(prior.raw,patch,collect.limits.delta)? } catch { e => fail AssistantStreamError.Delta {error:e} }
+    } else {
+        let typed = std.json.decode<AdvBetaThreadsMessage>(raw.encode()) ?? fail AssistantStreamError.InvalidFrame
+        AssistantCheckMessageIdentity(collect,raw)?
+        if terminal && kind != "thread.message.${typed.status}" { fail .InvalidFrame }
+        if kind == "thread.message.in_progress" && collect.messages.rows.contains(id) { return }
+        raw.clone()
+    }
+    let other = collect.runBytes + collect.steps.bytes + collect.errorBytes
+    if other > collect.limits.maxStoredBytes { fail .LimitExceeded }
+    AssistantGroupPut(mut collect.messages,id,value,terminal,collect.limits.maxSnapshots,collect.limits.maxStoredBytes-other)?
+    if kind != "thread.message.delta" {
+        collect.threadId = .Some(AssistantFrameString(raw,"thread_id")?)
+        if raw.get_view("run_id") is .Some(run) && run is .Str {value} { collect.runId = .Some(value.clone()) }
+    }
+    collect.currentMessageId = .Some(id.clone())
+}
+priv fn AssistantCollectStep(mut collect: AssistantStreamCollector,raw: std.json.Value,kind: str) fails { AssistantStreamError } {
+    let id = AssistantFrameString(raw,"id")?
+    let terminal = kind == "thread.run.step.completed" || kind == "thread.run.step.failed" ||
+        kind == "thread.run.step.cancelled" || kind == "thread.run.step.expired"
+    let value = if kind == "thread.run.step.delta" {
+        if AssistantFrameString(raw,"object")? != "thread.run.step.delta" { fail .InvalidFrame }
+        let prior = collect.steps.rows.lookup(id) ?? fail AssistantStreamError.MissingSnapshot
+        if prior.terminal { fail .InvalidFrame }
+        let delta = raw.get_view("delta") ?? fail AssistantStreamError.InvalidFrame
+        try { MergeAssistantDelta(prior.raw,delta,collect.limits.delta)? } catch { e => fail AssistantStreamError.Delta {error:e} }
+    } else {
+        let typed = std.json.decode<AdvBetaThreadsRunsRunStep>(raw.encode()) ?? fail AssistantStreamError.InvalidFrame
+        AssistantCheckStepIdentity(collect,raw)?
+        if terminal && kind != "thread.run.step.${typed.status}" { fail .InvalidFrame }
+        if kind == "thread.run.step.in_progress" && collect.steps.rows.contains(id) { return }
+        raw.clone()
+    }
+    let other = collect.runBytes + collect.messages.bytes + collect.errorBytes
+    if other > collect.limits.maxStoredBytes { fail .LimitExceeded }
+    AssistantGroupPut(mut collect.steps,id,value,terminal,collect.limits.maxSnapshots,collect.limits.maxStoredBytes-other)?
+    if kind != "thread.run.step.delta" {
+        collect.threadId = .Some(AssistantFrameString(raw,"thread_id")?)
+        collect.runId = .Some(AssistantFrameString(raw,"run_id")?)
+    }
+    collect.currentStepId = if terminal { .None } else { .Some(id.clone()) }
+}
+pub fn AssistantStreamCollector.Accept(mut collect: AssistantStreamCollector,event: AdvancedStreamEvent) -> AdvBetaAssistantStreamEvent fails { AssistantStreamError } {
+    collect.lastText = []
+    AssistantCheckedRaw(event.data,collect.limits.delta)?
+    let kind = event.eventType
+    if kind.is_empty() { fail .InvalidFrame }
+    let raw = event.data
+    match kind {
+        "thread.created" => AssistantThread(mut collect,AssistantFrameString(raw,"id")?)?,
+        "thread.run.created" | "thread.run.queued" | "thread.run.in_progress" | "thread.run.cancelling" |
+        "thread.run.requires_action" | "thread.run.completed" | "thread.run.failed" | "thread.run.cancelled" |
+        "thread.run.expired" | "thread.run.incomplete" => AssistantCollectRun(mut collect,raw,kind)?,
+        "thread.message.created" | "thread.message.in_progress" | "thread.message.delta" |
+        "thread.message.completed" | "thread.message.incomplete" => AssistantCollectMessage(mut collect,raw,kind)?,
+        "thread.run.step.created" | "thread.run.step.in_progress" | "thread.run.step.delta" |
+        "thread.run.step.completed" | "thread.run.step.failed" | "thread.run.step.cancelled" |
+        "thread.run.step.expired" => AssistantCollectStep(mut collect,raw,kind)?,
+        "error" => {
+            let size = raw.encode().len()
+            let other = collect.runBytes + collect.messages.bytes + collect.steps.bytes
+            if other > collect.limits.maxStoredBytes || size > collect.limits.maxStoredBytes-other { fail AssistantStreamError.LimitExceeded }
+            collect.remoteError = .Some(raw.clone()); collect.errorBytes = size
+        },
+        _ => (),
+    }
+    let wrapper: Map<str,std.json.Value> = Map.new()
+    wrapper.insert("event",std.json.Value.Str {value:kind.clone()})
+    wrapper.insert("data",raw.clone())
+    AdvBetaAssistantStreamEvent {value:std.json.Value.parse(std.json.encode(wrapper)) ?? fail AssistantStreamError.InvalidFrame}
+}
+pub fn AssistantStreamCollector.LastTextDeltas(collect: AssistantStreamCollector) -> Vec<str> { collect.lastText.clone() }
+pub fn AssistantStreamCollector.ErrorSnapshot(collect: AssistantStreamCollector) -> Option<std.json.Value> { collect.remoteError.clone() }
+pub fn AssistantStreamCollector.RunSnapshot(collect: AssistantStreamCollector) -> Option<std.json.Value> { collect.run.clone() }
+pub fn AssistantStreamCollector.CurrentRun(collect: AssistantStreamCollector) -> Option<AdvBetaThreadsRun> fails { AssistantStreamError } {
+    if collect.run is .Some(raw) { return .Some(std.json.decode<AdvBetaThreadsRun>(raw.encode()) ?? fail AssistantStreamError.InvalidFrame) }
+    .None
+}
+pub fn AssistantStreamCollector.CurrentMessage(collect: AssistantStreamCollector) -> Option<AssistantMessageSnapshot> {
+    if collect.currentMessageId is .Some(id) && collect.messages.rows.lookup(id) is .Some(row) {
+        return .Some(AssistantMessageSnapshot {id:id.clone(),raw:row.raw.clone(),terminal:row.terminal})
+    }
+    .None
+}
+pub fn AssistantStreamCollector.CurrentStep(collect: AssistantStreamCollector) -> Option<AssistantStepSnapshot> {
+    if collect.currentStepId is .Some(id) && collect.steps.rows.lookup(id) is .Some(row) {
+        return .Some(AssistantStepSnapshot {id:id.clone(),raw:row.raw.clone(),terminal:row.terminal})
+    }
+    .None
+}
+pub fn AssistantStreamCollector.MessageSnapshots(collect: AssistantStreamCollector) -> Vec<AssistantMessageSnapshot> {
+    let result: Vec<AssistantMessageSnapshot> = []
+    for id in collect.messages.order {
+        if collect.messages.rows.lookup(id) is .Some(row) { result.push(AssistantMessageSnapshot {id:id.clone(),raw:row.raw.clone(),terminal:row.terminal}) }
+    }
+    result
+}
+pub fn AssistantStreamCollector.StepSnapshots(collect: AssistantStreamCollector) -> Vec<AssistantStepSnapshot> {
+    let result: Vec<AssistantStepSnapshot> = []
+    for id in collect.steps.order {
+        if collect.steps.rows.lookup(id) is .Some(row) { result.push(AssistantStepSnapshot {id:id.clone(),raw:row.raw.clone(),terminal:row.terminal}) }
+    }
+    result
+}
+pub fn AssistantMessageSnapshot.Typed(snapshot: AssistantMessageSnapshot) -> AdvBetaThreadsMessage fails { AssistantStreamError } {
+    std.json.decode<AdvBetaThreadsMessage>(snapshot.raw.encode()) ?? fail AssistantStreamError.InvalidFrame
+}
+pub fn AssistantStepSnapshot.Typed(snapshot: AssistantStepSnapshot) -> AdvBetaThreadsRunsRunStep fails { AssistantStreamError } {
+    std.json.decode<AdvBetaThreadsRunsRunStep>(snapshot.raw.encode()) ?? fail AssistantStreamError.InvalidFrame
+}
+pub fn AssistantStepSnapshot.ToolCalls(snapshot: AssistantStepSnapshot) -> Vec<AdvBetaThreadsRunsToolCall> fails { AssistantStreamError } {
+    let details = snapshot.raw.get_view("step_details") ?? fail AssistantStreamError.InvalidFrame
+    if details.get_view("tool_calls") is .Some(calls) {
+        return std.json.decode<Vec<AdvBetaThreadsRunsToolCall>>(calls.encode()) ?? fail AssistantStreamError.InvalidFrame
+    }
+    []
+}
+pub fn AssistantStreamCollector.FinalRun(collect: AssistantStreamCollector) -> AdvBetaThreadsRun fails { AssistantStreamError } {
+    if collect.remoteError is .Some(_) { fail .RemoteError }
+    if !collect.finalRun { fail .Incomplete }
+    collect.CurrentRun()? ?? fail AssistantStreamError.Incomplete
+}

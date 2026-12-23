@@ -8,7 +8,7 @@ the original wire text and every raw JSON field, including future extras.
 The [wire catalog](AdvancedWireSchemas.json) is generated from the pinned
 OpenAI Python commit by AST inspection, not by importing or executing Python
 SDK code. It covers 3,649 named advanced shapes in 6,229 deduplicated nodes,
-including inherited fields, explicit aliases, required-vs-omissible keys,
+including class and functional TypedDict inherited fields, explicit aliases, required-vs-omissible keys,
 nullable types, scalar domains, literal values, maps, arrays, unions and
 annotated discriminators. The graph records explicit literal defaults and
 declared factory names; it does not execute a factory or silently insert
@@ -83,10 +83,16 @@ The second command builds a temporary native fixture package with the actual
 SDK validation source and the two generated local data files. It has no
 external package dependencies, reads no credentials and performs no remote
 calls. The exhaustive fixture verifies 3,649 positive roots, 2,259 declared
-union-arm samples, 6,156 missing-required rejections, 4,184 nullable accepts,
-7,606 nonnullable rejections, both extension policies for 3,146 records, and
-missing/unknown tags on 990 tagged object arms: 32,126 validation checks in
-one native fixture, not 32,126 distinct SDK test functions. Additional
+union-arm samples, 6,086 missing-required rejections, 4,184 nullable accepts,
+7,622 nonnullable rejections, both extension policies for 3,146 records, and
+missing/unknown tags on 990 tagged object arms: 32,072 validation checks in
+one native fixture, not 32,072 distinct SDK test functions. Additional
 normal native SDK tests cover real prepared Realtime HTTP stub flows,
 nullable-vs-missing/default metadata, lossless projection, malformed input,
 bounded reads, unsupported file annotations and hostile validation budgets.
+Sixteen generated functional TypedDict regression tests additionally check
+the inherited optional nonnullable `async` bool key, preserve both true and
+false values in typed encoding, and reject null and omitted required keys.
+Source audit confirms every inherited field and declared required marker.
+Vault credential model projections initialize the declared empty metadata map
+when it is absent; explicit null remains invalid.

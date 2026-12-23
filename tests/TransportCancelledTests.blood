@@ -1,0 +1,25 @@
+namespace openai
+
+@derive(std.Json)
+priv struct TransportCancelFixture { pub id: str }
+
+priv layer TransportCancelFixtureLayer: http.Client needs {http.Client} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} { fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Cancelled} }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "CancelledTransportRemainsDistinctFromConnectionAndIsNeverRetried" {
+    let config=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+    let client=NewSdkClient(config)?
+    let op=PreparedRequest<TransportCancelFixture> {method:.Get,path:"/models"}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),TransportCancelFixtureLayer,std.sim.SimClockStore,std.sim.SimClock} {
+        let cancelled=try {let opened=op.OpenDetailed(config)?;http.OpenedResponse.close_quiet(move opened);false} catch {PreparedFailure.Cancelled=>true,e=>fail e}
+        assert cancelled
+        assert (try op.SendWithRetry(config)) is .Err(PreparedFailure.Cancelled)
+        assert (try client.Send(op)) is .Err(PreparedFailure.Cancelled)
+        assert std.sim.ClockCtrl.sleeps()==0
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}

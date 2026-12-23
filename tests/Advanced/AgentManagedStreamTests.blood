@@ -1,0 +1,292 @@
+namespace openai
+
+priv fn ManagedSse(raw: str) -> str { "data: ${raw}\n\n" }
+priv fn ManagedTurn(eventId: str, eventType: str, turnId: str, status: str, sessionId: str = "s", child: bool = false) -> str {
+    let sub = if child { ",\"subagent_id\":\"worker\"" } else { "" }
+    "{\"event_id\":${std.json.encode(eventId)},\"type\":${std.json.encode(eventType)},\"turn_id\":${std.json.encode(turnId)},\"session_id\":${std.json.encode(sessionId)},\"turn\":{\"id\":${std.json.encode(turnId)},\"session_id\":${std.json.encode(sessionId)},\"agent_id\":\"agent\",\"created_at\":1,\"object\":\"agent.session.turn\",\"status\":${std.json.encode(status)}${sub}}}"
+}
+priv fn ManagedSession(eventId: str, eventType: str, status: str, actions: str = "[]", sessionId: str = "s") -> str {
+    let id = std.json.encode(sessionId)
+    let details = r#""agent":{"id":"agent","model":"test","multi_agent":{"enabled":true},"reasoning":{},"service_tier":"auto","text":{"format":{"type":"text"},"verbosity":"low"},"tools":[]},"created_at":1,"environment":{"type":"none"},"last_active_at":1,"metadata":{},"object":"agent.session","spend_control":{},"vault_ids":[]"#
+    "{\"event_id\":${std.json.encode(eventId)},\"type\":${std.json.encode(eventType)},\"session\":{\"id\":${id},${details},\"status\":${std.json.encode(status)},\"required_actions\":${actions}}}"
+}
+priv fn ManagedItem(eventId: str, itemId: str, turnId: str, index: u64, text: str, phase: str = "final_answer") -> str {
+    "{\"event_id\":${std.json.encode(eventId)},\"type\":\"agent.session.turn.item.done\",\"session_id\":\"s\",\"turn_id\":${std.json.encode(turnId)},\"output_index\":${index},\"item\":{\"type\":\"message\",\"id\":${std.json.encode(itemId)},\"turn_id\":${std.json.encode(turnId)},\"status\":\"completed\",\"role\":\"assistant\",\"phase\":${std.json.encode(phase)},\"content\":[{\"type\":\"output_text\",\"text\":${std.json.encode(text)}}]}}"
+}
+priv fn ManagedActions() -> str {
+    r#"[{"type":"function_call","call_id":"c","turn_id":"t","name":"chosen_by_caller","arguments":{"p":1}}]"#
+}
+priv fn ManagedFeed() -> str {
+    let stream = ManagedSse(ManagedSession("initial","agent.session.idle","idle"))
+    stream.push(ManagedSse(ManagedTurn("foreign","agent.session.turn.created","wrong","in_progress","other")))
+    stream.push(ManagedSse(ManagedTurn("child","agent.session.turn.created","child","in_progress","s",true)))
+    stream.push(ManagedSse(ManagedTurn("root","agent.session.turn.created","t","in_progress")))
+    stream.push(ManagedSse(ManagedItem("late","m2","t",2,"2")))
+    stream.push(ManagedSse(ManagedItem("early","m1","t",1,"1")))
+    stream.push(ManagedSse(ManagedItem("early","m1","t",1,"1")))
+    stream.push(ManagedSse(ManagedItem("comment","m3","t",3,"ignored","commentary")))
+    stream.push(ManagedSse(ManagedItem("worker","childOut","child",4,"ignored")))
+    stream.push(ManagedSse(ManagedSession("action","agent.session.requires_action","requires_action",ManagedActions())))
+    stream.push(ManagedSse(ManagedSession("continue","agent.session.in_progress","in_progress")))
+    stream.push(ManagedSse(ManagedTurn("complete","agent.session.turn.completed","t","completed")))
+    stream.push(ManagedSse(ManagedSession("idle","agent.session.idle","idle")))
+    stream
+}
+priv fn ManagedStub(stream: str, status: str = "idle", postStatus: u16 = 202, media: str = "text/event-stream") -> http.ClientStubConfig {
+    let headers = http.ClientHeaders.new()
+    headers.append("Content-Type",media) ?? ()
+    let preflight = http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/s"},200,"{\"id\":\"s\",\"status\":${std.json.encode(status)}}")
+    let feed = http.StubRoute.ok(.Get,.Exact {path:"/v1/agents/sessions/s/events"},200,move headers,std.bytes.of_str(stream))
+    let post = http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/s/events"},postStatus,"")
+    http.ClientStubConfig { routes:[move preflight,move feed,move post],chunk_size:11 }
+}
+priv fn ManagedConfig() -> SdkConfig { SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"} }
+priv fn ManagedSubmission(text: str) -> AgentFunctionSubmission {
+    AgentFunctionSubmission {callId:"c",turnId:"t",completion:.Succeeded {output:.Text {text:text.clone()}}}
+}
+test "Managed Agents subscribe before input and collect ordered final results after explicit function submission" {
+    provide { http.Client.Stub(ManagedStub(ManagedFeed())) } {
+        {
+            let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"start"},"input-key",
+                AgentManagedOptions {includeObfuscation:.Some(false)})?
+            defer stream.Close()
+            let requests = http.ClientStubCtrl.requests()
+            assert requests.len() == 3 && requests[0].method == .Get && requests[1].method == .Get && requests[2].method == .Post
+            assert requests[1].url.ends_with("?include_obfuscation=false") && requests[2].headers.get("Idempotency-Key") == .Some("input-key")
+            assert http.ClientStubCtrl.open_body_count() == 1
+            assert stream.Drain()? == .RequiresAction
+            let snapshot = stream.Snapshot()?
+            assert snapshot.turn is .Some(t) && t.id == "t"
+            assert snapshot.pendingActions.len() == 1 && snapshot.messages.len() == 2
+            assert snapshot.pendingActions[0].Kind()? is .FunctionCall {value} && value.callId == "c"
+            assert try { let _ = stream.SubmitFunctionResults([ManagedSubmission("answer")],"input-key")?; false }
+                   catch { AgentManagedError.IdempotencyConflict => true, other => fail other }
+            assert stream.SubmitFunctionResults([ManagedSubmission("answer")],"tool-key")? == .Accepted
+            assert stream.SubmitFunctionResults([ManagedSubmission("answer")],"tool-key")? == .AlreadyAccepted
+            assert http.ClientStubCtrl.request_count() == 4 && stream.PendingActions()?.is_empty()
+            let sent = http.ClientStubCtrl.requests()[3]
+            assert sent.headers.get("Idempotency-Key") == .Some("tool-key")
+            let .Json {data} = sent.body else { fail SdkError.InvalidResponse }
+            let event = std.json.Value.parse(data)?.get("events")?
+            let values = std.json.decode<Vec<AdvBetaAgentSessionInputParam>>(event.encode())?
+            assert values.len() == 1
+            let result = std.json.decode<AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputToolResult>(values[0].value.encode())?
+            assert result.callId == "c" && result.turnId == "t" && result.success && result.error is .None
+            assert result.output is .Some(.Some(output)) && output.value is .Str { value:"answer" }
+            assert stream.Drain()? == .Completed
+            let final = stream.FinalResult()?
+            assert final.OutputText()? == "12" && final.Parse<i64>()? == 1
+            assert stream.Snapshot()?.lastEventId == .Some("idle") && stream.Next()? is .None
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "Managed Agents retain ambiguous result attempt and allow only identical explicit keyed retry" {
+    provide { http.Client.Stub(ManagedStub(ManagedFeed())) } {
+        {
+            let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"start"},"in")?
+            defer stream.Close()
+            assert stream.Drain()? == .RequiresAction
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_post("/v1/agents/sessions/s/events",503,"temporary")
+            assert try { let _ = stream.SubmitFunctionResults([ManagedSubmission("answer")],"attempt")?; false }
+                   catch { AgentManagedError.Request { error:SdkError.HttpStatus {status:503} } => true, other => fail other }
+            assert http.ClientStubCtrl.request_count() == 4
+            assert try { let _ = stream.SubmitFunctionResults([ManagedSubmission("changed")],"attempt")?; false }
+                   catch { AgentManagedError.IdempotencyConflict => true, other => fail other }
+            assert try { let _ = stream.SubmitFunctionResults([ManagedSubmission("answer")],"another")?; false }
+                   catch { AgentManagedError.IdempotencyConflict => true, other => fail other }
+            assert http.ClientStubCtrl.request_count() == 4 && stream.PendingActions()?.len() == 1
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_post("/v1/agents/sessions/s/events",202,"")
+            assert stream.SubmitFunctionResults([ManagedSubmission("answer")],"attempt")? == .Accepted
+            assert http.ClientStubCtrl.request_count() == 5
+            let attempts = http.ClientStubCtrl.requests()
+            assert attempts[3].headers.get("Idempotency-Key") == attempts[4].headers.get("Idempotency-Key")
+            assert attempts[3].body == attempts[4].body
+            assert stream.Drain()? == .Completed
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "Managed Agents follow active sessions without input, and reject incomplete or conflicting observations" {
+    let live = ManagedSse(ManagedSession("idle","agent.session.idle","idle"))
+    provide { http.Client.Stub(ManagedStub(live,"running")) } {
+        {
+            let stream = AgentManagedStream.Follow(ManagedConfig(),"s")?
+            defer stream.Close()
+            assert stream.Next()? is .Some(_)
+            assert try { let _ = stream.Next()?; false } catch { AgentManagedError.PrematureEnd => true, other => fail other }
+            assert try { let _ = stream.FinalResult()?; false } catch { AgentResultError.Incomplete => true, other => fail other }
+            assert http.ClientStubCtrl.request_count() == 1
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    let conflicting = ManagedSse(ManagedTurn("same","agent.session.turn.created","t","in_progress"))
+    conflicting.push(ManagedSse(ManagedTurn("same","agent.session.turn.completed","t","completed")))
+    provide { http.Client.Stub(ManagedStub(conflicting)) } {
+        {
+            let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"x"},"k")?
+            defer stream.Close()
+            assert stream.Next()? is .Some(_)
+            assert try { let _ = stream.Next()?; false } catch { AgentManagedError.ConflictingEvent => true, other => fail other }
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "Managed Agents do not submit input when preflight or feed fails and close after post failure" {
+    provide { http.Client.Stub(ManagedStub("","running")) } {
+        assert try {
+            let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"x"},"k")?
+            stream.Close()
+            false
+        } catch { AgentManagedError.NotIdle {status:"running"} => true, other => fail other }
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+    provide { http.Client.Stub(ManagedStub("","idle",202,"application/json")) } {
+        assert try {
+            let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"x"},"k")?
+            stream.Close()
+            false
+        } catch { AgentManagedError.Reader {error:.InvalidMediaType} => true, other => fail other }
+        assert http.ClientStubCtrl.request_count() == 2 && http.ClientStubCtrl.open_body_count() == 0
+    }
+    provide { http.Client.Stub(ManagedStub("","idle",409)) } {
+        assert try {
+            let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"x"},"k")?
+            stream.Close()
+            false
+        } catch { AgentManagedError.Request {error:SdkError.HttpStatus {status:409}} => true, other => fail other }
+        assert http.ClientStubCtrl.request_count() == 3 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "Managed Agent manual function outputs use typed text image and failure shapes without invoking a tool" {
+    let parts = AgentFunctionSubmission {callId:"c",turnId:"t",
+        completion:.Succeeded {output:.Parts { parts:[.Text {text:"ok"},.Image {imageUrl:"https://example.test/i"}] }}}
+    let event = EncodeAgentFunctionSubmission(parts)?
+    let typed = std.json.decode<AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputToolResult>(event.value.encode())?
+    assert typed.output is .Some(.Some(output)) && output.value is .List {items} && items.len() == 2
+    let failed = EncodeAgentFunctionSubmission(AgentFunctionSubmission {callId:"c",turnId:"t",completion:.Failed {error:"explicit failure"}})?
+    let form = std.json.decode<AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputToolResult>(failed.value.encode())?
+    assert !form.success && form.error == .Some(.Some("explicit failure")) && form.output is .None
+}
+
+priv fn ManagedCreationStub(stream: str) -> http.ClientStubConfig {
+    let headers = http.ClientHeaders.new()
+    headers.append("Content-Type","text/event-stream") ?? ()
+    let route = http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,move headers,std.bytes.of_str(stream))
+    http.ClientStubConfig {routes:[move route],chunk_size:13}
+}
+test "Managed Agent creation streaming attaches explicit output schema, exposes new session ID and collects the initial turn" {
+    let schema = std.json.Value.parse(r#"{"type":"object","properties":{"answer":{"type":"integer"}},"required":["answer"],"additionalProperties":false}"#)?
+    let request = BetaAgentsSessionsCreateRequest {
+        agent: .Some(AdvBetaAgentsSessionCreateParamsAgent { model:.Some("fixture-model"),
+            text:.Some(.Some(AdvBetaAgentTextParam {verbosity:.Some(.Some("low"))})) }),
+        input:.Some(.Some(std.json.Value.Str {value:"give an integer"})),
+    }
+    let configured = WithAgentOutputSchema(request,schema)?
+    let .Some(agent) = configured.agent else { fail SdkError.InvalidResponse }
+    assert agent.model == .Some("fixture-model")
+    let .Some(.Some(text)) = agent.text else { fail SdkError.InvalidResponse }
+    assert text.verbosity == .Some(.Some("low"))
+    assert text.format is .Some(.Some(format)) && format.value.get("schema")? == schema
+    assert try { let _ = WithAgentOutputSchema(configured,schema)?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+    assert try { let _ = WithAgentOutputSchema(request,std.json.Value.Null)?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+    let streamText = ManagedSse(ManagedSession("create","agent.session.created","in_progress"))
+    streamText.push(ManagedSse(ManagedTurn("root","agent.session.turn.created","t","in_progress")))
+    streamText.push(ManagedSse(ManagedItem("item","m","t",0,"{\"answer\":7}")))
+    streamText.push(ManagedSse(ManagedTurn("done","agent.session.turn.completed","t","completed")))
+    streamText.push(ManagedSse(ManagedSession("idle","agent.session.idle","idle")))
+    provide { http.Client.Stub(ManagedCreationStub(streamText)) } {
+        {
+            let stream = AgentManagedStream.Create(ManagedConfig(),configured,"creation-key")?
+            defer stream.Close()
+            assert stream.Snapshot()?.sessionId == "s"
+            let .Some(created) = stream.Next()? else { fail SdkError.InvalidResponse }
+            assert created.value.get("type")? is .Str {value:"agent.session.created"}
+            assert stream.Drain()? == .Completed
+            assert stream.FinalResult()?.Parse<Map<str,i64>>()?.get("answer")? == 7
+            let requests = http.ClientStubCtrl.requests()
+            assert requests.len() == 1 && requests[0].method == .Post
+            assert requests[0].headers.get("Idempotency-Key") == .Some("creation-key")
+            let .Json {data} = requests[0].body else { fail SdkError.InvalidResponse }
+            let body = std.json.Value.parse(data)?
+            assert body.get("stream")? is .Bool {value:true}
+            assert body.get("agent")?.get("text")?.get("format")?.get("schema")? == schema
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+test "Managed Agent creation without input terminates without inventing a result, and malformed creation closes the body" {
+    let text = ManagedSse(ManagedSession("create","agent.session.created","idle"))
+    text.push("data: [DONE]\n\n")
+    provide { http.Client.Stub(ManagedCreationStub(text)) } {
+        {
+            let stream = AgentManagedStream.Create(ManagedConfig(),BetaAgentsSessionsCreateRequest {},"k")?
+            defer stream.Close()
+            assert stream.Drain()? == .Incomplete && stream.Snapshot()?.terminal
+            assert try { let _ = stream.FinalResult()?; false } catch { AgentResultError.Incomplete => true, other => fail other }
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0 && http.ClientStubCtrl.request_count() == 1
+    }
+    provide { http.Client.Stub(ManagedCreationStub(ManagedSse(ManagedSession("idle","agent.session.idle","idle")))) } {
+        assert try {
+            let stream = AgentManagedStream.Create(ManagedConfig(),BetaAgentsSessionsCreateRequest {},"k")?
+            stream.Close()
+            false
+        } catch { AgentManagedError.InvalidFrame => true, other => fail other }
+        assert http.ClientStubCtrl.open_body_count() == 0 && http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "Managed Agents surface nonfunction actions and raw error events without approving or running them" {
+    let text = ManagedSse(ManagedTurn("root","agent.session.turn.created","t","in_progress"))
+    text.push(ManagedSse(r#"{"type":"error","event_id":"e","session_id":"s","error":{"message":"fixture","type":"fixture"}}"#))
+    text.push(ManagedSse(ManagedSession("actions","agent.session.requires_action","requires_action",r#"[{"type":"environment_connection","environment_id":"fixture"}]"#)))
+    provide { http.Client.Stub(ManagedStub(text)) } {
+        {
+            let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"x"},"k")?
+            defer stream.Close()
+            assert stream.Next()? is .Some(_)
+            let .Some(error) = stream.Next()? else { fail SdkError.InvalidResponse }
+            assert error.value.get("type")? is .Str {value:"error"}
+            assert stream.Drain()? == .RequiresAction
+            let pending = stream.PendingActions()?
+            assert pending.len() == 1 && pending[0].Kind()? is .EnvironmentConnection { .. }
+            assert try { let _ = stream.SubmitFunctionResults([ManagedSubmission("unexpected")],"new-key")?; false }
+                   catch { AgentManagedError.NotPending => true, other => fail other }
+            assert http.ClientStubCtrl.request_count() == 3
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "Managed Agents report failed and cancelled turns without silently returning a result" {
+    for status in ["failed","cancelled"] {
+        let text = ManagedSse(ManagedTurn("root","agent.session.turn.created","t","in_progress"))
+        text.push(ManagedSse(ManagedTurn("end","agent.session.turn.${status}","t",status)))
+        provide { http.Client.Stub(ManagedStub(text)) } {
+            {
+                let stream = AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"x"},"k")?
+                defer stream.Close()
+                let outcome = stream.Drain()?
+                assert if status == "failed" { outcome == .Failed } else { outcome == .Cancelled }
+                assert try { let _ = stream.FinalResult()?; false }
+                       catch { AgentResultError.Failed => status=="failed", AgentResultError.Cancelled => status=="cancelled", other => fail other }
+            }
+            assert http.ClientStubCtrl.request_count() == 3 && http.ClientStubCtrl.open_body_count() == 0
+        }
+    }
+}
+test "Managed Agent cancellation is an explicit prepared event, never a stream-close side effect" {
+    let plan = PrepareAgentTurnCancellation(ManagedConfig(),"s","cancel-key")?
+    provide { http.Client.Stub(ManagedStub("")) } {
+        assert http.ClientStubCtrl.request_count() == 0
+        assert plan.Raw()?.status == 202
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1 && requests[0].headers.get("Idempotency-Key") == .Some("cancel-key")
+        let .Json {data} = requests[0].body else { fail SdkError.InvalidResponse }
+        assert std.json.Value.parse(data)? == std.json.Value.parse(r#"{"events":[{"type":"agent.session.input.cancel"}]}"#)?
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

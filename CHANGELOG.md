@@ -4,6 +4,24 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.14.0] - 2026-12-24
+
+### Added
+- Explicit rotating `SdkProviderClient` with immutable validated origin, separate ordinary/admin credential scope, per-attempt resolution, static key convenience and opt-in `OPENAI_ADMIN_KEY`/`OPENAI_API_KEY` environment adapter. One explicit safe 401 generation invalidation/replay, including deadline and stable idempotency protections; no ambient credential discovery or native issuer exchange.
+- Configured observed sends: typed retry timing/status/delay-source and completion events, redacted correlation, cooperative cancellation, distinct non-retried transport cancellation, buffered/linear body ownership. Native task/clock/HTTP effects explicitly injected. Exact pinned Chat parse/stream helper headers, strict explicit JSON Schema normalization, typed per-choice parse and 11 parsed SSE event forms, bounded partial JSON and no automatic tool execution.
+- Managed Agents and Assistants linear SSE, subscribe-before-input, final/session/run correlation and delta accumulation, explicit manual function submissions/cancellation, no hidden remote action. Azure immutable validated defaults/copy/Realtime options, per-attempt credential rotation and one deliberate safe 401 refresh.
+- Exact data static typed models (420 native declarations, 984 fields, 223 union arms, 208 literal values), 46 exact prepare+direct operations, mapped 512 transitive source names, request/result/nullable presence and pinned catalog preflight, explicit lossless record. The 49 actual mocked route and presence tests validate the public plans.
+- Reproducible optional native sharding runner (exact one-to-one compiler choices and source fingerprint) and AST-only committed direct/alternate type crosswalk checker. Runtime drift baseline expanded by 53 actual compiler-resolved symbols to 185 (all previous 132 signatures/definition hashes unchanged).
+
+### Fixed
+- Functional TypedDict inherited `async` field in 16 canonical models and 70 erroneous strict required markers. Corrected 16 non-null checks, five vault credential metadata/default model projections and source-generated fixtures; 370 advanced generated files reproduce exactly, corrected strict wire registry validates 32,072 source-derived checks.
+- Type audit now consistently treats five genuine Conversations content re-exports as alternate aliases of stricter canonical Responses declarations; Data adds 34 genuinely distinct direct mappings. No loss of representation reconciliation from the alias correction.
+
+### Verification
+- Blood 0.0.20 Linux native: all 4,522 explicit SDK test declarations matched exact compiler-native choices and every test executed fresh and passed; zero failed/skipped/refused. Independent public consumer 10/10 fresh. Check and lint exit 0; 141 SDK +28 dependency advice, no warnings/errors. Scoped 185 runtime signatures/definition hashes zero drift; unchanged dependency lock. Portable sharding tool 4/4 and runtime classifier 2/2 Python unit tests. Final whitespace-only test fixture normalization preserved the exact compiler graph; all four tests in that file passed again.
+- Advanced 370 generated files and 3,649 named wire schemas exactly regenerated, corrected 32,072 additional validation cases passed. Data exact generator, 984-field audit, 46 route bindings, 512 source-name map and 9/9 Python fixtures passed; 429 native codec and 49 route tests included in integrated native suite.
+- Committed 429/429 REST names (427 distinct routes and two deprecated extras), 30/30 helper names (29 bindings), 1,163 unique direct source-qualified declaration mappings +70 actual documented alternate representations +19 unreconciled from 1,252 indexed types. Machine crosswalk resolves canonical pinned imports and actual declaration/evidence, not full field/behavior parity. Native Windows, live provider, audited native TLS/WSS and complete Python async/context-manager/reflection/behavior parity unverified.
+
 ## [0.13.0] - 2026-12-24
 
 ### Added

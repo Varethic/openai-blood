@@ -1,0 +1,147 @@
+namespace openai
+
+@derive(Copy)
+pub struct AssistantDeltaLimits {
+    pub maxBytes: u64 = 4194304
+    pub maxArrayItems: u64 = 8192
+    pub maxDepth: u64 = 64
+    pub maxVisits: u64 = 200000
+}
+@derive(Copy, std.Eq)
+pub enum AssistantDeltaError { InvalidLimit, InvalidDelta, InvalidIndex, LimitExceeded, Overflow }
+priv fn CheckAssistantDeltaLimits(limits: AssistantDeltaLimits) fails { AssistantDeltaError } {
+    if limits.maxBytes == 0 || limits.maxBytes > 67108864 || limits.maxArrayItems == 0 ||
+        limits.maxArrayItems > 65536 || limits.maxDepth == 0 || limits.maxDepth > 128 ||
+        limits.maxVisits == 0 || limits.maxVisits > 2000000 { fail .InvalidLimit }
+}
+priv fn AssistantDeltaSpend(mut budget: u64, depth: u64, limits: AssistantDeltaLimits) fails { AssistantDeltaError } {
+    if budget == 0 || depth > limits.maxDepth { fail .LimitExceeded }
+    budget -= 1
+}
+priv fn AssistantDeltaMap(value: std.json.Value) -> Map<str,std.json.Value> fails { AssistantDeltaError } {
+    if !(value is .Object { .. }) { fail .InvalidDelta }
+    std.json.decode<Map<str,std.json.Value>>(value.encode()) ?? fail AssistantDeltaError.InvalidDelta
+}
+priv fn AssistantDeltaDom<T: std.Json>(value: T) -> std.json.Value fails { AssistantDeltaError } {
+    std.json.Value.parse(std.json.encode(value)) ?? fail AssistantDeltaError.InvalidDelta
+}
+priv fn DeltaHasIndexed(value: std.json.Value) -> bool {
+    if value is .List { items } {
+        for i in 0..items.len() {
+            if items[i] is .Object { .. } && items[i].get_view("index") is .Some(_) { return true }
+        }
+    }
+    false
+}
+priv fn AssistantNumberToken(value: std.json.Value) -> Option<str> {
+    match value {
+        .Bool {value} => .Some(if value { "1" } else { "0" }),
+        .Number {value} => .Some(value.text.clone()),
+        _ => .None,
+    }
+}
+priv fn AssistantIntegral(token: str) -> bool {
+    !token.contains(".") && !token.contains("e") && !token.contains("E")
+}
+priv fn AssistantAddNumber(a: str, b: str) -> std.json.Value fails { AssistantDeltaError } {
+    if AssistantIntegral(a) && AssistantIntegral(b) {
+        let x = std.num.parse_i64(a) ?? fail AssistantDeltaError.Overflow
+        let y = std.num.parse_i64(b) ?? fail AssistantDeltaError.Overflow
+        if y > 0 && x > std.i64.MAX-y || y < 0 && x < std.i64.MIN-y { fail .Overflow }
+        return AssistantDeltaDom(x+y)?
+    }
+    let x = std.num.parse_f64(a) ?? fail AssistantDeltaError.Overflow
+    let y = std.num.parse_f64(b) ?? fail AssistantDeltaError.Overflow
+    let sum = x+y
+    if !std.f64.is_finite(x) || !std.f64.is_finite(y) || !std.f64.is_finite(sum) { fail .Overflow }
+    try { AssistantDeltaDom(sum)? } catch { _ => fail AssistantDeltaError.Overflow }
+}
+priv fn AssistantMergeObject(base: std.json.Value, delta: std.json.Value, limits: AssistantDeltaLimits, depth: u64, mut budget: u64) -> std.json.Value fails { AssistantDeltaError } {
+    AssistantDeltaSpend(mut budget,depth,limits)?
+    let result = AssistantDeltaMap(base)?
+    let changes = AssistantDeltaMap(delta)?
+    for (key, value) in changes.entries() {
+        AssistantDeltaSpend(mut budget,depth,limits)?
+        let previous = result.lookup(key)
+        let merged = if previous is .Some(old) && !(old is .Null) {
+            if key == "index" || key == "type" { value.clone() }
+            else { AssistantMergeValue(old,value,limits,depth+1,mut budget)? }
+        } else if DeltaHasIndexed(value) {
+            let empty: Vec<std.json.Value> = []
+            AssistantMergeValue(AssistantDeltaDom(empty)?,value,limits,depth+1,mut budget)?
+        } else { value.clone() }
+        result.insert(key.clone(),move merged)
+    }
+    AssistantDeltaDom(result)?
+}
+priv fn AssistantMergeValue(base: std.json.Value, delta: std.json.Value, limits: AssistantDeltaLimits, depth: u64, mut budget: u64) -> std.json.Value fails { AssistantDeltaError } {
+    AssistantDeltaSpend(mut budget,depth,limits)?
+    if base is .Str {value:a} && delta is .Str {value:b} {
+        if a.len() > limits.maxBytes || b.len() > limits.maxBytes-a.len() { fail .LimitExceeded }
+        return .Str {value:"${a}${b}"}
+    }
+    if AssistantNumberToken(base) is .Some(a) && AssistantNumberToken(delta) is .Some(b) { return AssistantAddNumber(a,b)? }
+    if base is .Object { .. } && delta is .Object { .. } {
+        return AssistantMergeObject(base,delta,limits,depth+1,mut budget)?
+    }
+    if base is .List {items:existing} && delta is .List {items:fragments} {
+        if existing.len() > limits.maxArrayItems || fragments.len() > limits.maxArrayItems { fail .LimitExceeded }
+        let result: Vec<std.json.Value> = []
+        let primitive = true
+        for i in 0..existing.len() {
+            let item = existing[i]
+            if !(item is .Str { .. }) && !(item is .Number { .. }) && !(item is .Bool { .. }) { primitive = false }
+            result.push(item.clone())
+        }
+        if primitive && (!result.is_empty() || !DeltaHasIndexed(delta)) {
+            if fragments.len() > limits.maxArrayItems-result.len() { fail .LimitExceeded }
+            for i in 0..fragments.len() { result.push(fragments[i].clone()) }
+            return AssistantDeltaDom(result)?
+        }
+        for i in 0..fragments.len() {
+            AssistantDeltaSpend(mut budget,depth,limits)?
+            let fragment = fragments[i]
+            let field = fragment.get_view("index") ?? fail AssistantDeltaError.InvalidIndex
+            let .Number {value:number} = field else { fail .InvalidIndex }
+            let index = std.num.parse_u64(number.text) ?? fail AssistantDeltaError.InvalidIndex
+            if index > result.len() { fail .InvalidIndex }
+            if index == result.len() {
+                if result.len() >= limits.maxArrayItems { fail .LimitExceeded }
+                result.push(fragment.clone())
+            } else {
+                if !(result[index] is .Object { .. }) { fail .InvalidDelta }
+                result[index] = AssistantMergeObject(result[index],fragment,limits,depth+1,mut budget)?
+            }
+        }
+        return AssistantDeltaDom(result)?
+    }
+    base.clone()
+}
+priv fn CheckAssistantArrayBounds(value: std.json.Value, maxArrayItems: u64) fails { AssistantDeltaError } {
+    match value {
+        .List {items} => {
+            if items.len() > maxArrayItems { fail AssistantDeltaError.LimitExceeded }
+            for i in 0..items.len() { CheckAssistantArrayBounds(items[i],maxArrayItems)? }
+        },
+        .Object {values,..} => for i in 0..values.len() { CheckAssistantArrayBounds(values[i],maxArrayItems)? },
+        _ => (),
+    }
+}
+// The pinned Assistant delta algorithm appends strings/numbers, merges maps and addresses object lists by index.
+pub fn MergeAssistantDelta(base: std.json.Value, delta: std.json.Value, limits: AssistantDeltaLimits = AssistantDeltaLimits {}) -> std.json.Value fails { AssistantDeltaError } {
+    CheckAssistantDeltaLimits(limits)?
+    let budget = limits.maxVisits
+    try {
+        WireTree(base,0,limits.maxDepth,"",mut budget)?
+        WireTree(delta,0,limits.maxDepth,"",mut budget)?
+    } catch {
+        AdvancedWireError.ResourceLimit => fail AssistantDeltaError.LimitExceeded,
+        _ => fail AssistantDeltaError.InvalidDelta,
+    }
+    CheckAssistantArrayBounds(base,limits.maxArrayItems)?
+    CheckAssistantArrayBounds(delta,limits.maxArrayItems)?
+    if base.encode().len() > limits.maxBytes || delta.encode().len() > limits.maxBytes { fail .LimitExceeded }
+    let merged = AssistantMergeObject(base,delta,limits,0,mut budget)?
+    if merged.encode().len() > limits.maxBytes { fail .LimitExceeded }
+    merged
+}

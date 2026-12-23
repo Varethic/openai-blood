@@ -154,7 +154,7 @@ pub fn BuildHttpRequest(config: SdkConfig, method: http.Method, path: str, query
 }
 
 priv fn IsSafeHeaderOverrideName(name: str) -> bool {
-    name == "openai-beta" || name == "accept" || name == "idempotency-key" || name == "x-client-request-id" || name == "openai-organization" || name == "openai-project" || name == "x-stainless-poll-helper" || name == "x-stainless-custom-poll-interval" || name == "user-agent" || name == "x-stainless-retry-count" || name == "x-stainless-read-timeout" || name == "x-stainless-lang" || name == "x-stainless-package-version" || name == "x-stainless-async"
+    name == "openai-beta" || name == "accept" || name == "idempotency-key" || name == "x-client-request-id" || name == "openai-organization" || name == "openai-project" || name == "x-stainless-poll-helper" || name == "x-stainless-custom-poll-interval" || name == "user-agent" || name == "x-stainless-retry-count" || name == "x-stainless-read-timeout" || name == "x-stainless-lang" || name == "x-stainless-package-version" || name == "x-stainless-async" || name == "x-stainless-helper-method"
 }
 
 priv fn IsCustomHeaderOverrideName(name: str) -> bool {
@@ -175,6 +175,7 @@ priv fn ApplySafeHeaders(move request: http.ClientRequest, headers: Vec<QueryPar
         if !IsSafeHeaderOverrideName(name) && !(allowCustom && IsCustomHeaderOverrideName(name)) {
             fail .InvalidRequest
         }
+        if name == "x-stainless-helper-method" && header.value != "chat.completions.parse" && header.value != "chat.completions.stream" { fail .InvalidRequest }
         if name == "x-stainless-poll-helper" && header.value != "true" { fail .InvalidRequest }
         if name == "x-stainless-custom-poll-interval" {
             if header.value.is_empty() { fail .InvalidRequest }
