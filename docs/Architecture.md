@@ -119,3 +119,17 @@ custom headers retain the same authenticated HTTPS boundary. Separate generated
 source-mapped environment/public/common models provide stricter wire codecs.
 The media input and download facades bound byte/descriptor/reader operations,
 respect body ownership and do not clobber destination files.
+
+### v0.13.0 configured client and strict source-derived contracts
+
+The additive `SdkClient` copies configuration and dispatches prepared operations
+with compatible connect/read defaults, bounded retries, accurate SDK identity
+headers and explicit region selection. Cross-origin credential carryover is
+rejected unless a new credential is explicitly supplied. Existing direct APIs
+remain compatible; unsafe mutation replay is not enabled automatically.
+
+Strict Common and Responses native models complement convenient open records.
+The opt-in advanced and data wire-contract registries validate the declared
+pinned annotation graph before typed projection, retaining raw JSON and field
+presence without hidden fetching or executing Python. Media typed/reader/upload
+facades preserve owned body lifetimes and explicit acknowledged progress.

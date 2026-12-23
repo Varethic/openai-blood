@@ -1,0 +1,218 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+priv enum UploadFixtureMode { Normal, FailPart, WrongPart, DuplicatePart, FailComplete, WrongCreate }
+priv fn UploadFixtureJson(count:u64,status:str) -> str {
+    std.json.encode(Upload {id:"up-fixture",byteCount:count,createdAt:1,expiresAt:2,filename:"fixture.bin",objectType:"upload",purpose:"user_data",status:status.clone()})
+}
+priv layer UploadSessionFixture(count:u64,mode:UploadFixtureMode): http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let code:u16=200
+        let body:str=""
+        if req.url.ends_with("/uploads") {
+            body=UploadFixtureJson(if mode==UploadFixtureMode.WrongCreate {count+1} else {count},"pending")
+        } else if req.url.ends_with("/parts") {
+            let prior:u64=0
+            for old in http.ClientStubCtrl.requests() {if old.url.ends_with("/parts") {prior+=1}}
+            if mode==UploadFixtureMode.FailPart && prior==1 {
+                code=429;body=r#"{"error":{"code":"busy","message":"fixture"}}"#
+            } else {
+                let partId=if mode==UploadFixtureMode.DuplicatePart {"part1"} else {"part${prior+1}"}
+                let uploadId=if mode==UploadFixtureMode.WrongPart {"wrong"} else {"up-fixture"}
+                body=std.json.encode(UploadPart {id:partId,createdAt:1,objectType:"upload.part",uploadId})
+            }
+        } else if req.url.ends_with("/complete") {
+            if mode==UploadFixtureMode.FailComplete {code=503;body=r#"{"error":{"message":"unknown outcome"}}"#}
+            else {body=UploadFixtureJson(count,"completed")}
+        } else if req.url.ends_with("/cancel") {
+            body=UploadFixtureJson(count,"cancelled")
+        } else {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"unexpected fixture route"}}}
+        let headers=http.ClientHeaders.new()
+        try {headers.set("x-request-id","upload-fixture")?} catch {_=>fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"fixture header"}}}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status:code,headers:move headers,body:std.bytes.of_str(body)}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+priv shareable service UploadReadCounter {fn demands() -> Vec<u64>;}
+priv layer UploadReaderFixture(move chunks:Vec<MediaInputChunk>): MediaInputReader,UploadReadCounter {
+    let log:std.sync.Shared<std.sync.Mutex<Vec<u64>>>=std.sync.Shared.new_mutex<Vec<u64>>([])
+    fn read(maxBytes:u64) -> MediaInputChunk fails {SdkError} {
+        let i=log.with_mutex(|mut asks:Vec<u64>|->u64 {let n=asks.len();asks.push(maxBytes);n})
+        if i>=chunks.len() {fail .Transport}
+        chunks[i].clone()
+    }
+    fn demands()->Vec<u64> {log.with_mutex(|mut asks:Vec<u64>|->Vec<u64>{asks.clone()})}
+}
+priv fn UploadRequestFixture(bytes:u64) -> UploadCreateRequest {
+    UploadCreateRequest {filename:"fixture.bin",mimeType:"application/octet-stream",purpose:"user_data",byteCount:bytes}
+}
+priv fn UploadTestCfg()->SdkConfig {SdkConfig {apiKey:"dummy"}}
+
+test "ReaderUploadStreamsOrderedBoundedPartsProgressAndCompleteDigest" {
+    let chunks:Vec<MediaInputChunk>=[MediaInputChunk{data:[0],done:false},MediaInputChunk{data:[255],done:false},MediaInputChunk{data:[2],done:false},MediaInputChunk{data:[3],done:false},MediaInputChunk{data:[4],done:true}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(5,.Normal),UploadReaderFixture(move chunks)} {
+        let ticks:Vec<u64>=[]
+        let opts=ReaderUploadOptions {partSize:2,readSize:1,md5:.Some("fixture-digest"),partHeaders:[QueryParam{name:"Content-ID",value:"source-part"}]}
+        let outcome=UploadReaderChunked(UploadTestCfg(),UploadRequestFixture(5),|p:ReaderUploadTick|->bool{assert p.expectedBytes==5;ticks.push(p.confirmedBytes);true},opts)?
+        assert outcome is .Completed {upload} && upload.status=="completed"
+        assert ticks==[0u64,2u64,4u64,5u64] && UploadReadCounter.demands()==[1u64,1u64,1u64,1u64,1u64]
+        let seen=http.ClientStubCtrl.requests()
+        assert seen.len()==5 && http.ClientStubCtrl.open_body_count()==0
+        let expected:Vec<Vec<u8>>=[[0,255],[2,3],[4]]
+        for i in 1..4 {
+            let .Bytes {data}=seen[i].body else {assert false;return}
+            let want=EncodeMediaMultipart([MediaPart.File {name:"data",file:MediaFile {filename:"fixture.bin",contentType:"application/octet-stream",data:expected[i-1].clone(),headers:opts.partHeaders.clone()}}])?
+            assert data==want.data
+        }
+        let .Json {data}=seen[4].body else {assert false;return}
+        assert data.contains(r#""part_ids":["part1","part2","part3"]"#) && data.contains(r#""md5":"fixture-digest""#)
+    }
+}
+test "ReaderCancellationRetainsConfirmedStateAndNeverCancelsOrCompletesAutomatically" {
+    let chunks:Vec<MediaInputChunk>=[MediaInputChunk{data:[1,2],done:false},MediaInputChunk{data:[3,4],done:true}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.Normal),UploadReaderFixture(move chunks)} {
+        let result=UploadReaderChunked(UploadTestCfg(),UploadRequestFixture(4),|p:ReaderUploadTick|->bool {p.confirmedBytes<2},ReaderUploadOptions {partSize:2})?
+        let .Cancelled {progress}=result else {assert false;return}
+        assert progress.confirmedBytes==2 && progress.partIds==["part1"] && progress.expectedBytes==4
+        assert UploadReadCounter.demands()==[2u64] && http.ClientStubCtrl.request_count()==2
+        let cancelled=CancelReaderUpload(UploadTestCfg(),progress)?
+        assert cancelled.status=="cancelled" && http.ClientStubCtrl.request_count()==3
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.Normal),UploadReaderFixture([])} {
+        let result=UploadReaderChunked(UploadTestCfg(),UploadRequestFixture(4),|p:ReaderUploadTick|->bool {assert p.confirmedBytes==0;false})?
+        assert result is .Cancelled {..} && UploadReadCounter.demands().is_empty() && http.ClientStubCtrl.request_count()==1
+    }
+}
+test "ReaderShortLongAndNoProgressSourcesNeverCompleteIncorrectUpload" {
+    let short:Vec<MediaInputChunk>=[MediaInputChunk{data:[1,2],done:false},MediaInputChunk{data:[3],done:true}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(5,.Normal),UploadReaderFixture(move short)} {
+        let bad=try UploadReader(UploadTestCfg(),UploadRequestFixture(5),ReaderUploadOptions {partSize:2})
+        if bad is .Err(.Interrupted {phase:.Source,progress,issue:.SourceShort}) {assert progress.confirmedBytes==2 && progress.partIds==["part1"]} else {assert false}
+        assert http.ClientStubCtrl.request_count()==2
+    }
+    let long:Vec<MediaInputChunk>=[MediaInputChunk{data:[1],done:false},MediaInputChunk{data:[2],done:true}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(1,.Normal),UploadReaderFixture(move long)} {
+        let bad=try UploadReader(UploadTestCfg(),UploadRequestFixture(1))
+        assert bad is .Err(.Interrupted {phase:.Source,issue:.SourceLong,..}) && http.ClientStubCtrl.request_count()==1
+        assert UploadReadCounter.demands()==[1u64,1u64]
+    }
+    let stalled:Vec<MediaInputChunk>=[MediaInputChunk{data:[],done:false}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(1,.Normal),UploadReaderFixture(move stalled)} {
+        let bad=try UploadReader(UploadTestCfg(),UploadRequestFixture(1))
+        assert bad is .Err(.Interrupted {phase:.Source,issue:.InvalidChunk,..}) && http.ClientStubCtrl.request_count()==1
+    }
+}
+test "EmptyReaderUploadCompletesWithNoPartsAndValidatesDeclaredSize" {
+    let empty:Vec<MediaInputChunk>=[MediaInputChunk{data:[],done:true}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(0,.Normal),UploadReaderFixture(move empty)} {
+        assert UploadReader(UploadTestCfg(),UploadRequestFixture(0))? is .Completed {..}
+        let seen=http.ClientStubCtrl.requests()
+        assert seen.len()==2 && UploadReadCounter.demands()==[1u64]
+        let .Json {data}=seen[1].body else {assert false;return}
+        assert data.contains(r#""part_ids":[]"#)
+    }
+}
+test "DetailedPartFailureAndCompletionFailureKeepConfirmedPartsAndNeverReplay" {
+    let file=MediaFile {filename:"fixture.bin",data:[1,2,3,4]}
+    let options=ReaderUploadOptions {partSize:2}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.FailPart)} {
+        let bad=try UploadBufferWithProgress(UploadTestCfg(),file.clone(),"user_data",|p:ReaderUploadTick|->bool{let _=p;true},options)
+        if bad is .Err(.Interrupted {phase:.Part,progress,issue:.Api {error:.Status {error}}}) {
+            assert progress.confirmedBytes==2 && progress.partIds==["part1"] && error.statusCode==429 && error.code==.Some("busy")
+        } else {assert false}
+        assert http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.FailComplete)} {
+        let bad=try UploadBufferWithProgress(UploadTestCfg(),file,"user_data",|p:ReaderUploadTick|->bool{let _=p;true},options)
+        if bad is .Err(.Interrupted {phase:.Complete,progress,issue:.Api {error:.Status {error}}}) {
+            assert progress.confirmedBytes==4 && progress.partIds==["part1","part2"] && error.statusCode==503 && error.requestId==.Some("upload-fixture")
+        } else {assert false}
+        assert http.ClientStubCtrl.request_count()==4 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "RejectWrongUploadDuplicatePartsAndInvalidReservationWithoutFalseProgress" {
+    let file=MediaFile {filename:"fixture.bin",data:[1,2,3,4]}
+    let opts=ReaderUploadOptions {partSize:2}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.WrongPart)} {
+        let bad=try UploadBufferWithProgress(UploadTestCfg(),file.clone(),"user_data",|p:ReaderUploadTick|->bool{let _=p;true},opts)
+        if bad is .Err(.Interrupted {phase:.Part,progress,issue:.PartMismatch}) {assert progress.confirmedBytes==0 && progress.partIds.is_empty()} else {assert false}
+        assert http.ClientStubCtrl.request_count()==2
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.DuplicatePart)} {
+        let bad=try UploadBufferWithProgress(UploadTestCfg(),file.clone(),"user_data",|p:ReaderUploadTick|->bool{let _=p;true},opts)
+        if bad is .Err(.Interrupted {phase:.Part,progress,issue:.PartMismatch}) {assert progress.confirmedBytes==2 && progress.partIds==["part1"]} else {assert false}
+        assert http.ClientStubCtrl.request_count()==3
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.WrongCreate)} {
+        let bad=try UploadBufferWithProgress(UploadTestCfg(),file,"user_data",|p:ReaderUploadTick|->bool{let _=p;assert false;true},opts)
+        assert bad is .Err(.Interrupted {issue:.UploadMismatch,..}) && http.ClientStubCtrl.request_count()==1
+    }
+}
+test "PathReaderUploadOwnsFileAndProgressIncludesExpiryAndPartMetadata" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(3,.Normal),std.sys.MemFs} {
+        std.sys.Fs.write("/data.bin",[0,255,1])?
+        let ticks:Vec<u64>=[]
+        let opts=PathReaderUploadOptions {filename:.Some("override.bin"),expectedBytes:.Some(3),expiresAfter:.Some(UploadExpiry {anchor:"created_at",seconds:3600}),transfer:ReaderUploadOptions {partSize:2,readSize:1}}
+        let outcome=UploadPathWithProgress(UploadTestCfg(),"/data.bin","application/octet-stream","user_data",|p:ReaderUploadTick|->bool {ticks.push(p.confirmedBytes);true},opts)?
+        assert outcome is .Completed {..} && ticks==[0u64,2u64,3u64]
+        let seen=http.ClientStubCtrl.requests()
+        assert seen.len()==4
+        let .Json {data}=seen[0].body else {assert false;return}
+        assert data.contains(r#""filename":"override.bin""#) && data.contains(r#""expires_after":{"anchor":"created_at","seconds":3600}"#)
+        assert std.sys.Fs.read("/data.bin")?==[0u8,255u8,1u8]
+    }
+}
+test "InvalidReaderPartBudgetAndUnsafeHeaderFailBeforeCreatingUpload" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadReaderFixture([])} {
+        let request=UploadRequestFixture(4)
+        let budget=try UploadReader(UploadTestCfg(),request,ReaderUploadOptions {partSize:2,maxParts:1})
+        let header=try UploadReader(UploadTestCfg(),request,ReaderUploadOptions {partHeaders:[QueryParam{name:"Authorization",value:"bad"}]})
+        assert budget is .Err(.InvalidInput) && header is .Err(.InvalidInput)
+        assert http.ClientStubCtrl.request_count()==0 && UploadReadCounter.demands().is_empty()
+    }
+}
+
+// Change the fixture file only after the first part is acknowledged by the stub transport.
+priv layer MutateUploadSource: http.Client needs {http.Client,std.sys.Fs} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let response=http.Client.open(req)?
+        if req.url.ends_with("/parts") {
+            try {let fd=std.sys.Fs.open("/mutable.bin",.ReadWrite)?;defer std.sys.Fs.close_quiet(move fd);std.sys.Fs.truncate(fd,1)?} catch {_=>{http.OpenedResponse.close_quiet(move response);fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"fixture mutation"}}}}
+        }
+        move response
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "FileReaderRejectsChangedSourceBetweenPartsAndReportsConfirmedProgress" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(4,.Normal),std.sys.MemFs,MutateUploadSource} {
+        std.sys.Fs.write("/mutable.bin",[1,2,3,4])?
+        let failed=try {
+            let _=UploadPathWithProgress(UploadTestCfg(),"/mutable.bin","application/octet-stream","user_data",|p:ReaderUploadTick|->bool{let _=p;true},PathReaderUploadOptions {transfer:ReaderUploadOptions {partSize:2}})?
+            false
+        } catch {
+            ReaderUploadError.Interrupted {phase:.Source,progress,issue:.Reader {error:SdkError.InvalidRequest}}=>progress.confirmedBytes==2 && progress.partIds==["part1"],
+            other=>fail other,
+        }
+        assert failed && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ZeroLengthPathReaderAndInvalidPathSizeAreHandledWithoutSendingParts" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),UploadSessionFixture(0,.Normal),std.sys.MemFs} {
+        std.sys.Fs.write("/empty.bin",[])?
+        let invalid=try {
+            let _=UploadPathWithProgress(UploadTestCfg(),"/empty.bin","application/octet-stream","user_data",|p:ReaderUploadTick|->bool{let _=p;true},PathReaderUploadOptions {expectedBytes:.Some(1)})?
+            false
+        } catch {ReaderUploadError.InvalidInput=>true,other=>fail other}
+        assert invalid && http.ClientStubCtrl.request_count()==0
+        let done=UploadPathWithProgress(UploadTestCfg(),"/empty.bin","application/octet-stream","user_data",|p:ReaderUploadTick|->bool{assert p.confirmedBytes==0;true})?
+        assert done is .Completed {..} && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

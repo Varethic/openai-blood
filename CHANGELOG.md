@@ -4,6 +4,22 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.13.0] - 2026-12-24
+
+### Added
+- Additive reusable `SdkClient`: immutable merge/replace/clear options, compatible 5s connect and 600s read/header/idle defaults, two safe retries, explicit per-call retry controls and SDK identity/retry-count headers. All seven pinned regional URLs; changing origins requires an explicit credential. Client/config formatting is redacted. Mutating replays still require deliberate opt-in and a stable idempotency key; existing direct methods keep their defaults.
+- Source-derived strict Common AI codecs and prepared operations (46 indexed reference promotions, seven route request schemas, 272 declarations), typed Chat roles/content/tools/SSE and cursor handling, embedding default vector normalization, moderation and Models. Responses Content and Tools add 60 previously unreconciled indexed references, 423 native declarations and structural reuse of equivalent wire shapes.
+- Opt-in lossless advanced wire contract validation: 3,649 named source shapes and 6,229 nodes, required/nullable/discriminator/extra metadata, checked request/response and owned bounded read. The data contract catalog covers 449 named entries/reexports, 949 rules, 211 pinned source files and all 46 named job/data operations including shared-path aliases; explicit verified raw-plus-typed records.
+- Bounded reader/chunk upload and resumable interruption/progress state; strict media DTOs/stream events and scoped wire shape audit (48 indexed references, 427 field occurrences, 52 closed literals and six tagged-union sets). Seven direct media mappings promoted; intentional attachment/argument representations remain distinct.
+
+### Fixed
+- Deterministic source generation across the joined Common and Responses schemas: redundant copies and unused bindings eliminated without suppression, previously reviewed environment/compiler output reproduced, Common generator compatibility adapter preserves checked-in bytes.
+
+### Verification
+- Blood 0.0.20 Linux native: all 3,958 explicit source test declarations matched exact compiler-discovered choices in disjoint bounded shards; all 3,958 executed fresh and passed, zero failed/skipped/refused. Independent public consumer 6/6 fresh. Check/lint exit 0, 126 SDK + 28 dependency advice, no warnings/errors. Unfiltered discovery was memory-limited, not treated as a pass. 132 runtime symbols resolved, zero drift; unchanged package dependency lock.
+- Deterministic generation: all 70 Common/Responses generated sources, catalogs and tests match exact pinned regeneration; Advanced 3,649-schema catalog and 32,126 additional native validation checks passed in its shipped isolated verifier; data and media source auditors match (12/12 + 6/6 Python fixture tests, 449 positive and 301 negative data schema fixtures).
+- Committed declaration inventory: 429/429 REST names (427 routes, two extra deprecated bindings) and 30/30 helpers (29 unique bindings). 1,134 direct named mappings, 99 documented alternate representations, 19 unreconciled out of 1,252 indexed references. These counts are not complete shape, behavior or live-provider parity. No native Windows/live provider/audited TLS and WebSocket or complete Python async/manager/reflection parity claim.
+
 ## [0.12.0] - 2026-12-24
 
 ### Added

@@ -1,6 +1,6 @@
 # Pinned public type binding audit
 
-Audit snapshot: `v0.12.0` release source. The `v0.11.0` base commit `06bdb7e434640de640553f36622ebc7c47631fb3` independently passed the previous 978-declaration inventory; this catalog adds 43 source-qualified, directly matched indexed names. Verify the current commit with `tools/CheckTypeBindings.ps1`. Upstream is [openai-python 3e432ed070623e8b2ea7e131d06b297ca0d36b73](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73).
+Audit snapshot: `v0.13.0` release source. The `v0.12.0` base commit `afaccf3ae0577acd61b453f92949495b79555534` independently passed the previous 1,021-declaration inventory; this catalog adds 113 source-qualified, directly matched indexed names. Verify the current commit with `tools/CheckTypeBindings.ps1`. Upstream is [openai-python 3e432ed070623e8b2ea7e131d06b297ca0d36b73](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73).
 
 This is an inventory of **identifiable model declarations and representations**, not a percentage of full Python SDK parity.
 
@@ -17,27 +17,31 @@ The six pinned API indexes contain **1,252 distinct module-qualified public type
 | Advanced public typed shapes | 8 |
 | Common shared literal and reasoning types | 6 |
 | Responses typed environment and tools | 29 |
-| **Total direct mapped reference names** | **1,021 / 1,252** |
+| Strict Common AI named wire types | 46 |
+| Responses typed content, input and status types | 50 |
+| Responses typed tool and context types | 10 |
+| Media exact named wire types | 7 |
+| **Total direct mapped reference names** | **1,134 / 1,252** |
 
-The updated direct inventory contains 1,021 target declarations; the offline checker verifies their presence in the selected release commit. The complete Advanced catalog contains 3,641 canonical model declarations, all present in this commit; only 702 match this particular API-index reference denominator. Those 702 include 593 record, 90 open-union and 19 open-string-enum reference mappings. All 394 prior Responses shape-catalog declaration names were present; 89 indexed names matched that crosswalk. The v0.11 additional 26 shape models include 24 distinct previously unreconciled indexed type names; two encoded/raw audio format variant class names are outside the public index denominator. The three v0.12 slice crosswalks name 43 additional distinct declarations: 8 Advanced public shapes, 6 Common shared literal/reasoning types, and 29 Responses environment/tool shapes. Three of the Common references already had alternate representations; the other 40 were previously unreconciled. Canonical nested models must not be added to the public API-index denominator.
+The updated direct inventory contains 1,134 target declarations; the offline checker verifies their presence in the selected release commit. The complete Advanced catalog contains 3,641 canonical model declarations, all present in this commit; only 702 match this particular API-index reference denominator. Those 702 include 593 record, 90 open-union and 19 open-string-enum reference mappings. All 394 prior Responses shape-catalog declaration names were present; 89 indexed names matched that crosswalk. The v0.11 additional 26 shape models include 24 distinct previously unreconciled indexed type names; two encoded/raw audio format variant class names are outside the public index denominator. The three v0.12 slice crosswalks name 43 additional distinct declarations: 8 Advanced public shapes, 6 Common shared literal/reasoning types, and 29 Responses environment/tool shapes. Three of the Common references already had alternate representations; the other 40 were previously unreconciled. The v0.13 strict Common AI catalog maps 46 previously alternate indexed references to 46 distinct declared wire codecs (including three already-existing exact types); 272 newly generated declarations include additional nested shapes. The Responses content catalog adds 50 formerly unreconciled indexed references. The tool/context catalog adds 10 formerly unreconciled indexed references; its two internal ToolChoice roots and equivalent nested aliases do not increase the indexed denominator. The seven additional media mappings promote previously alternate references to verified distinct declared codecs, selecting the stricter media representation where available. Canonical nested models must not be added to the public API-index denominator.
 
 ## Additional representations, not direct declaration identity
 
-A conservative, non-overlapping second pass identified 152 additional reference names with documented or explicitly matched alternate representations:
+A conservative, non-overlapping second pass identified 99 additional reference names with documented or explicitly matched alternate representations:
 
 | Representation category | Additional pinned reference names |
 | --- | ---: |
-| Media export crosswalk | 47 |
-| Common AI and Models crosswalk | 48 |
+| Media export crosswalk | 40 |
+| Common AI genuine shared wire aliases | 2 |
 | Data aliases, shared shapes and tagged variants (27 declaration targets verified) | 45 |
 | Responses documented union-shape groups | 12 |
-| **Additional represented names** | **152** |
+| **Additional represented names** | **99** |
 
-The Common alternate count removes the three now-direct model literals and includes one newly verified identical upstream wire alias (`ResponsesModel`, represented by `AllModels`).
+The remaining two Common references are genuine shared aliases: `ResponsesModel` uses the same wire codec as `AllModels`, and `ChatCompletionReasoningEffort` shares the nullable reasoning effort definition represented by `CommonTypedReasoningEffort`. Neither is counted as a distinct direct declaration solely for an alternate Python import name.
 
-Thus 1,021 direct declaration mappings plus 152 alternate representations identify 1,173 of the pinned reference names. The remaining 79 were not reliably reconciled by this conservative audit. An unreconciled name is **not necessarily an absent implementation**: a type may be represented by dynamic JSON, a common wrapper, a tagged variant or a differently named model. Speculative envelope aliases were deliberately not counted.
+Thus 1,134 direct declaration mappings plus 99 alternate representations identify 1,233 of the pinned reference names. The remaining 19 were not reliably reconciled by this conservative audit. An unreconciled name is **not necessarily an absent implementation**: a type may be represented by dynamic JSON, a common wrapper, a tagged variant or a differently named model. Speculative envelope aliases were deliberately not counted.
 
-The largest areas for further mapping and validation are remaining beta and stable Responses content, context, status, tool, input, steering, and websocket unions/aliases, plus Conversations content shape mappings. Previously counted alternates have differing degrees of field-level and behavioral fidelity. Field presence, exact literal domains, nested unions, request-level schemas and Pydantic/JSON null-vs-omission semantics need separate verification. Python's async/event-loop, context-manager, automatic schema reflection and live-provider behavior are not established by declaration matching or offline fixtures.
+The largest areas for further mapping and validation are remaining beta/stable Responses response, input, context, steering and websocket union/alias mappings. The exact remaining references will be reconciled against their canonical types as their models are verified. Previously counted alternates have differing degrees of field-level and behavioral fidelity. Field presence, exact literal domains, nested unions, request-level schemas and Pydantic/JSON null-vs-omission semantics need separate verification. Python's async/event-loop, context-manager, automatic schema reflection and live-provider behavior are not established by declaration matching or offline fixtures.
 
 ## Existing inventories
 
@@ -46,10 +50,14 @@ The largest areas for further mapping and validation are remaining beta and stab
 - [Advanced canonical models](AdvancedModels.json)
 - [Responses shape catalog](ResponseShapeCatalog.md)
 - [Media public type crosswalk](MediaParity.md)
+- [Media strict wire type catalog](MediaTypeBindings.json)
 - [Common AI type crosswalk](CommonAITypeCoverage.md)
 - [Common shared type bindings](CommonSharedTypeBindings.json)
 - [Advanced public shape bindings](AdvancedPublicShapes.json)
 - [Responses typed environment catalog](ResponseTypedEnvironment.json)
+- [Responses typed content catalog](ResponseTypedContent.json)
+- [Common strict wire type catalog](CommonTypedAI.json)
+- [Responses typed tool/context catalog](ResponseTypedTools.json)
 - [Data job schemas](JobSchemas.md)
 - [Full pinned parity matrix](Parity.md)
 

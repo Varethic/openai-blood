@@ -1,0 +1,62 @@
+namespace openai
+
+priv layer BufferedUploadSource(move data:Vec<u8>): MediaInputReader {
+    let pos:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn read(maxBytes:u64) -> MediaInputChunk fails {SdkError} {
+        if maxBytes==0 {fail .InvalidRequest}
+        pos.with_mutex(|mut at:u64|->MediaInputChunk {
+            let count=std.num.min<u64>(maxBytes,data.len()-at)
+            let bytes=data.slice(at,at+count)
+            at+=count
+            MediaInputChunk {data:move bytes,done:at==data.len()}
+        })
+    }
+}
+
+pub fn UploadBufferWithProgress(config:SdkConfig,move file:MediaFile,purpose:str,onProgress:|ReaderUploadTick|->bool,options:ReaderUploadOptions=ReaderUploadOptions {},expiresAfter:Option<UploadExpiry> = .None) -> ReaderUploadOutcome needs {http.Client} fails {ReaderUploadError} {
+    if file.omitFilename || file.omitContentType {fail .InvalidInput}
+    let request=UploadCreateRequest {filename:file.filename.clone(),byteCount:file.data.len(),mimeType:file.contentType.clone(),purpose:purpose.clone(),expiresAfter:expiresAfter.clone()}
+    let transfer=options.clone()
+    for header in file.headers {transfer.partHeaders.push(header.clone())}
+    provide {BufferedUploadSource(move file.data)} {
+        UploadReaderChunked(config,request,onProgress,transfer)?
+    }
+}
+
+pub struct PathReaderUploadOptions {
+    pub filename:Option<str>=.None
+    pub expectedBytes:Option<u64>=.None
+    pub expiresAfter:Option<UploadExpiry>=.None
+    pub transfer:ReaderUploadOptions=ReaderUploadOptions {}
+}
+
+priv layer FileUploadSource(move descriptor:std.os.Fd,length:u64,modifiedNs:i64): MediaInputReader needs {std.sys.Fs} {
+    defer std.sys.Fs.close_quiet(move descriptor)
+    let position:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn read(maxBytes:u64) -> MediaInputChunk fails {SdkError} {
+        if maxBytes==0 {fail .InvalidRequest}
+        let before=try {std.sys.Fs.stat_fd(descriptor)?} catch {_=>fail SdkError.Transport}
+        if before.len!=length || before.modified.ns!=modifiedNs {fail .InvalidRequest}
+        let at=position.with_mutex(|mut offset:u64|->u64 {offset})
+        let size=std.num.min<u64>(maxBytes,length-at)
+        let data=try {std.sys.Fs.read_exact_at(descriptor,at,size)?} catch {_=>fail SdkError.Transport}
+        let after=try {std.sys.Fs.stat_fd(descriptor)?} catch {_=>fail SdkError.Transport}
+        if after.len!=length || after.modified.ns!=modifiedNs {fail .InvalidRequest}
+        position.with_mutex(|mut offset:u64|{offset+=size})
+        MediaInputChunk {data:move data,done:at+size==length}
+    }
+}
+
+pub fn UploadPathWithProgress(config:SdkConfig,path:str,contentType:str,purpose:str,onProgress:|ReaderUploadTick|->bool,options:PathReaderUploadOptions=PathReaderUploadOptions {}) -> ReaderUploadOutcome needs {http.Client,std.sys.Fs} fails {ReaderUploadError,std.sys.IoError} {
+    let filename=if options.filename is .Some(name) {name.clone()} else {try {std.path.file_name(path)?} catch {_=>fail ReaderUploadError.InvalidInput}}
+    let fd=std.sys.Fs.open(path,.ReadNonBlock)?
+    let stat=try {std.sys.Fs.stat_fd(fd)?} catch {error=>{std.sys.Fs.close_quiet(move fd);fail error}}
+    if !(stat.kind is .File) || (options.expectedBytes is .Some(expected) && expected!=stat.len) {
+        std.sys.Fs.close_quiet(move fd)
+        fail .InvalidInput
+    }
+    let request=UploadCreateRequest {filename,byteCount:stat.len,mimeType:contentType.clone(),purpose:purpose.clone(),expiresAfter:options.expiresAfter.clone()}
+    provide {FileUploadSource(move fd,stat.len,stat.modified.ns)} {
+        UploadReaderChunked(config,request,onProgress,options.transfer)?
+    }
+}

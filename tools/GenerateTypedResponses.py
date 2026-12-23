@@ -9,7 +9,7 @@ from pathlib import Path
 
 Pin = "3e432ed070623e8b2ea7e131d06b297ca0d36b73"
 Root = f"openai-python-{Pin}/src/"
-Reserved = set("type namespace from match for while if else let fn pub priv in move mut return break continue test loop with where is as enum struct trait impl service layer fail fails needs provide defer true false null self Self".split())
+Reserved = set("region type namespace from match for while if else let fn pub priv in move mut return break continue test loop with where is as enum struct trait impl service layer fail fails needs provide defer true false null self Self".split())
 Primitive = {"str": "str", "int": "i64", "float": "f64", "bool": "bool", "StrictStr":"str", "StrictInt":"i64", "StrictFloat":"f64", "StrictBool":"bool", "Any": "std.json.Value", "object": "std.json.Value"}
 
 def Pascal(word):
@@ -199,13 +199,22 @@ class Spec:
     typedDict: bool = False
 
 class Catalog:
-    def __init__(self, source, earlier):
+    def __init__(self, source, earlier, reuseLiterals=False, scoreAmbiguous=False, deduplicate=False):
         self.source=source
+        self.reuseLiterals=reuseLiterals
+        self.scoreAmbiguous=scoreAmbiguous
+        self.deduplicate=deduplicate
+        self.literalPool={}
+        self.equivalentAliases=[]
         self.specs={}
         self.past={entry["key"]:entry for entry in earlier}
         self.active=set()
         self.fallbacks=[]
         self.names={entry["blood"]:entry["key"] for entry in earlier}
+        if self.reuseLiterals:
+            for entry in earlier:
+                if entry["mode"]=="literal" and entry["key"].endswith("#literal"):
+                    self.literalPool.setdefault(Quote(entry["literals"]),Type(entry["blood"],False,"ref",entry["key"]))
 
     def Name(self,module,name,key):
         stem=Pascal(module.split(".")[-1])
@@ -276,6 +285,13 @@ class Catalog:
         return None
 
     def Anonymous(self,module,node,scope,key,kind):
+        sig=None
+        if self.reuseLiterals and kind=="literal":
+            values=[ast.literal_eval(x) for x in Args(node)]
+            if all(type(v) in (str,int,bool) for v in values):
+                sig=Quote(list(dict.fromkeys(values)))
+                if sig in self.literalPool:
+                    return self.literalPool[sig]
         if key in self.past:
             return Type(self.past[key]["blood"],False,"ref",key)
         if key in self.specs:
@@ -286,7 +302,10 @@ class Catalog:
             self.Literal(spec,Args(node))
         else:
             self.Union(spec,module,self.UnionNodes(node))
-        return Type(spec.name,False,"ref",key)
+        value=Type(spec.name,False,"ref",key)
+        if sig is not None:
+            self.literalPool[sig]=value
+        return value
 
     def Literal(self,spec,nodes):
         values=[ast.literal_eval(n) for n in nodes]
@@ -412,12 +431,46 @@ class Catalog:
     def CopyRecord(self,spec):
         # Only small concrete numeric records are marked Copy. Generic/union
         # values keep normal Blood move/borrow semantics.
-        def Small(f):
+        def Small(f, trail=None):
+            trail=set() if trail is None else trail
             t=f["type"]
             item=self.specs.get(t.key)
             before=self.past.get(t.key)
-            return t.blood in ("i64","u64","f64","bool") or (item and item.mode=="literal") or (before and before["mode"]=="literal")
-        return bool(spec.fields) and len(spec.fields)<=8 and all(Small(f) for f in spec.fields)
+            if t.blood in ("i64","u64","f64","bool") or (item and item.mode=="literal") or (before and before["mode"]=="literal"):
+                return True
+            if self.reuseLiterals and item and item.mode=="record" and item.key not in trail:
+                return len(item.fields)<=3 and all(Small(k,trail|{item.key}) for k in item.fields)
+            return False
+        return bool(spec.fields) and len(spec.fields)<=8 and all(Small(f,{spec.key}) for f in spec.fields)
+
+    def TypeCopies(self,t):
+        if t.blood in ("i64","u64","f64","bool"):
+            return True
+        current=self.specs.get(t.key)
+        if current:
+            if current.mode=="literal":
+                return True
+            return current.mode=="record" and self.CopyRecord(current) and (self.reuseLiterals or not self.NeedsImpl(current))
+        before=self.past.get(t.key)
+        if not before:
+            return False
+        if before.get("mode")=="literal" or before.get("literals"):
+            return True
+        if before.get("mode")=="record":
+            fields=before.get("fields",[])
+            # Previously emitted, non-custom primitive/literal records used the
+            # same CopyRecord rule; don't assume other imported types copy.
+            if not fields or len(fields)>8 or any(f["request"] and not f["required"] for f in fields):
+                return False
+            literals={e["blood"] for e in self.past.values() if e.get("mode")=="literal" or e.get("literals")}
+            def Small(f):
+                name=f["blood"]
+                for wrapper in ("Option<","DataRequiredNullable<"):
+                    if name.startswith(wrapper) and name.endswith(">"):
+                        name=name[len(wrapper):-1]
+                return name in ("i64","u64","f64","bool") or name in literals
+            return all(Small(f) for f in fields)
+        return False
 
     def Record(self,spec):
         n=spec.name
@@ -425,21 +478,27 @@ class Catalog:
         if not self.NeedsImpl(spec):
             return ["@derive(std.Json"+copy+")","pub struct "+n+" {",*self.FieldLines(spec),"}",""]
         w=n+"Wire"
-        lines=["pub struct "+n+" {",*self.FieldLines(spec,attrs=False),"}","","@derive(std.Json)","priv struct "+w+" {",*self.FieldLines(spec,presence=False),"}","",
+        wireDerive="@derive(std.Json"+(copy if self.reuseLiterals else "")+")"
+        publicDerive=["@derive(Copy)"] if self.reuseLiterals and copy else []
+        lines=[*publicDerive,"pub struct "+n+" {",*self.FieldLines(spec,attrs=False),"}","",wireDerive,"priv struct "+w+" {",*self.FieldLines(spec,presence=False),"}","",
             "impl std.Json for "+n+" {",
             "    fn to_json(x: Self, mut out: [u8], mut at: u64) {",
             "        let wire = "+w+" {"]
         for f in spec.fields:
             ident=f["name"]
-            expr="EncodeDataField(x."+ident+")" if self.Presence(f) else "x."+ident+".clone()"
+            expr="EncodeDataField(x."+ident+")" if self.Presence(f) else ("x."+ident if self.TypeCopies(f["type"]) else "x."+ident+".clone()")
             lines.append("            "+ident+": "+expr+",")
         lines += ["        }","        wire.to_json(mut out, mut at)","    }",
             "    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { "+n+".from_json_at(bytes, mut at, 0)? }",
             "    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {",
-            "        let start = at",
-            "        let wire = "+w+".from_json_at(bytes, mut at, depth)?",
-            "        let scanAt = start",
-            "        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?"]
+            "        let start = at"]
+        if all(self.Presence(f) for f in spec.fields):
+            lines += ["        let obj = std.json.Value.from_json_at(bytes, mut at, depth)?",
+                      "        if !obj.is_object() { fail std.json.Bad { at: start, expected: "+Quote(n)+", found: .Other } }"]
+        else:
+            lines += ["        let wire = "+w+".from_json_at(bytes, mut at, depth)?",
+                      "        let scanAt = start",
+                      "        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?"]
         for f in spec.fields:
             if self.NonNullOptional(f):
                 lines.append("        if obj.get_view("+Quote(f["wire"])+") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "+Quote(f["wire"]+" is optional but not nullable")+", found: .Null } }")
@@ -496,8 +555,18 @@ class Catalog:
                     lit=self.specs.get(f["type"].key)
                     if lit and lit.mode=="literal" and all(isinstance(v,str) for v in lit.values):
                         return lit.values
+                    before=self.past.get(f["type"].key)
+                    if before and before.get("literals") and all(isinstance(v,str) for v in before["literals"]):
+                        return before["literals"]
         prev=self.past.get(value.key)
         return prev.get("wireTags",[]) if prev else []
+
+    def WireFields(self,t):
+        current=self.specs.get(t.key)
+        if current and current.mode=="record":
+            return [f["wire"] for f in current.fields]
+        before=self.past.get(t.key)
+        return [f["wire"] for f in before.get("fields",[])] if before else []
 
     def UnionModel(self,spec):
         n=spec.name
@@ -514,22 +583,105 @@ class Catalog:
             "        let begin = at","        let raw = std.json.raw_value_at(bytes, mut at, depth)?"]
         tagged=[(variant,t,self.Tags(t)) for variant,t in spec.arms]
         allTags=all(tags for _,_,tags in tagged)
+        tagCount={}
+        for _,_,tags in tagged:
+            for tag in tags:
+                tagCount[tag]=tagCount.get(tag,0)+1
+        score=self.scoreAmbiguous and ((allTags and any(v>1 for v in tagCount.values())) or (not allTags and sum(bool(self.WireFields(t)) for _,t,_ in tagged)>1))
+        if allTags or score:
+            lines.append("        let obj = std.json.decode<std.json.Value>(raw)?")
         if allTags:
-            lines += ["        let obj = std.json.decode<std.json.Value>(raw)?",
-                      "        let kind: Option<str> = match obj.get_view(\"type\") { .Some(v) => v.as_str(), .None => .None }"]
+            lines.append("        let kind: Option<str> = match obj.get_view(\"type\") { .Some(v) => v.as_str(), .None => .None }")
+        if score:
+            lines+=["        let best: Option<"+n+"> = .None","        let bestScore: u64 = 0"]
         for variant,t,tags in tagged:
             if t.kind=="null":
                 lines.append("        if raw == \"null\" { return .Null }");continue
-            # Strict tagged dispatch where possible; otherwise ordered structural
-            # matching is explicitly documented for ambiguous untagged unions.
-            attempt="if (try std.json.decode<"+t.blood+">(raw)) is .Ok(value) { return ."+variant+"(move value) }"
+            if score:
+                fields=self.WireFields(t)
+                fieldNames=Quote(fields)
+                conditional="let score = ResponseTypedMatchFields(obj, "+fieldNames+")"
+                attempt="if (try std.json.decode<"+t.blood+">(raw)) is .Ok(value) { "+conditional+"; if best.is_none() || score > bestScore { best = .Some(."+variant+"(move value)); bestScore = score } }"
+            else:
+                attempt="if (try std.json.decode<"+t.blood+">(raw)) is .Ok(value) { return ."+variant+"(move value) }"
             if allTags:
                 cond=" || ".join("kind == .Some("+Quote(v)+")" for v in tags)
                 lines.append("        if "+cond+" { "+attempt+" }")
             else:
                 lines.append("        "+attempt)
+        if score:
+            lines.append("        if best is .Some(value) { return move value }")
         lines += ["        fail std.json.Bad { at: begin, expected: "+Quote(n)+", found: .Other }","    }","    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "+Quote(n)+", found: .Missing } }","}",""]
         return lines
+
+    def Fingerprint(self, spec, cache, visiting):
+        if spec.key in cache:
+            return cache[spec.key]
+        if spec.key in visiting:
+            return ("recursive",spec.key)
+        visiting=visiting|{spec.key}
+        def T(t):
+            if t.kind in ("vec","map"):
+                return (t.kind,t.nullable,T(t.args[0]))
+            if t.key in self.specs:
+                return ("ref",t.nullable,self.Fingerprint(self.specs[t.key],cache,visiting))
+            return ("native",t.blood,t.nullable)
+        if spec.mode=="record":
+            result=("record",tuple((f["wire"],f["name"],f["required"],f["request"],T(f["type"])) for f in spec.fields))
+        elif spec.mode=="literal":
+            result=("literal",tuple((type(v).__name__,v) for v in spec.values))
+        elif spec.mode=="union":
+            result=("union",tuple((v,T(t)) for v,t in spec.arms))
+        else:
+            result=("transparent",T(spec.inner))
+        cache[spec.key]=result
+        return result
+
+    def Deduplicate(self, protected):
+        if not self.deduplicate:
+            return
+        cache={}
+        groups={}
+        for spec in self.specs.values():
+            signature=self.Fingerprint(spec,cache,set())
+            groups.setdefault(signature,[]).append(spec)
+        replacements={}
+        for group in groups.values():
+            if len(group)<2:
+                continue
+            # A public root keeps its named native declaration, even when an
+            # unrelated upstream class happens to have the same wire shape.
+            targets=[s for s in group if s.key in protected]
+            winner=targets[0] if targets else group[0]
+            for other in group:
+                if other.key!=winner.key and other.key not in protected:
+                    replacements[other.key]=winner.key
+                    self.equivalentAliases.append((other,winner))
+        def Rewrite(t):
+            if t.kind in ("vec","map"):
+                child=Rewrite(t.args[0])
+                blood="Vec<"+self.Inner(child)+">" if t.kind=="vec" else "Map<str, "+self.Inner(child)+">"
+                return Type(blood,t.nullable,t.kind,t.key,[child])
+            if t.key in replacements:
+                target=self.specs[replacements[t.key]]
+                return Type(target.name,t.nullable,t.kind,target.key,t.args)
+            return t
+        for spec in self.specs.values():
+            spec.arms=[(v,Rewrite(t)) for v,t in spec.arms]
+            if spec.inner is not None:
+                spec.inner=Rewrite(spec.inner)
+            for f in spec.fields:
+                f["type"]=Rewrite(f["type"])
+        for key in replacements:
+            del self.specs[key]
+
+    def AliasEntries(self):
+        output=[]
+        for source,target in self.equivalentAliases:
+            entry=self.Entry(target)
+            entry.update({"key":source.key,"canonical":source.source,"mode":"wire-equivalent","equivalentTo":target.key})
+            output.append(entry)
+        return output
 
     def Render(self,spec):
         if spec.mode=="record":
@@ -636,6 +788,9 @@ def Main():
     cli.add_argument("--output",required=True,type=Path)
     cli.add_argument("--label",required=True)
     cli.add_argument("--previous",action="append",type=Path,default=[])
+    cli.add_argument("--reuse-literals",action="store_true")
+    cli.add_argument("--score-ambiguous",action="store_true")
+    cli.add_argument("--deduplicate",action="store_true")
     args=cli.parse_args()
     if not re.fullmatch("[A-Za-z0-9]+",args.label):
         raise ValueError("Label must be alphanumeric")
@@ -643,10 +798,13 @@ def Main():
         raise ValueError("Use a new or empty output directory; generation never overwrites")
     earlier=[]
     for p in args.previous:
-        earlier.extend(json.loads(p.read_text())["models"])
+        document=json.loads(p.read_text())
+        earlier.extend(document["models"])
+        earlier.extend(document.get("equivalentAliases",[]))
     src=Source(args.archive)
-    catalog=Catalog(src,earlier)
+    catalog=Catalog(src,earlier,args.reuse_literals,args.score_ambiguous,args.deduplicate)
     public=[]
+    protected=set()
     roots=json.loads(args.roots.read_text())
     for ref in roots:
         m,n=ref.rsplit(".",1)
@@ -654,7 +812,9 @@ def Main():
         if not d:
             raise ValueError("Unresolved public root "+ref)
         t=catalog.Reference(*d,force=True)
+        protected.add(t.key)
         public.append({"upstream":ref,"canonical":d[0]+"."+d[1],"binding":t.blood,"mode":"direct typed codec"})
+    catalog.Deduplicate(protected)
     items=list(catalog.specs.values())
     for start in range(0,len(items),25):
         shard=items[start:start+25]
@@ -666,6 +826,9 @@ def Main():
         Write(args.output,Path("src/Models/ResponseTyped"+suffix+".blood"),"\n".join(models))
         Write(args.output,Path("tests/ResponseTyped"+suffix+"Tests.blood"),"\n".join(tests))
     doc={"upstreamCommit":Pin,"scope":"Native typed wire records, literals, unions and explicit field-presence models. Recursive back edges and unresolved annotations are documented dynamic JSON, not claimed full equivalence.","publicReferences":public,"models":[catalog.Entry(s) for s in items],"fallbacks":catalog.fallbacks}
+    if args.reuse_literals or args.score_ambiguous or args.deduplicate:
+        doc["generationOptions"]={"reuseLiterals":args.reuse_literals,"scoreAmbiguous":args.score_ambiguous,"deduplicate":args.deduplicate}
+        doc["equivalentAliases"]=catalog.AliasEntries()
     Write(args.output,Path("docs/ResponseTyped"+args.label+".json"),json.dumps(doc,ensure_ascii=False,indent=2))
     print(f"{len(public)} public references, {len(items)} models, {len(catalog.fallbacks)} explicit dynamic fallbacks")
 

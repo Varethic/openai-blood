@@ -1,0 +1,31 @@
+namespace openai
+
+priv struct ExactMediaMutation {pub key:str,pub json:str}
+
+priv fn MutateExactMediaFixture(raw:std.json.Value,key:str,replacement:Option<std.json.Value>) -> str fails {SdkError} {
+    let .Object {keys,values}=raw else {fail .InvalidRequest}
+    let out=std.json.object()
+    for i in 0..keys.len() {
+        if keys[i]==key {
+            if replacement is .Some(value) {out.push(keys[i],value)}
+        } else {out.push(keys[i],values[i])}
+    }
+    std.json.ObjectBuilder.finish(move out).encode()
+}
+priv fn CheckExactMediaFixture<T:std.Json>(body:str,required:Vec<str>,invalid:Vec<ExactMediaMutation>) fails {SdkError} {
+    let decoded=DecodeExactMedia<T>(body)?
+    let encoded=DecodeMediaJson<std.json.Value>(std.json.encode(decoded.typed))?
+    let .Object {keys,values}=decoded.raw else {fail SdkError.InvalidRequest}
+    for i in 0..keys.len() {if !values[i].is_null() {assert encoded.get_view(keys[i]) is .Some(_)}}
+    for key in required {
+        let missing=try DecodeExactMedia<T>(MutateExactMediaFixture(decoded.raw,key,.None)?)
+        assert missing is .Err(SdkError.InvalidResponse)
+        let explicitNull=try DecodeExactMedia<T>(MutateExactMediaFixture(decoded.raw,key,.Some(std.json.Value.Null))?)
+        assert explicitNull is .Err(SdkError.InvalidResponse)
+    }
+    for change in invalid {
+        let replacement=DecodeMediaJson<std.json.Value>(change.json)?
+        let bad=try DecodeExactMedia<T>(MutateExactMediaFixture(decoded.raw,change.key,.Some(replacement))?)
+        assert bad is .Err(SdkError.InvalidResponse)
+    }
+}

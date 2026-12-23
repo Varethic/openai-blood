@@ -1,0 +1,425 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseToolAudioPromptCacheBreakpointTtl { Value30m, Value12h }
+
+impl std.Json for ResponseTypedResponseToolAudioPromptCacheBreakpointTtl {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Value30m => std.json.put_str(mut out, mut at, "30m"),
+            .Value12h => std.json.put_str(mut out, mut at, "12h"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseToolAudioPromptCacheBreakpointTtl.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("30m") { return .Value30m }
+        if value.as_str() == .Some("12h") { return .Value12h }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseToolAudioPromptCacheBreakpointTtl", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseToolAudioPromptCacheBreakpointTtl", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseIncludable { FileSearchCallResults, WebSearchCallResults, WebSearchCallActionSources, MessageInputImageImageUrl, ComputerCallOutputOutputImageUrl, CodeInterpreterCallOutputs, ReasoningEncryptedContent, MessageOutputTextLogprobs }
+
+impl std.Json for ResponseTypedResponseIncludable {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .FileSearchCallResults => std.json.put_str(mut out, mut at, "file_search_call.results"),
+            .WebSearchCallResults => std.json.put_str(mut out, mut at, "web_search_call.results"),
+            .WebSearchCallActionSources => std.json.put_str(mut out, mut at, "web_search_call.action.sources"),
+            .MessageInputImageImageUrl => std.json.put_str(mut out, mut at, "message.input_image.image_url"),
+            .ComputerCallOutputOutputImageUrl => std.json.put_str(mut out, mut at, "computer_call_output.output.image_url"),
+            .CodeInterpreterCallOutputs => std.json.put_str(mut out, mut at, "code_interpreter_call.outputs"),
+            .ReasoningEncryptedContent => std.json.put_str(mut out, mut at, "reasoning.encrypted_content"),
+            .MessageOutputTextLogprobs => std.json.put_str(mut out, mut at, "message.output_text.logprobs"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseIncludable.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("file_search_call.results") { return .FileSearchCallResults }
+        if value.as_str() == .Some("web_search_call.results") { return .WebSearchCallResults }
+        if value.as_str() == .Some("web_search_call.action.sources") { return .WebSearchCallActionSources }
+        if value.as_str() == .Some("message.input_image.image_url") { return .MessageInputImageImageUrl }
+        if value.as_str() == .Some("computer_call_output.output.image_url") { return .ComputerCallOutputOutputImageUrl }
+        if value.as_str() == .Some("code_interpreter_call.outputs") { return .CodeInterpreterCallOutputs }
+        if value.as_str() == .Some("reasoning.encrypted_content") { return .ReasoningEncryptedContent }
+        if value.as_str() == .Some("message.output_text.logprobs") { return .MessageOutputTextLogprobs }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseIncludable", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseIncludable", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseInputAudioContent {
+    ResponseInputAudioURL(ResponseTypedResponseInputAudioURL),
+    ResponseInputAudioFile(ResponseTypedResponseInputAudioFile),
+}
+
+impl std.Json for ResponseTypedResponseInputAudioContent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseInputAudioURL(v) => v.to_json(mut out, mut at),
+            .ResponseInputAudioFile(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioContent.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("input_audio") { if (try std.json.decode<ResponseTypedResponseInputAudioURL>(raw)) is .Ok(value) { return .ResponseInputAudioURL(move value) } }
+        if kind == .Some("input_audio") { if (try std.json.decode<ResponseTypedResponseInputAudioFile>(raw)) is .Ok(value) { return .ResponseInputAudioFile(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioContent", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioContent", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputAudioURL {
+    @std.Json(rename: "audio_url")
+    pub audioUrl: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseInputAudioURLWireType
+    pub format: Option<ResponseTypedResponseInputAudioFormat> = .None
+    @std.Json(rename: "prompt_cache_breakpoint")
+    pub promptCacheBreakpoint: Option<ResponseTypedResponseInputAudioUrlPromptCacheBreakpoint> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioURLWireType { InputAudio }
+
+impl std.Json for ResponseTypedResponseInputAudioURLWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .InputAudio => std.json.put_str(mut out, mut at, "input_audio"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioURLWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("input_audio") { return .InputAudio }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioURLWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioURLWireType", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseInputAudioFormat {
+    EncodedAudioFormatParam(ResponseTypedResponseInputAudioFormatEncodedAudioFormatParam),
+    RawAudioFormatParam(ResponseTypedResponseInputAudioFormatRawAudioFormatParam),
+}
+
+impl std.Json for ResponseTypedResponseInputAudioFormat {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .EncodedAudioFormatParam(v) => v.to_json(mut out, mut at),
+            .RawAudioFormatParam(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioFormat.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("audio/wav") || kind == .Some("audio/mpeg") || kind == .Some("audio/mp4") || kind == .Some("audio/webm") || kind == .Some("audio/ogg") { if (try std.json.decode<ResponseTypedResponseInputAudioFormatEncodedAudioFormatParam>(raw)) is .Ok(value) { return .EncodedAudioFormatParam(move value) } }
+        if kind == .Some("audio/pcm") { if (try std.json.decode<ResponseTypedResponseInputAudioFormatRawAudioFormatParam>(raw)) is .Ok(value) { return .RawAudioFormatParam(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioFormat", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioFormat", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseInputAudioFormatEncodedAudioFormatParam {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseInputAudioFormatEncodedAudioFormatParamWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioFormatEncodedAudioFormatParamWireType { AudioWav, AudioMpeg, AudioMp4, AudioWebm, AudioOgg }
+
+impl std.Json for ResponseTypedResponseInputAudioFormatEncodedAudioFormatParamWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .AudioWav => std.json.put_str(mut out, mut at, "audio/wav"),
+            .AudioMpeg => std.json.put_str(mut out, mut at, "audio/mpeg"),
+            .AudioMp4 => std.json.put_str(mut out, mut at, "audio/mp4"),
+            .AudioWebm => std.json.put_str(mut out, mut at, "audio/webm"),
+            .AudioOgg => std.json.put_str(mut out, mut at, "audio/ogg"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioFormatEncodedAudioFormatParamWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("audio/wav") { return .AudioWav }
+        if value.as_str() == .Some("audio/mpeg") { return .AudioMpeg }
+        if value.as_str() == .Some("audio/mp4") { return .AudioMp4 }
+        if value.as_str() == .Some("audio/webm") { return .AudioWebm }
+        if value.as_str() == .Some("audio/ogg") { return .AudioOgg }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioFormatEncodedAudioFormatParamWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioFormatEncodedAudioFormatParamWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseInputAudioFormatRawAudioFormatParam {
+    @std.Json(rename: "sample_rate")
+    pub sampleRate: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseInputAudioFormatRawAudioFormatParamWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioFormatRawAudioFormatParamWireType { AudioPcm }
+
+impl std.Json for ResponseTypedResponseInputAudioFormatRawAudioFormatParamWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .AudioPcm => std.json.put_str(mut out, mut at, "audio/pcm"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioFormatRawAudioFormatParamWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("audio/pcm") { return .AudioPcm }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioFormatRawAudioFormatParamWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioFormatRawAudioFormatParamWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseInputAudioUrlPromptCacheBreakpoint {
+    pub mode: ResponseTypedResponseInputAudioUrlPromptCacheBreakpointMode
+    pub ttl: Option<ResponseTypedResponseInputAudioUrlPromptCacheBreakpointTtl> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioUrlPromptCacheBreakpointMode { Explicit }
+
+impl std.Json for ResponseTypedResponseInputAudioUrlPromptCacheBreakpointMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Explicit => std.json.put_str(mut out, mut at, "explicit"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioUrlPromptCacheBreakpointMode.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("explicit") { return .Explicit }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioUrlPromptCacheBreakpointMode", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioUrlPromptCacheBreakpointMode", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioUrlPromptCacheBreakpointTtl { Value30m, Value12h }
+
+impl std.Json for ResponseTypedResponseInputAudioUrlPromptCacheBreakpointTtl {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Value30m => std.json.put_str(mut out, mut at, "30m"),
+            .Value12h => std.json.put_str(mut out, mut at, "12h"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioUrlPromptCacheBreakpointTtl.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("30m") { return .Value30m }
+        if value.as_str() == .Some("12h") { return .Value12h }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioUrlPromptCacheBreakpointTtl", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioUrlPromptCacheBreakpointTtl", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputAudioFile {
+    @std.Json(rename: "file_id")
+    pub fileId: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseInputAudioFileWireType
+    pub format: Option<ResponseTypedResponseInputAudioFormat> = .None
+    @std.Json(rename: "prompt_cache_breakpoint")
+    pub promptCacheBreakpoint: Option<ResponseTypedResponseInputAudioFilePromptCacheBreakpoint> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioFileWireType { InputAudio }
+
+impl std.Json for ResponseTypedResponseInputAudioFileWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .InputAudio => std.json.put_str(mut out, mut at, "input_audio"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioFileWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("input_audio") { return .InputAudio }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioFileWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioFileWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseInputAudioFilePromptCacheBreakpoint {
+    pub mode: ResponseTypedResponseInputAudioFilePromptCacheBreakpointMode
+    pub ttl: Option<ResponseTypedResponseInputAudioFilePromptCacheBreakpointTtl> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioFilePromptCacheBreakpointMode { Explicit }
+
+impl std.Json for ResponseTypedResponseInputAudioFilePromptCacheBreakpointMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Explicit => std.json.put_str(mut out, mut at, "explicit"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioFilePromptCacheBreakpointMode.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("explicit") { return .Explicit }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioFilePromptCacheBreakpointMode", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioFilePromptCacheBreakpointMode", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputAudioFilePromptCacheBreakpointTtl { Value30m, Value12h }
+
+impl std.Json for ResponseTypedResponseInputAudioFilePromptCacheBreakpointTtl {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Value30m => std.json.put_str(mut out, mut at, "30m"),
+            .Value12h => std.json.put_str(mut out, mut at, "12h"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputAudioFilePromptCacheBreakpointTtl.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("30m") { return .Value30m }
+        if value.as_str() == .Some("12h") { return .Value12h }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputAudioFilePromptCacheBreakpointTtl", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputAudioFilePromptCacheBreakpointTtl", found: .Missing } }
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ResponseTypedResponseInputMessageContentList {
+    pub value: Vec<ResponseTypedResponseInputContent>
+}
+
+pub enum ResponseTypedResponseInputContent {
+    ResponseInputText(ResponseTypedResponseInputText),
+    ResponseInputImage(ResponseTypedResponseInputImage),
+    ResponseInputFile(ResponseTypedResponseInputFile),
+}
+
+impl std.Json for ResponseTypedResponseInputContent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseInputText(v) => v.to_json(mut out, mut at),
+            .ResponseInputImage(v) => v.to_json(mut out, mut at),
+            .ResponseInputFile(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputContent.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("input_text") { if (try std.json.decode<ResponseTypedResponseInputText>(raw)) is .Ok(value) { return .ResponseInputText(move value) } }
+        if kind == .Some("input_image") { if (try std.json.decode<ResponseTypedResponseInputImage>(raw)) is .Ok(value) { return .ResponseInputImage(move value) } }
+        if kind == .Some("input_file") { if (try std.json.decode<ResponseTypedResponseInputFile>(raw)) is .Ok(value) { return .ResponseInputFile(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputContent", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputContent", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputText {
+    pub text: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseInputTextWireType
+    @std.Json(rename: "prompt_cache_breakpoint")
+    pub promptCacheBreakpoint: Option<ResponseTypedResponseInputTextPromptCacheBreakpoint> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputTextWireType { InputText }
+
+impl std.Json for ResponseTypedResponseInputTextWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .InputText => std.json.put_str(mut out, mut at, "input_text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputTextWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("input_text") { return .InputText }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputTextWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputTextWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseInputTextPromptCacheBreakpoint {
+    pub mode: ResponseTypedResponseInputTextPromptCacheBreakpointMode
+    pub ttl: Option<ResponseTypedResponseInputTextPromptCacheBreakpointTtl> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputTextPromptCacheBreakpointMode { Explicit }
+
+impl std.Json for ResponseTypedResponseInputTextPromptCacheBreakpointMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Explicit => std.json.put_str(mut out, mut at, "explicit"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputTextPromptCacheBreakpointMode.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("explicit") { return .Explicit }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputTextPromptCacheBreakpointMode", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputTextPromptCacheBreakpointMode", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseInputTextPromptCacheBreakpointTtl { Value30m, Value12h }
+
+impl std.Json for ResponseTypedResponseInputTextPromptCacheBreakpointTtl {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Value30m => std.json.put_str(mut out, mut at, "30m"),
+            .Value12h => std.json.put_str(mut out, mut at, "12h"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputTextPromptCacheBreakpointTtl.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("30m") { return .Value30m }
+        if value.as_str() == .Some("12h") { return .Value12h }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputTextPromptCacheBreakpointTtl", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputTextPromptCacheBreakpointTtl", found: .Missing } }
+}

@@ -1,0 +1,790 @@
+namespace openai
+
+@derive(std.Json, Copy)
+pub struct CommonTypedResponseFormatJSONObject {
+    @std.Json(rename: "type")
+    pub wireType: CommonTypedResponseFormatJSONObjectWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedResponseFormatJSONObjectWireType { JsonObject }
+
+impl std.Json for CommonTypedResponseFormatJSONObjectWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .JsonObject => std.json.put_str(mut out, mut at, "json_object"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedResponseFormatJSONObjectWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("json_object") { return .JsonObject }
+        fail std.json.Bad { at: begin, expected: "CommonTypedResponseFormatJSONObjectWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedResponseFormatJSONObjectWireType", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsNonStreamingServiceTier { Auto, Default, Flex, Scale, Priority, Fast }
+
+impl std.Json for CommonTypedCompletionCreateParamsNonStreamingServiceTier {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Auto => std.json.put_str(mut out, mut at, "auto"),
+            .Default => std.json.put_str(mut out, mut at, "default"),
+            .Flex => std.json.put_str(mut out, mut at, "flex"),
+            .Scale => std.json.put_str(mut out, mut at, "scale"),
+            .Priority => std.json.put_str(mut out, mut at, "priority"),
+            .Fast => std.json.put_str(mut out, mut at, "fast"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsNonStreamingServiceTier.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("auto") { return .Auto }
+        if value.as_str() == .Some("default") { return .Default }
+        if value.as_str() == .Some("flex") { return .Flex }
+        if value.as_str() == .Some("scale") { return .Scale }
+        if value.as_str() == .Some("priority") { return .Priority }
+        if value.as_str() == .Some("fast") { return .Fast }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsNonStreamingServiceTier", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsNonStreamingServiceTier", found: .Missing } }
+}
+
+pub enum CommonTypedCompletionCreateParamsNonStreamingStop {
+    SequenceNotStr(Vec<str>),
+    Str(str),
+}
+
+impl std.Json for CommonTypedCompletionCreateParamsNonStreamingStop {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .SequenceNotStr(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsNonStreamingStop.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<Vec<str>>(raw)) is .Ok(value) { return .SequenceNotStr(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsNonStreamingStop", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsNonStreamingStop", found: .Missing } }
+}
+
+@derive(Copy)
+pub struct CommonTypedChatCompletionStreamOptionsParam {
+    pub includeObfuscation: Option<bool> = .None
+    pub includeUsage: Option<bool> = .None
+}
+
+@derive(std.Json, Copy)
+priv struct CommonTypedChatCompletionStreamOptionsParamWire {
+    @std.Json(rename: "include_obfuscation", omit_empty)
+    pub includeObfuscation: Option<bool> = .None
+    @std.Json(rename: "include_usage", omit_empty)
+    pub includeUsage: Option<bool> = .None
+}
+
+impl std.Json for CommonTypedChatCompletionStreamOptionsParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedChatCompletionStreamOptionsParamWire {
+            includeObfuscation: x.includeObfuscation,
+            includeUsage: x.includeUsage,
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedChatCompletionStreamOptionsParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedChatCompletionStreamOptionsParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("include_obfuscation") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "include_obfuscation is optional but not nullable", found: .Null } }
+        if obj.get_view("include_usage") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "include_usage is optional but not nullable", found: .Null } }
+        CommonTypedChatCompletionStreamOptionsParam {
+            includeObfuscation: wire.includeObfuscation,
+            includeUsage: wire.includeUsage,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedChatCompletionStreamOptionsParam", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsNonStreamingVerbosity { Low, Medium, High }
+
+impl std.Json for CommonTypedCompletionCreateParamsNonStreamingVerbosity {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Low => std.json.put_str(mut out, mut at, "low"),
+            .Medium => std.json.put_str(mut out, mut at, "medium"),
+            .High => std.json.put_str(mut out, mut at, "high"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsNonStreamingVerbosity.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("low") { return .Low }
+        if value.as_str() == .Some("medium") { return .Medium }
+        if value.as_str() == .Some("high") { return .High }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsNonStreamingVerbosity", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsNonStreamingVerbosity", found: .Missing } }
+}
+
+pub struct CommonTypedCompletionCreateParamsWebSearchOptions {
+    pub searchContextSize: Option<CommonTypedCompletionCreateParamsWebSearchOptionsSearchContextSize> = .None
+    pub userLocation: DataOptionalField<CommonTypedCompletionCreateParamsWebSearchOptionsUserLocation> = .Missing
+}
+
+@derive(std.Json)
+priv struct CommonTypedCompletionCreateParamsWebSearchOptionsWire {
+    @std.Json(rename: "search_context_size", omit_empty)
+    pub searchContextSize: Option<CommonTypedCompletionCreateParamsWebSearchOptionsSearchContextSize> = .None
+    @std.Json(rename: "user_location", omit_empty)
+    pub userLocation: Option<Option<CommonTypedCompletionCreateParamsWebSearchOptionsUserLocation>> = .None
+}
+
+impl std.Json for CommonTypedCompletionCreateParamsWebSearchOptions {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedCompletionCreateParamsWebSearchOptionsWire {
+            searchContextSize: x.searchContextSize,
+            userLocation: EncodeDataField(x.userLocation),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsWebSearchOptions.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedCompletionCreateParamsWebSearchOptionsWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("search_context_size") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "search_context_size is optional but not nullable", found: .Null } }
+        CommonTypedCompletionCreateParamsWebSearchOptions {
+            searchContextSize: wire.searchContextSize,
+            userLocation: ReadDataField<CommonTypedCompletionCreateParamsWebSearchOptionsUserLocation>(obj, "user_location")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsWebSearchOptions", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsWebSearchOptionsSearchContextSize { Low, Medium, High }
+
+impl std.Json for CommonTypedCompletionCreateParamsWebSearchOptionsSearchContextSize {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Low => std.json.put_str(mut out, mut at, "low"),
+            .Medium => std.json.put_str(mut out, mut at, "medium"),
+            .High => std.json.put_str(mut out, mut at, "high"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsWebSearchOptionsSearchContextSize.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("low") { return .Low }
+        if value.as_str() == .Some("medium") { return .Medium }
+        if value.as_str() == .Some("high") { return .High }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsWebSearchOptionsSearchContextSize", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsWebSearchOptionsSearchContextSize", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedCompletionCreateParamsWebSearchOptionsUserLocation {
+    pub approximate: CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximate
+    @std.Json(rename: "type")
+    pub wireType: CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationWireType
+}
+
+pub struct CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximate {
+    pub city: Option<str> = .None
+    pub country: Option<str> = .None
+    pub regionValue: Option<str> = .None
+    pub timezone: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximateWire {
+    @std.Json(omit_empty)
+    pub city: Option<str> = .None
+    @std.Json(omit_empty)
+    pub country: Option<str> = .None
+    @std.Json(rename: "region", omit_empty)
+    pub regionValue: Option<str> = .None
+    @std.Json(omit_empty)
+    pub timezone: Option<str> = .None
+}
+
+impl std.Json for CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximate {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximateWire {
+            city: x.city.clone(),
+            country: x.country.clone(),
+            regionValue: x.regionValue.clone(),
+            timezone: x.timezone.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximate.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximateWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("city") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "city is optional but not nullable", found: .Null } }
+        if obj.get_view("country") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "country is optional but not nullable", found: .Null } }
+        if obj.get_view("region") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "region is optional but not nullable", found: .Null } }
+        if obj.get_view("timezone") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "timezone is optional but not nullable", found: .Null } }
+        CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximate {
+            city: wire.city,
+            country: wire.country,
+            regionValue: wire.regionValue,
+            timezone: wire.timezone,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationApproximate", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationWireType { Approximate }
+
+impl std.Json for CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Approximate => std.json.put_str(mut out, mut at, "approximate"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("approximate") { return .Approximate }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsWebSearchOptionsUserLocationWireType", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsNonStreamingStream { FalseValue }
+
+impl std.Json for CommonTypedCompletionCreateParamsNonStreamingStream {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .FalseValue => false.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsNonStreamingStream.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_bool() == .Some(false) { return .FalseValue }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsNonStreamingStream", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsNonStreamingStream", found: .Missing } }
+}
+
+pub struct CommonTypedCompletionCreateParamsStreaming {
+    pub messages: Vec<CommonTypedChatCompletionMessageParam>
+    pub model: CommonTypedCompletionCreateParamsStreamingModel
+    pub audio: DataOptionalField<CommonTypedChatCompletionAudioParam> = .Missing
+    pub frequencyPenalty: DataOptionalField<f64> = .Missing
+    pub functionCall: Option<CommonTypedCompletionCreateParamsFunctionCall> = .None
+    pub functions: Option<Vec<CommonTypedCompletionCreateParamsFunction>> = .None
+    pub logitBias: DataOptionalField<Map<str, i64>> = .Missing
+    pub logprobs: DataOptionalField<bool> = .Missing
+    pub maxCompletionTokens: DataOptionalField<i64> = .Missing
+    pub maxTokens: DataOptionalField<i64> = .Missing
+    pub metadata: DataOptionalField<CommonTypedMetadata> = .Missing
+    pub modalities: DataOptionalField<Vec<CommonTypedCompletionCreateParamsStreamingModalitiesItem>> = .Missing
+    pub moderation: DataOptionalField<CommonTypedCompletionCreateParamsModeration> = .Missing
+    pub n: DataOptionalField<i64> = .Missing
+    pub parallelToolCalls: Option<bool> = .None
+    pub prediction: DataOptionalField<CommonTypedChatCompletionPredictionContentParam> = .Missing
+    pub presencePenalty: DataOptionalField<f64> = .Missing
+    pub promptCacheKey: DataOptionalField<str> = .Missing
+    pub promptCacheOptions: Option<CommonTypedCompletionCreateParamsPromptCacheOptions> = .None
+    pub promptCacheRetention: DataOptionalField<CommonTypedCompletionCreateParamsStreamingPromptCacheRetention> = .Missing
+    pub reasoningEffort: DataOptionalField<CommonTypedReasoningEffort> = .Missing
+    pub responseFormat: Option<CommonTypedCompletionCreateParamsResponseFormat> = .None
+    pub safetyIdentifier: DataOptionalField<str> = .Missing
+    pub seed: DataOptionalField<i64> = .Missing
+    pub serviceTier: DataOptionalField<CommonTypedCompletionCreateParamsStreamingServiceTier> = .Missing
+    pub stop: DataOptionalField<CommonTypedCompletionCreateParamsStreamingStop> = .Missing
+    pub store: DataOptionalField<bool> = .Missing
+    pub streamOptions: DataOptionalField<CommonTypedChatCompletionStreamOptionsParam> = .Missing
+    pub temperature: DataOptionalField<f64> = .Missing
+    pub toolChoice: Option<CommonTypedChatCompletionToolChoiceOptionParam> = .None
+    pub tools: Option<Vec<CommonTypedChatCompletionToolUnionParam>> = .None
+    pub topLogprobs: DataOptionalField<i64> = .Missing
+    pub topP: DataOptionalField<f64> = .Missing
+    pub user: Option<str> = .None
+    pub verbosity: DataOptionalField<CommonTypedCompletionCreateParamsStreamingVerbosity> = .Missing
+    pub webSearchOptions: Option<CommonTypedCompletionCreateParamsWebSearchOptions> = .None
+    pub stream: CommonTypedCompletionCreateParamsStreamingStream
+}
+
+@derive(std.Json)
+priv struct CommonTypedCompletionCreateParamsStreamingWire {
+    pub messages: Vec<CommonTypedChatCompletionMessageParam>
+    pub model: CommonTypedCompletionCreateParamsStreamingModel
+    @std.Json(omit_empty)
+    pub audio: Option<Option<CommonTypedChatCompletionAudioParam>> = .None
+    @std.Json(rename: "frequency_penalty", omit_empty)
+    pub frequencyPenalty: Option<Option<f64>> = .None
+    @std.Json(rename: "function_call", omit_empty)
+    pub functionCall: Option<CommonTypedCompletionCreateParamsFunctionCall> = .None
+    @std.Json(omit_empty)
+    pub functions: Option<Vec<CommonTypedCompletionCreateParamsFunction>> = .None
+    @std.Json(rename: "logit_bias", omit_empty)
+    pub logitBias: Option<Option<Map<str, i64>>> = .None
+    @std.Json(omit_empty)
+    pub logprobs: Option<Option<bool>> = .None
+    @std.Json(rename: "max_completion_tokens", omit_empty)
+    pub maxCompletionTokens: Option<Option<i64>> = .None
+    @std.Json(rename: "max_tokens", omit_empty)
+    pub maxTokens: Option<Option<i64>> = .None
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<CommonTypedMetadata>> = .None
+    @std.Json(omit_empty)
+    pub modalities: Option<Option<Vec<CommonTypedCompletionCreateParamsStreamingModalitiesItem>>> = .None
+    @std.Json(omit_empty)
+    pub moderation: Option<Option<CommonTypedCompletionCreateParamsModeration>> = .None
+    @std.Json(omit_empty)
+    pub n: Option<Option<i64>> = .None
+    @std.Json(rename: "parallel_tool_calls", omit_empty)
+    pub parallelToolCalls: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub prediction: Option<Option<CommonTypedChatCompletionPredictionContentParam>> = .None
+    @std.Json(rename: "presence_penalty", omit_empty)
+    pub presencePenalty: Option<Option<f64>> = .None
+    @std.Json(rename: "prompt_cache_key", omit_empty)
+    pub promptCacheKey: Option<Option<str>> = .None
+    @std.Json(rename: "prompt_cache_options", omit_empty)
+    pub promptCacheOptions: Option<CommonTypedCompletionCreateParamsPromptCacheOptions> = .None
+    @std.Json(rename: "prompt_cache_retention", omit_empty)
+    pub promptCacheRetention: Option<Option<CommonTypedCompletionCreateParamsStreamingPromptCacheRetention>> = .None
+    @std.Json(rename: "reasoning_effort", omit_empty)
+    pub reasoningEffort: Option<Option<CommonTypedReasoningEffort>> = .None
+    @std.Json(rename: "response_format", omit_empty)
+    pub responseFormat: Option<CommonTypedCompletionCreateParamsResponseFormat> = .None
+    @std.Json(rename: "safety_identifier", omit_empty)
+    pub safetyIdentifier: Option<Option<str>> = .None
+    @std.Json(omit_empty)
+    pub seed: Option<Option<i64>> = .None
+    @std.Json(rename: "service_tier", omit_empty)
+    pub serviceTier: Option<Option<CommonTypedCompletionCreateParamsStreamingServiceTier>> = .None
+    @std.Json(omit_empty)
+    pub stop: Option<Option<CommonTypedCompletionCreateParamsStreamingStop>> = .None
+    @std.Json(omit_empty)
+    pub store: Option<Option<bool>> = .None
+    @std.Json(rename: "stream_options", omit_empty)
+    pub streamOptions: Option<Option<CommonTypedChatCompletionStreamOptionsParam>> = .None
+    @std.Json(omit_empty)
+    pub temperature: Option<Option<f64>> = .None
+    @std.Json(rename: "tool_choice", omit_empty)
+    pub toolChoice: Option<CommonTypedChatCompletionToolChoiceOptionParam> = .None
+    @std.Json(omit_empty)
+    pub tools: Option<Vec<CommonTypedChatCompletionToolUnionParam>> = .None
+    @std.Json(rename: "top_logprobs", omit_empty)
+    pub topLogprobs: Option<Option<i64>> = .None
+    @std.Json(rename: "top_p", omit_empty)
+    pub topP: Option<Option<f64>> = .None
+    @std.Json(omit_empty)
+    pub user: Option<str> = .None
+    @std.Json(omit_empty)
+    pub verbosity: Option<Option<CommonTypedCompletionCreateParamsStreamingVerbosity>> = .None
+    @std.Json(rename: "web_search_options", omit_empty)
+    pub webSearchOptions: Option<CommonTypedCompletionCreateParamsWebSearchOptions> = .None
+    pub stream: CommonTypedCompletionCreateParamsStreamingStream
+}
+
+impl std.Json for CommonTypedCompletionCreateParamsStreaming {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedCompletionCreateParamsStreamingWire {
+            messages: x.messages.clone(),
+            model: x.model.clone(),
+            audio: EncodeDataField(x.audio),
+            frequencyPenalty: EncodeDataField(x.frequencyPenalty),
+            functionCall: x.functionCall.clone(),
+            functions: x.functions.clone(),
+            logitBias: EncodeDataField(x.logitBias),
+            logprobs: EncodeDataField(x.logprobs),
+            maxCompletionTokens: EncodeDataField(x.maxCompletionTokens),
+            maxTokens: EncodeDataField(x.maxTokens),
+            metadata: EncodeDataField(x.metadata),
+            modalities: EncodeDataField(x.modalities),
+            moderation: EncodeDataField(x.moderation),
+            n: EncodeDataField(x.n),
+            parallelToolCalls: x.parallelToolCalls,
+            prediction: EncodeDataField(x.prediction),
+            presencePenalty: EncodeDataField(x.presencePenalty),
+            promptCacheKey: EncodeDataField(x.promptCacheKey),
+            promptCacheOptions: x.promptCacheOptions,
+            promptCacheRetention: EncodeDataField(x.promptCacheRetention),
+            reasoningEffort: EncodeDataField(x.reasoningEffort),
+            responseFormat: x.responseFormat.clone(),
+            safetyIdentifier: EncodeDataField(x.safetyIdentifier),
+            seed: EncodeDataField(x.seed),
+            serviceTier: EncodeDataField(x.serviceTier),
+            stop: EncodeDataField(x.stop),
+            store: EncodeDataField(x.store),
+            streamOptions: EncodeDataField(x.streamOptions),
+            temperature: EncodeDataField(x.temperature),
+            toolChoice: x.toolChoice.clone(),
+            tools: x.tools.clone(),
+            topLogprobs: EncodeDataField(x.topLogprobs),
+            topP: EncodeDataField(x.topP),
+            user: x.user.clone(),
+            verbosity: EncodeDataField(x.verbosity),
+            webSearchOptions: x.webSearchOptions.clone(),
+            stream: x.stream,
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreaming.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedCompletionCreateParamsStreamingWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("function_call") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "function_call is optional but not nullable", found: .Null } }
+        if obj.get_view("functions") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "functions is optional but not nullable", found: .Null } }
+        if obj.get_view("parallel_tool_calls") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "parallel_tool_calls is optional but not nullable", found: .Null } }
+        if obj.get_view("prompt_cache_options") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "prompt_cache_options is optional but not nullable", found: .Null } }
+        if obj.get_view("response_format") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "response_format is optional but not nullable", found: .Null } }
+        if obj.get_view("tool_choice") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "tool_choice is optional but not nullable", found: .Null } }
+        if obj.get_view("tools") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "tools is optional but not nullable", found: .Null } }
+        if obj.get_view("user") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "user is optional but not nullable", found: .Null } }
+        if obj.get_view("web_search_options") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "web_search_options is optional but not nullable", found: .Null } }
+        CommonTypedCompletionCreateParamsStreaming {
+            messages: wire.messages,
+            model: wire.model,
+            audio: ReadDataField<CommonTypedChatCompletionAudioParam>(obj, "audio")?,
+            frequencyPenalty: ReadDataField<f64>(obj, "frequency_penalty")?,
+            functionCall: wire.functionCall,
+            functions: wire.functions,
+            logitBias: ReadDataField<Map<str, i64>>(obj, "logit_bias")?,
+            logprobs: ReadDataField<bool>(obj, "logprobs")?,
+            maxCompletionTokens: ReadDataField<i64>(obj, "max_completion_tokens")?,
+            maxTokens: ReadDataField<i64>(obj, "max_tokens")?,
+            metadata: ReadDataField<CommonTypedMetadata>(obj, "metadata")?,
+            modalities: ReadDataField<Vec<CommonTypedCompletionCreateParamsStreamingModalitiesItem>>(obj, "modalities")?,
+            moderation: ReadDataField<CommonTypedCompletionCreateParamsModeration>(obj, "moderation")?,
+            n: ReadDataField<i64>(obj, "n")?,
+            parallelToolCalls: wire.parallelToolCalls,
+            prediction: ReadDataField<CommonTypedChatCompletionPredictionContentParam>(obj, "prediction")?,
+            presencePenalty: ReadDataField<f64>(obj, "presence_penalty")?,
+            promptCacheKey: ReadDataField<str>(obj, "prompt_cache_key")?,
+            promptCacheOptions: wire.promptCacheOptions,
+            promptCacheRetention: ReadDataField<CommonTypedCompletionCreateParamsStreamingPromptCacheRetention>(obj, "prompt_cache_retention")?,
+            reasoningEffort: ReadDataField<CommonTypedReasoningEffort>(obj, "reasoning_effort")?,
+            responseFormat: wire.responseFormat,
+            safetyIdentifier: ReadDataField<str>(obj, "safety_identifier")?,
+            seed: ReadDataField<i64>(obj, "seed")?,
+            serviceTier: ReadDataField<CommonTypedCompletionCreateParamsStreamingServiceTier>(obj, "service_tier")?,
+            stop: ReadDataField<CommonTypedCompletionCreateParamsStreamingStop>(obj, "stop")?,
+            store: ReadDataField<bool>(obj, "store")?,
+            streamOptions: ReadDataField<CommonTypedChatCompletionStreamOptionsParam>(obj, "stream_options")?,
+            temperature: ReadDataField<f64>(obj, "temperature")?,
+            toolChoice: wire.toolChoice,
+            tools: wire.tools,
+            topLogprobs: ReadDataField<i64>(obj, "top_logprobs")?,
+            topP: ReadDataField<f64>(obj, "top_p")?,
+            user: wire.user,
+            verbosity: ReadDataField<CommonTypedCompletionCreateParamsStreamingVerbosity>(obj, "verbosity")?,
+            webSearchOptions: wire.webSearchOptions,
+            stream: wire.stream,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreaming", found: .Missing } }
+}
+
+pub enum CommonTypedCompletionCreateParamsStreamingModel {
+    ChatModel(ChatModel),
+    Str(str),
+}
+
+impl std.Json for CommonTypedCompletionCreateParamsStreamingModel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ChatModel(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreamingModel.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<ChatModel>(raw)) is .Ok(value) { return .ChatModel(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsStreamingModel", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreamingModel", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsStreamingModalitiesItem { Text, Audio }
+
+impl std.Json for CommonTypedCompletionCreateParamsStreamingModalitiesItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+            .Audio => std.json.put_str(mut out, mut at, "audio"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreamingModalitiesItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        if value.as_str() == .Some("audio") { return .Audio }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsStreamingModalitiesItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreamingModalitiesItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsStreamingPromptCacheRetention { InMemory, Value24h }
+
+impl std.Json for CommonTypedCompletionCreateParamsStreamingPromptCacheRetention {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .InMemory => std.json.put_str(mut out, mut at, "in_memory"),
+            .Value24h => std.json.put_str(mut out, mut at, "24h"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreamingPromptCacheRetention.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("in_memory") { return .InMemory }
+        if value.as_str() == .Some("24h") { return .Value24h }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsStreamingPromptCacheRetention", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreamingPromptCacheRetention", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsStreamingServiceTier { Auto, Default, Flex, Scale, Priority, Fast }
+
+impl std.Json for CommonTypedCompletionCreateParamsStreamingServiceTier {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Auto => std.json.put_str(mut out, mut at, "auto"),
+            .Default => std.json.put_str(mut out, mut at, "default"),
+            .Flex => std.json.put_str(mut out, mut at, "flex"),
+            .Scale => std.json.put_str(mut out, mut at, "scale"),
+            .Priority => std.json.put_str(mut out, mut at, "priority"),
+            .Fast => std.json.put_str(mut out, mut at, "fast"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreamingServiceTier.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("auto") { return .Auto }
+        if value.as_str() == .Some("default") { return .Default }
+        if value.as_str() == .Some("flex") { return .Flex }
+        if value.as_str() == .Some("scale") { return .Scale }
+        if value.as_str() == .Some("priority") { return .Priority }
+        if value.as_str() == .Some("fast") { return .Fast }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsStreamingServiceTier", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreamingServiceTier", found: .Missing } }
+}
+
+pub enum CommonTypedCompletionCreateParamsStreamingStop {
+    SequenceNotStr(Vec<str>),
+    Str(str),
+}
+
+impl std.Json for CommonTypedCompletionCreateParamsStreamingStop {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .SequenceNotStr(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreamingStop.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<Vec<str>>(raw)) is .Ok(value) { return .SequenceNotStr(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsStreamingStop", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreamingStop", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsStreamingVerbosity { Low, Medium, High }
+
+impl std.Json for CommonTypedCompletionCreateParamsStreamingVerbosity {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Low => std.json.put_str(mut out, mut at, "low"),
+            .Medium => std.json.put_str(mut out, mut at, "medium"),
+            .High => std.json.put_str(mut out, mut at, "high"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreamingVerbosity.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("low") { return .Low }
+        if value.as_str() == .Some("medium") { return .Medium }
+        if value.as_str() == .Some("high") { return .High }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsStreamingVerbosity", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreamingVerbosity", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionCreateParamsStreamingStream { TrueValue }
+
+impl std.Json for CommonTypedCompletionCreateParamsStreamingStream {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .TrueValue => true.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionCreateParamsStreamingStream.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_bool() == .Some(true) { return .TrueValue }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionCreateParamsStreamingStream", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionCreateParamsStreamingStream", found: .Missing } }
+}
+
+pub struct CommonTypedCompletionListParams {
+    pub after: Option<str> = .None
+    pub limit: Option<i64> = .None
+    pub metadata: DataOptionalField<CommonTypedMetadata> = .Missing
+    pub model: Option<str> = .None
+    pub order: Option<CommonTypedCompletionListParamsOrder> = .None
+}
+
+@derive(std.Json)
+priv struct CommonTypedCompletionListParamsWire {
+    @std.Json(omit_empty)
+    pub after: Option<str> = .None
+    @std.Json(omit_empty)
+    pub limit: Option<i64> = .None
+    @std.Json(omit_empty)
+    pub metadata: Option<Option<CommonTypedMetadata>> = .None
+    @std.Json(omit_empty)
+    pub model: Option<str> = .None
+    @std.Json(omit_empty)
+    pub order: Option<CommonTypedCompletionListParamsOrder> = .None
+}
+
+impl std.Json for CommonTypedCompletionListParams {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedCompletionListParamsWire {
+            after: x.after.clone(),
+            limit: x.limit,
+            metadata: EncodeDataField(x.metadata),
+            model: x.model.clone(),
+            order: x.order,
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionListParams.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedCompletionListParamsWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("after") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "after is optional but not nullable", found: .Null } }
+        if obj.get_view("limit") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "limit is optional but not nullable", found: .Null } }
+        if obj.get_view("model") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "model is optional but not nullable", found: .Null } }
+        if obj.get_view("order") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "order is optional but not nullable", found: .Null } }
+        CommonTypedCompletionListParams {
+            after: wire.after,
+            limit: wire.limit,
+            metadata: ReadDataField<CommonTypedMetadata>(obj, "metadata")?,
+            model: wire.model,
+            order: wire.order,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionListParams", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCompletionListParamsOrder { Asc, Desc }
+
+impl std.Json for CommonTypedCompletionListParamsOrder {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Asc => std.json.put_str(mut out, mut at, "asc"),
+            .Desc => std.json.put_str(mut out, mut at, "desc"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCompletionListParamsOrder.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("asc") { return .Asc }
+        if value.as_str() == .Some("desc") { return .Desc }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCompletionListParamsOrder", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCompletionListParamsOrder", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedCompletionUpdateParams {
+    pub metadata: DataRequiredNullable<CommonTypedMetadata>
+}
+
+pub struct CommonTypedMessageListParams {
+    pub after: Option<str> = .None
+    pub limit: Option<i64> = .None
+    pub order: Option<CommonTypedMessageListParamsOrder> = .None
+}
+
+@derive(std.Json)
+priv struct CommonTypedMessageListParamsWire {
+    @std.Json(omit_empty)
+    pub after: Option<str> = .None
+    @std.Json(omit_empty)
+    pub limit: Option<i64> = .None
+    @std.Json(omit_empty)
+    pub order: Option<CommonTypedMessageListParamsOrder> = .None
+}
+
+impl std.Json for CommonTypedMessageListParams {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedMessageListParamsWire {
+            after: x.after.clone(),
+            limit: x.limit,
+            order: x.order,
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedMessageListParams.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedMessageListParamsWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("after") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "after is optional but not nullable", found: .Null } }
+        if obj.get_view("limit") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "limit is optional but not nullable", found: .Null } }
+        if obj.get_view("order") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "order is optional but not nullable", found: .Null } }
+        CommonTypedMessageListParams {
+            after: wire.after,
+            limit: wire.limit,
+            order: wire.order,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedMessageListParams", found: .Missing } }
+}

@@ -1,0 +1,109 @@
+namespace openai
+
+// Parsed response presence is separate from an Option field, preserving missing vs explicit null.
+pub enum MediaPropertyPath {
+    Key { name:str },
+    Item { index:u64 },
+}
+pub enum MediaPropertyPresence {
+    Missing,
+    Null,
+    Present { value:std.json.Value },
+}
+pub struct ExactMediaValue<T> {
+    pub typed:T
+    pub raw:std.json.Value
+}
+pub struct ExactMediaHttp<T> {
+    pub value:ExactMediaValue<T>
+    pub response:http.ClientResponse
+}
+pub fn DecodeExactMedia<T:std.Json>(body:str) -> ExactMediaValue<T> fails {SdkError} {
+    ExactMediaValue<T> {typed:DecodeMediaJson<T>(body)?,raw:DecodeMediaJson<std.json.Value>(body)?}
+}
+pub fn ExactMediaValue.Presence<T>(value:ExactMediaValue<T>,path:Vec<MediaPropertyPath>) -> MediaPropertyPresence {
+    let current=value.raw.clone()
+    for step in path {
+        match step {
+            .Key {name} => {
+                let .Some(found)=current.get_view(name) else {return .Missing}
+                current=found.to_owned()
+            },
+            .Item {index} => {
+                let .List {items}=current else {return .Missing}
+                if index>=items.len() {return .Missing}
+                current=items[index].clone()
+            },
+        }
+    }
+    if current.is_null() {return .Null}
+    .Present {value:move current}
+}
+
+pub fn ReadExactMediaCall<T:std.Json>(config:SdkConfig,plan:MediaPlan,options:MediaCallOptions=MediaCallOptions {}) -> ExactMediaHttp<T> needs {http.Client} fails {PreparedFailure} {
+    let response=SendMediaCallDetailed(config,plan,options)?
+    let typed=MediaTypedDetailed<T>(response)?
+    let raw=MediaTypedDetailed<std.json.Value>(response)?
+    ExactMediaHttp<T> {value:ExactMediaValue<T> {typed:move typed,raw:move raw},response:move response}
+}
+
+pub fn PrepareCreateVideoWithImageReference(request:VideoCreateOptions,reference:ImageInputReferenceParam) -> MediaPlan fails {SdkError} {
+    let plan=PrepareCreateVideo(request)?
+    let .Form {parts}=plan.payload else {fail .InvalidRequest}
+    let output=parts.clone()
+    FlattenMediaFields(MediaJsonValue(reference)?,"input_reference",0,mut output)?
+    plan.payload=.Form {parts:move output}
+    plan
+}
+pub fn CreateVideoWithImageReference(config:SdkConfig,request:VideoCreateOptions,reference:ImageInputReferenceParam,options:MediaCallOptions=MediaCallOptions {}) -> VideoObject needs {http.Client} fails {SdkError} {
+    ReadMediaCall<VideoObject>(config,PrepareCreateVideoWithImageReference(request,reference)?,options)?
+}
+
+pub fn StreamExactGeneratedImageEvents(config:SdkConfig,request:ImageGenerationRequest,onEvent:|ExactMediaGeneratedImageEvent|->bool,options:MediaCallOptions=MediaCallOptions {}) -> MediaEventFinish needs {http.Client} fails {SdkError} {
+    let params=request.clone()
+    params.stream=.Some(true)
+    ValidateDetailedStreamOptions(options)?
+    let opened=OpenMediaCall(config,PrepareGenerateImages(params)?,options)?
+    ReadMediaEvents<ExactMediaGeneratedImageEvent>(move opened,"image_generation.completed",onEvent)?
+}
+pub fn StreamExactEditedImageEvents(config:SdkConfig,request:ImageEditRequest,attachments:ImageEditFiles,onEvent:|ExactMediaEditedImageEvent|->bool,options:MediaCallOptions=MediaCallOptions {}) -> MediaEventFinish needs {http.Client} fails {SdkError} {
+    let params=request.clone()
+    params.stream=.Some(true)
+    ValidateDetailedStreamOptions(options)?
+    let opened=OpenMediaCall(config,PrepareEditImages(params,attachments)?,options)?
+    ReadMediaEvents<ExactMediaEditedImageEvent>(move opened,"image_edit.completed",onEvent)?
+}
+pub fn StreamExactTranscriptionEvents(config:SdkConfig,move file:MediaFile,request:TranscriptionRequest,onEvent:|ExactMediaTranscriptionEvent|->bool,options:MediaCallOptions=MediaCallOptions {}) -> MediaEventFinish needs {http.Client} fails {SdkError} {
+    let params=request.clone()
+    params.stream=.Some(true)
+    ValidateDetailedStreamOptions(options)?
+    let opened=OpenMediaCall(config,PrepareCreateTranscription(move file,params)?,options)?
+    ReadMediaEvents<ExactMediaTranscriptionEvent>(move opened,"transcript.text.done",onEvent)?
+}
+
+pub enum ExactMediaTranscriptionResult {
+    Json { value:ExactMediaValue<ExactMediaAudioTranscription> },
+    Verbose { value:ExactMediaValue<ExactMediaAudioTranscriptionVerbose> },
+    Diarized { value:ExactMediaValue<ExactMediaAudioTranscriptionDiarized> },
+    Text { value:str },
+}
+pub fn DecodeExactTranscription(body:str,format:str="json") -> ExactMediaTranscriptionResult fails {SdkError} {
+    match format {
+        "json"=>.Json {value:DecodeExactMedia<ExactMediaAudioTranscription>(body)?},
+        "verbose_json"=>.Verbose {value:DecodeExactMedia<ExactMediaAudioTranscriptionVerbose>(body)?},
+        "diarized_json"=>.Diarized {value:DecodeExactMedia<ExactMediaAudioTranscriptionDiarized>(body)?},
+        "text"|"srt"|"vtt"=>.Text {value:body.clone()},
+        _=>fail SdkError.InvalidRequest,
+    }
+}
+pub fn CreateExactTranscription(config:SdkConfig,move file:MediaFile,request:TranscriptionRequest,options:MediaCallOptions=MediaCallOptions {}) -> ExactMediaTranscriptionResult needs {http.Client} fails {SdkError} {
+    if request.stream==.Some(true) {fail .InvalidRequest}
+    let format=(request.responseFormat ?? "json").clone()
+    if options.extraBody is .Some(extra) {
+        if extra.get_view("stream") is .Some(stream) && stream.as_bool()!=.Some(false) && !stream.is_null() {fail SdkError.InvalidRequest}
+        if extra.get_view("response_format") is .Some(field) {format=(field.as_str() ?? fail SdkError.InvalidRequest).clone()}
+    }
+    if format!="json" && format!="verbose_json" && format!="diarized_json" && format!="text" && format!="srt" && format!="vtt" {fail .InvalidRequest}
+    let response=SendMediaCall(config,PrepareCreateTranscription(move file,request)?,options)?
+    DecodeExactTranscription(MediaText(response)?,format)?
+}

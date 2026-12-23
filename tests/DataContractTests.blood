@@ -1,0 +1,218 @@
+namespace contracts
+
+priv fn Catalog() -> openai.DataContractCatalog fails {openai.DataContractFailure} {
+    openai.LoadPinnedDataContracts()?
+}
+
+priv fn Verify(catalog:openai.DataContractCatalog,name:str,raw:str, options:openai.DataContractOptions = openai.DataContractOptions {}) fails {openai.DataContractFailure,std.json.Bad} {
+    catalog.Validate(name,std.json.decode<std.json.Value>(raw)?,options)?
+}
+
+priv fn Issue(catalog:openai.DataContractCatalog,name:str,raw:str, options:openai.DataContractOptions = openai.DataContractOptions {}) -> openai.DataContractIssue fails {std.json.Bad} {
+    let result = try catalog.Validate(name,std.json.decode<std.json.Value>(raw)?,options)
+    if result is .Err(.Rejected {issue}) { return issue.clone() }
+    assert false
+    openai.DataContractIssue {kind:.InvalidCatalog,path:"unexpected success"}
+}
+
+test "PinnedCatalogCountsMatchGeneratedClosureAndEveryRootRuleIsReadable" {
+    let catalog = Catalog()?
+    assert catalog.reference == "3e432ed070623e8b2ea7e131d06b297ca0d36b73"
+    assert catalog.sourceSha256 == "bbacb482237a61a549badbb1ec62d27cc3f7febec6ce29911a101ec6c3fbec62"
+    assert catalog.rootFiles == 102 && catalog.files == 211 && catalog.sourceFiles.len() == 211
+    assert catalog.namedClasses == 408 && catalog.namedAliases == 104 && catalog.scopeClassFields == 1121
+    let names = catalog.ShapeNames()
+    assert names.len() == 449 && catalog.rootEntries == 347 && catalog.indexedPublicRefs.len() == 60 && catalog.RuleCount() == 949 && catalog.RouteNames().len() == 46
+    for name in names {
+        let i = catalog.EntryRule(name)?
+        let rule = catalog.Rule(i)?
+        assert rule.kind == .Record || rule.kind == .Reference
+    }
+    for name in catalog.indexedPublicRefs { assert catalog.EntryRule(name)? < catalog.RuleCount() }
+    assert catalog.EntryRule("openai.types.Batch")? == catalog.EntryRule("openai.types.batch.Batch")?
+    assert Issue(catalog,"not-a-pinned-type","{}")?.kind == .UnknownShape
+}
+
+test "RequiredNullableVectorUpdateIsDifferentFromAnOptionalProperty" {
+    let catalog = Catalog()?
+    let name = "openai.types.vector_stores.file_update_params.FileUpdateParams"
+    Verify(catalog,name,r#"{"vector_store_id":"v","attributes":null}"#)?
+    Verify(catalog,name,r#"{"vector_store_id":"v","attributes":{"count":1,"ready":true,"name":"fixture"}}"#)?
+    let missing = Issue(catalog,name,r#"{"vector_store_id":"v"}"#)?
+    assert missing.kind == .MissingField && missing.path == "/attributes"
+    assert Issue(catalog,name,r#"{"vector_store_id":"v","attributes":{"x":[1]}}"#)?.kind == .NoUnionVariant
+    let id = Issue(catalog,name,r#"{"vector_store_id":null,"attributes":null}"#)?
+    assert id.kind == .WrongKind && id.path == "/vector_store_id"
+}
+
+test "BatchAndModelLiteralsPreventWrongObjectsStatesAndIntegerCoercion" {
+    let catalog = Catalog()?
+    let name = "openai.types.batch.Batch"
+    let valid = r#"{"id":"b","completion_window":"24h","created_at":42,"endpoint":"/v1/responses","input_file_id":"f","object":"batch","status":"completed","metadata":null,"usage":{"input_tokens":10,"input_tokens_details":{"cached_tokens":2},"output_tokens":7,"output_tokens_details":{"reasoning_tokens":3},"total_tokens":17}}"#
+    Verify(catalog,name,valid)?
+    assert Issue(catalog,name,valid.replace(r#""completed""#,r#""broken""#))?.kind == .WrongLiteral
+    let object = Issue(catalog,name,valid.replace(r#""batch""#,r#""vector_store""#))?
+    assert object.kind == .WrongLiteral && object.path == "/object"
+    let integer = Issue(catalog,name,valid.replace("created_at\":42","created_at\":true"))?
+    assert integer.kind == .WrongKind && integer.path == "/created_at"
+    Verify(catalog,name,valid.replace("created_at\":42","created_at\":184467440737095516160000000"))?
+    assert Issue(catalog,name,valid.replace("created_at\":42","created_at\":42.0"))?.kind == .WrongKind
+}
+
+test "FineTuningAliasesAndRequiredFlagsAreValidatedAsWireNames" {
+    let catalog = Catalog()?
+    let name = "openai.types.fine_tuning.alpha.grader_run_response.GraderRunResponse"
+    let payload = r#"{"metadata":{"errors":{"formula_parse_error":false,"invalid_variable_error":false,"model_grader_parse_error":true,"model_grader_refusal_error":false,"model_grader_server_error":false,"model_grader_server_error_details":null,"other_error":false,"python_grader_runtime_error":false,"python_grader_server_error":false,"sample_parse_error":false,"truncated_observation_error":false,"unresponsive_reward_error":false},"execution_time":0.25,"name":"fixture","scores":{},"type":"fixture"},"model_grader_token_usage_per_model":{"m":{"total":17}},"reward":0.75,"sub_rewards":{}}"#
+    Verify(catalog,name,payload)?
+    let alias = Issue(catalog,name,payload.replace("model_grader_token_usage_per_model","api_model_grader_token_usage_per_model"))?
+    assert alias.kind == .MissingField && alias.path == "/model_grader_token_usage_per_model"
+    let flag = Issue(catalog,name,payload.replace("model_grader_parse_error","wrong_flag"))?
+    assert flag.kind == .MissingField && flag.path == "/metadata/errors/model_grader_parse_error"
+}
+
+test "ReinforcementDpoAndGraderUnionsRequireActualDiscriminatorsAndTypedNestedShapes" {
+    let catalog = Catalog()?
+    let name = "openai.types.fine_tuning.job_create_params.JobCreateParams"
+    let valid = r#"{"model":"m","training_file":"f","method":{"type":"reinforcement","reinforcement":{"grader":{"type":"score_model","name":"judge","model":"m","input":[{"role":"developer","content":[{"type":"input_text","text":"value"}]}],"sampling_params":{"reasoning_effort":"xhigh"}},"hyperparameters":{"batch_size":"auto","n_epochs":2,"learning_rate_multiplier":0.5}}}}"#
+    Verify(catalog,name,valid)?
+    assert Issue(catalog,name,valid.replace("developer","provider_role"))?.kind == .NoUnionVariant
+    assert Issue(catalog,name,valid.replace("xhigh","ultra"))?.kind == .NoUnionVariant
+    assert Issue(catalog,name,valid.replace(r#""batch_size":"auto""#,r#""batch_size":true"#))?.kind == .NoUnionVariant
+    Verify(catalog,name,r#"{"model":"m","training_file":"f","method":{"type":"dpo","dpo":{"hyperparameters":{"beta":0.1,"batch_size":"auto","n_epochs":3}}}}"#)?
+}
+
+test "EvalResponsesToolClosureHonorsInheritedAsyncAndRequiredNullFields" {
+    let catalog = Catalog()?
+    let name = "openai.types.evals.run_create_params.RunCreateParams"
+    let valid = r#"{"data_source":{"type":"responses","source":{"type":"file_id","id":"f"},"sampling_params":{"tools":[{"type":"function","name":"lookup","parameters":null,"strict":null,"async":true}]}}}"#
+    Verify(catalog,name,valid,openai.DataContractOptions {rejectUnknownFields:true})?
+    let parameterMissing = valid.replace(r#""parameters":null,"#,"")
+    assert Issue(catalog,name,parameterMissing)?.kind == .NoUnionVariant
+    let invalidInherited = valid.replace(r#""async":true"#,r#""async":"true""#)
+    assert Issue(catalog,name,invalidInherited)?.kind == .NoUnionVariant
+    assert Issue(catalog,name,valid.replace(r#""type":"function""#,r#""type":"unknown""#))?.kind == .NoUnionVariant
+    let empty = r#"{"data_source":{"type":"jsonl","source":{"type":"file_content","content":[{"item":{"text":"example"}}]}}}"#
+    Verify(catalog,name,empty)?
+}
+
+test "RecursiveVectorFiltersAndSearchQueriesCheckEveryLevelAndBudget" {
+    let catalog = Catalog()?
+    let name = "openai.types.vector_store_search_params.VectorStoreSearchParams"
+    let valid = r#"{"query":["one","two"],"filters":{"type":"and","filters":[{"type":"eq","key":"flag","value":true},{"type":"or","filters":[{"type":"in","key":"items","value":[1,2,"three"]}]}]}}"#
+    Verify(catalog,name,valid)?
+    // The pinned CompoundFilter child alias is Union[ComparisonFilter, object], not a closed recursive union.
+    Verify(catalog,name,valid.replace(r#""three""#,"true"))?
+    let top = r#"{"query":"x","filters":{"type":"in","key":"items","value":[true]}}"#
+    assert Issue(catalog,name,top)?.kind == .NoUnionVariant
+    assert Issue(catalog,name,valid,openai.DataContractOptions {maxDepth:2})?.kind == .DepthLimit
+    assert Issue(catalog,name,valid,openai.DataContractOptions {maxSteps:2})?.kind == .StepLimit
+    assert Issue(catalog,name,valid,openai.DataContractOptions {maxContainerItems:1})?.kind == .ContainerLimit
+}
+
+test "UnknownFieldsCanBeKeptButDuplicateKeysAndInvalidKindsAreNotAccepted" {
+    let catalog = Catalog()?
+    let name = "openai.types.vector_stores.file_update_params.FileUpdateParams"
+    let extension = r#"{"vector_store_id":"v","attributes":null,"private_provider_key":{"nested":1}}"#
+    Verify(catalog,name,extension)?
+    let extra = Issue(catalog,name,extension,openai.DataContractOptions {rejectUnknownFields:true})?
+    assert extra.kind == .UnexpectedField && extra.path == "/*" && !extra.path.contains("private_provider_key")
+    assert Issue(catalog,name,r#"{"vector_store_id":"v","attributes":null,"attributes":null}"#)?.kind == .DuplicateField
+    assert Issue(catalog,name,r#"{"vector_store_id":"v","attributes":null,"private":1,"private":2}"#)?.kind == .DuplicateField
+    assert Issue(catalog,name,"[]")?.kind == .WrongKind
+    assert Issue(catalog,name,extension,openai.DataContractOptions {maxDepth:0})?.kind == .InvalidOptions
+}
+
+test "InheritedEvalCriteriaRequirednessUsesRequestAndResponseSchemasSeparately" {
+    let catalog = Catalog()?
+    let py = "openai.types.eval_create_params.TestingCriterionPython"
+    Verify(catalog,py,r#"{"type":"python","name":"fixture","source":"synthetic"}"#)?
+    assert Issue(catalog,py,r#"{"type":"python","name":"fixture","source":"synthetic","pass_threshold":null}"#)?.kind == .WrongKind
+    let returned = "openai.types.eval_retrieve_response.TestingCriterionEvalGraderPython"
+    Verify(catalog,returned,r#"{"type":"python","name":"fixture","source":"synthetic","pass_threshold":null}"#)?
+    let sim = "openai.types.eval_create_params.TestingCriterionTextSimilarity"
+    let missing = Issue(catalog,sim,r#"{"type":"text_similarity","name":"fixture","input":"a","reference":"b","evaluation_metric":"cosine"}"#)?
+    assert missing.kind == .MissingField && missing.path == "/pass_threshold"
+}
+
+test "LogicalPermissionOperationsSharePathButNotPageContract" {
+    let catalog = Catalog()?
+    let retrieve = catalog.Route("client.fine_tuning.checkpoints.permissions.retrieve")?
+    let list = catalog.Route("client.fine_tuning.checkpoints.permissions.list")?
+    assert retrieve.method == list.method && retrieve.pathTemplate == list.pathTemplate
+    assert retrieve.responsePage is .None && list.responsePage == .Some("SyncConversationCursorPage")
+    let typed = openai.PrepareGetCheckpointPermissions("checkpoint",openai.GetCheckpointPermissionsQuery {})?
+    let collection = openai.PrepareListCheckpointPermissions("checkpoint",openai.ListCheckpointPermissionsQuery {})?
+    assert typed.ContractName() == retrieve.name && collection.ContractName() == list.name
+    let onlyData = std.json.decode<std.json.Value>(r#"{"data":[{"id":"p","created_at":1,"object":"checkpoint.permission","project_id":"project"}]}"#)?
+    catalog.ValidateRouteResponse(list.name,onlyData)?
+    assert (try catalog.ValidateRouteResponse(retrieve.name,onlyData)) is .Err(_)
+    let complete = std.json.decode<std.json.Value>(r#"{"data":[],"has_more":false,"object":"list"}"#)?
+    catalog.ValidateRouteResponse(retrieve.name,complete)?
+    assert (try catalog.Route("client.unknown")) is .Err(_)
+}
+
+test "PreflightRejectsKnownInvalidInputAndInheritedQueryBeforeAnyTransport" {
+    let catalog = Catalog()?
+    let bad = openai.PrepareCreateBatch(openai.CreateBatchRequest {completionWindow:"48h",endpoint:"/v1/responses",inputFileId:"f"})?
+    let query = openai.PrepareListEvals(openai.ListEvalsQuery {})?
+    let cfg = openai.SdkConfig {apiKey:"offline",defaultQuery:[openai.QueryParam {name:"limit",value:"wrong-number"}]}
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let created = try { let _ = bad.SendVerifiedRecord(openai.SdkConfig {apiKey:"offline"},catalog)?; false } catch {
+            openai.DataContractFailure.Rejected {issue} => issue.kind == .WrongLiteral,
+            e => fail e,
+        }
+        assert created
+        let invalid = try { let _ = query.SendVerifiedRecord(cfg,catalog)?; false } catch {
+            openai.DataContractFailure.Rejected {issue} => issue.kind == .WrongKind,
+            e => fail e,
+        }
+        assert invalid
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "PathArgumentsAndDeepObjectQueryAreTakenFromEffectivePreparedInput" {
+    let catalog = Catalog()?
+    let cfg = openai.SdkConfig {apiKey:"offline"}
+    let search = openai.PrepareListVectorStoreFileBatchFiles("vector/id","batch",openai.ListVectorStoreFileBatchFilesQuery {filter:.Some("completed")})?
+    search.ValidateContract(cfg,catalog)?
+    let keys:Map<str,str> = Map.new()
+    keys.insert("owner","")
+    let listed = openai.PrepareListFineTuningJobs(openai.ListFineTuningJobsQuery {metadata:.Some(keys)})?
+    listed.ValidateContract(cfg,catalog)?
+    let nullFilter = openai.PrepareListFineTuningJobs(openai.ListFineTuningJobsQuery {})?.WithOptions(openai.DataRequestOptions {query:[openai.QueryParam {name:"metadata",value:"null"}]})?
+    nullFilter.ValidateContract(cfg,catalog)?
+    let conflicting = listed.WithOptions(openai.DataRequestOptions {query:[openai.QueryParam {name:"metadata",value:"null"}]})?
+    assert (try conflicting.ValidateContract(cfg,catalog)) is .Err(_)
+    assert listed.ContractName() == nullFilter.ContractName()
+    let typed = openai.PrepareGetTypedBatch("batch")?.WithOptions(openai.DataRequestOptions {})?
+    assert typed.ContractName() == "client.batches.retrieve"
+}
+
+test "StrictResponseValidationDoesNotRetryAndPermissiveEntryPointRemainsAvailable" {
+    let catalog = Catalog()?
+    let op = openai.PrepareGetBatch("b")?
+    let raw = r#"{"id":"b","completion_window":"24h","created_at":1,"endpoint":"/v1/responses","input_file_id":"f","object":"batch","status":"future_provider_status"}"#
+    let route = http.StubRoute.text(.Get,.Any,200,raw)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let config = openai.SdkConfig {apiKey:"offline"}
+        let failure = try { let _ = op.SendVerifiedRecord(config,catalog)?; false } catch {
+            openai.DataContractFailure.Rejected {issue} => issue.kind == .WrongLiteral,
+            e => fail e,
+        }
+        assert failure
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+        let permissive = op.Send(config)?
+        assert permissive.status == "future_provider_status"
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "ResponsePageRequiresActualPinnedWrapperFieldsAndNoRawValuesLeak" {
+    let catalog = Catalog()?
+    let missingObject = std.json.decode<std.json.Value>(r#"{"data":[{"file_id":"f","filename":"name","score":0.5,"content":[],"attributes":null}]}"#)?
+    let failPage = try catalog.ValidateRouteResponse("client.vector_stores.search",missingObject)
+    if failPage is .Err(openai.DataContractFailure.Rejected {issue}) { assert issue.kind == .MissingField && issue.path == "/object" } else { assert false }
+    let empty = std.json.decode<std.json.Value>(r#"{"data":[],"object":"list"}"#)?
+    catalog.ValidateRouteResponse("client.vector_stores.search",empty)?
+}

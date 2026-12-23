@@ -1,0 +1,330 @@
+namespace openai
+
+// Strict validation is opt-in; ordinary typed decoders retain their forward-compatible behavior.
+@derive(Copy)
+pub struct AdvancedWireOptions {
+    pub maxBytes: u64 = 8388608
+    pub maxDepth: u64 = 64
+    pub maxVisits: u64 = 500000
+    pub rejectUnknownFields: bool = false
+}
+@derive(Copy, std.Eq)
+pub enum AdvancedWireIssueKind {
+    ExpectedNull, ExpectedBoolean, ExpectedString, ExpectedInteger, ExpectedNumber,
+    ExpectedObject, ExpectedArray, TupleLength, LiteralMismatch, MissingField,
+    UnknownField, DuplicateKey, MissingDiscriminator, NoMatchingUnion,
+}
+pub enum AdvancedWireError {
+    InvalidCatalog, UnknownSchema, UnknownRecordField, UnsupportedAnnotation, InvalidJson, ResourceLimit,
+    InvalidValue { path: str, kind: AdvancedWireIssueKind },
+    ProjectionFailed,
+}
+@derive(std.Json)
+priv struct AdvancedWireField {
+    pub name: str
+    pub schema: u64
+    pub required: bool
+    pub defaultKind: Option<str> = .None
+    pub defaultValue: std.json.Value = std.json.Value.Null
+}
+@derive(std.Json)
+priv struct AdvancedWireNode {
+    pub kind: str
+    pub items: Vec<u64> = []
+    pub literals: Vec<std.json.Value> = []
+    pub fields: Vec<AdvancedWireField> = []
+    pub discriminator: Option<str> = .None
+    pub reason: Option<str> = .None
+}
+@derive(std.Json)
+priv struct AdvancedWireCatalog {
+    pub format: u64
+    pub pin: str
+    pub roots: Map<str, u64>
+    pub nodes: Vec<AdvancedWireNode>
+}
+pub struct AdvancedWireRegistry {
+    priv catalog: AdvancedWireCatalog
+}
+pub struct CheckedAdvancedWire {
+    pub typeName: str
+    priv original: str
+    priv wire: std.json.Value
+}
+pub enum AdvancedWirePathPart {
+    Field { name: str },
+    Index { value: u64 },
+}
+pub enum AdvancedWirePresence { Missing, Null, Present { value: std.json.Value } }
+pub enum AdvancedWireDefault {
+    NotDeclared, Literal { value: std.json.Value }, Factory { sourceName: str },
+    Expression { sourceText: str },
+}
+pub struct AdvancedWireFieldPolicy {
+    pub required: bool
+    pub nullable: Option<bool>
+    pub declaredDefault: AdvancedWireDefault
+}
+pub fn AdvancedWireRegistry.New(catalogText: str) -> AdvancedWireRegistry fails { AdvancedWireError } {
+    // Catalog bytes are caller-supplied local data; the SDK never opens a path or fetches a schema.
+    WireTextBounds(catalogText, 16777216, 32)?
+    let data = std.json.decode<AdvancedWireCatalog>(catalogText) ?? fail AdvancedWireError.InvalidCatalog
+    if data.format != 1 || data.pin != "3e432ed070623e8b2ea7e131d06b297ca0d36b73" ||
+        data.nodes.is_empty() || data.nodes.len() > 65536 || data.roots.is_empty() || data.roots.len() > 65536 {
+        fail .InvalidCatalog
+    }
+    for (name, index) in data.roots.entries() {
+        if name.is_empty() || index >= data.nodes.len() { fail AdvancedWireError.InvalidCatalog }
+    }
+    for node in data.nodes {
+        if node.items.len() > 4096 || node.fields.len() > 4096 || node.literals.len() > 4096 { fail AdvancedWireError.InvalidCatalog }
+        let names: Set<str> = Set.new()
+        for field in node.fields {
+            if field.name.is_empty() || field.schema >= data.nodes.len() || !names.insert(field.name.clone()) {
+                fail AdvancedWireError.InvalidCatalog
+            }
+            if field.defaultKind is .Some(kind) {
+                if field.required || (kind != "literal" && kind != "factory" && kind != "expression") { fail AdvancedWireError.InvalidCatalog }
+            }
+        }
+        for index in node.items { if index >= data.nodes.len() { fail AdvancedWireError.InvalidCatalog } }
+        match node.kind {
+            "array" | "map" | "ref" => if node.items.len() != 1 { fail AdvancedWireError.InvalidCatalog },
+            "union" => if node.items.is_empty() { fail AdvancedWireError.InvalidCatalog },
+            "literal" => if node.literals.is_empty() { fail AdvancedWireError.InvalidCatalog },
+            "object" | "tuple" | "string" | "integer" | "number" | "boolean" | "null" | "any" | "unsupported" => (),
+            _ => fail AdvancedWireError.InvalidCatalog,
+        }
+    }
+    AdvancedWireRegistry { catalog: move data }
+}
+pub fn AdvancedWireRegistry.Count(registry: AdvancedWireRegistry) -> u64 { registry.catalog.roots.len() }
+pub fn AdvancedWireRegistry.Contains(registry: AdvancedWireRegistry, typeName: str) -> bool { registry.catalog.roots.contains(typeName) }
+priv fn WireOptions(options: AdvancedWireOptions) fails { AdvancedWireError } {
+    if options.maxBytes == 0 || options.maxBytes > 16777216 || options.maxDepth == 0 ||
+        options.maxDepth > 128 || options.maxVisits == 0 || options.maxVisits > 2000000 {
+        fail .ResourceLimit
+    }
+}
+priv fn WireTextBounds(text: str, maxBytes: u64, maxDepth: u64) fails { AdvancedWireError } {
+    if text.len() > maxBytes { fail .ResourceLimit }
+    let depth: u64 = 0
+    let quoted = false
+    let escaped = false
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if quoted {
+            if escaped { escaped = false }
+            else if b == 92 { escaped = true }
+            else if b == 34 { quoted = false }
+        } else if b == 34 { quoted = true }
+        else if b == 123 || b == 91 {
+            depth += 1
+            if depth > maxDepth { fail AdvancedWireError.ResourceLimit }
+        } else if b == 125 || b == 93 {
+            if depth == 0 { fail AdvancedWireError.InvalidJson }
+            depth -= 1
+        }
+    }
+    if quoted || depth != 0 { fail .InvalidJson }
+}
+priv fn WireFieldPath(parent: str, key: str) -> str {
+    "${parent}/${key.replace("~","~0").replace("/","~1")}"
+}
+priv fn WireIndexPath(parent: str, index: u64) -> str {
+    let path = parent.clone()
+    path.push("/"); std.text.push_u64(mut path, index)
+    path
+}
+priv fn WireSpend(mut budget: u64) fails { AdvancedWireError } {
+    if budget == 0 { fail .ResourceLimit }
+    budget -= 1
+}
+// Duplicate keys are ambiguous in typed projections; check the entire raw tree, including extras.
+priv fn WireTree(value: std.json.Value, depth: u64, maxDepth: u64, path: str, mut budget: u64) fails { AdvancedWireError } {
+    WireSpend(mut budget)?
+    match value {
+        .List { items } => {
+            if depth >= maxDepth { fail AdvancedWireError.ResourceLimit }
+            for i in 0..items.len() { WireTree(items[i],depth+1,maxDepth,WireIndexPath(path,i),mut budget)? }
+        },
+        .Object { keys, values } => {
+            if depth >= maxDepth { fail AdvancedWireError.ResourceLimit }
+            let seen: Set<str> = Set.new()
+            for i in 0..keys.len() {
+                if !seen.insert(keys[i].clone()) {
+                    fail AdvancedWireError.InvalidValue { path: path.clone(), kind: .DuplicateKey }
+                }
+                // Do not include arbitrary map keys (which can be sensitive) in error paths.
+                WireTree(values[i],depth+1,maxDepth,path,mut budget)?
+            }
+        },
+        _ => (),
+    }
+}
+priv fn WireShape(registry: AdvancedWireRegistry, value: std.json.Value, index: u64, path: str,
+    options: AdvancedWireOptions, level: u64, mut budget: u64) fails { AdvancedWireError } {
+    WireSpend(mut budget)?
+    if level >= 512 { fail .ResourceLimit }
+    let node = registry.catalog.nodes[index]
+    match node.kind {
+        "any" => (),
+        "unsupported" => fail AdvancedWireError.UnsupportedAnnotation,
+        "ref" => WireShape(registry,value,node.items[0],path,options,level+1,mut budget)?,
+        "null" => if !(value is .Null) { fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedNull } },
+        "boolean" => if !(value is .Bool { .. }) { fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedBoolean } },
+        "string" => if !(value is .Str { .. }) { fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedString } },
+        "number" => if !(value is .Number { .. }) { fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedNumber } },
+        "integer" => {
+            let .Number { value: number } = value else {
+                fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedInteger }
+            }
+            if number.text.contains(".") || number.text.contains("e") || number.text.contains("E") {
+                fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedInteger }
+            }
+        },
+        "literal" => {
+            let matched = for literal in node.literals {
+                if literal == value { break true }
+            } else { false }
+            if !matched { fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.LiteralMismatch } }
+        },
+        "object" => {
+            let .Object { keys, .. } = value else {
+                fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedObject }
+            }
+            for field in node.fields {
+                let childPath = WireFieldPath(path,field.name)
+                if value.get_view(field.name) is .Some(item) {
+                    WireShape(registry,item,field.schema,childPath,options,level+1,mut budget)?
+                } else if field.required {
+                    fail AdvancedWireError.InvalidValue { path:move childPath,kind:.MissingField }
+                }
+            }
+            if options.rejectUnknownFields {
+                let known: Set<str> = Set.new()
+                for field in node.fields { let _ = known.insert(field.name.clone()) }
+                for i in 0..keys.len() {
+                    if !known.contains(keys[i]) {
+                        fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.UnknownField }
+                    }
+                }
+            }
+        },
+        "map" => {
+            let .Object { values, .. } = value else {
+                fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedObject }
+            }
+            for i in 0..values.len() { WireShape(registry,values[i],node.items[0],path,options,level+1,mut budget)? }
+        },
+        "array" | "tuple" => {
+            let .List { items } = value else {
+                fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedArray }
+            }
+            if node.kind == "tuple" && items.len() != node.items.len() {
+                fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.TupleLength }
+            }
+            for i in 0..items.len() {
+                let schema = if node.kind == "array" { node.items[0] } else { node.items[i] }
+                WireShape(registry,items[i],schema,WireIndexPath(path,i),options,level+1,mut budget)?
+            }
+        },
+        "union" => {
+            if node.discriminator is .Some(name) && !(value is .Null) {
+                if !(value is .Object { .. }) {
+                    fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.ExpectedObject }
+                }
+                if !(value.get_view(name) is .Some(item) && item is .Str { .. }) {
+                    fail AdvancedWireError.InvalidValue { path:WireFieldPath(path,name),kind:.MissingDiscriminator }
+                }
+            }
+            let unsupported = false
+            for schema in node.items {
+                let matchArm = try {
+                    WireShape(registry,value,schema,path,options,level+1,mut budget)?
+                    true
+                } catch {
+                    AdvancedWireError.InvalidValue { .. } => false,
+                    AdvancedWireError.UnsupportedAnnotation => { unsupported = true; false },
+                    other => fail other,
+                }
+                if matchArm { return }
+            }
+            if unsupported { fail AdvancedWireError.UnsupportedAnnotation }
+            fail AdvancedWireError.InvalidValue { path:path.clone(),kind:.NoMatchingUnion }
+        },
+        _ => fail AdvancedWireError.InvalidCatalog,
+    }
+}
+pub fn AdvancedWireRegistry.FieldPolicy(registry: AdvancedWireRegistry, typeName: str, wireField: str) -> AdvancedWireFieldPolicy fails { AdvancedWireError } {
+    let index = registry.catalog.roots.get(typeName) ?? fail AdvancedWireError.UnknownSchema
+    for _ in 0..512 {
+        let node = registry.catalog.nodes[index]
+        if node.kind == "ref" { index = node.items[0]; continue }
+        if node.kind != "object" { fail AdvancedWireError.UnknownRecordField }
+        for field in node.fields {
+            if field.name != wireField { continue }
+            let budget: u64 = 500000
+            let nullable: Option<bool> = try {
+                WireShape(registry,std.json.Value.Null,field.schema,"",AdvancedWireOptions {},0,mut budget)?
+                .Some(true)
+            } catch {
+                AdvancedWireError.InvalidValue { .. } => .Some(false),
+                AdvancedWireError.UnsupportedAnnotation => .None,
+                other => fail other,
+            }
+            let declaredDefault: AdvancedWireDefault = if field.defaultKind is .Some(kind) {
+                if kind == "literal" { .Literal { value:field.defaultValue.clone() } }
+                else {
+                    let .Str { value:text } = field.defaultValue else { fail AdvancedWireError.InvalidCatalog }
+                    if kind == "factory" { .Factory { sourceName:text.clone() } }
+                    else { .Expression { sourceText:text.clone() } }
+                }
+            } else { .NotDeclared }
+            return AdvancedWireFieldPolicy { required:field.required,nullable:nullable,declaredDefault:move declaredDefault }
+        }
+        fail AdvancedWireError.UnknownRecordField
+    }
+    fail .ResourceLimit
+}
+pub fn AdvancedWireRegistry.ValidateValue(registry: AdvancedWireRegistry, typeName: str, value: std.json.Value,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) fails { AdvancedWireError } {
+    WireOptions(options)?
+    let index = registry.catalog.roots.get(typeName) ?? fail AdvancedWireError.UnknownSchema
+    let budget = options.maxVisits
+    WireTree(value,0,options.maxDepth,"",mut budget)?
+    if value.encode().len() > options.maxBytes { fail .ResourceLimit }
+    WireShape(registry,value,index,"",options,0,mut budget)?
+}
+pub fn AdvancedWireRegistry.Decode(registry: AdvancedWireRegistry, typeName: str, text: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> CheckedAdvancedWire fails { AdvancedWireError } {
+    WireOptions(options)?
+    WireTextBounds(text,options.maxBytes,options.maxDepth)?
+    let wire = std.json.Value.parse(text) ?? fail AdvancedWireError.InvalidJson
+    registry.ValidateValue(typeName,wire,options)?
+    CheckedAdvancedWire { typeName:typeName.clone(), original:text.clone(), wire:move wire }
+}
+pub fn CheckedAdvancedWire.Original(checked: CheckedAdvancedWire) -> str { checked.original.clone() }
+pub fn CheckedAdvancedWire.Value(checked: CheckedAdvancedWire) -> std.json.Value { checked.wire.clone() }
+pub fn CheckedAdvancedWire.Project<T: std.Json>(checked: CheckedAdvancedWire) -> T fails { AdvancedWireError } {
+    std.json.decode<T>(checked.original) ?? fail AdvancedWireError.ProjectionFailed
+}
+pub fn CheckedAdvancedWire.Presence(checked: CheckedAdvancedWire, path: Vec<AdvancedWirePathPart>) -> AdvancedWirePresence {
+    WirePresence(checked.wire,path,0)
+}
+priv fn WirePresence(value: std.json.Value, path: Vec<AdvancedWirePathPart>, index: u64) -> AdvancedWirePresence {
+    if index == path.len() {
+        if value is .Null { return .Null }
+        return .Present { value:value.clone() }
+    }
+    // Caller paths are capped at the validated tree's maximum depth.
+    if index >= 128 { return .Missing }
+    match path[index] {
+        .Field { name } => if value.get_view(name) is .Some(item) {
+            WirePresence(item,path,index+1)
+        } else { .Missing },
+        .Index { value:i } => if value is .List { items } && i < items.len() {
+            WirePresence(items[i],path,index+1)
+        } else { .Missing },
+    }
+}

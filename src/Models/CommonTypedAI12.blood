@@ -1,0 +1,230 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedMessageListParamsOrder { Asc, Desc }
+
+impl std.Json for CommonTypedMessageListParamsOrder {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Asc => std.json.put_str(mut out, mut at, "asc"),
+            .Desc => std.json.put_str(mut out, mut at, "desc"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedMessageListParamsOrder.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("asc") { return .Asc }
+        if value.as_str() == .Some("desc") { return .Desc }
+        fail std.json.Bad { at: begin, expected: "CommonTypedMessageListParamsOrder", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedMessageListParamsOrder", found: .Missing } }
+}
+
+pub struct CommonTypedEmbeddingCreateParams {
+    pub input: CommonTypedEmbeddingCreateParamsInput
+    pub model: CommonTypedEmbeddingCreateParamsModel
+    pub dimensions: Option<i64> = .None
+    pub encodingFormat: Option<CommonTypedEmbeddingCreateParamsEncodingFormat> = .None
+    pub user: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct CommonTypedEmbeddingCreateParamsWire {
+    pub input: CommonTypedEmbeddingCreateParamsInput
+    pub model: CommonTypedEmbeddingCreateParamsModel
+    @std.Json(omit_empty)
+    pub dimensions: Option<i64> = .None
+    @std.Json(rename: "encoding_format", omit_empty)
+    pub encodingFormat: Option<CommonTypedEmbeddingCreateParamsEncodingFormat> = .None
+    @std.Json(omit_empty)
+    pub user: Option<str> = .None
+}
+
+impl std.Json for CommonTypedEmbeddingCreateParams {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedEmbeddingCreateParamsWire {
+            input: x.input.clone(),
+            model: x.model.clone(),
+            dimensions: x.dimensions,
+            encodingFormat: x.encodingFormat,
+            user: x.user.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedEmbeddingCreateParams.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedEmbeddingCreateParamsWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("dimensions") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "dimensions is optional but not nullable", found: .Null } }
+        if obj.get_view("encoding_format") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "encoding_format is optional but not nullable", found: .Null } }
+        if obj.get_view("user") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "user is optional but not nullable", found: .Null } }
+        CommonTypedEmbeddingCreateParams {
+            input: wire.input,
+            model: wire.model,
+            dimensions: wire.dimensions,
+            encodingFormat: wire.encodingFormat,
+            user: wire.user,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedEmbeddingCreateParams", found: .Missing } }
+}
+
+pub enum CommonTypedEmbeddingCreateParamsInput {
+    SequenceNotStr(Vec<str>),
+    Iterable(Vec<i64>),
+    Iterable4(Vec<Vec<i64>>),
+    Str(str),
+}
+
+impl std.Json for CommonTypedEmbeddingCreateParamsInput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .SequenceNotStr(v) => v.to_json(mut out, mut at),
+            .Iterable(v) => v.to_json(mut out, mut at),
+            .Iterable4(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedEmbeddingCreateParamsInput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<Vec<str>>(raw)) is .Ok(value) { return .SequenceNotStr(move value) }
+        if (try std.json.decode<Vec<i64>>(raw)) is .Ok(value) { return .Iterable(move value) }
+        if (try std.json.decode<Vec<Vec<i64>>>(raw)) is .Ok(value) { return .Iterable4(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "CommonTypedEmbeddingCreateParamsInput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedEmbeddingCreateParamsInput", found: .Missing } }
+}
+
+pub enum CommonTypedEmbeddingCreateParamsModel {
+    EmbeddingModel(EmbeddingModel),
+    Str(str),
+}
+
+impl std.Json for CommonTypedEmbeddingCreateParamsModel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .EmbeddingModel(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedEmbeddingCreateParamsModel.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<EmbeddingModel>(raw)) is .Ok(value) { return .EmbeddingModel(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "CommonTypedEmbeddingCreateParamsModel", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedEmbeddingCreateParamsModel", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedEmbeddingCreateParamsEncodingFormat { Float, Base64 }
+
+impl std.Json for CommonTypedEmbeddingCreateParamsEncodingFormat {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Float => std.json.put_str(mut out, mut at, "float"),
+            .Base64 => std.json.put_str(mut out, mut at, "base64"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedEmbeddingCreateParamsEncodingFormat.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("float") { return .Float }
+        if value.as_str() == .Some("base64") { return .Base64 }
+        fail std.json.Bad { at: begin, expected: "CommonTypedEmbeddingCreateParamsEncodingFormat", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedEmbeddingCreateParamsEncodingFormat", found: .Missing } }
+}
+
+pub struct CommonTypedModerationCreateParams {
+    pub input: CommonTypedModerationCreateParamsInput
+    pub model: Option<CommonTypedModerationCreateParamsModel> = .None
+}
+
+@derive(std.Json)
+priv struct CommonTypedModerationCreateParamsWire {
+    pub input: CommonTypedModerationCreateParamsInput
+    @std.Json(omit_empty)
+    pub model: Option<CommonTypedModerationCreateParamsModel> = .None
+}
+
+impl std.Json for CommonTypedModerationCreateParams {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = CommonTypedModerationCreateParamsWire {
+            input: x.input.clone(),
+            model: x.model.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCreateParams.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = CommonTypedModerationCreateParamsWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("model") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "model is optional but not nullable", found: .Null } }
+        CommonTypedModerationCreateParams {
+            input: wire.input,
+            model: wire.model,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCreateParams", found: .Missing } }
+}
+
+pub enum CommonTypedModerationCreateParamsInput {
+    SequenceNotStr(Vec<str>),
+    Iterable(Vec<CommonTypedModerationMultiModalInputParam>),
+    Str(str),
+}
+
+impl std.Json for CommonTypedModerationCreateParamsInput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .SequenceNotStr(v) => v.to_json(mut out, mut at),
+            .Iterable(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCreateParamsInput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<Vec<str>>(raw)) is .Ok(value) { return .SequenceNotStr(move value) }
+        if (try std.json.decode<Vec<CommonTypedModerationMultiModalInputParam>>(raw)) is .Ok(value) { return .Iterable(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCreateParamsInput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCreateParamsInput", found: .Missing } }
+}
+
+pub enum CommonTypedModerationCreateParamsModel {
+    ModerationModel(ModerationModel),
+    Str(str),
+}
+
+impl std.Json for CommonTypedModerationCreateParamsModel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ModerationModel(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCreateParamsModel.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<ModerationModel>(raw)) is .Ok(value) { return .ModerationModel(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCreateParamsModel", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCreateParamsModel", found: .Missing } }
+}

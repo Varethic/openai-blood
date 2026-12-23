@@ -13,15 +13,15 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.12.0)
+## Verified coverage (v0.13.0)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
 | Pinned generated HTTP methods | 429/429, 427 distinct method/path pairs | Typed subsets and mock-tested dispatch, not full shape or behavior. |
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
-| Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,021 direct named mappings + 152 documented alternate representations; 79 unreconciled, not necessarily absent. No field-level equivalence claim. |
-| Test gates | 2,565/2,565 offline native SDK and 2/2 external consumer | No general live provider or audited native TLS/WebSocket test. |
+| Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,134 direct named mappings + 99 documented alternate representations; 19 unreconciled, not necessarily absent. No field-level equivalence claim. |
+| Test gates | 3,958/3,958 offline native SDK and 6/6 external consumer | No general live provider or audited native TLS/WebSocket test. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable

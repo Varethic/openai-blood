@@ -1,0 +1,306 @@
+namespace openai
+
+/// Schema-strict wire operations are additive; the existing convenience
+/// methods remain useful for providers with older response schemas.
+pub fn PrepareTypedChatCompletion(params: CommonTypedCompletionCreateParamsNonStreaming) -> PreparedRequest<CommonTypedChatCompletion> {
+    PreparedRequest<CommonTypedChatCompletion> {
+        method: http.Method.Post,
+        path: "/chat/completions",
+        body: .Json { data: std.json.encode(params) },
+    }
+}
+
+pub fn CreateTypedChatCompletion(config: SdkConfig, params: CommonTypedCompletionCreateParamsNonStreaming) -> CommonTypedChatCompletion needs { http.Client } fails { SdkError } {
+    PrepareTypedChatCompletion(params).Send(config)?
+}
+
+pub fn PrepareTypedChatStream(params: CommonTypedCompletionCreateParamsStreaming) -> PreparedRequest<CommonTypedChatCompletionChunk> {
+    PreparedRequest<CommonTypedChatCompletionChunk> {
+        method: http.Method.Post,
+        path: "/chat/completions",
+        body: .Json { data: std.json.encode(params) },
+        headers: [QueryParam { name: "Accept", value: "text/event-stream" }],
+    }
+}
+
+pub fn StreamPreparedTypedChatCompletion(op: PreparedRequest<CommonTypedChatCompletionChunk>, config: SdkConfig, onChunk: |CommonTypedChatCompletionChunk| -> bool fails E) -> bool needs { http.Client } fails { SdkError, E } {
+    let opened = op.Open(config)?
+    let (_, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    if headers.get("Content-Type") is .Some(kind) {
+        let parts=std.text.ascii_lower_str(kind).split(";")
+        if parts[0].trim()!="text/event-stream" { fail .InvalidResponse }
+    }
+    let parser = http.SseParser.new()
+    loop {
+        let part = try { http.Client.read_body(mut handle, 16384)? } catch { _ => fail SdkError.Transport }
+        let offset: u64 = 0
+        loop {
+            let event = try { parser.step(part.data.view_of(), mut offset)? } catch { _ => fail SdkError.InvalidResponse }
+            let .Some(item) = event else { break }
+            if item.data == "[DONE]" { return true }
+            let chunk = try { std.json.decode<CommonTypedChatCompletionChunk>(item.data)? } catch { _ => fail SdkError.InvalidResponse }
+            if !onChunk(chunk)? { return false }
+        }
+        if part.done { fail .InvalidResponse }
+    }
+}
+
+pub fn StreamTypedChatCompletion(config: SdkConfig, params: CommonTypedCompletionCreateParamsStreaming, onChunk: |CommonTypedChatCompletionChunk| -> bool fails E) -> bool needs { http.Client } fails { SdkError, E } {
+    StreamPreparedTypedChatCompletion(PrepareTypedChatStream(params), config, onChunk)?
+}
+
+pub fn PrepareRetrieveTypedChatCompletion(id: str) -> PreparedRequest<CommonTypedChatCompletion> fails { SdkError } {
+    PreparedRequest<CommonTypedChatCompletion> { method: http.Method.Get, path: ChatCompletionPath(id)? }
+}
+
+pub fn RetrieveTypedChatCompletion(config: SdkConfig, id: str) -> CommonTypedChatCompletion needs { http.Client } fails { SdkError } {
+    PrepareRetrieveTypedChatCompletion(id)?.Send(config)?
+}
+
+pub fn PrepareUpdateTypedChatCompletion(id: str, params: CommonTypedCompletionUpdateParams) -> PreparedRequest<CommonTypedChatCompletion> fails { SdkError } {
+    PreparedRequest<CommonTypedChatCompletion> {
+        method: http.Method.Post, path: ChatCompletionPath(id)?,
+        body: .Json { data: std.json.encode(params) },
+    }
+}
+
+pub fn UpdateTypedChatCompletion(config: SdkConfig, id: str, params: CommonTypedCompletionUpdateParams) -> CommonTypedChatCompletion needs { http.Client } fails { SdkError } {
+    PrepareUpdateTypedChatCompletion(id, params)?.Send(config)?
+}
+
+pub fn PrepareDeleteTypedChatCompletion(id: str) -> PreparedRequest<CommonTypedChatCompletionDeleted> fails { SdkError } {
+    PreparedRequest<CommonTypedChatCompletionDeleted> { method: http.Method.Delete, path: ChatCompletionPath(id)? }
+}
+
+pub fn DeleteTypedChatCompletion(config: SdkConfig, id: str) -> CommonTypedChatCompletionDeleted needs { http.Client } fails { SdkError } {
+    PrepareDeleteTypedChatCompletion(id)?.Send(config)?
+}
+
+/// The pinned Python SyncCursorPage derives its next cursor from the
+/// final data item when has_more is absent; the raw response extension
+/// fields are available via SendRaw on the prepared operation.
+@derive(std.Json)
+pub struct CommonTypedCursorPage<T> {
+    pub data: Vec<T>
+    @std.Json(rename: "has_more")
+    pub hasMore: Option<bool> = .None
+    @std.Json(rename: "first_id")
+    pub firstId: Option<str> = .None
+    @std.Json(rename: "last_id")
+    pub lastId: Option<str> = .None
+    pub object: Option<str> = .None
+}
+
+priv fn CommonTypedPageLimit(value: Option<i64>) -> Option<u64> fails { SdkError } {
+    if value is .Some(n) {
+        if n <= 0 { fail .InvalidRequest }
+        return .Some(n.to_u64())
+    }
+    .None
+}
+
+pub fn PrepareListTypedChatCompletions(params: CommonTypedCompletionListParams) -> PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletion>> fails { SdkError } {
+    let order: Option<ChatSortOrder> = match params.order {
+        .Some(.Asc) => .Some(.Ascending),
+        .Some(.Desc) => .Some(.Descending),
+        .None => .None,
+    }
+    let metadata: Option<Map<str,str>> = match params.metadata {
+        .Value(value) => .Some(value.value.clone()),
+        _ => .None,
+    }
+    let query = BuildChatCompletionListQuery(ChatCompletionListRequest {
+        after: params.after.clone(),
+        limit: CommonTypedPageLimit(params.limit)?,
+        order,
+        model: params.model.clone(),
+        metadata,
+    })?
+    PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletion>> { method: http.Method.Get, path: "/chat/completions", query }
+}
+
+pub fn ListTypedChatCompletions(config: SdkConfig, params: CommonTypedCompletionListParams) -> CommonTypedCursorPage<CommonTypedChatCompletion> needs { http.Client } fails { SdkError } {
+    PrepareListTypedChatCompletions(params)?.Send(config)?
+}
+
+pub fn PrepareListTypedChatCompletionMessages(id: str, params: CommonTypedMessageListParams) -> PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletionStoreMessage>> fails { SdkError } {
+    let path = ChatCompletionPath(id)?
+    let order: Option<ChatSortOrder> = match params.order {
+        .Some(.Asc) => .Some(.Ascending),
+        .Some(.Desc) => .Some(.Descending),
+        .None => .None,
+    }
+    let query = ChatPageQuery(params.after, CommonTypedPageLimit(params.limit)?, order)?
+    PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletionStoreMessage>> { method: http.Method.Get, path: "$path/messages", query }
+}
+
+pub fn ListTypedChatCompletionMessages(config: SdkConfig, id: str, params: CommonTypedMessageListParams) -> CommonTypedCursorPage<CommonTypedChatCompletionStoreMessage> needs { http.Client } fails { SdkError } {
+    PrepareListTypedChatCompletionMessages(id, params)?.Send(config)?
+}
+
+/// Keep the original prepared request and its per-call options; replace
+/// only the `after` cursor as pages are received. No repeated cursor requests.
+pub struct CommonTypedCursorPager<T> {
+    priv request: PreparedRequest<CommonTypedCursorPage<T>>
+    priv seen: Vec<str>
+    priv done: bool = false
+}
+
+pub fn StartTypedCommonPager<T>(request: PreparedRequest<CommonTypedCursorPage<T>>) -> CommonTypedCursorPager<T> {
+    let seen: Vec<str> = []
+    for param in request.query {
+        if param.name == "after" { seen.push(param.value.clone()) }
+    }
+    CommonTypedCursorPager<T> { request: request.clone(), seen }
+}
+
+pub fn CommonTypedCursorPager.NextPage<T: std.Json>(mut pager: CommonTypedCursorPager<T>, config: SdkConfig, getId: T -> str) -> Option<CommonTypedCursorPage<T>> needs { http.Client } fails { SdkError } {
+    if pager.done { return .None }
+    let page = pager.request.Send(config)?
+    if page.hasMore == .Some(false) || page.data.is_empty() {
+        pager.done = true
+        return .Some(page)
+    }
+    let cursor = getId(page.data[page.data.len()-1])
+    if cursor.is_empty() { pager.done = true; return .Some(page) }
+    for prior in pager.seen {
+        if prior == cursor { fail .InvalidResponse }
+    }
+    let query: Vec<QueryParam> = []
+    for param in pager.request.query {
+        if param.name != "after" { query.push(param.clone()) }
+    }
+    query.push(QueryParam { name:"after", value:cursor.clone() })
+    pager.seen.push(cursor)
+    pager.request.query = move query
+    .Some(page)
+}
+
+pub fn CommonTypedCursorPager.Walk<T: std.Json>(mut pager: CommonTypedCursorPager<T>, config: SdkConfig, getId: T -> str, onItem: |T| -> bool fails E) -> bool needs { http.Client } fails { SdkError, E } {
+    loop {
+        let .Some(page) = pager.NextPage(config,getId)? else { return true }
+        for item in page.data {
+            if !onItem(item)? { return false }
+        }
+    }
+}
+
+pub fn PaginateTypedChatCompletions(params: CommonTypedCompletionListParams) -> CommonTypedCursorPager<CommonTypedChatCompletion> fails { SdkError } {
+    StartTypedCommonPager(PrepareListTypedChatCompletions(params)?)
+}
+
+pub fn PaginateTypedChatCompletionMessages(id: str, params: CommonTypedMessageListParams) -> CommonTypedCursorPager<CommonTypedChatCompletionStoreMessage> fails { SdkError } {
+    StartTypedCommonPager(PrepareListTypedChatCompletionMessages(id,params)?)
+}
+
+/// Mirrors the pinned SDK's omitted encoding default (base64 on the
+/// wire, normalize to numeric values on typed Send). Explicit base64
+/// remains a base64 vector; raw/open never decode response bytes.
+pub struct TypedEmbeddingPlan {
+    pub request: PreparedRequest<EmbeddingResponse>
+    priv normalizeImplicit: bool
+}
+
+pub fn PrepareTypedEmbedding(params: CommonTypedEmbeddingCreateParams) -> TypedEmbeddingPlan {
+    let omitted = params.encodingFormat.is_none()
+    let request = params.clone()
+    if omitted { request.encodingFormat = .Some(.Base64) }
+    TypedEmbeddingPlan {
+        request: PreparedRequest<EmbeddingResponse> {
+            method: http.Method.Post, path: "/embeddings",
+            body: .Json { data: std.json.encode(request) },
+        },
+        normalizeImplicit: omitted,
+    }
+}
+
+priv fn NormalizeTypedEmbedding(value: EmbeddingResponse) -> EmbeddingResponse fails { SdkError } {
+    let data: Vec<Embedding> = []
+    if value.data.is_empty() { fail .InvalidResponse }
+    for item in value.data {
+        data.push(Embedding {
+            embedding: .Floats { values: item.embedding.GetFloats()? },
+            index:item.index, objectType:item.objectType.clone(),
+        })
+    }
+    EmbeddingResponse { data, model:value.model.clone(), objectType:value.objectType.clone(), usage:value.usage }
+}
+
+pub fn TypedEmbeddingPlan.Send(plan: TypedEmbeddingPlan, config: SdkConfig) -> EmbeddingResponse needs { http.Client } fails { SdkError } {
+    let value = plan.request.Send(config)?
+    if plan.normalizeImplicit { return NormalizeTypedEmbedding(value)? }
+    value
+}
+
+pub fn TypedEmbeddingPlan.SendRaw(plan: TypedEmbeddingPlan, config: SdkConfig) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    plan.request.SendRaw(config)?
+}
+
+pub fn TypedEmbeddingPlan.Open(plan: TypedEmbeddingPlan, config: SdkConfig) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    plan.request.Open(config)?
+}
+
+pub fn TypedEmbeddingPlan.SendDetailed(plan: TypedEmbeddingPlan, config: SdkConfig) -> EmbeddingResponse needs { http.Client } fails { PreparedFailure } {
+    let response=plan.request.SendRawDetailed(config)?
+    let value=try { response.json<EmbeddingResponse>()? } catch {
+        _ => fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}
+    }
+    if plan.normalizeImplicit {
+        return try { NormalizeTypedEmbedding(value)? } catch {
+            _ => fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}
+        }
+    }
+    value
+}
+
+pub fn TypedEmbeddingPlan.WithOptions(plan: TypedEmbeddingPlan, options: RequestOptions) -> TypedEmbeddingPlan fails { SdkError } {
+    TypedEmbeddingPlan { request:plan.request.WithOptions(options)?, normalizeImplicit:plan.normalizeImplicit }
+}
+
+pub fn CreateTypedEmbedding(config: SdkConfig, params: CommonTypedEmbeddingCreateParams) -> EmbeddingResponse needs { http.Client } fails { SdkError } {
+    PrepareTypedEmbedding(params).Send(config)?
+}
+
+pub fn ToTypedEmbeddingFloats(value: EmbeddingResponse) -> CommonTypedCreateEmbeddingResponse fails { SdkError } {
+    let normalized = NormalizeTypedEmbedding(value)?
+    try { std.json.decode<CommonTypedCreateEmbeddingResponse>(std.json.encode(normalized))? } catch { _ => fail SdkError.InvalidResponse }
+}
+
+pub fn CreateTypedEmbeddingFloats(config: SdkConfig, params: CommonTypedEmbeddingCreateParams) -> CommonTypedCreateEmbeddingResponse needs { http.Client } fails { SdkError } {
+    ToTypedEmbeddingFloats(CreateTypedEmbedding(config,params)?)?
+}
+
+pub fn PrepareTypedModeration(params: CommonTypedModerationCreateParams) -> PreparedRequest<CommonTypedModerationCreateResponse> {
+    PreparedRequest<CommonTypedModerationCreateResponse> {
+        method:http.Method.Post, path:"/moderations",
+        body:.Json { data:std.json.encode(params) },
+    }
+}
+
+pub fn CreateTypedModeration(config: SdkConfig, params: CommonTypedModerationCreateParams) -> CommonTypedModerationCreateResponse needs { http.Client } fails { SdkError } {
+    PrepareTypedModeration(params).Send(config)?
+}
+
+@derive(std.Json)
+pub struct CommonTypedModelPage {
+    pub data: Vec<CommonTypedModel>
+    pub object: str
+}
+
+pub fn PrepareListTypedModels() -> PreparedRequest<CommonTypedModelPage> {
+    PreparedRequest<CommonTypedModelPage> { method:http.Method.Get,path:"/models" }
+}
+
+pub fn ListTypedModels(config: SdkConfig) -> CommonTypedModelPage needs { http.Client } fails { SdkError } {
+    PrepareListTypedModels().Send(config)?
+}
+
+pub fn PrepareRetrieveTypedModel(modelId: str) -> PreparedRequest<CommonTypedModel> fails { SdkError } {
+    let id=EncodePathSegment(modelId)?
+    PreparedRequest<CommonTypedModel> { method:http.Method.Get,path:"/models/$id" }
+}
+
+pub fn RetrieveTypedModel(config: SdkConfig, modelId: str) -> CommonTypedModel needs { http.Client } fails { SdkError } {
+    PrepareRetrieveTypedModel(modelId)?.Send(config)?
+}

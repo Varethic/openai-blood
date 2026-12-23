@@ -1,0 +1,202 @@
+namespace sdkclienttest
+
+@derive(std.Json)
+priv struct SdkClientFixture { pub id: str }
+
+priv fn Config() -> openai.SdkConfig {
+    openai.SdkConfig {apiKey:"fixture-only",baseUrl:"https://example.test/v1",organization:.Some("original-org")}
+}
+priv fn GetOp() -> openai.PreparedRequest<SdkClientFixture> { openai.PreparedRequest<SdkClientFixture> {method:.Get,path:"/models"} }
+priv fn Reply(status: u16) -> http.StubReply {
+    .Ok {status,body:std.bytes.of_str(if status==200 {r#"{"id":"fixture-model"}"#} else {r#"{"error":{"code":"fixture","message":"try later"}}"#})}
+}
+
+priv layer SdkClientScripted(move replies: Vec<http.StubReply>): http.Client needs { http.Client,http.ClientStubCtrl } {
+    fn open(req: http.ClientRequest) -> http.OpenedResponse fails { http.ClientError } {
+        let n=http.ClientStubCtrl.request_count()
+        if http.ClientStubCtrl.open_body_count()!=0 {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"previous handle not closed"}}}
+        if n<replies.len() {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.set_default_reply(.Some(replies[n].clone()))
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "SdkClientBuildUsesCompatibilityDefaultTimeoutAndAccurateIdentity" {
+    let client = openai.NewSdkClient(Config())?
+    assert client.retryPolicy.maxRetries == 2 && !client.retryPolicy.retryNonIdempotent
+    let req = client.Build(GetOp())?
+    assert req.timeout.connect_ms==5000 && req.timeout.headers_ms==600_000 && req.timeout.total_ms==0 && req.timeout.idle_ms==600_000
+    assert req.headers.get("Authorization")==.Some("Bearer fixture-only")
+    assert req.headers.get("OpenAI-Organization")==.Some("original-org")
+    assert req.headers.get("User-Agent")==.Some("openai-blood/${openai.SdkVersion}")
+    assert req.headers.get("X-Stainless-Lang")==.Some("blood")
+    assert req.headers.get("X-Stainless-Package-Version")==.Some(openai.SdkVersion)
+    assert req.headers.get("X-Stainless-Async")==.Some("false")
+    assert req.headers.get("X-Stainless-Retry-Count")==.Some("0")
+    assert req.headers.get("X-Stainless-Read-Timeout")==.Some("600")
+}
+
+test "SdkClientCopiesMergeOrReplaceDefaultsAndClearExplicitSettings" {
+    let initial = openai.NewSdkClient(Config())?.WithOptions(openai.SdkClientOptions {
+        defaultHeaders:[openai.QueryParam {name:"X-Custom",value:"keep"},openai.QueryParam {name:"User-Agent",value:"mine"}],
+        defaultQuery:[openai.QueryParam {name:"limit",value:"10"},openai.QueryParam {name:"scope",value:"old"}],
+        project:.Set("old-project"),
+    })?
+    let copy = initial.WithOptions(openai.SdkClientOptions {
+        apiKey:.Some("other-fixture"),baseUrl:.Some("https://alternate.test/v2"),
+        organization:.Clear,project:.Set("new-project"),maxRetries:.Some(0),
+        defaultHeaders:[openai.QueryParam {name:"x-custom",value:"new"}],
+        defaultQuery:[openai.QueryParam {name:"limit",value:"2"}],
+    })?
+    let original = initial.Build(GetOp())?
+    let changed = copy.Build(GetOp())?
+    assert original.url=="https://example.test/v1/models?limit=10&scope=old"
+    assert changed.url=="https://alternate.test/v2/models?scope=old&limit=2"
+    assert original.headers.get("Authorization")==.Some("Bearer fixture-only")
+    assert changed.headers.get("Authorization")==.Some("Bearer other-fixture")
+    assert original.headers.get("OpenAI-Organization")==.Some("original-org")
+    assert changed.headers.get("OpenAI-Organization").is_none() && changed.headers.get("OpenAI-Project")==.Some("new-project")
+    assert changed.headers.get("X-Custom")==.Some("new") && changed.headers.get("User-Agent")==.Some("mine")
+    let replaced = copy.WithOptions(openai.SdkClientOptions {setDefaultHeaders:.Some([]),setDefaultQuery:.Some([]),timeout:.Clear,project:.Clear})?
+    let reset = replaced.Build(GetOp())?
+    assert reset.url=="https://alternate.test/v2/models" && reset.headers.get("X-Custom").is_none()
+    assert reset.headers.get("OpenAI-Project").is_none() && reset.timeout.idle_ms==0 && reset.headers.get("x-stainless-read-timeout").is_none()
+    assert reset.headers.get("User-Agent")==.Some("openai-blood/${openai.SdkVersion}")
+    assert (try copy.WithOptions(openai.SdkClientOptions {setDefaultHeaders:.Some([]),defaultHeaders:[openai.QueryParam {name:"User-Agent",value:"ambiguous"}]})) is .Err(openai.SdkError.InvalidRequest)
+    assert (try copy.WithOptions(openai.SdkClientOptions {defaultQuery:[openai.QueryParam {name:"a",value:"b"}],setDefaultQuery:.Some([])})) is .Err(openai.SdkError.InvalidRequest)
+}
+
+test "SdkClientPerCallOmissionsTimeoutQueryOverrideAndMetadataOptOut" {
+    let client = openai.NewSdkClient(Config())?
+    let options = openai.SdkCallOptions {
+        request:openai.RequestOptions {
+            timeout:.Some(http.ClientTimeout {connect_ms:100,headers_ms:1234,total_ms:10_000,idle_ms:1250}),
+            omitDefaultHeaders:["x-stainless-retry-count","User-Agent"],
+            headers:[openai.QueryParam {name:"X-Custom-Extension",value:"yes"}],
+        },
+        structuredQuery:.Some(std.json.decode<std.json.Value>(r#"{"include":["a","b"]}"#)?),
+    }
+    let req = client.Build(GetOp(),options)?
+    assert req.url=="https://example.test/v1/models?include%5B%5D=a&include%5B%5D=b"
+    assert req.headers.get("X-Stainless-Read-Timeout")==.Some("1.25")
+    assert req.headers.get("X-Stainless-Retry-Count").is_none() && req.headers.get("User-Agent").is_none()
+    assert req.headers.get("X-Custom-Extension")==.Some("yes")
+    assert req.timeout.connect_ms==100 && req.timeout.idle_ms==1250
+    let opted = client.WithOptions(openai.SdkClientOptions {includeClientHeaders:.Some(false),allowCustomHeaders:.Some(false)})?
+    let raw = opted.Build(GetOp())?
+    assert raw.headers.get("X-Stainless-Lang").is_none() && raw.headers.get("User-Agent").is_none()
+    assert (try opted.Build(GetOp(),options)) is .Err(openai.SdkError.InvalidRequest)
+}
+
+test "SdkClientAutomaticSafeRetriesAndPerAttemptCountUseInjectedClock" {
+    let policy = openai.OpenAIRetryPolicy {jitter:false,maxElapsedMs:60000}
+    let client = openai.NewSdkClient(Config())?.WithOptions(openai.SdkClientOptions {retryPolicy:.Some(policy)})?
+    let replies: Vec<http.StubReply>=[Reply(503),Reply(429),Reply(200)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkClientScripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+        assert client.Send(GetOp())?.id=="fixture-model"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==3
+        for i in 0..3u64 { assert requests[i].headers.get("X-Stainless-Retry-Count")==.Some("$i") }
+        assert std.sim.ClockCtrl.sleeps()==2 && std.sim.ClockCtrl.peek_ns()==1_500_000_000
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "SdkClientCountOverridesAndMutatingSafetyRemainExplicit" {
+    let client=openai.NewSdkClient(Config())?
+    let post=openai.PreparedRequest<SdkClientFixture> {method:.Post,path:"/models",body:.Json {data:"{}"}}
+    let replies: Vec<http.StubReply>=[Reply(503),Reply(200)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkClientScripted(replies.clone()),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try client.Send(post)) is .Err(.Status {..})
+        assert http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.sleeps()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkClientScripted(replies.clone()),std.sim.SimClockStore,std.sim.SimClock} {
+        let opts=openai.SdkCallOptions {maxRetries:.Some(0)}
+        assert (try client.Send(GetOp(),opts)) is .Err(.Status {..})
+        assert http.ClientStubCtrl.request_count()==1
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkClientScripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+        let policy=openai.OpenAIRetryPolicy {retryNonIdempotent:true,jitter:false}
+        let opts=openai.SdkCallOptions {retryPolicy:.Some(policy)}
+        assert (try client.Send(post,opts)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+        let keyed=post.WithOptions(openai.RequestOptions {headers:[openai.QueryParam {name:"Idempotency-Key",value:"fixture-operation"}]})?
+        assert client.Send(keyed,opts)?.id=="fixture-model"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[0].headers.get("Idempotency-Key")==requests[1].headers.get("Idempotency-Key")
+        assert requests[0].body==requests[1].body
+    }
+}
+
+test "SdkClientExplicitRetryCountAndHeaderOmissionDoNotAlterRetryPolicy" {
+    let client=openai.NewSdkClient(Config())?
+    let replies: Vec<http.StubReply>=[Reply(503),Reply(200)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkClientScripted(replies.clone()),std.sim.SimClockStore,std.sim.SimClock} {
+        let opts=openai.SdkCallOptions {request:openai.RequestOptions {headers:[openai.QueryParam {name:"X-Stainless-Retry-Count",value:"caller"}]}}
+        assert client.Send(GetOp(),opts)?.id=="fixture-model"
+        for req in http.ClientStubCtrl.requests() { assert req.headers.get("X-Stainless-Retry-Count")==.Some("caller") }
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkClientScripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+        let opts=openai.SdkCallOptions {request:openai.RequestOptions {omitDefaultHeaders:["X-Stainless-Retry-Count"]}}
+        assert client.Send(GetOp(),opts)?.id=="fixture-model"
+        for req in http.ClientStubCtrl.requests() { assert req.headers.get("X-Stainless-Retry-Count").is_none() }
+    }
+}
+
+test "SdkClientOpenedResponseRetainsOwnershipAfterRetry" {
+    let client=openai.NewSdkClient(Config())?
+    let replies: Vec<http.StubReply>=[Reply(503),Reply(200)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),SdkClientScripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+        let opened=client.Open(GetOp())?
+        let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+        assert status==200 && http.ClientStubCtrl.open_body_count()==1 && http.ClientStubCtrl.request_count()==2
+        let got=try http.Client.read_body(mut handle,4)
+        http.Client.close_body_quiet(move handle)
+        let .Ok(chunk)=got else {assert false;return}
+        assert chunk.data.len()==4 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "SdkClientExplicitEnvironmentInitializationUsesOnlyInjectedVariables" {
+    let entries:Vec<(str,str)>=[("OPENAI_API_KEY","fixture-session"),("OPENAI_BASE_URL","https://env.example/v1"),("OPENAI_PROJECT_ID","env-project"),("Token","ignored")]
+    let env=std.sys.EnvMap.from(entries)?
+    provide {std.sys.Env.Fixed(move env)} {
+        let client=openai.SdkClientFromEnvironment()?
+        let req=client.Build(GetOp())?
+        assert req.url=="https://env.example/v1/models" && req.headers.get("Authorization")==.Some("Bearer fixture-session")
+        assert req.headers.get("OpenAI-Project")==.Some("env-project") && req.timeout.idle_ms==600_000
+    }
+    provide {std.sys.Env.Empty} {
+        assert (try openai.SdkClientFromEnvironment()) is .Err(openai.SdkError.InvalidConfig)
+    }
+}
+
+test "SdkClientRegionalRoutingConflictAndCrossOriginCredentialGuard" {
+    let regions: Vec<(openai.DataResidency,str,str)> = [(.Global,"global","https://api.openai.com/v1"),(.US,"us","https://us.api.openai.com/v1"),(.EU,"eu","https://eu.api.openai.com/v1"),(.AE,"ae","https://ae.api.openai.com/v1"),(.AU,"au","https://au.api.openai.com/v1"),(.IN,"in","https://in.api.openai.com/v1"),(.JP,"jp","https://jp.api.openai.com/v1")]
+    for (residency,wire,base) in regions {
+        assert std.json.encode(residency)=="\"$wire\""
+        assert std.json.decode<openai.DataResidency>("\"$wire\"")?==residency
+        let client=openai.NewRegionalSdkClient("fixture-regional",residency)?
+        assert client.Build(GetOp())?.url=="$base/models"
+    }
+    let original=openai.NewSdkClient(Config())?
+    let same=original.WithOptions(openai.SdkClientOptions {baseUrl:.Some("https://EXAMPLE.TEST:443/v2")})?
+    assert same.Build(GetOp())?.headers.get("Authorization")==.Some("Bearer fixture-only")
+    for base in ["https://example.test:444/v1","https://example.test.evil.invalid/v1","https://new.test/v1"] {
+        assert (try original.WithOptions(openai.SdkClientOptions {baseUrl:.Some(base.clone())})) is .Err(openai.SdkError.InvalidConfig)
+    }
+    assert (try original.WithOptions(openai.SdkClientOptions {baseUrl:.Some("https://new.test/v1"),dataResidency:.Some(.EU),apiKey:.Some("fixture") })) is .Err(openai.SdkError.InvalidRequest)
+    assert (try original.WithOptions(openai.SdkClientOptions {dataResidency:.Some(.EU)})) is .Err(openai.SdkError.InvalidConfig)
+    let copy=original.WithOptions(openai.SdkClientOptions {apiKey:.Some("region-fixture"),dataResidency:.Some(.EU)})?
+    assert copy.Build(GetOp())?.url=="https://eu.api.openai.com/v1/models"
+    assert copy.Build(GetOp())?.headers.get("Authorization")==.Some("Bearer region-fixture")
+    assert original.Build(GetOp())?.url=="https://example.test/v1/models"
+    assert "$original"=="OpenAI([redacted])" && "${original.configuration}"=="SdkConfig([redacted])"
+    let options=openai.SdkClientOptions {apiKey:.Some("redacted-fixture")}
+    assert "$options"=="OpenAI client options ([redacted])"
+}

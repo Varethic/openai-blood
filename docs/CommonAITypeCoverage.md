@@ -2,6 +2,8 @@
 
 This is a name-to-Blood-model crosswalk for the pinned [OpenAI Python API-index Chat exports](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73/src/openai/types/chat) and common [root exported types](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73/src/openai/types) associated with the Chat Completions, Embeddings and Moderations endpoints. All 37 indexed Chat type names map to an explicit Blood record, tagged choice, or accessor. This mapping does **not** establish exact Pydantic model semantics, all null/omission distinctions, every nested JSON schema or live service behavior.
 
+For the newer strict pinned schemas, including source-qualified direct bindings, exact request field presence, typed nested unions and strict prepared operations, see [CommonTypedAI.md](CommonTypedAI.md) and [CommonTypedAI.json](CommonTypedAI.json). The tables below retain the original convenience representations.
+
 ## Chat exports (37)
 
 | Pinned Python type | Blood representation | Coverage notes |

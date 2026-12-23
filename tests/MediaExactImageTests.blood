@@ -1,0 +1,21 @@
+namespace openai
+
+test "ExactImagesResponseAcceptsPinnedFormatQualityAndNestedUsage" {
+    CheckExactMediaFixture<ExactMediaImagesResponse>(r#"{"created":1,"background":"opaque","data":[{"b64_json":"AQ==","encrypted_edit_state":null,"url":null}],"model":"new-provider-model","output_format":"svg","quality":"max","safety_identifier":null,"size":"experimental-size","svg_usage":{"input_tokens":7,"model":"fixture","output_tokens":8,"reasoning_tokens":1,"total_tokens":15},"usage":{"input_tokens":7,"input_tokens_details":{"image_tokens":4,"text_tokens":3},"output_tokens":8,"total_tokens":15,"output_tokens_details":{"image_tokens":8,"text_tokens":0}}}"#,["created"],[ExactMediaMutation {key:"background",json:r#""auto""#}, ExactMediaMutation {key:"output_format",json:r#""bmp""#}, ExactMediaMutation {key:"quality",json:r#""auto""#}, ExactMediaMutation {key:"usage",json:r#"{"input_tokens":7,"input_tokens_details":{"image_tokens":1},"output_tokens":8,"total_tokens":15,"output_tokens_details":{"image_tokens":8,"text_tokens":0}}"#}, ExactMediaMutation {key:"svg_usage",json:r#"{"input_tokens":7,"model":"fixture","output_tokens":8,"reasoning_tokens":null,"total_tokens":15}"#}])?
+}
+
+test "ExactGenerationImagePartialBranch" {
+    CheckExactMediaFixture<ExactMediaGeneratedImageEvent>(r#"{"b64_json":"AQ==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"new-provider-size","type":"image_generation.partial_image","partial_image_index":0}"#,["b64_json","background","created_at","output_format","quality","size","type","partial_image_index"],[ExactMediaMutation {key:"type",json:r#""image.unknown""#}, ExactMediaMutation {key:"output_format",json:r#""gif""#}, ExactMediaMutation {key:"background",json:r#""wrong""#}, ExactMediaMutation {key:"quality",json:r#""standard""#}])?
+}
+
+test "ExactGenerationImageCompletionBranch" {
+    CheckExactMediaFixture<ExactMediaGeneratedImageEvent>(r#"{"b64_json":"AQ==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"new-provider-size","type":"image_generation.completed","usage":{"input_tokens":7,"input_tokens_details":{"image_tokens":4,"text_tokens":3},"output_tokens":8,"total_tokens":15},"model":null,"safety_identifier":null}"#,["type","b64_json","background","created_at","output_format","quality","size","usage"],[ExactMediaMutation {key:"output_format",json:r#""svg""#}, ExactMediaMutation {key:"quality",json:r#""hd""#}, ExactMediaMutation {key:"usage",json:r#"{"input_tokens":7,"input_tokens_details":{"image_tokens":6},"output_tokens":8,"total_tokens":15}"#}])?
+}
+
+test "ExactEditImagePartialBranch" {
+    CheckExactMediaFixture<ExactMediaEditedImageEvent>(r#"{"b64_json":"AQ==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"new-provider-size","type":"image_edit.partial_image","partial_image_index":0}"#,["b64_json","background","created_at","output_format","quality","size","type","partial_image_index"],[ExactMediaMutation {key:"type",json:r#""image.unknown""#}, ExactMediaMutation {key:"output_format",json:r#""gif""#}, ExactMediaMutation {key:"background",json:r#""wrong""#}, ExactMediaMutation {key:"quality",json:r#""standard""#}])?
+}
+
+test "ExactEditImageCompletionBranch" {
+    CheckExactMediaFixture<ExactMediaEditedImageEvent>(r#"{"b64_json":"AQ==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"new-provider-size","type":"image_edit.completed","usage":{"input_tokens":7,"input_tokens_details":{"image_tokens":4,"text_tokens":3},"output_tokens":8,"total_tokens":15},"model":null,"safety_identifier":null}"#,["type","b64_json","background","created_at","output_format","quality","size","usage"],[ExactMediaMutation {key:"output_format",json:r#""svg""#}, ExactMediaMutation {key:"quality",json:r#""hd""#}, ExactMediaMutation {key:"usage",json:r#"{"input_tokens":7,"input_tokens_details":{"image_tokens":6},"output_tokens":8,"total_tokens":15}"#}])?
+}

@@ -1,0 +1,41 @@
+namespace openai
+
+pub enum CheckedAdvancedCallError {
+    Request { error: SdkError },
+    Wire { error: AdvancedWireError },
+    NotJsonBody,
+}
+// Validate the actual encoded JSON body without sending it. Query/path parameters are separate.
+pub fn AdvancedCall.CheckJsonBody(call: AdvancedCall, registry: AdvancedWireRegistry, typeName: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> CheckedAdvancedWire fails { CheckedAdvancedCallError } {
+    let .Json { data } = call.payload else { fail .NotJsonBody }
+    try { registry.Decode(typeName,data,options)? }
+    catch { e => fail CheckedAdvancedCallError.Wire { error:e } }
+}
+// The checked response retains original bytes and extras; never log it, since it may contain secrets.
+pub fn AdvancedCall.DecodeChecked(call: AdvancedCall, registry: AdvancedWireRegistry, typeName: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> CheckedAdvancedWire
+    needs { http.Client } fails { CheckedAdvancedCallError } {
+    try { WireOptions(options)? }
+    catch { e => fail CheckedAdvancedCallError.Wire { error:e } }
+    if !registry.Contains(typeName) { fail .Wire { error: .UnknownSchema } }
+    let opened = try { call.Open()? }
+                 catch { e => fail CheckedAdvancedCallError.Request { error:e } }
+    let (_, _, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let bytes = std.bytes.Bytes.new()
+    loop {
+        let remaining = options.maxBytes - bytes.len()
+        let readSize = std.num.min<u64>(remaining+1,16384)
+        let chunk = try { http.Client.read_body(mut handle,readSize)? }
+                    catch { _ => fail CheckedAdvancedCallError.Request { error:.Transport } }
+        if chunk.data.len() > remaining { fail .Wire { error:.ResourceLimit } }
+        bytes.push_bytes(chunk.data.view_of())
+        if chunk.done { break }
+        if chunk.data.is_empty() { fail .Request { error:.Transport } }
+    }
+    let text = try { bytes.to_str()? }
+               catch { _ => fail CheckedAdvancedCallError.Request { error:.InvalidResponse } }
+    try { registry.Decode(typeName,text,options)? }
+    catch { e => fail CheckedAdvancedCallError.Wire { error:e } }
+}

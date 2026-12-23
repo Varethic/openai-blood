@@ -7,6 +7,7 @@ pub struct DataOperation<T> {
     priv query: Vec<QueryParam>
     priv body: Option<str>
     priv headers: Vec<QueryParam>
+    priv contractName: str
     priv marker: Option<T> = .None
 }
 
@@ -79,14 +80,15 @@ pub fn DataOperation.WithOptions<T>(op: DataOperation<T>, options: DataRequestOp
         method: op.method, path: op.path.clone(), body: move body,
         query: DataMergeParams(op.query, options.query, false),
         headers: DataMergeParams(op.headers, options.headers, true),
+        contractName:op.contractName.clone(),
     }
 }
 
-priv fn NewDataOperation<T>(method: http.Method, path: str, query: Vec<QueryParam>, body: Option<str>, headers: Vec<QueryParam>) -> DataOperation<T> fails { SdkError } {
+priv fn NewDataOperation<T>(method: http.Method, path: str, query: Vec<QueryParam>, body: Option<str>, headers: Vec<QueryParam>, contractName:str) -> DataOperation<T> fails { SdkError } {
     for param in query {
         if param.name.is_empty() { fail .InvalidRequest }
         let _ = EncodeQueryComponent(param.name)?
         let _ = EncodeQueryComponent(param.value)?
     }
-    DataOperation<T> { method, path: path.clone(), query: query.clone(), body: body.clone(), headers: headers.clone() }
+    DataOperation<T> { method, path: path.clone(), query: query.clone(), body: body.clone(), headers: headers.clone(), contractName:contractName.clone() }
 }

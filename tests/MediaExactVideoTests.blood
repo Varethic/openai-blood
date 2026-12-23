@@ -1,0 +1,13 @@
+namespace openai
+
+test "ExactVideoRetainsOpenModelAndSecondsAndStrictSizeStateAndErrorMap" {
+    CheckExactMediaFixture<ExactMediaVideo>(r#"{"id":"vid","created_at":1,"model":"provider-video","object":"video","progress":100,"seconds":"99","size":"720x1280","status":"failed","error":{"code":"fixture","message":"example","headers":{"Retry-After":"2"},"misalignment":{"detailed_explanation":"sample","error_type":"provider-new-type","review_target":null,"steer":{"message":"review"}},"param":null,"type":null},"completed_at":null,"expires_at":null,"prompt":null,"remixed_from_video_id":null}"#,["id","created_at","model","object","progress","seconds","size","status"],[ExactMediaMutation {key:"object",json:r#""file""#}, ExactMediaMutation {key:"status",json:r#""unknown""#}, ExactMediaMutation {key:"size",json:r#""invalid""#}, ExactMediaMutation {key:"progress",json:r#"-1"#}, ExactMediaMutation {key:"error",json:r#"{"code":"fixture","message":"example","headers":{"Retry-After":2},"misalignment":{"detailed_explanation":"sample","error_type":"provider-new-type","review_target":null,"steer":{"message":"review"}},"param":null,"type":null}"#}, ExactMediaMutation {key:"error",json:r#"{"code":"fixture","message":"example","headers":{"Retry-After":"2"},"misalignment":{"steer":{}},"param":null,"type":null}"#}])?
+}
+
+test "ExactVideoDeleteDiscriminant" {
+    CheckExactMediaFixture<ExactMediaVideoDeleted>(r#"{"id":"vid","deleted":true,"object":"video.deleted"}"#,["id","deleted","object"],[ExactMediaMutation {key:"object",json:r#""file""#}])?
+}
+
+test "ExactProvenanceRetainsBothSignalShapesAndClosedValidation" {
+    CheckExactMediaFixture<ExactMediaProvenanceCheck>(r#"{"created_at":1,"object":"content_provenance_check","results":[{"type":"c2pa","outcome":"detected","validation_state":"trusted","generated_at":null,"issuer":"fixture","model":null},{"type":"synthid","outcome":"not_detected","generated_at":null,"model":null}]}"#,["created_at","object","results"],[ExactMediaMutation {key:"object",json:r#""unknown""#}, ExactMediaMutation {key:"results",json:r#"[{"type":"c2pa","outcome":"detected"}]"#}, ExactMediaMutation {key:"results",json:r#"[{"type":"c2pa","outcome":"detected","validation_state":"unknown"}]"#}, ExactMediaMutation {key:"results",json:r#"[{"type":"synthid","outcome":"unknown"}]"#}, ExactMediaMutation {key:"results",json:r#"[{"type":"unknown","outcome":"detected"}]"#}])?
+}

@@ -1,0 +1,93 @@
+namespace openai
+
+@derive(std.Json)
+priv struct WireFixture {
+    pub typeName: str
+    pub wire: std.json.Value
+    pub record: bool = false
+    pub mustPresent: Vec<str> = []
+    pub allowsNull: Vec<str> = []
+    pub rejectNull: Vec<str> = []
+    pub alternatives: Vec<std.json.Value> = []
+    pub discriminator: Option<str> = .None
+}
+@derive(std.Json)
+priv struct WireFixtures { pub valid: Vec<WireFixture> }
+priv fn InvalidWireFixture(registry: AdvancedWireRegistry, typeName: str, wire: std.json.Value, options: AdvancedWireOptions = AdvancedWireOptions {}) -> bool
+    fails { AdvancedWireError } {
+    try { registry.ValidateValue(typeName,wire,options)?; false }
+    catch { AdvancedWireError.InvalidValue { .. } => true, other => fail other }
+}
+priv fn WireFixtureMap(value: std.json.Value) -> Map<str,std.json.Value> fails { std.json.Bad } {
+    std.json.decode<Map<str,std.json.Value>>(value.encode())?
+}
+priv fn WireFixtureDom(value: Map<str,std.json.Value>) -> std.json.Value fails { std.json.Bad } {
+    std.json.Value.parse(std.json.encode(value))?
+}
+test "Every pinned Advanced wire schema accepts source-derived fixtures and enforces record presence and nullability" {
+    provide { std.sys.Host } {
+        let catalog = std.sys.Fs.read_text("fixtures/AdvancedWireSchemas.json")?
+        let registry = AdvancedWireRegistry.New(catalog)?
+        let samples = std.json.decode<WireFixtures>(std.sys.Fs.read_text("fixtures/WireSchemaSamples.json")?)?
+        assert registry.Count() == samples.valid.len() && registry.Count() == 3649
+        let positive: u64 = 0
+        let alternatives: u64 = 0
+        let omissions: u64 = 0
+        let nullable: u64 = 0
+        let nonnullable: u64 = 0
+        let extra: u64 = 0
+        let tagged: u64 = 0
+        for fixture in samples.valid {
+            try { registry.ValidateValue(fixture.typeName,fixture.wire)? } catch {
+                e => { std.sys.Stdio.write_out(std.bytes.of_str(fixture.typeName))?; fail e },
+            }
+            positive += 1
+            for arm in fixture.alternatives {
+                try { registry.ValidateValue(fixture.typeName,arm)? } catch {
+                    e => { std.sys.Stdio.write_out(std.bytes.of_str(fixture.typeName))?; fail e },
+                }
+                alternatives += 1
+                if fixture.discriminator is .Some(tag) && arm is .Object { .. } {
+                    let missing = WireFixtureMap(arm)?
+                    let _ = missing.remove(tag)
+                    assert InvalidWireFixture(registry,fixture.typeName,WireFixtureDom(missing)?)?
+                    let unknown = WireFixtureMap(arm)?
+                    unknown.insert(tag.clone(),std.json.Value.Str { value:"unrecognized.variant.fixture" })
+                    assert InvalidWireFixture(registry,fixture.typeName,WireFixtureDom(unknown)?)?
+                    tagged += 1
+                }
+            }
+            if !fixture.record { continue }
+            for field in fixture.mustPresent {
+                let changed = WireFixtureMap(fixture.wire)?
+                let _ = changed.remove(field)
+                assert InvalidWireFixture(registry,fixture.typeName,WireFixtureDom(changed)?)?
+                omissions += 1
+            }
+            for field in fixture.allowsNull {
+                let changed = WireFixtureMap(fixture.wire)?
+                changed.insert(field.clone(),std.json.Value.Null)
+                try { registry.ValidateValue(fixture.typeName,WireFixtureDom(changed)?)? } catch {
+                    e => { std.sys.Stdio.write_out(std.bytes.of_str("${fixture.typeName} ${field}"))?; fail e },
+                }
+                nullable += 1
+            }
+            for field in fixture.rejectNull {
+                let changed = WireFixtureMap(fixture.wire)?
+                changed.insert(field.clone(),std.json.Value.Null)
+                assert InvalidWireFixture(registry,fixture.typeName,WireFixtureDom(changed)?)?
+                nonnullable += 1
+            }
+            let changed = WireFixtureMap(fixture.wire)?
+            assert !changed.contains("__future_wire_fixture")
+            changed.insert("__future_wire_fixture",std.json.Value.Bool { value:false })
+            let dom = WireFixtureDom(changed)?
+            registry.ValidateValue(fixture.typeName,dom)?
+            assert InvalidWireFixture(registry,fixture.typeName,dom,AdvancedWireOptions { rejectUnknownFields:true })?
+            extra += 1
+        }
+        assert positive == 3649 && alternatives == 2259 && omissions == 6156
+        assert nullable == 4184 && nonnullable == 7606 && extra == 3146 && tagged == 990
+        std.sys.Stdio.write_out(std.bytes.of_str("Positive roots=${positive}, union arms=${alternatives}, missing required=${omissions}, nullable accepted=${nullable}, null rejected=${nonnullable}, extension preserved/rejected=${extra}, tag checks=${tagged}\n"))?
+    }
+}

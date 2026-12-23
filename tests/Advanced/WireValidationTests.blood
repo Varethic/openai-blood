@@ -1,0 +1,125 @@
+namespace openai
+
+test "Strict Advanced JSON distinguishes required nullable from omitted and preserves raw extras" {
+    let registry = AdvancedWireTestRegistry()?
+    let name = "AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall"
+    let expected = " { \"type\":\"function_call\",\"arguments\":null,\"call_id\":\"c\",\"name\":\"n\",\"turn_id\":\"t\",\"future\":{\"x\":[false,null]} } "
+    let checked = registry.Decode(name,expected)?
+    assert checked.Original() == expected
+    assert checked.Presence([.Field { name:"arguments" }]) is .Null
+    assert checked.Presence([.Field { name:"absent" }]) is .Missing
+    assert checked.Presence([.Field { name:"future" },.Field { name:"x" },.Index { value:0 }]) is .Present { value } && value is .Bool { value:false }
+    assert checked.Presence([.Field { name:"future" },.Field { name:"x" },.Index { value:1 }]) is .Null
+    let absent = r#"{"type":"function_call","call_id":"c","name":"n","turn_id":"t"}"#
+    assert try { let _ = registry.Decode(name,absent)?; false }
+           catch { AdvancedWireError.InvalidValue { path,kind:.MissingField } => path=="/arguments", other => fail other }
+    assert try { let _ = registry.Decode(name,expected,AdvancedWireOptions { rejectUnknownFields:true })?; false }
+           catch { AdvancedWireError.InvalidValue { kind:.UnknownField,.. } => true, other => fail other }
+}
+
+test "Strict Advanced schema field policy distinguishes optional request, optional response and declared factory" {
+    let registry = AdvancedWireTestRegistry()?
+    let req = registry.FieldPolicy("AdvSharedParamsDecisionQuestionInputImage","detail")?
+    assert !req.required && req.nullable == .Some(true) && req.declaredDefault is .NotDeclared
+    let res = registry.FieldPolicy("AdvSharedDecisionQuestionInputImage","detail")?
+    assert !res.required && res.nullable == .Some(true) && res.declaredDefault is .Literal { value } && value is .Null
+    let arguments = registry.FieldPolicy("AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall","arguments")?
+    assert arguments.required && arguments.nullable == .Some(true) && arguments.declaredDefault is .NotDeclared
+    let cost = registry.FieldPolicy("AdvSharedDecisionQuestionInputImage","type")?
+    assert cost.required && cost.nullable == .Some(false) && cost.declaredDefault is .NotDeclared
+    let metadata = registry.FieldPolicy("AdvBetaAgentsVaultsCredential","metadata")?
+    assert !metadata.required && metadata.declaredDefault is .Factory { sourceName:"dict" }
+}
+
+test "Strict Advanced tagged union checks required discriminator and nested literal domain" {
+    let registry = AdvancedWireTestRegistry()?
+    let name = "AdvSharedDecisionQuestionInputPart"
+    let text = r#"{"type":"input_text","text":"yes","extra":42}"#
+    let checked = registry.Decode(name,text)?
+    let actual = checked.Project<AdvSharedDecisionQuestionInputPart>()?
+    assert actual.Kind()? is .InputText { value } && value.text=="yes"
+    let noTag = r#"{"text":"yes"}"#
+    assert try { let _ = registry.Decode(name,noTag)?; false }
+           catch { AdvancedWireError.InvalidValue { kind:.MissingDiscriminator,.. } => true, other => fail other }
+    let badDetail = r#"{"type":"input_image","image_url":"x","detail":"wrong"}"#
+    assert try { let _ = registry.Decode(name,badDetail)?; false }
+           catch { AdvancedWireError.InvalidValue { kind:.NoMatchingUnion,.. } => true, other => fail other }
+    let badJSON = r#"{"type":"input_json","data":[{"x":1},true]}"#
+    assert try { let _ = registry.Decode(name,badJSON)?; false }
+           catch { AdvancedWireError.InvalidValue { kind:.NoMatchingUnion,.. } => true, other => fail other }
+}
+
+test "Strict Advanced validation rejects duplicate keys and resource-limit violations without exposing input" {
+    let registry = AdvancedWireTestRegistry()?
+    let name = "AdvLiveDecisionJSONObject"
+    assert try { let _ = registry.Decode(name,r#"{"outer":{"x":1,"x":2}}"#)?; false }
+           catch { AdvancedWireError.InvalidValue { kind:.DuplicateKey,.. } => true, other => fail other }
+    assert try { let _ = registry.Decode(name,r#"{"a":[[1]]}"#,AdvancedWireOptions { maxDepth:2 })?; false }
+           catch { AdvancedWireError.ResourceLimit => true, other => fail other }
+    assert try { let _ = registry.Decode(name,r#"{"long":"value"}"#,AdvancedWireOptions { maxBytes:4 })?; false }
+           catch { AdvancedWireError.ResourceLimit => true, other => fail other }
+    assert try { let _ = registry.Decode(name,r#"{"a":1,"b":2}"#,AdvancedWireOptions { maxVisits:2 })?; false }
+           catch { AdvancedWireError.ResourceLimit => true, other => fail other }
+    assert try { let _ = registry.Decode(name,"{]")?; false }
+           catch { AdvancedWireError.InvalidJson => true, other => fail other }
+    let actual = registry.Decode(name,r#"{"x":"quote\":[{\\"}"#)?
+    assert actual.Presence([.Field { name:"x" }]) is .Present { .. }
+}
+
+test "Strict Advanced registry rejects invalid references and bounds recursive alias graphs" {
+    let bad = r#"{"format":1,"pin":"3e432ed070623e8b2ea7e131d06b297ca0d36b73","roots":{"x":0},"nodes":[{"kind":"ref","items":[50]}]}"#
+    assert try { let _ = AdvancedWireRegistry.New(bad)?; false } catch { AdvancedWireError.InvalidCatalog => true, other => fail other }
+    let cycle = r#"{"format":1,"pin":"3e432ed070623e8b2ea7e131d06b297ca0d36b73","roots":{"x":0},"nodes":[{"kind":"ref","items":[0]}]}"#
+    let cyc = AdvancedWireRegistry.New(cycle)?
+    assert try { let _ = cyc.Decode("x","0",AdvancedWireOptions { maxVisits:20 })?; false }
+           catch { AdvancedWireError.ResourceLimit => true, other => fail other }
+    assert try { let _ = cyc.Decode("missing","0")?; false }
+           catch { AdvancedWireError.UnknownSchema => true, other => fail other }
+}
+
+test "Strict checked Realtime call validates encoded request and returns typed and lossless stub response" {
+    let registry = AdvancedWireTestRegistry()?
+    let config = SdkConfig { apiKey:"fixture",baseUrl:"https://example.test/v1" }
+    let call = PrepareRealtimeClientSecretsCreate(config,RealtimeClientSecretsCreateRequest {})?
+    let request = call.CheckJsonBody(registry,"AdvRealtimeClientSecretCreateParams")?
+    assert std.json.Value.parse(request.Original())? == std.json.Value.parse("{}")?
+    let raw = r#"{"expires_at":1,"session":{"id":"fixture","object":"realtime.session","type":"realtime","future":{"x":1}},"value":"fixture"}"#
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url { url:"https://example.test/v1/realtime/client_secrets" },200,raw))
+    provide { http.Client.Stub(move stub) } {
+        let checked = call.DecodeChecked(registry,"AdvRealtimeClientSecretCreateResponse")?
+        assert checked.Original() == raw
+        assert checked.Presence([.Field { name:"session" },.Field { name:"future" },.Field { name:"x" }]) is .Present { .. }
+        assert checked.Project<RealtimeClientSecretsCreateResult>()?.expiresAt == 1
+    }
+    let oversized = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url { url:"https://example.test/v1/realtime/client_secrets" },200,raw))
+    provide { http.Client.Stub(move oversized) } {
+        assert try { let _ = call.DecodeChecked(registry,"AdvRealtimeClientSecretCreateResponse",AdvancedWireOptions { maxBytes:8 })?; false }
+               catch { CheckedAdvancedCallError.Wire { error: AdvancedWireError.ResourceLimit } => true, other => fail other }
+    }
+    let denied = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url { url:"https://example.test/v1/realtime/client_secrets" },401,"denied"))
+    provide { http.Client.Stub(move denied) } {
+        assert try { let _ = call.DecodeChecked(registry,"AdvRealtimeClientSecretCreateResponse")?; false }
+               catch { CheckedAdvancedCallError.Request { error: SdkError.HttpStatus { status:401 } } => true, other => fail other }
+    }
+    let fields: Map<str,std.json.Value> = Map.new()
+    fields.insert("session",std.json.Value.Null)
+    let invalidCall = call.clone().WithBodyFields(fields)?
+    assert try { let _ = invalidCall.CheckJsonBody(registry,"AdvRealtimeClientSecretCreateParams")?; false }
+           catch { CheckedAdvancedCallError.Wire { error: AdvancedWireError.InvalidValue { .. } } => true, other => fail other }
+    let invalid = r#"{"expires_at":1,"session":null,"value":"fixture"}"#
+    let rejected = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url { url:"https://example.test/v1/realtime/client_secrets" },200,invalid))
+    provide { http.Client.Stub(move rejected) } {
+        assert try { let _ = call.DecodeChecked(registry,"AdvRealtimeClientSecretCreateResponse")?; false }
+               catch { CheckedAdvancedCallError.Wire { error: AdvancedWireError.InvalidValue { .. } } => true, other => fail other }
+    }
+}
+
+test "Strict Advanced multipart file annotations do not read named paths or accept unvalidated file bodies" {
+    let registry = AdvancedWireTestRegistry()?
+    let checked = registry.Decode("AdvSkillCreateParams","{}")?
+    assert checked.Presence([.Field { name:"files" }]) is .Missing
+    let policy = registry.FieldPolicy("AdvSkillCreateParams","files")?
+    assert !policy.required && policy.nullable is .None
+    assert try { let _ = registry.Decode("AdvSkillCreateParams",r#"{"files":"caller-named-file.txt"}"#)?; false }
+           catch { AdvancedWireError.UnsupportedAnnotation => true, other => fail other }
+}

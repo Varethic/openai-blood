@@ -1,0 +1,71 @@
+namespace openai
+
+test "ResponseTypedToolUpdatesUseNativeDefinitionAndReferencePayloads" {
+    let result=std.json.decode<ResponseTypedBetaToolUpdate>(r#"{"replace":[{"definition":{"name":"lookup","type":"function","strict":true}},{"reference":{"name":"format","type":"custom","namespace":"fixture"}}]}"#)?
+    if result is .BetaReplaceToolUpdate(update) {
+        assert update.replace.len()==2
+        if update.replace[0] is .BetaToolDefinitionEntry(entry) {
+            if entry.definition is .Function(tool) {
+                assert tool.name=="lookup" && tool.strict==.Some(true)
+            } else { assert false }
+        } else { assert false }
+        if update.replace[1] is .BetaToolReferenceEntry(entry) {
+            if entry.reference is .BetaCustomToolReference(tool) {
+                assert tool.namespaceValue==.Some("fixture")
+            } else { assert false }
+        } else { assert false }
+    } else { assert false }
+    let best=std.json.decode<ResponseTypedBetaToolUpdate>(r#"{"replace":[],"add":[{"reference":{"type":"function","name":"lookup"}}],"remove":[{"type":"function","name":"old"}]}"#)?
+    if best is .BetaIncrementalToolUpdate(update) {
+        assert (update.add ?? []).len()==1 && (update.remove ?? []).len()==1
+    } else { assert false }
+    let invalid = try std.json.decode<ResponseTypedBetaToolUpdateEntry>(r#"{"definition":{"type":"unknown"}}"#)
+    assert invalid is .Err(_)
+}
+
+test "ResponseTypedContextToolRequiredNullableAndMissingFields" {
+    let raw = r#"{"name":"lookup","parameters":null,"strict":null,"type":"function","description":null}"#
+    let tool=std.json.decode<ResponseTypedResponseContextToolParam>(raw)?
+    if tool is .FunctionToolParam(fnTool) {
+        assert fnTool.parameters is .Null
+        assert fnTool.strict is .Null
+        assert fnTool.description is .Null
+        assert fnTool.allowedCallers is .Missing
+    } else { assert false }
+    assert std.json.encode(tool)==raw
+    assert (try std.json.decode<ResponseTypedResponseContextToolParam>(r#"{"name":"lookup","strict":null,"type":"function"}"#)) is .Err(_)
+    assert (try std.json.decode<ResponseTypedResponseContextToolParam>(r#"{"name":"lookup","parameters":null,"type":"function"}"#)) is .Err(_)
+    assert (try std.json.decode<ResponseTypedResponseContextToolParam>(r#"{"name":"lookup","parameters":null,"strict":null,"type":"function","async":null}"#)) is .Err(_)
+}
+
+test "ResponseTypedChoiceUnionAndContextFunctionOnActualStableRoute" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        let choice=std.json.decode<ResponseTypedResponseToolChoice>(r#""auto""#)?
+        assert choice is .ToolChoiceOptions(_)
+        let specific=std.json.decode<ResponseTypedResponseToolChoice>(r#"{"name":"lookup","type":"function"}"#)?
+        assert specific is .ToolChoiceFunction(_)
+        let tool=std.json.decode<ResponseTypedResponseContextToolParam>(r#"{"name":"lookup","parameters":{"type":"object"},"strict":true,"type":"function"}"#)?
+        let params=ResponseCreateParams {model:.Some("example"),toolChoice:.Some(EncodeTypedResponseValue(specific)?),tools:.Some([EncodeTypedResponseValue(tool)?])}
+        http.ClientStubCtrl.on_post("/v1/responses",200,r#"{"object":"response","id":"resp_fixture","model":"example","output":[]}"#)
+        let value=CreateResponseRaw(config,EncodeResponseCreateParams(params)?)?
+        assert value.get("id")?.as_str()==.Some("resp_fixture")
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==1
+        if requests[0].body is .Json {data} {
+            let body=std.json.decode<std.json.Value>(data)?
+            assert std.json.encode(body.get("tool_choice")?)==std.json.encode(specific)
+            let tools=std.json.decode<Vec<ResponseTypedResponseContextToolParam>>(std.json.encode(body.get("tools")?))?
+            assert tools.len()==1 && tools[0] is .FunctionToolParam(_)
+        } else { assert false }
+    }
+}
+
+test "ResponseTypedComputerActionsAreDataNotExecution" {
+    let actions=std.json.decode<ResponseTypedBetaComputerActionList>(r#"[{"type":"click","button":"left","x":10,"y":15},{"type":"wait"}]"#)?
+    assert actions.value.len()==2
+    if actions.value[0] is .Click(click) { assert click.x==10 && click.y==15 }
+    else { assert false }
+    assert actions.value[1] is .Wait(_)
+    assert (try std.json.decode<ResponseTypedBetaComputerAction>(r#"{"type":"click","button":"left","x":10}"#)) is .Err(_)
+}

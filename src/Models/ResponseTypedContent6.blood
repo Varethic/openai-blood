@@ -1,0 +1,366 @@
+namespace openai
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseUsage {
+    @std.Json(rename: "input_tokens")
+    pub inputTokens: i64
+    @std.Json(rename: "input_tokens_details")
+    pub inputTokensDetails: ResponseTypedBetaResponseUsageInputTokensDetails
+    @std.Json(rename: "output_tokens")
+    pub outputTokens: i64
+    @std.Json(rename: "output_tokens_details")
+    pub outputTokensDetails: ResponseTypedBetaResponseUsageOutputTokensDetails
+    @std.Json(rename: "total_tokens")
+    pub totalTokens: i64
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseUsageInputTokensDetails {
+    @std.Json(rename: "cache_write_tokens")
+    pub cacheWriteTokens: i64
+    @std.Json(rename: "cached_tokens")
+    pub cachedTokens: i64
+    @std.Json(rename: "cache_write_tokens_details")
+    pub cacheWriteTokensDetails: Option<ResponseTypedBetaResponseUsageInputTokensDetailsCacheWriteTokensDetails> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseUsageInputTokensDetailsCacheWriteTokensDetails {
+    @std.Json(rename: "ttl_12h_tokens")
+    pub ttl12hTokens: i64
+    @std.Json(rename: "ttl_30m_tokens")
+    pub ttl30mTokens: i64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseUsageOutputTokensDetails {
+    @std.Json(rename: "reasoning_tokens")
+    pub reasoningTokens: i64
+}
+
+pub enum ResponseTypedBetaResponseUserInputContent {
+    BetaResponseInputTextContent(ResponseTypedBetaResponseInputTextContent),
+    BetaResponseInputImageContent(ResponseTypedBetaResponseInputImageContent),
+    BetaResponseInputFileContent(ResponseTypedBetaResponseInputFileContent),
+    BetaResponseInputAudioURL(ResponseTypedBetaResponseInputAudioURL),
+    BetaResponseInputAudioFile(ResponseTypedBetaResponseInputAudioFile),
+    BetaResponseClientVideoReference(ResponseTypedBetaResponseClientVideoReference),
+    BetaResponseHostedVideoReference(ResponseTypedBetaResponseHostedVideoReference),
+}
+
+impl std.Json for ResponseTypedBetaResponseUserInputContent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .BetaResponseInputTextContent(v) => v.to_json(mut out, mut at),
+            .BetaResponseInputImageContent(v) => v.to_json(mut out, mut at),
+            .BetaResponseInputFileContent(v) => v.to_json(mut out, mut at),
+            .BetaResponseInputAudioURL(v) => v.to_json(mut out, mut at),
+            .BetaResponseInputAudioFile(v) => v.to_json(mut out, mut at),
+            .BetaResponseClientVideoReference(v) => v.to_json(mut out, mut at),
+            .BetaResponseHostedVideoReference(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseUserInputContent.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("input_text") { if (try std.json.decode<ResponseTypedBetaResponseInputTextContent>(raw)) is .Ok(value) { return .BetaResponseInputTextContent(move value) } }
+        if kind == .Some("input_image") { if (try std.json.decode<ResponseTypedBetaResponseInputImageContent>(raw)) is .Ok(value) { return .BetaResponseInputImageContent(move value) } }
+        if kind == .Some("input_file") { if (try std.json.decode<ResponseTypedBetaResponseInputFileContent>(raw)) is .Ok(value) { return .BetaResponseInputFileContent(move value) } }
+        if kind == .Some("input_audio") { if (try std.json.decode<ResponseTypedBetaResponseInputAudioURL>(raw)) is .Ok(value) { return .BetaResponseInputAudioURL(move value) } }
+        if kind == .Some("input_audio") { if (try std.json.decode<ResponseTypedBetaResponseInputAudioFile>(raw)) is .Ok(value) { return .BetaResponseInputAudioFile(move value) } }
+        if kind == .Some("input_video_reference") { if (try std.json.decode<ResponseTypedBetaResponseClientVideoReference>(raw)) is .Ok(value) { return .BetaResponseClientVideoReference(move value) } }
+        if kind == .Some("input_video_reference") { if (try std.json.decode<ResponseTypedBetaResponseHostedVideoReference>(raw)) is .Ok(value) { return .BetaResponseHostedVideoReference(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseUserInputContent", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseUserInputContent", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseVideoMedia {
+    pub audio: Option<ResponseTypedBetaResponseVideoMediaAudio> = .None
+    pub frames: Option<Vec<ResponseTypedBetaResponseVideoMediaFrame>> = .None
+    @std.Json(rename: "prompt_cache_breakpoint")
+    pub promptCacheBreakpoint: Option<ResponseTypedBetaResponseVideoMediaPromptCacheBreakpoint> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseVideoMediaAudio {
+    @std.Json(rename: "start_seconds")
+    pub startSeconds: f64
+    @std.Json(rename: "audio_url")
+    pub audioUrl: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseVideoMediaFrame {
+    @std.Json(rename: "timestamp_seconds")
+    pub timestampSeconds: f64
+    @std.Json(rename: "image_url")
+    pub imageUrl: Option<str> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseVideoMediaPromptCacheBreakpoint {
+    pub mode: ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointMode
+    pub ttl: Option<ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointTtl> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointMode { Explicit }
+
+impl std.Json for ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Explicit => std.json.put_str(mut out, mut at, "explicit"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointMode.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("explicit") { return .Explicit }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointMode", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointMode", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointTtl { Value30m, Value12h }
+
+impl std.Json for ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointTtl {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Value30m => std.json.put_str(mut out, mut at, "30m"),
+            .Value12h => std.json.put_str(mut out, mut at, "12h"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointTtl.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("30m") { return .Value30m }
+        if value.as_str() == .Some("12h") { return .Value12h }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointTtl", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseVideoMediaPromptCacheBreakpointTtl", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseVideoMetadata {
+    @std.Json(rename: "duration_seconds")
+    pub durationSeconds: f64
+    @std.Json(rename: "has_audio")
+    pub hasAudio: bool
+    pub height: i64
+    pub width: i64
+    @std.Json(rename: "source_fps")
+    pub sourceFps: Option<f64> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedInputTokenCountResponse {
+    @std.Json(rename: "input_tokens")
+    pub inputTokens: i64
+    pub object: ResponseTypedInputTokenCountResponseObject
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedInputTokenCountResponseObject { ResponseInputTokens }
+
+impl std.Json for ResponseTypedInputTokenCountResponseObject {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseInputTokens => std.json.put_str(mut out, mut at, "response.input_tokens"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedInputTokenCountResponseObject.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.input_tokens") { return .ResponseInputTokens }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedInputTokenCountResponseObject", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedInputTokenCountResponseObject", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseError {
+    pub code: ResponseTypedResponseErrorCode
+    pub message: str
+    pub misalignment: Option<ResponseTypedResponseErrorMisalignment> = .None
+    pub param: Option<str> = .None
+    @std.Json(rename: "type")
+    pub wireType: Option<str> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseErrorCode { ServerError, RateLimitExceeded, InvalidPrompt, DataResidencyMismatch, BioPolicy, MisalignmentPolicyViolation, VectorStoreTimeout, InvalidImage, InvalidImageFormat, InvalidBase64Image, InvalidImageUrl, ImageTooLarge, ImageTooSmall, ImageParseError, ImageContentPolicyViolation, InvalidImageMode, ImageFileTooLarge, UnsupportedImageMediaType, EmptyImageFile, FailedToDownloadImage, ImageFileNotFound }
+
+impl std.Json for ResponseTypedResponseErrorCode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ServerError => std.json.put_str(mut out, mut at, "server_error"),
+            .RateLimitExceeded => std.json.put_str(mut out, mut at, "rate_limit_exceeded"),
+            .InvalidPrompt => std.json.put_str(mut out, mut at, "invalid_prompt"),
+            .DataResidencyMismatch => std.json.put_str(mut out, mut at, "data_residency_mismatch"),
+            .BioPolicy => std.json.put_str(mut out, mut at, "bio_policy"),
+            .MisalignmentPolicyViolation => std.json.put_str(mut out, mut at, "misalignment_policy_violation"),
+            .VectorStoreTimeout => std.json.put_str(mut out, mut at, "vector_store_timeout"),
+            .InvalidImage => std.json.put_str(mut out, mut at, "invalid_image"),
+            .InvalidImageFormat => std.json.put_str(mut out, mut at, "invalid_image_format"),
+            .InvalidBase64Image => std.json.put_str(mut out, mut at, "invalid_base64_image"),
+            .InvalidImageUrl => std.json.put_str(mut out, mut at, "invalid_image_url"),
+            .ImageTooLarge => std.json.put_str(mut out, mut at, "image_too_large"),
+            .ImageTooSmall => std.json.put_str(mut out, mut at, "image_too_small"),
+            .ImageParseError => std.json.put_str(mut out, mut at, "image_parse_error"),
+            .ImageContentPolicyViolation => std.json.put_str(mut out, mut at, "image_content_policy_violation"),
+            .InvalidImageMode => std.json.put_str(mut out, mut at, "invalid_image_mode"),
+            .ImageFileTooLarge => std.json.put_str(mut out, mut at, "image_file_too_large"),
+            .UnsupportedImageMediaType => std.json.put_str(mut out, mut at, "unsupported_image_media_type"),
+            .EmptyImageFile => std.json.put_str(mut out, mut at, "empty_image_file"),
+            .FailedToDownloadImage => std.json.put_str(mut out, mut at, "failed_to_download_image"),
+            .ImageFileNotFound => std.json.put_str(mut out, mut at, "image_file_not_found"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseErrorCode.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("server_error") { return .ServerError }
+        if value.as_str() == .Some("rate_limit_exceeded") { return .RateLimitExceeded }
+        if value.as_str() == .Some("invalid_prompt") { return .InvalidPrompt }
+        if value.as_str() == .Some("data_residency_mismatch") { return .DataResidencyMismatch }
+        if value.as_str() == .Some("bio_policy") { return .BioPolicy }
+        if value.as_str() == .Some("misalignment_policy_violation") { return .MisalignmentPolicyViolation }
+        if value.as_str() == .Some("vector_store_timeout") { return .VectorStoreTimeout }
+        if value.as_str() == .Some("invalid_image") { return .InvalidImage }
+        if value.as_str() == .Some("invalid_image_format") { return .InvalidImageFormat }
+        if value.as_str() == .Some("invalid_base64_image") { return .InvalidBase64Image }
+        if value.as_str() == .Some("invalid_image_url") { return .InvalidImageUrl }
+        if value.as_str() == .Some("image_too_large") { return .ImageTooLarge }
+        if value.as_str() == .Some("image_too_small") { return .ImageTooSmall }
+        if value.as_str() == .Some("image_parse_error") { return .ImageParseError }
+        if value.as_str() == .Some("image_content_policy_violation") { return .ImageContentPolicyViolation }
+        if value.as_str() == .Some("invalid_image_mode") { return .InvalidImageMode }
+        if value.as_str() == .Some("image_file_too_large") { return .ImageFileTooLarge }
+        if value.as_str() == .Some("unsupported_image_media_type") { return .UnsupportedImageMediaType }
+        if value.as_str() == .Some("empty_image_file") { return .EmptyImageFile }
+        if value.as_str() == .Some("failed_to_download_image") { return .FailedToDownloadImage }
+        if value.as_str() == .Some("image_file_not_found") { return .ImageFileNotFound }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseErrorCode", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseErrorCode", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseErrorMisalignment {
+    @std.Json(rename: "detailed_explanation")
+    pub detailedExplanation: Option<str> = .None
+    @std.Json(rename: "error_type")
+    pub errorType: Option<ResponseTypedResponseErrorMisalignmentErrorType> = .None
+    @std.Json(rename: "review_target")
+    pub reviewTarget: Option<str> = .None
+    pub steer: Option<ResponseTypedResponseErrorMisalignmentSteer> = .None
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ResponseTypedResponseErrorMisalignmentErrorType {
+    pub value: str
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseErrorMisalignmentSteer {
+    pub message: str
+}
+
+pub enum ResponseTypedResponseFormatTextConfig {
+    ResponseFormatText(ResponseTypedResponseFormatText),
+    ResponseFormatTextJSONSchemaConfig(ResponseTypedResponseFormatTextJSONSchemaConfig),
+    ResponseFormatJSONObject(ResponseTypedResponseFormatJSONObject),
+}
+
+impl std.Json for ResponseTypedResponseFormatTextConfig {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseFormatText(v) => v.to_json(mut out, mut at),
+            .ResponseFormatTextJSONSchemaConfig(v) => v.to_json(mut out, mut at),
+            .ResponseFormatJSONObject(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseFormatTextConfig.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("text") { if (try std.json.decode<ResponseTypedResponseFormatText>(raw)) is .Ok(value) { return .ResponseFormatText(move value) } }
+        if kind == .Some("json_schema") { if (try std.json.decode<ResponseTypedResponseFormatTextJSONSchemaConfig>(raw)) is .Ok(value) { return .ResponseFormatTextJSONSchemaConfig(move value) } }
+        if kind == .Some("json_object") { if (try std.json.decode<ResponseTypedResponseFormatJSONObject>(raw)) is .Ok(value) { return .ResponseFormatJSONObject(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseFormatTextConfig", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseFormatTextConfig", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseFormatText {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseFormatTextWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseFormatTextWireType { Text }
+
+impl std.Json for ResponseTypedResponseFormatTextWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseFormatTextWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseFormatTextWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseFormatTextWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseFormatTextJSONSchemaConfig {
+    pub name: str
+    pub schema: Map<str, std.json.Value>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseFormatTextJSONSchemaConfigWireType
+    pub description: Option<str> = .None
+    pub strict: Option<bool> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseFormatTextJSONSchemaConfigWireType { JsonSchema }
+
+impl std.Json for ResponseTypedResponseFormatTextJSONSchemaConfigWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .JsonSchema => std.json.put_str(mut out, mut at, "json_schema"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseFormatTextJSONSchemaConfigWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("json_schema") { return .JsonSchema }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseFormatTextJSONSchemaConfigWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseFormatTextJSONSchemaConfigWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseFormatJSONObject {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedResponseFormatJSONObjectWireType
+}

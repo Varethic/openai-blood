@@ -1,0 +1,138 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum ReaderUploadPhase { Source, Part, Complete }
+
+pub enum ReaderUploadIssue {
+    Reader { error: SdkError },
+    SourceShort,
+    SourceLong,
+    InvalidChunk,
+    UploadMismatch,
+    PartMismatch,
+    CompletionMismatch,
+    Api { error: PreparedFailure },
+}
+pub struct ReaderUploadProgress {
+    pub uploadId: str
+    pub expectedBytes: u64
+    pub confirmedBytes: u64 = 0
+    pub partIds: Vec<str> = []
+}
+pub struct ReaderUploadTick {
+    pub uploadId: str
+    pub expectedBytes: u64
+    pub confirmedBytes: u64
+    pub confirmedParts: u64
+    pub lastPartId: Option<str> = .None
+}
+pub enum ReaderUploadError {
+    InvalidInput,
+    Start { error: PreparedFailure },
+    Interrupted { phase: ReaderUploadPhase, progress: ReaderUploadProgress, issue: ReaderUploadIssue },
+}
+impl std.Show for ReaderUploadError {
+    fn show(error:Self,mut out:str) {
+        match error {
+            .InvalidInput => out.push("Invalid upload input"),
+            .Start {error:e} => e.show(mut out),
+            .Interrupted {progress,..} => out.push("Upload interrupted after ${progress.confirmedBytes} confirmed bytes"),
+        }
+    }
+}
+pub enum ReaderUploadOutcome {
+    Completed { upload: Upload },
+    Cancelled { progress: ReaderUploadProgress },
+}
+
+pub struct ReaderUploadOptions {
+    pub partSize: u64=67108864
+    pub readSize: u64=65536
+    pub maxParts: u64=10000
+    pub md5: Option<str> = .None
+    pub partHeaders: Vec<QueryParam> = []
+}
+
+priv fn ValidateReaderUpload(request:UploadCreateRequest,options:ReaderUploadOptions) fails {ReaderUploadError} {
+    if !MediaFilename(request.filename) || !MediaMime(request.mimeType) || request.purpose.trim().is_empty() || options.partSize==0 || options.partSize>67108864 || options.readSize==0 || options.readSize>16777216 || options.maxParts==0 {fail .InvalidInput}
+    let count=if request.byteCount==0 {0} else {1+(request.byteCount-1)/options.partSize}
+    if count>options.maxParts {fail .InvalidInput}
+    try {CheckMediaFile(MediaFile {filename:request.filename.clone(),contentType:request.mimeType.clone(),data:[],headers:options.partHeaders.clone()})?} catch {_=>fail ReaderUploadError.InvalidInput}
+}
+
+priv fn ReaderUploadStop(phase:ReaderUploadPhase,progress:ReaderUploadProgress,issue:ReaderUploadIssue) -> ReaderUploadError {
+    .Interrupted {phase,progress:progress.clone(),issue:issue.clone()}
+}
+priv fn ReaderUploadNotify(progress:ReaderUploadProgress,callback:|ReaderUploadTick|->bool) -> bool {
+    callback(ReaderUploadTick {
+        uploadId:progress.uploadId.clone(),expectedBytes:progress.expectedBytes,confirmedBytes:progress.confirmedBytes,confirmedParts:progress.partIds.len(),
+        lastPartId:if progress.partIds.is_empty() {.None} else {.Some(progress.partIds[progress.partIds.len()-1].clone())},
+    })
+}
+priv fn ReadReaderUploadPart(size:u64,readSize:u64,mut ended:bool) -> Vec<u8> needs {MediaInputReader} fails {ReaderUploadIssue} {
+    let bytes:Vec<u8>=[]
+    while bytes.len()<size {
+        if ended {fail .SourceShort}
+        let ask=std.num.min<u64>(readSize,size-bytes.len())
+        let chunk=try {MediaInputReader.read(ask)?} catch {error=>fail ReaderUploadIssue.Reader {error}}
+        if chunk.data.len()>ask || (chunk.data.is_empty() && !chunk.done) {fail .InvalidChunk}
+        for b in chunk.data {bytes.push(b)}
+        ended=chunk.done
+    }
+    bytes
+}
+priv fn ConfirmReaderUploadEnd(ended:bool) needs {MediaInputReader} fails {ReaderUploadIssue} {
+    if ended {return}
+    let check=try {MediaInputReader.read(1)?} catch {error=>fail ReaderUploadIssue.Reader {error}}
+    if !check.data.is_empty() {fail .SourceLong}
+    if !check.done {fail .InvalidChunk}
+}
+
+// Confirm only received part IDs. The provider may have acted on an unacknowledged request;
+// never infer that a failed part/complete call can safely be replayed or cancelled automatically.
+pub fn UploadReaderChunked(config:SdkConfig,request:UploadCreateRequest,onProgress:|ReaderUploadTick|->bool,options:ReaderUploadOptions = ReaderUploadOptions {}) -> ReaderUploadOutcome needs {http.Client,MediaInputReader} fails {ReaderUploadError} {
+    ValidateReaderUpload(request,options)?
+    let creation=try {PrepareCreateUpload(request)?} catch {_=>fail ReaderUploadError.InvalidInput}
+    let upload=try {ReadMediaCallDetailed<Upload>(config,creation)?} catch {error=>fail ReaderUploadError.Start {error}}
+    let progress=ReaderUploadProgress {uploadId:upload.id.clone(),expectedBytes:request.byteCount}
+    let safeId:Option<str>=try EncodePathSegment(upload.id)
+    if safeId is .None || upload.byteCount!=request.byteCount || upload.status!="pending" {
+        fail ReaderUploadStop(.Part,progress,.UploadMismatch)
+    }
+    if !ReaderUploadNotify(progress,onProgress) {return .Cancelled {progress:move progress}}
+    let ended=false
+    let known: Set<str> = Set.new()
+    while progress.confirmedBytes<request.byteCount {
+        let bytesLeft=request.byteCount-progress.confirmedBytes
+        let count=std.num.min<u64>(options.partSize,bytesLeft)
+        let data=try {ReadReaderUploadPart(count,options.readSize,mut ended)?} catch {issue=>fail ReaderUploadStop(.Source,progress,issue)}
+        if count<bytesLeft && ended {fail ReaderUploadStop(.Source,progress,.SourceShort)}
+        if count==bytesLeft {
+            try {ConfirmReaderUploadEnd(ended)?} catch {issue=>fail ReaderUploadStop(.Source,progress,issue)}
+            ended=true
+        }
+        let partFile=MediaFile {filename:request.filename.clone(),contentType:request.mimeType.clone(),data:move data,headers:options.partHeaders.clone()}
+        let plan=try {PrepareCreateUploadPart(progress.uploadId,move partFile)?} catch {error=>fail ReaderUploadStop(.Part,progress,.Reader {error})}
+        let part=try {ReadMediaCallDetailed<UploadPart>(config,plan)?} catch {error=>fail ReaderUploadStop(.Part,progress,.Api {error})}
+        if part.uploadId!=progress.uploadId || part.id.trim().is_empty() || !known.insert_str_view(part.id) {fail ReaderUploadStop(.Part,progress,.PartMismatch)}
+        progress.partIds.push(part.id.clone())
+        progress.confirmedBytes+=count
+        if !ReaderUploadNotify(progress,onProgress) {return .Cancelled {progress:move progress}}
+    }
+    if !ended {
+        try {ConfirmReaderUploadEnd(false)?} catch {issue=>fail ReaderUploadStop(.Source,progress,issue)}
+    }
+    let plan=try {PrepareCompleteUpload(progress.uploadId,UploadCompleteRequest {partIds:progress.partIds.clone(),md5:options.md5.clone()})?} catch {error=>fail ReaderUploadStop(.Complete,progress,.Reader {error})}
+    let completed=try {ReadMediaCallDetailed<Upload>(config,plan)?} catch {error=>fail ReaderUploadStop(.Complete,progress,.Api {error})}
+    if completed.id!=progress.uploadId || completed.byteCount!=progress.expectedBytes || completed.status!="completed" {fail ReaderUploadStop(.Complete,progress,.CompletionMismatch)}
+    .Completed {upload:move completed}
+}
+
+pub fn UploadReader(config:SdkConfig,request:UploadCreateRequest,options:ReaderUploadOptions = ReaderUploadOptions {}) -> ReaderUploadOutcome needs {http.Client,MediaInputReader} fails {ReaderUploadError} {
+    UploadReaderChunked(config,request,|tick:ReaderUploadTick|->bool{let _=tick;true},options)?
+}
+
+pub fn CancelReaderUpload(config:SdkConfig,progress:ReaderUploadProgress) -> Upload needs {http.Client} fails {PreparedFailure} {
+    let plan=try {PrepareCancelUpload(progress.uploadId)?} catch {error=>fail MediaBuildFailure(error)}
+    ReadMediaCallDetailed<Upload>(config,plan)?
+}

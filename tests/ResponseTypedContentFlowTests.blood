@@ -1,0 +1,69 @@
+namespace openai
+
+test "ResponseTypedAudioParamsDistinguishMissingNullAndTypedFormats" {
+    let raw=r#"{"audio_url":"https://example.test/audio","type":"input_audio","format":{"sample_rate":16000,"type":"audio/pcm"},"prompt_cache_breakpoint":null}"#
+    let value=std.json.decode<ResponseTypedBetaResponseInputAudioContentParam>(raw)?
+    if value is .BetaResponseInputAudioURLParam(audio) {
+        assert audio.promptCacheBreakpoint is .Null
+        let format=audio.format ?? fail SdkError.InvalidResponse
+        if format is .BetaRawAudioFormatParam(pcm) {
+            assert pcm.sampleRate==16000
+        } else { assert false }
+    } else { assert false }
+    assert std.json.encode(value)==raw
+    let file=std.json.decode<ResponseTypedBetaResponseInputAudioContentParam>(r#"{"file_id":"file_fixture","type":"input_audio","format":{"type":"audio/wav"}}"#)?
+    if file is .BetaResponseInputAudioFileParam(audio) {
+        assert audio.promptCacheBreakpoint is .Missing
+        let format=audio.format ?? fail SdkError.InvalidResponse
+        if format is .BetaEncodedAudioFormatParam(encoded) {
+            assert encoded.wireType is .AudioWav
+        } else { assert false }
+    } else { assert false }
+    assert std.json.encode(file)==r#"{"file_id":"file_fixture","type":"input_audio","format":{"type":"audio/wav"}}"#
+    let missingRate=try std.json.decode<ResponseTypedBetaResponseInputAudioContentParam>(r#"{"audio_url":"https://example.test/audio","type":"input_audio","format":{"type":"audio/pcm"}}"#)
+    assert missingRate is .Err(_)
+    let forbiddenNull=try std.json.decode<ResponseTypedBetaResponseInputAudioContentParam>(r#"{"file_id":"file_fixture","type":"input_audio","format":null}"#)
+    assert forbiddenNull is .Err(_)
+}
+
+test "ResponseTypedReturnedAudioVideoContentAndError" {
+    let parts=std.json.decode<Vec<ResponseTypedBetaResponseReturnedInputContent>>(r#"[{"type":"input_audio","file_id":"file_fixture","format":{"type":"audio/pcm","sample_rate":16000},"prompt_cache_breakpoint":{"mode":"explicit","ttl":"12h"}},{"type":"input_video_reference","execution":"client","video_id":"video_fixture"}]"#)?
+    assert parts.len()==2
+    if parts[0] is .BetaResponseReturnedInputAudio(audio) {
+        let format=audio.format ?? fail SdkError.InvalidResponse
+        assert format.sampleRate==.Some(16000)
+        assert audio.fileId==.Some("file_fixture")
+    } else { assert false }
+    if parts[1] is .BetaResponseReturnedVideoReference(video) {
+        assert video.execution is .Client
+        assert video.videoId==.Some("video_fixture")
+    } else { assert false }
+    let invalid=try std.json.decode<ResponseTypedBetaResponseReturnedInputContent>(r#"{"type":"input_video_reference","execution":"unknown","video_id":"video_fixture"}"#)
+    assert invalid is .Err(_)
+    let error=std.json.decode<ResponseTypedResponseError>(r#"{"code":"misalignment_policy_violation","message":"fixture","misalignment":{"detailed_explanation":"fixture","error_type":"other","review_target":"fixture","steer":{"message":"fixture"}}}"#)?
+    let details=error.misalignment ?? fail SdkError.InvalidResponse
+    let steer=details.steer ?? fail SdkError.InvalidResponse
+    assert steer.message=="fixture"
+    assert error.code is .MisalignmentPolicyViolation
+    assert (try std.json.decode<ResponseTypedResponseError>(r#"{"code":"unknown","message":"fixture"}"#)) is .Err(_)
+}
+
+test "ResponseTypedSchemaAndUsageDecodedFromActualBetaRetrieveRoute" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        let body=r#"{"object":"response","id":"resp_fixture","model":"example","output":[],"text":{"format":{"type":"json_schema","name":"fixture_result","schema":{"type":"object","properties":{"count":{"type":"integer"}}},"strict":true},"verbosity":"high"},"usage":{"input_tokens":4,"input_tokens_details":{"cache_write_tokens":3,"cached_tokens":1,"cache_write_tokens_details":{"ttl_12h_tokens":1,"ttl_30m_tokens":2}},"output_tokens":5,"output_tokens_details":{"reasoning_tokens":2},"total_tokens":9}}"#
+        http.ClientStubCtrl.on(http.Method.Get,.Target {target:"/v1/responses/resp_fixture?beta=true"},200,body)
+        let raw=RetrieveBetaResponseWithFeatures(config,"resp_fixture",ResponseRetrieveParams {},[])?
+        let text=DecodeTypedResponseValue<ResponseTypedBetaResponseTextConfig>(raw.get("text")?)?
+        let format=text.format ?? fail SdkError.InvalidResponse
+        if format is .BetaResponseFormatTextJSONSchemaConfig(schema) {
+            assert schema.name=="fixture_result" && schema.strict==.Some(true)
+            assert schema.schema.lookup("type").is_some()
+        } else { assert false }
+        let usage=DecodeTypedResponseValue<ResponseTypedBetaResponseUsage>(raw.get("usage")?)?
+        assert usage.totalTokens==9 && usage.outputTokensDetails.reasoningTokens==2
+        let details=usage.inputTokensDetails.cacheWriteTokensDetails ?? fail SdkError.InvalidResponse
+        assert details.ttl12hTokens==1 && details.ttl30mTokens==2
+        assert http.ClientStubCtrl.request_count()==1
+    }
+}

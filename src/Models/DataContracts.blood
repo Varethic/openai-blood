@@ -1,0 +1,264 @@
+namespace openai
+
+@derive(std.Json, Copy, std.Eq)
+pub enum DataContractKind {
+    @std.Json(rename: "any")
+    Any,
+    @std.Json(rename: "null")
+    Null,
+    @std.Json(rename: "string")
+    String,
+    @std.Json(rename: "integer")
+    Integer,
+    @std.Json(rename: "number")
+    Number,
+    @std.Json(rename: "boolean")
+    Boolean,
+    @std.Json(rename: "literal")
+    Literal,
+    @std.Json(rename: "array")
+    Array,
+    @std.Json(rename: "map")
+    Map,
+    @std.Json(rename: "record")
+    Record,
+    @std.Json(rename: "union")
+    Union,
+    @std.Json(rename: "reference")
+    Reference,
+}
+
+@derive(std.Json)
+pub struct DataContractField {
+    pub name: str
+    pub required: bool
+    pub rule: u64
+}
+
+@derive(std.Json)
+pub struct DataContractRule {
+    pub kind: DataContractKind
+    pub fields: Vec<DataContractField> = []
+    pub choices: Vec<u64> = []
+    pub child: Option<u64> = .None
+    pub values: Vec<std.json.Value> = []
+}
+
+@derive(std.Json)
+priv struct DataContractWireCatalog {
+    pub reference: str
+    pub sourceSha256: str
+    pub rootFiles: u64
+    pub files: u64
+    pub namedClasses: u64
+    pub namedAliases: u64
+    pub scopeClassFields: u64
+    pub rootEntries: u64
+    pub indexedPublicRefs: Vec<str>
+    pub sourceFiles: Vec<str>
+    pub routes: Vec<DataContractRoute>
+    pub entries: Map<str,u64>
+    pub rules: Vec<DataContractRule>
+}
+
+pub struct DataContractCatalog {
+    pub reference: str
+    pub sourceSha256: str
+    pub rootFiles: u64
+    pub files: u64
+    pub namedClasses: u64
+    pub namedAliases: u64
+    pub scopeClassFields: u64
+    pub rootEntries: u64
+    pub indexedPublicRefs: Vec<str>
+    pub sourceFiles: Vec<str>
+    priv routes: Vec<DataContractRoute>
+    priv entries: Map<str,u64>
+    priv rules: Vec<DataContractRule>
+}
+
+@derive(Copy)
+pub struct DataContractOptions {
+    pub rejectUnknownFields: bool = false
+    pub maxDepth: u64 = 48
+    pub maxSteps: u64 = 100_000
+    pub maxContainerItems: u64 = 10_000
+}
+
+@derive(Copy, std.Eq)
+pub enum DataContractIssueKind {
+    UnknownShape,
+    UnknownRoute,
+    RouteMismatch,
+    InvalidOptions,
+    InvalidCatalog,
+    InvalidJson,
+    MissingField,
+    UnexpectedField,
+    DuplicateField,
+    WrongKind,
+    WrongLiteral,
+    NoUnionVariant,
+    DepthLimit,
+    StepLimit,
+    ContainerLimit,
+}
+
+pub struct DataContractIssue {
+    pub kind: DataContractIssueKind
+    pub path: str
+    pub expected: Option<DataContractKind> = .None
+}
+
+pub enum DataContractFailure {
+    Rejected { issue: DataContractIssue },
+}
+
+priv fn ContractError(kind:DataContractIssueKind,path:str,expected:Option<DataContractKind> = .None) -> DataContractFailure {
+    .Rejected {issue:DataContractIssue {kind,path:path.clone(),expected}}
+}
+
+pub fn LoadPinnedDataContracts() -> DataContractCatalog fails {DataContractFailure} {
+    let wire = try { std.json.decode<DataContractWireCatalog>(PinnedDataContractJson())? }
+        catch { e => { let _ = e; fail ContractError(.InvalidCatalog,"") } }
+    DataContractCatalog {
+        reference:wire.reference.clone(),sourceSha256:wire.sourceSha256.clone(),rootFiles:wire.rootFiles,files:wire.files,
+        namedClasses:wire.namedClasses,namedAliases:wire.namedAliases,scopeClassFields:wire.scopeClassFields,rootEntries:wire.rootEntries,
+        indexedPublicRefs:wire.indexedPublicRefs.clone(),sourceFiles:wire.sourceFiles.clone(),routes:wire.routes.clone(),entries:wire.entries.clone(),rules:wire.rules.clone(),
+    }
+}
+
+pub fn DataContractCatalog.ShapeNames(catalog:DataContractCatalog) -> Vec<str> {
+    let result: Vec<str> = []
+    for name in catalog.entries.keys_view() { result.push(name.clone()) }
+    result
+}
+
+pub fn DataContractCatalog.RuleCount(catalog:DataContractCatalog) -> u64 { catalog.rules.len() }
+
+pub fn DataContractCatalog.EntryRule(catalog:DataContractCatalog,shape:str) -> u64 fails {DataContractFailure} {
+    if catalog.entries.lookup(shape) is .Some(index) { return index }
+    fail ContractError(.UnknownShape,"")
+}
+
+pub fn DataContractCatalog.Rule(catalog:DataContractCatalog,index:u64) -> DataContractRule fails {DataContractFailure} {
+    if index >= catalog.rules.len() { fail ContractError(.InvalidCatalog,"") }
+    catalog.rules[index].clone()
+}
+
+priv fn ContractIsInteger(value:std.json.Value) -> bool {
+    // JSON integer lexemes may exceed Blood's fixed-width integers; do not coerce through float.
+    if value is .Number {value:number} {
+        return !number.text.contains(".") && !number.text.contains("e") && !number.text.contains("E")
+    }
+    false
+}
+
+priv fn ContractLiteral(value:std.json.Value,alternatives:Vec<std.json.Value>) -> bool {
+    if value is .Str {value:text} {
+        for item in alternatives { if item.as_str_view() is .Some(name) { if name == text { return true } } }
+    }
+    // The pinned closure currently declares only string literals, checked by the generator.
+    false
+}
+
+priv fn ContractPath(path:str,field:str) -> str {
+    // JSON pointer escaping. Only append declared schema names, never unknown input keys or values.
+    let key = field.replace("~","~0").replace("/","~1")
+    "$path/$key"
+}
+
+priv fn ContractLimitIssue(kind:DataContractIssueKind) -> bool {
+    kind == .DepthLimit || kind == .ContainerLimit || kind == .StepLimit || kind == .InvalidCatalog
+}
+
+priv fn ValidateContractRule(catalog:DataContractCatalog,index:u64,value:std.json.Value,path:str,depth:u64,mut steps:u64,options:DataContractOptions) fails {DataContractFailure} {
+    if steps >= options.maxSteps { fail ContractError(.StepLimit,path) }
+    steps += 1
+    if depth > options.maxDepth { fail ContractError(.DepthLimit,path) }
+    if index >= catalog.rules.len() { fail ContractError(.InvalidCatalog,path) }
+    let rule = catalog.rules[index]
+    match rule.kind {
+        .Any => {},
+        .Null => { if !value.is_null() { fail ContractError(.WrongKind,path,.Some(.Null)) } },
+        .String => { if !value.is_str() { fail ContractError(.WrongKind,path,.Some(.String)) } },
+        .Boolean => { if !value.is_bool() { fail ContractError(.WrongKind,path,.Some(.Boolean)) } },
+        .Number => { if !value.is_number() { fail ContractError(.WrongKind,path,.Some(.Number)) } },
+        .Integer => { if !ContractIsInteger(value) { fail ContractError(.WrongKind,path,.Some(.Integer)) } },
+        .Literal => { if !ContractLiteral(value,rule.values) { fail ContractError(.WrongLiteral,path,.Some(.Literal)) } },
+        .Reference => {
+            let .Some(child) = rule.child else { fail ContractError(.InvalidCatalog,path) }
+            ValidateContractRule(catalog,child,value,path,depth+1,mut steps,options)?
+        },
+        .Array => {
+            let .Some(child) = rule.child else { fail ContractError(.InvalidCatalog,path) }
+            let .List {items} = value else { fail ContractError(.WrongKind,path,.Some(.Array)) }
+            if items.len() > options.maxContainerItems { fail ContractError(.ContainerLimit,path) }
+            for i in 0..items.len() {
+                let nextPath = "$path/$i"
+                ValidateContractRule(catalog,child,items[i],nextPath,depth+1,mut steps,options)?
+            }
+        },
+        .Map => {
+            let .Some(child) = rule.child else { fail ContractError(.InvalidCatalog,path) }
+            let .Object {keys,values} = value else { fail ContractError(.WrongKind,path,.Some(.Map)) }
+            if keys.len() > options.maxContainerItems { fail ContractError(.ContainerLimit,path) }
+            let names: Set<str> = Set.new()
+            let nextPath = "$path/*"
+            for i in 0..keys.len() {
+                if names.contains_str(keys[i]) { fail ContractError(.DuplicateField,nextPath) }
+                let _ = names.insert_str_view(keys[i])
+                ValidateContractRule(catalog,child,values[i],nextPath,depth+1,mut steps,options)?
+            }
+        },
+        .Record => {
+            let .Object {keys,values} = value else { fail ContractError(.WrongKind,path,.Some(.Record)) }
+            if keys.len() > options.maxContainerItems { fail ContractError(.ContainerLimit,path) }
+            let seen: Set<str> = Set.new()
+            let fieldIndices: Map<str,u64> = Map.new()
+            for i in 0..rule.fields.len() { fieldIndices.insert(rule.fields[i].name.clone(),i) }
+            for i in 0..keys.len() {
+                let field = fieldIndices.lookup(keys[i])
+                if field is .Some(fieldIndex) {
+                    let nextPath = ContractPath(path,rule.fields[fieldIndex].name)
+                    if seen.contains_str(keys[i]) { fail ContractError(.DuplicateField,nextPath) }
+                    ValidateContractRule(catalog,rule.fields[fieldIndex].rule,values[i],nextPath,depth+1,mut steps,options)?
+                } else {
+                    if seen.contains_str(keys[i]) { fail ContractError(.DuplicateField,"$path/*") }
+                    if options.rejectUnknownFields { fail ContractError(.UnexpectedField,"$path/*") }
+                }
+                let _ = seen.insert_str_view(keys[i])
+            }
+            for field in rule.fields {
+                if field.required && !seen.contains_str(field.name) { fail ContractError(.MissingField,ContractPath(path,field.name)) }
+            }
+        },
+        .Union => {
+            if rule.choices.is_empty() { fail ContractError(.InvalidCatalog,path) }
+            for choice in rule.choices {
+                let attempt = try ValidateContractRule(catalog,choice,value,path,depth+1,mut steps,options)
+                match attempt {
+                    .Ok(_) => return,
+                    .Err(.Rejected {issue}) => {
+                        if ContractLimitIssue(issue.kind) { fail .Rejected {issue:issue.clone()} }
+                    },
+                }
+            }
+            fail ContractError(.NoUnionVariant,path,.Some(.Union))
+        },
+    }
+}
+
+priv fn ContractOptionsCheck(options:DataContractOptions) fails {DataContractFailure} {
+    if options.maxDepth == 0 || options.maxDepth > 128 || options.maxSteps == 0 || options.maxSteps > 1_000_000 || options.maxContainerItems == 0 || options.maxContainerItems > 100_000 {
+        fail ContractError(.InvalidOptions,"")
+    }
+}
+
+/// Validate without coercion or applying Python defaults. Unknown object fields remain accepted unless explicitly rejected.
+pub fn DataContractCatalog.Validate(catalog:DataContractCatalog,shape:str,value:std.json.Value,options:DataContractOptions = DataContractOptions {}) fails {DataContractFailure} {
+    ContractOptionsCheck(options)?
+    let index = catalog.EntryRule(shape)?
+    let steps:u64 = 0
+    ValidateContractRule(catalog,index,value,"",0,mut steps,options)?
+}

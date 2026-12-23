@@ -129,7 +129,7 @@ priv fn SleepForRetry(ns: u64) needs { std.sys.Clock } {
 
 /// Only replay before a successful response head is released. Never replay an interrupted uploaded
 /// or streamed user result after the caller has begun consuming a successful body.
-priv fn OpenRetryAttempts(request: http.ClientRequest, policy: OpenAIRetryPolicy, deadline: u64) -> http.OpenedResponse needs { http.Client, std.sys.Clock } fails { PreparedFailure } {
+priv fn OpenRetryAttempts(request: http.ClientRequest, policy: OpenAIRetryPolicy, deadline: u64, updateRetryCount: bool = false) -> http.OpenedResponse needs { http.Client, std.sys.Clock } fails { PreparedFailure } {
     let mayReplay = http.is_idempotent_method(request.method) || policy.retryNonIdempotent
     let retries: u64 = 0
     let rng = std.rand.seeded(policy.jitterSeed ?? std.sys.Clock.now())
@@ -137,6 +137,7 @@ priv fn OpenRetryAttempts(request: http.ClientRequest, policy: OpenAIRetryPolicy
         let remaining = RetryRemainingNs(deadline)
         if remaining == 0 { fail PreparedFailure.Timeout { phase: .Total } }
         let attempt = BoundRetryRequest(request,remaining)
+        if updateRetryCount { attempt = try { attempt.with_header("X-Stainless-Retry-Count", "$retries")? } catch { e => { let _ = e; fail PreparedFailure.InvalidRequest } } }
         let opened = try { http.Client.open(attempt)? } catch {
             error => {
                 if mayReplay && TransportMayRetry(error) {

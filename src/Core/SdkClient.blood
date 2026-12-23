@@ -1,0 +1,243 @@
+namespace openai
+
+pub enum ClientSetting<T> { Inherit, Set(T), Clear }
+
+pub struct SdkClientOptions {
+    pub apiKey: Option<str> = .None
+    pub baseUrl: Option<str> = .None
+    pub dataResidency: Option<DataResidency> = .None
+    pub organization: ClientSetting<str> = .Inherit
+    pub project: ClientSetting<str> = .Inherit
+    pub timeout: ClientSetting<http.ClientTimeout> = .Inherit
+    pub defaultHeaders: Vec<QueryParam> = []
+    pub setDefaultHeaders: Option<Vec<QueryParam>> = .None
+    pub defaultQuery: Vec<QueryParam> = []
+    pub setDefaultQuery: Option<Vec<QueryParam>> = .None
+    pub retryPolicy: Option<OpenAIRetryPolicy> = .None
+    pub maxRetries: Option<u64> = .None
+    pub includeClientHeaders: Option<bool> = .None
+    pub allowCustomHeaders: Option<bool> = .None
+}
+
+pub struct SdkCallOptions {
+    pub request: RequestOptions = RequestOptions {}
+    pub structuredQuery: Option<std.json.Value> = .None
+    pub queryEncoding: StructuredQueryOptions = StructuredQueryOptions {}
+    pub retryPolicy: Option<OpenAIRetryPolicy> = .None
+    pub maxRetries: Option<u64> = .None
+}
+
+pub struct SdkClient {
+    pub configuration: SdkConfig
+    pub retryPolicy: OpenAIRetryPolicy = OpenAIRetryPolicy {maxElapsedMs:1_800_000}
+    pub includeClientHeaders: bool = true
+}
+
+impl std.Show for SdkClient {
+    fn show(_client: Self,mut out: str) { out.push("OpenAI([redacted])") }
+}
+impl std.Show for SdkClientOptions {
+    fn show(_options: Self,mut out: str) { out.push("OpenAI client options ([redacted])") }
+}
+
+@derive(std.Json, std.Eq, Copy)
+pub enum DataResidency {
+    @std.Json(rename: "global")
+    Global,
+    @std.Json(rename: "us")
+    US,
+    @std.Json(rename: "eu")
+    EU,
+    @std.Json(rename: "ae")
+    AE,
+    @std.Json(rename: "au")
+    AU,
+    @std.Json(rename: "in")
+    IN,
+    @std.Json(rename: "jp")
+    JP,
+}
+
+pub fn DataResidencyBaseUrl(residency: DataResidency) -> str {
+    match residency {
+        .Global => "https://api.openai.com/v1",
+        .US => "https://us.api.openai.com/v1",
+        .EU => "https://eu.api.openai.com/v1",
+        .AE => "https://ae.api.openai.com/v1",
+        .AU => "https://au.api.openai.com/v1",
+        .IN => "https://in.api.openai.com/v1",
+        .JP => "https://jp.api.openai.com/v1",
+    }
+}
+
+pub fn NewRegionalSdkClient(apiKey: str,residency: DataResidency) -> SdkClient fails { SdkError } {
+    NewSdkClient(SdkConfig {apiKey:apiKey.clone(),baseUrl:DataResidencyBaseUrl(residency)})?
+}
+
+priv fn SameSdkOrigin(a: str,b: str) -> bool fails { SdkError } {
+    let first = try { http.parse_url(a)? } catch { _ => fail SdkError.InvalidConfig }
+    let second = try { http.parse_url(b)? } catch { _ => fail SdkError.InvalidConfig }
+    std.text.ascii_lower_str(first.host)==std.text.ascii_lower_str(second.host) && first.port==second.port && first.scheme==second.scheme
+}
+
+pub fn PythonDefaultTimeout() -> http.ClientTimeout {
+    http.ClientTimeout {connect_ms:5000,headers_ms:600_000,total_ms:0,idle_ms:600_000}
+}
+
+priv fn ClientPolicyOverrides(policy: OpenAIRetryPolicy, replacement: Option<OpenAIRetryPolicy>, count: Option<u64>) -> OpenAIRetryPolicy fails { SdkError } {
+    if replacement.is_some() && count.is_some() { fail .InvalidRequest }
+    let selected = replacement ?? policy
+    if count is .Some(n) { selected.maxRetries = n }
+    selected
+}
+
+priv fn ValidateSdkClient(client: SdkClient) fails { SdkError } {
+    let sample = BuildGetRequest(client.configuration,"/models")?
+    try { CheckRetryPolicy(client.retryPolicy,sample)? } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+}
+
+pub fn NewSdkClient(config: SdkConfig) -> SdkClient fails { SdkError } {
+    let settings = config.clone()
+    if settings.timeout.is_none() { settings.timeout = .Some(PythonDefaultTimeout()) }
+    settings.allowCustomHeaders = true
+    let client = SdkClient {configuration:move settings}
+    ValidateSdkClient(client)?
+    client
+}
+
+pub fn SdkClientFromEnvironment() -> SdkClient needs { std.sys.Env } fails { SdkError } {
+    NewSdkClient(ConfigFromEnvironment()?)?
+}
+
+pub fn SdkClient.WithOptions(client: SdkClient, options: SdkClientOptions) -> SdkClient fails { SdkError } {
+    if options.baseUrl.is_some() && options.dataResidency.is_some() { fail .InvalidRequest }
+    if options.setDefaultHeaders.is_some() && !options.defaultHeaders.is_empty() { fail .InvalidRequest }
+    if options.setDefaultQuery.is_some() && !options.defaultQuery.is_empty() { fail .InvalidRequest }
+    let next = client.clone()
+    let settings = next.configuration.clone()
+    if options.apiKey is .Some(key) { settings.apiKey = key.clone() }
+    if options.baseUrl is .Some(url) { settings.baseUrl = url.clone() }
+    if options.dataResidency is .Some(residency) { settings.baseUrl = DataResidencyBaseUrl(residency) }
+    if !SameSdkOrigin(client.configuration.baseUrl,settings.baseUrl)? && options.apiKey.is_none() { fail .InvalidConfig }
+    match options.organization {
+        .Inherit => (),
+        .Clear => settings.organization = .None,
+        .Set(org) => settings.organization = .Some(org.clone()),
+    }
+    match options.project {
+        .Inherit => (),
+        .Clear => settings.project = .None,
+        .Set(project) => settings.project = .Some(project.clone()),
+    }
+    match options.timeout {
+        .Inherit => (),
+        .Clear => settings.timeout = .Some(http.ClientTimeout {connect_ms:0,headers_ms:0,total_ms:0,idle_ms:0}),
+        .Set(timeout) => settings.timeout = .Some(timeout),
+    }
+    settings.defaultHeaders = match options.setDefaultHeaders {
+        .Some(headers) => headers.clone(),
+        .None => PreparedMergeParams(settings.defaultHeaders,options.defaultHeaders,true),
+    }
+    settings.defaultQuery = match options.setDefaultQuery {
+        .Some(query) => query.clone(),
+        .None => PreparedMergeParams(settings.defaultQuery,options.defaultQuery,false),
+    }
+    if options.allowCustomHeaders is .Some(value) { settings.allowCustomHeaders = value }
+    next.configuration = move settings
+    next.retryPolicy = ClientPolicyOverrides(client.retryPolicy,options.retryPolicy,options.maxRetries)?
+    if options.includeClientHeaders is .Some(value) { next.includeClientHeaders = value }
+    ValidateSdkClient(next)?
+    next
+}
+
+priv fn HasClientHeader<T>(config: SdkConfig, op: PreparedRequest<T>, name: str) -> bool {
+    let normalized = std.text.ascii_lower_str(name)
+    for header in config.defaultHeaders { if normalized == std.text.ascii_lower_str(header.name) { return true } }
+    for header in op.headers { if normalized == std.text.ascii_lower_str(header.name) { return true } }
+    for removed in op.omitDefaultHeaders { if normalized == std.text.ascii_lower_str(removed) { return true } }
+    false
+}
+
+priv fn AddClientHeader<T>(mut config: SdkConfig, op: PreparedRequest<T>, name: str, value: str) {
+    if !HasClientHeader(config,op,name) {
+        config.defaultHeaders.push(QueryParam {name:name.clone(),value:value.clone()})
+    }
+}
+
+priv fn TimeoutSeconds(ms: u64) -> str {
+    let whole = ms / 1000
+    let fraction = ms % 1000
+    if fraction == 0 { return "$whole" }
+    if fraction % 100 == 0 { return "$whole.${fraction/100}" }
+    let digits = "0123456789"
+    let out = "$whole."
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_byte(digits.byte(fraction/100))
+    bytes.push_byte(digits.byte((fraction/10)%10))
+    if fraction % 10 != 0 { bytes.push_byte(digits.byte(fraction%10)) }
+    out.push(bytes.to_str() ?? "")
+    out
+}
+
+priv fn ConfigureClientCall<T>(client: SdkClient, op: PreparedRequest<T>) -> (SdkConfig,bool) {
+    let config = client.configuration.clone()
+    if !client.includeClientHeaders { return (move config,false) }
+    let autoRetryCount = !HasClientHeader(config,op,"X-Stainless-Retry-Count")
+    AddClientHeader(mut config,op,"User-Agent","openai-blood/$SdkVersion")
+    AddClientHeader(mut config,op,"X-Stainless-Lang","blood")
+    AddClientHeader(mut config,op,"X-Stainless-Package-Version",SdkVersion)
+    AddClientHeader(mut config,op,"X-Stainless-Async","false")
+    AddClientHeader(mut config,op,"X-Stainless-Retry-Count","0")
+    let timeout = op.timeout ?? config.timeout ?? PythonDefaultTimeout()
+    if timeout.idle_ms > 0 { AddClientHeader(mut config,op,"X-Stainless-Read-Timeout",TimeoutSeconds(timeout.idle_ms)) }
+    (move config,autoRetryCount)
+}
+
+priv fn ApplyClientCallOptions<T>(op: PreparedRequest<T>, options: SdkCallOptions) -> PreparedRequest<T> fails { SdkError } {
+    let updated = op.WithOptions(options.request)?
+    if options.structuredQuery is .Some(query) { return updated.WithStructuredQuery(query,options.queryEncoding)? }
+    updated
+}
+
+pub fn SdkClient.Build<T>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions = SdkCallOptions {}) -> http.ClientRequest fails { SdkError } {
+    let call = ApplyClientCallOptions(op,options)?
+    let (config,_) = ConfigureClientCall(client,call)
+    let request = BuildPreparedRequest(call,config)?
+    let policy = ClientPolicyOverrides(client.retryPolicy,options.retryPolicy,options.maxRetries)?
+    try { CheckRetryPolicy(policy,request)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+    request
+}
+
+priv fn PrepareClientRetry<T>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions) -> (http.ClientRequest,OpenAIRetryPolicy,u64,bool) needs { std.sys.Clock } fails { PreparedFailure } {
+    let call = try { ApplyClientCallOptions(op,options)? } catch { e => { let _ = e; fail PreparedFailure.InvalidRequest } }
+    let policy = try { ClientPolicyOverrides(client.retryPolicy,options.retryPolicy,options.maxRetries)? } catch { e => { let _ = e; fail PreparedFailure.InvalidRequest } }
+    let (config,autoRetryCount) = ConfigureClientCall(client,call)
+    let (request,deadline) = RetryRequestAndDeadline(call,config,policy)?
+    (move request,policy,deadline,autoRetryCount)
+}
+
+pub fn SdkClient.SendRaw<T>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions = SdkCallOptions {}) -> http.ClientResponse needs { http.Client,std.sys.Clock } fails { PreparedFailure } {
+    let (request,policy,deadline,autoRetryCount) = PrepareClientRetry(client,op,options)?
+    let opened = OpenRetryAttempts(request,policy,deadline,autoRetryCount)?
+    let response = BufferRetryResponse(request,move opened,deadline)?
+    if !response.is_ok() { fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)} }
+    response
+}
+
+pub fn SdkClient.SendParsed<T: std.Json>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions = SdkCallOptions {}) -> ParsedResponse<T> needs { http.Client,std.sys.Clock } fails { PreparedFailure } {
+    ParseResponseWithMetadata<T>(client.SendRaw(op,options)?)?
+}
+
+pub fn SdkClient.Send<T: std.Json>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions = SdkCallOptions {}) -> T needs { http.Client,std.sys.Clock } fails { PreparedFailure } {
+    let decoded = client.SendParsed(op,options)?
+    decoded.value
+}
+
+pub fn SdkClient.Open<T>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions = SdkCallOptions {}) -> http.OpenedResponse needs { http.Client,std.sys.Clock } fails { PreparedFailure } {
+    let (request,policy,deadline,autoRetryCount) = PrepareClientRetry(client,op,options)?
+    let opened = OpenRetryAttempts(request,policy,deadline,autoRetryCount)?
+    if opened.is_ok() { return move opened }
+    let limited = request.clone().with_max_response_bytes(std.num.min<u64>(request.max_response_bytes,65_536))
+    let response = BufferRetryResponse(limited,move opened,deadline)?
+    fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}
+}

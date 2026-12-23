@@ -1,0 +1,328 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesViolenceGraphicItem { Text, Image }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesViolenceGraphicItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+            .Image => std.json.put_str(mut out, mut at, "image"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesViolenceGraphicItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        if value.as_str() == .Some("image") { return .Image }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesViolenceGraphicItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesViolenceGraphicItem", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedModerationCategoryScores {
+    pub harassment: f64
+    @std.Json(rename: "harassment/threatening")
+    pub harassmentThreatening: f64
+    pub hate: f64
+    @std.Json(rename: "hate/threatening")
+    pub hateThreatening: f64
+    pub illicit: f64
+    @std.Json(rename: "illicit/violent")
+    pub illicitViolent: f64
+    @std.Json(rename: "self-harm")
+    pub selfHarm: f64
+    @std.Json(rename: "self-harm/instructions")
+    pub selfHarmInstructions: f64
+    @std.Json(rename: "self-harm/intent")
+    pub selfHarmIntent: f64
+    pub sexual: f64
+    @std.Json(rename: "sexual/minors")
+    pub sexualMinors: f64
+    pub violence: f64
+    @std.Json(rename: "violence/graphic")
+    pub violenceGraphic: f64
+}
+
+@derive(std.Json)
+pub struct CommonTypedModerationCreateResponse {
+    pub id: str
+    pub model: str
+    pub results: Vec<CommonTypedModeration>
+}
+
+@derive(std.Json)
+pub struct CommonTypedModerationImageURLInputParam {
+    @std.Json(rename: "image_url")
+    pub imageUrl: CommonTypedModerationImageUrlInputParamImageURL
+    @std.Json(rename: "type")
+    pub wireType: CommonTypedModerationImageURLInputParamWireType
+}
+
+@derive(std.Json)
+pub struct CommonTypedModerationImageUrlInputParamImageURL {
+    pub url: str
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationImageURLInputParamWireType { ImageUrl }
+
+impl std.Json for CommonTypedModerationImageURLInputParamWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ImageUrl => std.json.put_str(mut out, mut at, "image_url"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationImageURLInputParamWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("image_url") { return .ImageUrl }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationImageURLInputParamWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationImageURLInputParamWireType", found: .Missing } }
+}
+
+pub enum CommonTypedModerationMultiModalInputParam {
+    ModerationImageURLInputParam(CommonTypedModerationImageURLInputParam),
+    ModerationTextInputParam(CommonTypedModerationTextInputParam),
+}
+
+impl std.Json for CommonTypedModerationMultiModalInputParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ModerationImageURLInputParam(v) => v.to_json(mut out, mut at),
+            .ModerationTextInputParam(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationMultiModalInputParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("image_url") { if (try std.json.decode<CommonTypedModerationImageURLInputParam>(raw)) is .Ok(value) { return .ModerationImageURLInputParam(move value) } }
+        if kind == .Some("text") { if (try std.json.decode<CommonTypedModerationTextInputParam>(raw)) is .Ok(value) { return .ModerationTextInputParam(move value) } }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationMultiModalInputParam", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationMultiModalInputParam", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedModerationTextInputParam {
+    pub text: str
+    @std.Json(rename: "type")
+    pub wireType: CommonTypedModerationTextInputParamWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationTextInputParamWireType { Text }
+
+impl std.Json for CommonTypedModerationTextInputParamWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationTextInputParamWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationTextInputParamWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationTextInputParamWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletion {
+    pub id: str
+    pub choices: Vec<CommonTypedChatCompletionChoice>
+    pub created: i64
+    pub model: str
+    pub object: CommonTypedChatCompletionObject
+    pub metadata: Option<CommonTypedMetadata> = .None
+    pub moderation: Option<CommonTypedChatCompletionModeration> = .None
+    @std.Json(rename: "service_tier")
+    pub serviceTier: Option<CommonTypedChatCompletionServiceTier> = .None
+    @std.Json(rename: "system_fingerprint")
+    pub systemFingerprint: Option<str> = .None
+    pub usage: Option<CommonTypedCompletionUsage> = .None
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionChoice {
+    @std.Json(rename: "finish_reason")
+    pub finishReason: CommonTypedChatCompletionChoiceFinishReason
+    pub index: i64
+    pub logprobs: Option<CommonTypedChatCompletionChoiceLogprobs> = .None
+    pub message: CommonTypedChatCompletionMessage
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedChatCompletionChoiceFinishReason { Stop, Length, ToolCalls, ContentFilter, FunctionCall }
+
+impl std.Json for CommonTypedChatCompletionChoiceFinishReason {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Stop => std.json.put_str(mut out, mut at, "stop"),
+            .Length => std.json.put_str(mut out, mut at, "length"),
+            .ToolCalls => std.json.put_str(mut out, mut at, "tool_calls"),
+            .ContentFilter => std.json.put_str(mut out, mut at, "content_filter"),
+            .FunctionCall => std.json.put_str(mut out, mut at, "function_call"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedChatCompletionChoiceFinishReason.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("stop") { return .Stop }
+        if value.as_str() == .Some("length") { return .Length }
+        if value.as_str() == .Some("tool_calls") { return .ToolCalls }
+        if value.as_str() == .Some("content_filter") { return .ContentFilter }
+        if value.as_str() == .Some("function_call") { return .FunctionCall }
+        fail std.json.Bad { at: begin, expected: "CommonTypedChatCompletionChoiceFinishReason", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedChatCompletionChoiceFinishReason", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionChoiceLogprobs {
+    pub content: Option<Vec<CommonTypedChatCompletionTokenLogprob>> = .None
+    pub refusal: Option<Vec<CommonTypedChatCompletionTokenLogprob>> = .None
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionTokenLogprob {
+    pub token: str
+    pub bytes: Option<Vec<i64>> = .None
+    pub logprob: f64
+    @std.Json(rename: "top_logprobs")
+    pub topLogprobs: Vec<CommonTypedChatCompletionTokenLogprobTopLogprob>
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionTokenLogprobTopLogprob {
+    pub token: str
+    pub bytes: Option<Vec<i64>> = .None
+    pub logprob: f64
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionMessage {
+    pub content: Option<str> = .None
+    pub refusal: Option<str> = .None
+    pub role: CommonTypedChatCompletionMessageRole
+    pub annotations: Option<Vec<CommonTypedChatCompletionMessageAnnotation>> = .None
+    pub audio: Option<CommonTypedChatCompletionAudio> = .None
+    @std.Json(rename: "function_call")
+    pub functionCall: Option<CommonTypedChatCompletionMessageFunctionCall> = .None
+    @std.Json(rename: "tool_calls")
+    pub toolCalls: Option<Vec<CommonTypedChatCompletionMessageToolCallUnion>> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedChatCompletionMessageRole { Assistant }
+
+impl std.Json for CommonTypedChatCompletionMessageRole {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Assistant => std.json.put_str(mut out, mut at, "assistant"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedChatCompletionMessageRole.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("assistant") { return .Assistant }
+        fail std.json.Bad { at: begin, expected: "CommonTypedChatCompletionMessageRole", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedChatCompletionMessageRole", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionMessageAnnotation {
+    @std.Json(rename: "type")
+    pub wireType: CommonTypedChatCompletionMessageAnnotationWireType
+    @std.Json(rename: "url_citation")
+    pub urlCitation: CommonTypedChatCompletionMessageAnnotationURLCitation
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedChatCompletionMessageAnnotationWireType { UrlCitation }
+
+impl std.Json for CommonTypedChatCompletionMessageAnnotationWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .UrlCitation => std.json.put_str(mut out, mut at, "url_citation"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedChatCompletionMessageAnnotationWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("url_citation") { return .UrlCitation }
+        fail std.json.Bad { at: begin, expected: "CommonTypedChatCompletionMessageAnnotationWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedChatCompletionMessageAnnotationWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionMessageAnnotationURLCitation {
+    @std.Json(rename: "end_index")
+    pub endIndex: i64
+    @std.Json(rename: "start_index")
+    pub startIndex: i64
+    pub title: str
+    pub url: str
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionAudio {
+    pub id: str
+    pub data: str
+    @std.Json(rename: "expires_at")
+    pub expiresAt: i64
+    pub transcript: str
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionMessageFunctionCall {
+    pub arguments: str
+    pub name: str
+}
+
+pub enum CommonTypedChatCompletionMessageToolCallUnion {
+    ChatCompletionMessageFunctionToolCall(CommonTypedChatCompletionMessageFunctionToolCall),
+    ChatCompletionMessageCustomToolCall(CommonTypedChatCompletionMessageCustomToolCall),
+}
+
+impl std.Json for CommonTypedChatCompletionMessageToolCallUnion {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ChatCompletionMessageFunctionToolCall(v) => v.to_json(mut out, mut at),
+            .ChatCompletionMessageCustomToolCall(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedChatCompletionMessageToolCallUnion.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("function") { if (try std.json.decode<CommonTypedChatCompletionMessageFunctionToolCall>(raw)) is .Ok(value) { return .ChatCompletionMessageFunctionToolCall(move value) } }
+        if kind == .Some("custom") { if (try std.json.decode<CommonTypedChatCompletionMessageCustomToolCall>(raw)) is .Ok(value) { return .ChatCompletionMessageCustomToolCall(move value) } }
+        fail std.json.Bad { at: begin, expected: "CommonTypedChatCompletionMessageToolCallUnion", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedChatCompletionMessageToolCallUnion", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedChatCompletionMessageFunctionToolCall {
+    pub id: str
+    pub function: CommonTypedChatCompletionMessageFunctionToolCallFunction
+    @std.Json(rename: "type")
+    pub wireType: CommonTypedChatCompletionMessageFunctionToolCallWireType
+}

@@ -1,0 +1,226 @@
+namespace openai
+
+priv fn CommonTypedTestConfig() -> SdkConfig {
+    SdkConfig { baseUrl:"https://example.test/v1",apiKey:"fixture-token" }
+}
+
+priv fn CommonTypedTestCompletion(id: str) -> str {
+    "{\"id\":\"$id\",\"created\":1,\"model\":\"fixture\",\"object\":\"chat.completion\",\"choices\":[{\"index\":0,\"finish_reason\":\"stop\",\"message\":{\"role\":\"assistant\",\"content\":\"ok\"}}]}"
+}
+
+priv fn CommonTypedCompletionId(value: CommonTypedChatCompletion) -> str { value.id.clone() }
+
+test "CommonTypedStrictRoleSpecificFieldsAndAliases" {
+    let role = std.json.decode<CommonTypedChatCompletionMessageParam>(r#"{"role":"user","content":[{"type":"text","text":"hello"},{"type":"image_url","image_url":{"url":"fixture","detail":"original"}}]}"#)?
+    assert std.json.encode(role).contains(r#""image_url""#)
+    assert (try std.json.decode<CommonTypedChatCompletionMessageParam>(r#"{"role":"developer","content":[{"type":"image_url","image_url":{"url":"fixture"}}]}"#)) is .Err(_)
+    assert (try std.json.decode<CommonTypedChatCompletionMessageParam>(r#"{"role":"function","name":"f"}"#)) is .Err(_)
+    let function = std.json.decode<CommonTypedChatCompletionMessageParam>(r#"{"role":"function","name":"f","content":null}"#)?
+    assert std.json.encode(function).contains(r#""content":null"#)
+    assert (try std.json.decode<CommonTypedChatCompletionMessageParam>(r#"{"role":"tool","content":"result"}"#)) is .Err(_)
+    assert (try std.json.decode<CommonTypedChatCompletionMessageParam>(r#"{"role":"user","content":"ok","name":null}"#)) is .Err(_)
+    let assistant = std.json.decode<CommonTypedChatCompletionAssistantMessageParam>(r#"{"role":"assistant","content":null}"#)?
+    assert assistant.content is .Null
+    assert assistant.refusal is .Missing
+    assert (try std.json.decode<CommonTypedChatCompletionAudioParamVoice>(r#""alloy""#)) is .Ok(.Known1(.Alloy))
+    assert (try std.json.decode<CommonTypedChatCompletionAudioParamVoice>(r#""provider_voice""#)) is .Ok(.Str(_))
+    assert (try std.json.decode<CommonTypedCompletionCreateParamsNonStreamingModel>(r#""gpt-4o""#)) is .Ok(.ChatModel(_))
+    assert (try std.json.decode<CommonTypedCompletionCreateParamsNonStreamingModel>(r#""provider_model""#)) is .Ok(.Str(_))
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"ok"}],"temperature":null,"stream":null}"#)?
+    assert params.temperature is .Null
+    assert params.frequencyPenalty is .Missing
+    let encoded=std.json.encode(params)
+    assert encoded.contains(r#""temperature":null"#)
+    assert !encoded.contains("frequency_penalty")
+    assert (try std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"fixture","messages":[],"stream":true}"#)) is .Err(_)
+    assert (try std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"fixture","messages":[],"stream":false}"#)) is .Err(_)
+}
+
+test "CommonTypedCreateRetrieveUpdateDeleteRouteBindings" {
+    let config=CommonTypedTestConfig()
+    let create=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"temperature":null}"#)?
+    let update=std.json.decode<CommonTypedCompletionUpdateParams>(r#"{"metadata":null}"#)?
+    let createUrl="https://example.test/v1/chat/completions"
+    let idUrl="https://example.test/v1/chat/completions/chat%2Bfixture"
+    let body=CommonTypedTestCompletion("chat+fixture")
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post,.Url {url:createUrl},200,body))
+        .with_route(http.StubRoute.text(.Get,.Url {url:idUrl.clone()},200,body))
+        .with_route(http.StubRoute.text(.Post,.Url {url:idUrl.clone()},200,body))
+        .with_route(http.StubRoute.text(.Delete,.Url {url:idUrl},200,r#"{"id":"chat+fixture","deleted":true,"object":"chat.completion.deleted"}"#))
+    provide {http.Client.Stub(move stub)} {
+        let created=CreateTypedChatCompletion(config,create)?
+        assert created.choices[0].finishReason == .Stop
+        assert RetrieveTypedChatCompletion(config,"chat+fixture")?.id == "chat+fixture"
+        assert UpdateTypedChatCompletion(config,"chat+fixture",update)?.id == "chat+fixture"
+        assert DeleteTypedChatCompletion(config,"chat+fixture")?.deleted
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==4
+        if requests[0].body is .Json(data) {
+            assert data.contains(r#""temperature":null"#)
+            assert !data.contains("frequency_penalty")
+        } else { assert false }
+        assert requests[2].body == http.ClientBody.Json { data:r#"{"metadata":null}"# }
+        assert requests[0].headers.get("Authorization") == .Some("Bearer fixture-token")
+    }
+}
+
+test "CommonTypedListAndPagerFollowPinnedAbsentHasMore" {
+    let config=CommonTypedTestConfig()
+    let a=CommonTypedTestCompletion("chat+1")
+    let b=CommonTypedTestCompletion("chat+2")
+    let first="{\"data\":[$a]}"
+    let second="{\"data\":[$b],\"has_more\":false}"
+    let url="https://example.test/v1/chat/completions?limit=1"
+    let nextUrl="$url&after=chat%2B1"
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Url {url},200,first))
+        .with_route(http.StubRoute.text(.Get,.Url {url:nextUrl},200,second))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/chat/completions/chat%2B1/messages?limit=2"},200,r#"{"data":[{"id":"msg","role":"assistant","content":"ok","content_parts":[{"type":"text","text":"ok"}]}],"has_more":false}"#))
+    provide {http.Client.Stub(move stub)} {
+        let pager=PaginateTypedChatCompletions(CommonTypedCompletionListParams {limit:.Some(1)})?
+        let .Some(page)=pager.NextPage(config,CommonTypedCompletionId)? else { assert false; return }
+        assert page.hasMore.is_none()
+        assert page.data[0].id=="chat+1"
+        let .Some(last)=pager.NextPage(config,CommonTypedCompletionId)? else { assert false; return }
+        assert last.data[0].id=="chat+2"
+        assert pager.NextPage(config,CommonTypedCompletionId)?.is_none()
+        let messages=ListTypedChatCompletionMessages(config,"chat+1",CommonTypedMessageListParams {limit:.Some(2)})?
+        assert messages.data[0].id=="msg"
+        assert http.ClientStubCtrl.requests().len()==3
+    }
+}
+
+test "CommonTypedPagerRejectsRepeatedCursorBeforeAnotherCall" {
+    let config=CommonTypedTestConfig()
+    let a=CommonTypedTestCompletion("repeat")
+    let body="{\"data\":[$a],\"has_more\":true}"
+    let route=http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/chat/completions?after=repeat"},200,body)
+    let stub=http.ClientStubConfig.empty().with_route(move route)
+    provide {http.Client.Stub(move stub)} {
+        let pager=PaginateTypedChatCompletions(CommonTypedCompletionListParams {after:.Some("repeat")})?
+        let page=try pager.NextPage(config,CommonTypedCompletionId)
+        assert page is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.requests().len()==1
+    }
+}
+
+test "CommonTypedSseTypedToolDeltaAndClosure" {
+    let config=CommonTypedTestConfig()
+    let params=std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}],"stream":true}"#)?
+    let data="{\"id\":\"chat\",\"created\":1,\"model\":\"fixture\",\"object\":\"chat.completion.chunk\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call\",\"type\":\"function\",\"function\":{\"name\":\"f\",\"arguments\":\"{}\"}}]},\"finish_reason\":\"tool_calls\"}]}"
+    let body="data: $data\n\ndata: [DONE]\n\n"
+    let route=http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body)
+    let stub=http.ClientStubConfig.empty().with_route(move route).with_chunk_size(3)
+    let seen:u64=0
+    provide {http.Client.Stub(move stub)} {
+        let finished=StreamTypedChatCompletion(config,params) { chunk =>
+            let .Some(calls)=chunk.choices[0].delta.toolCalls else { assert false; return false }
+            assert calls[0].id==.Some("call")
+            let .Some(function)=calls[0].function else { assert false; return false }
+            assert function.arguments==.Some("{}")
+            seen+=1
+            true
+        }?
+        assert finished && seen==1
+        assert http.ClientStubCtrl.open_body_count()==0
+        assert http.ClientStubCtrl.requests()[0].headers.get("Accept")==.Some("text/event-stream")
+    }
+    let partial=http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,"data: $data\n\n")
+    let partialStub=http.ClientStubConfig.empty().with_route(move partial).with_chunk_size(3)
+    provide {http.Client.Stub(move partialStub)} {
+        let aborted=StreamTypedChatCompletion(config,params) { chunk => let _=chunk; false }?
+        assert !aborted
+        assert http.ClientStubCtrl.open_body_count()==0
+        let truncated=try StreamTypedChatCompletion(config,params) { chunk => let _=chunk; true }
+        assert truncated is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "CommonTypedEmbeddingImplicitBase64AndExplicitPreserved" {
+    let config=CommonTypedTestConfig()
+    let request=std.json.decode<CommonTypedEmbeddingCreateParams>(r#"{"model":"text-embedding-3-small","input":"fixture"}"#)?
+    assert request.model is .EmbeddingModel(_)
+    let explicit=std.json.decode<CommonTypedEmbeddingCreateParams>(r#"{"model":"text-embedding-3-small","input":"fixture","encoding_format":"base64"}"#)?
+    let body=r#"{"data":[{"embedding":"AACAPwAAAMA=","index":0,"object":"embedding"}],"model":"fixture","object":"list","usage":{"prompt_tokens":1,"total_tokens":1}}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/embeddings"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let result=CreateTypedEmbedding(config,request)?
+        assert result.data[0].embedding is .Floats(_)
+        assert result.data[0].embedding.GetFloats()? == [1.0,-2.0]
+        let retained=CreateTypedEmbedding(config,explicit)?
+        assert retained.data[0].embedding is .Base64(_)
+        let detail=PrepareTypedEmbedding(request).SendDetailed(config)?
+        assert detail.data[0].embedding is .Floats(_)
+        let raw=PrepareTypedEmbedding(request).SendRaw(config)?
+        assert (raw.text() ?? "").contains("AACAPwAAAMA=")
+        let opened=PrepareTypedEmbedding(request).Open(config)?
+        let (_,_,handle)=http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let floats=ToTypedEmbeddingFloats(retained)?
+        assert floats.data[0].embedding == [1.0,-2.0]
+        let sent=http.ClientStubCtrl.requests()
+        assert sent.len()==5
+        for req in sent {
+            if req.body is .Json(data) { assert data.contains(r#""encoding_format":"base64""#) } else { assert false }
+        }
+    }
+}
+
+test "CommonTypedModerationTextOnlyCategoriesAndRealRoute" {
+    let config=CommonTypedTestConfig()
+    let params=std.json.decode<CommonTypedModerationCreateParams>(r#"{"input":[{"type":"text","text":"fixture"},{"type":"image_url","image_url":{"url":"fixture"}}],"model":"omni-moderation-latest"}"#)?
+    let indicators=r#"{"harassment":false,"harassment/threatening":false,"hate":false,"hate/threatening":false,"self-harm":false,"self-harm/instructions":false,"self-harm/intent":false,"sexual":false,"sexual/minors":false,"violence":false,"violence/graphic":false}"#
+    let scores=r#"{"harassment":0,"harassment/threatening":0,"hate":0,"hate/threatening":0,"illicit":0,"illicit/violent":0,"self-harm":0,"self-harm/instructions":0,"self-harm/intent":0,"sexual":0,"sexual/minors":0,"violence":0,"violence/graphic":0}"#
+    let applied=r#"{"harassment":["text"],"harassment/threatening":[],"hate":[],"hate/threatening":[],"illicit":[],"illicit/violent":[],"self-harm":["text","image"],"self-harm/instructions":[],"self-harm/intent":[],"sexual":[],"sexual/minors":[],"violence":[],"violence/graphic":[]}"#
+    let body="{\"id\":\"mod\",\"model\":\"fixture\",\"results\":[{\"flagged\":false,\"categories\":$indicators,\"category_scores\":$scores,\"category_applied_input_types\":$applied}]}"
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/moderations"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let result=CreateTypedModeration(config,params)?
+        assert result.results[0].categoryAppliedInputTypes.selfHarm.len()==2
+        let sent=http.ClientStubCtrl.requests()
+        if sent[0].body is .Json(data) {
+            assert data.contains(r#""type":"image_url""#)
+        } else { assert false }
+    }
+    let wrong=r#"{"harassment":["image"],"harassment/threatening":[],"hate":[],"hate/threatening":[],"illicit":[],"illicit/violent":[],"self-harm":[],"self-harm/instructions":[],"self-harm/intent":[],"sexual":[],"sexual/minors":[],"violence":[],"violence/graphic":[]}"#
+    assert (try std.json.decode<CommonTypedModerationCategoryAppliedInputTypes>(wrong)) is .Err(_)
+}
+
+test "CommonTypedModelsExactObjectDiscriminant" {
+    let config=CommonTypedTestConfig()
+    let body=r#"{"id":"model+id","object":"model","owned_by":"fixture","created":1}"#
+    let list="{\"object\":\"list\",\"data\":[$body]}"
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/models"},200,list))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/models/model%2Bid"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        assert ListTypedModels(config)?.data[0].object==.Model
+        assert RetrieveTypedModel(config,"model+id")?.id=="model+id"
+    }
+    assert (try std.json.decode<CommonTypedModel>(r#"{"id":"x","object":"wrong","owned_by":"fixture","created":1}"#)) is .Err(_)
+}
+
+test "CommonTypedPublicExactAliasesAndPreviouslyExistingTypes" {
+    let metadata=std.json.decode<CommonTypedMetadata>(r#"{"label":"fixture"}"#)?
+    assert metadata.value.lookup("label")==.Some("fixture")
+    assert (try std.json.decode<CommonTypedMetadata>(r#"{"label":42}"#)) is .Err(_)
+    let parameters=std.json.decode<CommonTypedFunctionParameters>(r#"{"type":"object","properties":{"name":{"type":"string"}},"nullable":null}"#)?
+    assert parameters.value.contains("properties")
+    assert (try std.json.decode<CommonTypedFunctionParameters>("[]")) is .Err(_)
+    assert (try std.json.decode<ModelDeleted>(r#"{"id":"fixture","object":"model","deleted":false}"#)) is .Ok(_)
+    assert (try std.json.decode<ModelDeleted>(r#"{"id":"fixture","object":"model"}"#)) is .Err(_)
+    let roles=std.json.decode<Vec<ChatRole>>(r#"["developer","system","user","assistant","tool","function"]"#)?
+    assert roles.len()==6
+    assert std.json.encode(roles)==r#"["developer","system","user","assistant","tool","function"]"#
+    assert (try std.json.decode<ChatRole>(r#""visitor""#)) is .Err(_)
+    let modalities=std.json.decode<Vec<ChatModality>>(r#"["text","audio"]"#)?
+    assert std.json.encode(modalities)==r#"["text","audio"]"#
+    assert (try std.json.decode<ChatModality>(r#""video""#)) is .Err(_)
+    let effort=std.json.decode<CommonTypedReasoningEffort>("null")?
+    assert effort.value.is_none()
+    let effort2=std.json.decode<CommonTypedReasoningEffort>(r#""max""#)?
+    assert effort2.value.is_some()
+}

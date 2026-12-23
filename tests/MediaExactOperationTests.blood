@@ -1,0 +1,114 @@
+namespace openai
+
+priv fn ExactFileFixture() -> str {
+    r#"{"id":"file-mock","bytes":5,"created_at":1,"filename":"test","object":"file","purpose":"user_data","status":"processed","expires_at":null,"unknown":{"items":[null,{"flag":7}]}}"#
+}
+test "ExactRawPresenceDistinguishesMissingNullKnownAndUnknownNestedProperties" {
+    let exact=DecodeExactMedia<ExactMediaFileObject>(ExactFileFixture())?
+    assert exact.typed.expiresAt is .None
+    assert exact.Presence([MediaPropertyPath.Key {name:"expires_at"}]) is .Null
+    assert exact.Presence([MediaPropertyPath.Key {name:"status_details"}]) is .Missing
+    let path:Vec<MediaPropertyPath>=[.Key {name:"unknown"},.Key {name:"items"},.Item {index:1},.Key {name:"flag"}]
+    let found=exact.Presence(path)
+    if found is .Present {value} {assert value.as_u64()==.Some(7)} else {assert false}
+    assert exact.Presence([.Key {name:"unknown"},.Key {name:"items"},.Item {index:0}]) is .Null
+    assert exact.Presence([.Key {name:"unknown"},.Key {name:"items"},.Item {index:9}]) is .Missing
+}
+test "ExactPreparedResponseRetainsRawBytesHeaderStatusAndStructuredFailure" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let hdr=http.ClientHeaders.new()
+    hdr.set("x-request-id","req-exact")?
+    let route=http.StubRoute.ok(.Get,.Target {target:"/v1/files/file-mock"},200,move hdr,std.bytes.of_str(ExactFileFixture()))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let plan=PrepareRetrieveFile("file-mock")?
+        let r=ReadExactMediaCall<ExactMediaFileObject>(cfg,plan)?
+        assert r.value.typed.status==ExactFileStatus.Processed && r.response.status==200 && r.response.headers.get("x-request-id")==.Some("req-exact")
+        assert r.response.body==std.bytes.of_str(ExactFileFixture())
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/files/file-mock"},200,r#"{"id":"incomplete"}"#)
+        let bad=try ReadExactMediaCall<ExactMediaFileObject>(cfg,plan)
+        assert bad is .Err(.InvalidResponse {statusCode:200,..}) && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "ImageInputReferenceParamPreservesBothOptionalFieldsAsTypedMultipartMembers" {
+    let request=VideoCreateOptions {prompt:"fixture"}
+    let reference=ImageInputReferenceParam {fileId:.Some("img-file"),imageUrl:.Some("https://example.invalid/image.png")}
+    let plan=PrepareCreateVideoWithImageReference(request,reference)?
+    let cfg=SdkConfig {apiKey:"dummy"}
+    let wire=BuildMediaCall(cfg,plan)?
+    let .Bytes {data}=wire.body else {assert false;return}
+    let text=std.text.from_utf8_slice(data)?
+    assert text.contains("name=\"input_reference[file_id]\"") && text.contains("img-file")
+    assert text.contains("name=\"input_reference[image_url]\"") && text.contains("https://example.invalid/image.png")
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/videos"},200,r#"{"id":"vid","created_at":1,"model":"sora-2","object":"video","progress":0,"seconds":"4","size":"720x1280","status":"queued"}"#)
+        assert CreateVideoWithImageReference(cfg,request,reference)?.id=="vid"
+        let raw=http.ClientStubCtrl.requests()[0]
+        let .Bytes {data:seen}=raw.body else {assert false;return}
+        assert seen==data
+    }
+}
+priv fn ExactEventStub(path:str,payload:str) -> http.ClientStubConfig fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:path.clone()},200,move headers,std.bytes.of_str(payload))).with_chunk_size(3)
+}
+test "ExactImageEventVisitorValidatesClosedLiteralsAndPreservesPacketSplit" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let partial=r#"{"type":"image_generation.partial_image","b64_json":"AQ==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"auto","partial_image_index":0}"#
+    let done=r#"{"type":"image_generation.completed","b64_json":"Ag==","background":"opaque","created_at":2,"output_format":"png","quality":"high","size":"auto","usage":{"input_tokens":1,"input_tokens_details":{"image_tokens":0,"text_tokens":1},"output_tokens":2,"total_tokens":3}}"#
+    provide {http.Client.Stub(ExactEventStub("/v1/images/generations","data: $partial\n\ndata: $done\n\n")?)} {
+        let observed:Vec<str>=[]
+        let result=StreamExactGeneratedImageEvents(cfg,ImageGenerationRequest {prompt:"fixture"},|event:ExactMediaGeneratedImageEvent|->bool {
+            match event {
+                .Partial {background,outputFormat,..}=>{assert background==ExactImageEventBackground.Auto && outputFormat==ExactImageEventFormat.Png;observed.push("partial")},
+                .Completed {usage,quality,..}=>{assert usage.totalTokens==3 && quality==ExactImageEventQuality.High;observed.push("complete")},
+            }
+            true
+        })?
+        assert result is .Completed && observed==["partial","complete"] && http.ClientStubCtrl.open_body_count()==0
+    }
+    let bad=done.replace("\"png\"","\"svg\"")
+    provide {http.Client.Stub(ExactEventStub("/v1/images/generations","data: $bad\n\n")?)} {
+        let failed=try StreamExactGeneratedImageEvents(cfg,ImageGenerationRequest {prompt:"fixture"},|event:ExactMediaGeneratedImageEvent|->bool{let _=event;assert false;true})
+        assert failed is .Err(SdkError.InvalidResponse) && http.ClientStubCtrl.open_body_count()==0
+    }
+    let edit=done.replace("image_generation.completed","image_edit.completed")
+    provide {http.Client.Stub(ExactEventStub("/v1/images/edits","data: $edit\n\n")?)} {
+        let result=StreamExactEditedImageEvents(cfg,ImageEditRequest {prompt:"fixture"},ImageEditFiles {},|event:ExactMediaEditedImageEvent|->bool{assert event is .Completed {..};true})?
+        assert result is .Completed && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "ExactTranscriptionStreamDoneAcceptsOnlyTokenUsageAndClosesOnWrongVariant" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let file=MediaFile {filename:"f.wav",data:[1]}
+    let request=TranscriptionRequest {model:"fixture"}
+    let done=r#"{"type":"transcript.text.done","text":"hello","usage":{"type":"tokens","input_tokens":1,"output_tokens":2,"total_tokens":3}}"#
+    provide {http.Client.Stub(ExactEventStub("/v1/audio/transcriptions","data: $done\n\n")?)} {
+        let result=StreamExactTranscriptionEvents(cfg,file.clone(),request,|event:ExactMediaTranscriptionEvent|->bool {
+            if event is .Done {usage:.Some(usage),..} {assert usage.kind==ExactAudioTokenTag.Tokens && usage.totalTokens==3} else {assert false}
+            true
+        })?
+        assert result is .Completed && http.ClientStubCtrl.open_body_count()==0
+    }
+    let wrong=r#"{"type":"transcript.text.done","text":"hello","usage":{"type":"duration","seconds":1}}"#
+    provide {http.Client.Stub(ExactEventStub("/v1/audio/transcriptions","data: $wrong\n\n")?)} {
+        let bad=try StreamExactTranscriptionEvents(cfg,file,request,|event:ExactMediaTranscriptionEvent|->bool {let _=event;assert false;true})
+        assert bad is .Err(SdkError.InvalidResponse) && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "CreateExactTranscriptionDispatchesActualOverrideFormatAndRejectsStreamingBody" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let file=MediaFile {filename:"f.wav",data:[1]}
+    let request=TranscriptionRequest {model:"fixture",responseFormat:.Some("json")}
+    let extra=MediaCallOptions {extraBody:.Some(std.json.decode<std.json.Value>(r#"{"response_format":"verbose_json"}"#)?)}
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/audio/transcriptions"},200,r#"{"duration":1,"language":"en","text":"fixture","usage":{"type":"duration","seconds":1}}"#)
+        let result=CreateExactTranscription(cfg,file.clone(),request,extra)?
+        if result is .Verbose {value} {assert value.typed.text=="fixture" && value.typed.usage is .Some(_)} else {assert false}
+        let unsupported=MediaCallOptions {extraBody:.Some(std.json.decode<std.json.Value>(r#"{"stream":true}"#)?)}
+        let bad=try CreateExactTranscription(cfg,file,request,unsupported)
+        assert bad is .Err(SdkError.InvalidRequest) && http.ClientStubCtrl.request_count()==1
+    }
+    assert DecodeExactTranscription("text body","srt")? is .Text {value:"text body"}
+}

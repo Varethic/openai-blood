@@ -1,0 +1,33 @@
+namespace openai
+
+test "ExactFileObjectWireFieldsAndRequiredLiterals" {
+    CheckExactMediaFixture<ExactMediaFileObject>(r#"{"id":"file_mock","bytes":3,"created_at":1,"filename":"a","object":"file","purpose":"assistants_output","status":"processed","expires_at":null,"status_details":null}"#,["id","bytes","created_at","filename","object","purpose","status"],[ExactMediaMutation {key:"object",json:r#""upload""#}, ExactMediaMutation {key:"purpose",json:r#""evals""#}, ExactMediaMutation {key:"status",json:r#""deleted""#}, ExactMediaMutation {key:"bytes",json:r#"-1"#}])?
+}
+
+test "ExactUploadWireFieldsAndNestedFileDiscriminant" {
+    CheckExactMediaFixture<ExactMediaUpload>(r#"{"id":"up","bytes":3,"created_at":1,"expires_at":2,"filename":"a","object":"upload","purpose":"user_data","status":"completed","file":{"id":"file_mock","bytes":3,"created_at":1,"filename":"a","object":"file","purpose":"assistants_output","status":"processed","expires_at":null,"status_details":null}}"#,["id","bytes","created_at","expires_at","filename","object","purpose","status"],[ExactMediaMutation {key:"status",json:r#""unknown""#}, ExactMediaMutation {key:"object",json:r#""file""#}, ExactMediaMutation {key:"file",json:r#"{"id":"file_mock","bytes":3,"created_at":1,"filename":"a","object":"file","purpose":"assistants_output","status":"unknown","expires_at":null,"status_details":null}"#}])?
+}
+
+test "ExactUploadPartWireFieldsAndObjectLiteral" {
+    CheckExactMediaFixture<ExactMediaUploadPart>(r#"{"id":"part","created_at":1,"object":"upload.part","upload_id":"up"}"#,["id","created_at","object","upload_id"],[ExactMediaMutation {key:"object",json:r#""upload""#}])?
+}
+
+test "ExactFileDeletionWireFieldsAndObjectLiteral" {
+    CheckExactMediaFixture<ExactMediaFileDeleted>(r#"{"id":"file_mock","deleted":true,"object":"file"}"#,["id","deleted","object"],[ExactMediaMutation {key:"object",json:r#""video.deleted""#}])?
+}
+
+test "ExactVoiceSourceAndObjectRequiredLiterals" {
+    CheckExactMediaFixture<ExactMediaVoice>(r#"{"id":"voice","created_at":1,"name":"fixture","object":"audio.voice","type":"prompt","prompt":null}"#,["id","created_at","name","object","type"],[ExactMediaMutation {key:"type",json:r#""unknown""#}, ExactMediaMutation {key:"object",json:r#""audio.voice_consent""#}])?
+}
+
+test "ExactVoiceDeletionDiscriminant" {
+    CheckExactMediaFixture<ExactMediaVoiceDeleted>(r#"{"id":"voice","deleted":true,"object":"audio.voice.deleted"}"#,["id","deleted","object"],[ExactMediaMutation {key:"object",json:r#""audio.voice_consent""#}])?
+}
+
+test "ExactVoiceConsentRequiredFields" {
+    CheckExactMediaFixture<ExactMediaVoiceConsent>(r#"{"id":"consent","created_at":1,"language":"en","name":"fixture","object":"audio.voice_consent"}"#,["id","created_at","language","name","object"],[ExactMediaMutation {key:"object",json:r#""audio.voice""#}])?
+}
+
+test "ExactVoiceConsentDeletionUsesOwnTag" {
+    CheckExactMediaFixture<ExactMediaVoiceConsentDeleted>(r#"{"id":"consent","deleted":true,"object":"audio.voice_consent"}"#,["id","deleted","object"],[ExactMediaMutation {key:"object",json:r#""audio.voice.deleted""#}])?
+}

@@ -1,0 +1,249 @@
+namespace contractroutes
+
+// Generated synthetic route fixtures. No real provider calls or tool execution.
+priv fn VerifyBoundRoute<T:std.Json>(op:openai.DataOperation<T>,name:str,verb:http.Method,path:str,payload:str) -> openai.DataModelRecord<T> fails {openai.SdkError,openai.DataContractFailure} {
+    let catalog = openai.LoadPinnedDataContracts()?
+    let hdr = http.ClientHeaders.new()
+    try { hdr.set("x-request-id","req-contract")? } catch { e => { let _ = e; fail openai.SdkError.InvalidRequest } }
+    let stub = http.StubRoute.ok(verb,.Exact {path:path.clone()},200,move hdr,std.bytes.of_str(payload))
+    let (ok, result) = provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move stub))} {
+        let config = openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"}
+        let record = op.SendVerifiedRecord(config,catalog)?
+        let ok = record.statusCode == .Some(200) && record.requestId == .Some("req-contract") && op.ContractName() == name
+        ok = ok && record.wire.Encode() == payload
+        ok = ok && http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+        (ok,move record)
+    }
+    assert ok
+    move result
+}
+
+test "ContractCreateBatch" {
+    let op = openai.PrepareCreateBatch(std.json.decode<openai.CreateBatchRequest>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"fixture"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.batches.create",.Post,"/v1/batches",r#"{"id":"fixture","completion_window":"fixture","created_at":1,"endpoint":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}"#)?
+}
+
+test "ContractGetBatch" {
+    let op = openai.PrepareGetBatch("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.batches.retrieve",.Get,"/v1/batches/fixture-id",r#"{"id":"fixture","completion_window":"fixture","created_at":1,"endpoint":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}"#)?
+}
+
+test "ContractListBatches" {
+    let op = openai.PrepareListBatches(std.json.decode<openai.ListBatchesQuery>(r#"{"after":"fixture","limit":1}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.batches.list",.Get,"/v1/batches",r#"{"data":[{"id":"fixture","completion_window":"fixture","created_at":1,"endpoint":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}]}"#)?
+}
+
+test "ContractCancelBatch" {
+    let op = openai.PrepareCancelBatch("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.batches.cancel",.Post,"/v1/batches/fixture-id/cancel",r#"{"id":"fixture","completion_window":"fixture","created_at":1,"endpoint":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}"#)?
+}
+
+test "ContractCreateFineTuningJob" {
+    let op = openai.PrepareCreateFineTuningJob(std.json.decode<openai.CreateFineTuningJobRequest>(r#"{"model":"fixture","training_file":"fixture"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.create",.Post,"/v1/fine_tuning/jobs",r#"{"id":"fixture","created_at":1,"hyperparameters":{},"model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}"#)?
+}
+
+test "ContractGetFineTuningJob" {
+    let op = openai.PrepareGetFineTuningJob("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.retrieve",.Get,"/v1/fine_tuning/jobs/fixture-id",r#"{"id":"fixture","created_at":1,"hyperparameters":{},"model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}"#)?
+}
+
+test "ContractListFineTuningJobs" {
+    let op = openai.PrepareListFineTuningJobs(std.json.decode<openai.ListFineTuningJobsQuery>(r#"{"after":"fixture","limit":1,"metadata":{"fixture-key":"fixture"}}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.list",.Get,"/v1/fine_tuning/jobs",r#"{"data":[{"id":"fixture","created_at":1,"hyperparameters":{},"model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}]}"#)?
+}
+
+test "ContractCancelFineTuningJob" {
+    let op = openai.PrepareCancelFineTuningJob("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.cancel",.Post,"/v1/fine_tuning/jobs/fixture-id/cancel",r#"{"id":"fixture","created_at":1,"hyperparameters":{},"model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}"#)?
+}
+
+test "ContractListFineTuningJobEvents" {
+    let op = openai.PrepareListFineTuningJobEvents("fixture-id", std.json.decode<openai.ListFineTuningJobEventsQuery>(r#"{"after":"fixture","limit":1}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.list_events",.Get,"/v1/fine_tuning/jobs/fixture-id/events",r#"{"data":[{"id":"fixture","created_at":1,"level":"info","message":"fixture","object":"fine_tuning.job.event"}]}"#)?
+}
+
+test "ContractPauseFineTuningJob" {
+    let op = openai.PreparePauseFineTuningJob("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.pause",.Post,"/v1/fine_tuning/jobs/fixture-id/pause",r#"{"id":"fixture","created_at":1,"hyperparameters":{},"model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}"#)?
+}
+
+test "ContractResumeFineTuningJob" {
+    let op = openai.PrepareResumeFineTuningJob("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.resume",.Post,"/v1/fine_tuning/jobs/fixture-id/resume",r#"{"id":"fixture","created_at":1,"hyperparameters":{},"model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}"#)?
+}
+
+test "ContractListFineTuningJobCheckpoints" {
+    let op = openai.PrepareListFineTuningJobCheckpoints("fixture-id", std.json.decode<openai.ListFineTuningJobCheckpointsQuery>(r#"{"after":"fixture","limit":1}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.jobs.checkpoints.list",.Get,"/v1/fine_tuning/jobs/fixture-id/checkpoints",r#"{"data":[{"id":"fixture","created_at":1,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","metrics":{},"object":"fine_tuning.job.checkpoint","step_number":1}]}"#)?
+}
+
+test "ContractCreateCheckpointPermissions" {
+    let op = openai.PrepareCreateCheckpointPermissions("fixture-id", std.json.decode<openai.CreateCheckpointPermissionsRequest>(r#"{"project_ids":["fixture"]}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.checkpoints.permissions.create",.Post,"/v1/fine_tuning/checkpoints/fixture-id/permissions",r#"{"data":[{"id":"fixture","created_at":1,"object":"checkpoint.permission","project_id":"fixture"}],"object":"fixture"}"#)?
+}
+
+test "ContractGetCheckpointPermissions" {
+    let op = openai.PrepareGetCheckpointPermissions("fixture-id", std.json.decode<openai.GetCheckpointPermissionsQuery>(r#"{"after":"fixture","limit":1,"order":"ascending","project_id":"fixture"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.checkpoints.permissions.retrieve",.Get,"/v1/fine_tuning/checkpoints/fixture-id/permissions",r#"{"data":[{"id":"fixture","created_at":1,"object":"checkpoint.permission","project_id":"fixture"}],"has_more":true,"object":"list"}"#)?
+}
+
+test "ContractListCheckpointPermissions" {
+    let op = openai.PrepareListCheckpointPermissions("fixture-id", std.json.decode<openai.ListCheckpointPermissionsQuery>(r#"{"after":"fixture","limit":1,"order":"ascending","project_id":"fixture"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.checkpoints.permissions.list",.Get,"/v1/fine_tuning/checkpoints/fixture-id/permissions",r#"{"data":[{"id":"fixture","created_at":1,"object":"checkpoint.permission","project_id":"fixture"}]}"#)?
+}
+
+test "ContractDeleteCheckpointPermission" {
+    let op = openai.PrepareDeleteCheckpointPermission("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.checkpoints.permissions.delete",.Delete,"/v1/fine_tuning/checkpoints/fixture-id/permissions/fixture-id",r#"{"id":"fixture","deleted":true,"object":"checkpoint.permission"}"#)?
+}
+
+test "ContractRunFineTuningGrader" {
+    let op = openai.PrepareRunFineTuningGrader(std.json.decode<openai.RunFineTuningGraderRequest>(r#"{"grader":{"input":"fixture","name":"fixture","operation":"eq","reference":"fixture","type":"string_check"},"model_sample":"fixture"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.alpha.graders.run",.Post,"/v1/fine_tuning/alpha/graders/run",r#"{"metadata":{"errors":{"formula_parse_error":true,"invalid_variable_error":true,"model_grader_parse_error":true,"model_grader_refusal_error":true,"model_grader_server_error":true,"other_error":true,"python_grader_runtime_error":true,"python_grader_server_error":true,"sample_parse_error":true,"truncated_observation_error":true,"unresponsive_reward_error":true},"execution_time":0.5,"name":"fixture","scores":{"fixture-key":{}},"type":"fixture"},"model_grader_token_usage_per_model":{"fixture-key":{}},"reward":0.5,"sub_rewards":{"fixture-key":{}}}"#)?
+}
+
+test "ContractValidateFineTuningGrader" {
+    let op = openai.PrepareValidateFineTuningGrader(std.json.decode<openai.ValidateFineTuningGraderRequest>(r#"{"grader":{"input":"fixture","name":"fixture","operation":"eq","reference":"fixture","type":"string_check"}}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.fine_tuning.alpha.graders.validate",.Post,"/v1/fine_tuning/alpha/graders/validate",r#"{}"#)?
+}
+
+test "ContractCreateEval" {
+    let op = openai.PrepareCreateEval(std.json.decode<openai.CreateEvalRequest>(r#"{"data_source_config":{"item_schema":{"fixture-key":{}},"type":"custom"},"testing_criteria":[{"input":[{"content":"fixture","role":"fixture"}],"labels":["fixture"],"model":"fixture","name":"fixture","passing_labels":["fixture"],"type":"label_model"}]}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.evals.create",.Post,"/v1/evals",r#"{"id":"fixture","created_at":1,"data_source_config":{"schema":{"fixture-key":{}},"type":"custom"},"name":"fixture","object":"eval","testing_criteria":[{"input":[{"content":"fixture","role":"user"}],"labels":["fixture"],"model":"fixture","name":"fixture","passing_labels":["fixture"],"type":"label_model"}]}"#)?
+}
+
+test "ContractGetEval" {
+    let op = openai.PrepareGetEval("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.evals.retrieve",.Get,"/v1/evals/fixture-id",r#"{"id":"fixture","created_at":1,"data_source_config":{"schema":{"fixture-key":{}},"type":"custom"},"name":"fixture","object":"eval","testing_criteria":[{"input":[{"content":"fixture","role":"user"}],"labels":["fixture"],"model":"fixture","name":"fixture","passing_labels":["fixture"],"type":"label_model"}]}"#)?
+}
+
+test "ContractUpdateEval" {
+    let op = openai.PrepareUpdateEval("fixture-id", std.json.decode<openai.UpdateEvalRequest>(r#"{}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.evals.update",.Post,"/v1/evals/fixture-id",r#"{"id":"fixture","created_at":1,"data_source_config":{"schema":{"fixture-key":{}},"type":"custom"},"name":"fixture","object":"eval","testing_criteria":[{"input":[{"content":"fixture","role":"user"}],"labels":["fixture"],"model":"fixture","name":"fixture","passing_labels":["fixture"],"type":"label_model"}]}"#)?
+}
+
+test "ContractListEvals" {
+    let op = openai.PrepareListEvals(std.json.decode<openai.ListEvalsQuery>(r#"{"after":"fixture","limit":1,"order":"asc","order_by":"created_at"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.evals.list",.Get,"/v1/evals",r#"{"data":[{"id":"fixture","created_at":1,"data_source_config":{"schema":{"fixture-key":{}},"type":"custom"},"name":"fixture","object":"eval","testing_criteria":[{"input":[{"content":"fixture","role":"user"}],"labels":["fixture"],"model":"fixture","name":"fixture","passing_labels":["fixture"],"type":"label_model"}]}]}"#)?
+}
+
+test "ContractDeleteEval" {
+    let op = openai.PrepareDeleteEval("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.evals.delete",.Delete,"/v1/evals/fixture-id",r#"{"deleted":true,"eval_id":"fixture","object":"fixture"}"#)?
+}
+
+test "ContractCreateEvalRun" {
+    let op = openai.PrepareCreateEvalRun("fixture-id", std.json.decode<openai.CreateEvalRunRequest>(r#"{"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"}}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.evals.runs.create",.Post,"/v1/evals/fixture-id/runs",r#"{"id":"fixture","created_at":1,"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"fixture","name":"fixture","object":"eval.run","per_model_usage":[{"cached_tokens":1,"completion_tokens":1,"invocation_count":1,"model_name":"fixture","prompt_tokens":1,"total_tokens":1}],"per_testing_criteria_results":[{"failed":1,"passed":1,"testing_criteria":"fixture"}],"report_url":"fixture","result_counts":{"errored":1,"failed":1,"passed":1,"total":1},"status":"fixture"}"#)?
+}
+
+test "ContractGetEvalRun" {
+    let op = openai.PrepareGetEvalRun("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.evals.runs.retrieve",.Get,"/v1/evals/fixture-id/runs/fixture-id",r#"{"id":"fixture","created_at":1,"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"fixture","name":"fixture","object":"eval.run","per_model_usage":[{"cached_tokens":1,"completion_tokens":1,"invocation_count":1,"model_name":"fixture","prompt_tokens":1,"total_tokens":1}],"per_testing_criteria_results":[{"failed":1,"passed":1,"testing_criteria":"fixture"}],"report_url":"fixture","result_counts":{"errored":1,"failed":1,"passed":1,"total":1},"status":"fixture"}"#)?
+}
+
+test "ContractListEvalRuns" {
+    let op = openai.PrepareListEvalRuns("fixture-id", std.json.decode<openai.ListEvalRunsQuery>(r#"{"after":"fixture","limit":1,"order":"asc","status":"queued"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.evals.runs.list",.Get,"/v1/evals/fixture-id/runs",r#"{"data":[{"id":"fixture","created_at":1,"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"fixture","name":"fixture","object":"eval.run","per_model_usage":[{"cached_tokens":1,"completion_tokens":1,"invocation_count":1,"model_name":"fixture","prompt_tokens":1,"total_tokens":1}],"per_testing_criteria_results":[{"failed":1,"passed":1,"testing_criteria":"fixture"}],"report_url":"fixture","result_counts":{"errored":1,"failed":1,"passed":1,"total":1},"status":"fixture"}]}"#)?
+}
+
+test "ContractDeleteEvalRun" {
+    let op = openai.PrepareDeleteEvalRun("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.evals.runs.delete",.Delete,"/v1/evals/fixture-id/runs/fixture-id",r#"{}"#)?
+}
+
+test "ContractCancelEvalRun" {
+    let op = openai.PrepareCancelEvalRun("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.evals.runs.cancel",.Post,"/v1/evals/fixture-id/runs/fixture-id/cancel",r#"{"id":"fixture","created_at":1,"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"fixture","name":"fixture","object":"eval.run","per_model_usage":[{"cached_tokens":1,"completion_tokens":1,"invocation_count":1,"model_name":"fixture","prompt_tokens":1,"total_tokens":1}],"per_testing_criteria_results":[{"failed":1,"passed":1,"testing_criteria":"fixture"}],"report_url":"fixture","result_counts":{"errored":1,"failed":1,"passed":1,"total":1},"status":"fixture"}"#)?
+}
+
+test "ContractGetEvalOutputItem" {
+    let op = openai.PrepareGetEvalOutputItem("fixture-id", "fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.evals.runs.output_items.retrieve",.Get,"/v1/evals/fixture-id/runs/fixture-id/output_items/fixture-id",r#"{"id":"fixture","created_at":1,"datasource_item":{"fixture-key":{}},"datasource_item_id":1,"eval_id":"fixture","object":"eval.run.output_item","results":[{"name":"fixture","passed":true,"score":0.5}],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[{"content":"fixture","role":"fixture"}],"max_completion_tokens":1,"model":"fixture","output":[{}],"seed":1,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":1,"completion_tokens":1,"prompt_tokens":1,"total_tokens":1}},"status":"fixture"}"#)?
+}
+
+test "ContractListEvalOutputItems" {
+    let op = openai.PrepareListEvalOutputItems("fixture-id", "fixture-id", std.json.decode<openai.ListEvalOutputItemsQuery>(r#"{"after":"fixture","limit":1,"order":"asc","status":"fail"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.evals.runs.output_items.list",.Get,"/v1/evals/fixture-id/runs/fixture-id/output_items",r#"{"data":[{"id":"fixture","created_at":1,"datasource_item":{"fixture-key":{}},"datasource_item_id":1,"eval_id":"fixture","object":"eval.run.output_item","results":[{"name":"fixture","passed":true,"score":0.5}],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[{"content":"fixture","role":"fixture"}],"max_completion_tokens":1,"model":"fixture","output":[{}],"seed":1,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":1,"completion_tokens":1,"prompt_tokens":1,"total_tokens":1}},"status":"fixture"}]}"#)?
+}
+
+test "ContractCreateVectorStore" {
+    let op = openai.PrepareCreateVectorStore(std.json.decode<openai.CreateVectorStoreRequest>(r#"{}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.create",.Post,"/v1/vector_stores",r#"{"id":"fixture","created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"name":"fixture","object":"vector_store","status":"expired","usage_bytes":1}"#)?
+}
+
+test "ContractGetVectorStore" {
+    let op = openai.PrepareGetVectorStore("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.retrieve",.Get,"/v1/vector_stores/fixture-id",r#"{"id":"fixture","created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"name":"fixture","object":"vector_store","status":"expired","usage_bytes":1}"#)?
+}
+
+test "ContractUpdateVectorStore" {
+    let op = openai.PrepareUpdateVectorStore("fixture-id", std.json.decode<openai.UpdateVectorStoreRequest>(r#"{}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.update",.Post,"/v1/vector_stores/fixture-id",r#"{"id":"fixture","created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"name":"fixture","object":"vector_store","status":"expired","usage_bytes":1}"#)?
+}
+
+test "ContractListVectorStores" {
+    let op = openai.PrepareListVectorStores(std.json.decode<openai.ListVectorStoresQuery>(r#"{"after":"fixture","before":"fixture","limit":1,"order":"asc"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.list",.Get,"/v1/vector_stores",r#"{"data":[{"id":"fixture","created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"name":"fixture","object":"vector_store","status":"expired","usage_bytes":1}]}"#)?
+}
+
+test "ContractDeleteVectorStore" {
+    let op = openai.PrepareDeleteVectorStore("fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.delete",.Delete,"/v1/vector_stores/fixture-id",r#"{"id":"fixture","deleted":true,"object":"vector_store.deleted"}"#)?
+}
+
+test "ContractSearchVectorStore" {
+    let op = openai.PrepareSearchVectorStore("fixture-id", std.json.decode<openai.SearchVectorStoreRequest>(r#"{"query":"fixture"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.search",.Post,"/v1/vector_stores/fixture-id/search",r#"{"data":[{"content":[{"text":"fixture","type":"text"}],"file_id":"fixture","filename":"fixture","score":0.5}],"object":"fixture"}"#)?
+}
+
+test "ContractCreateVectorStoreFile" {
+    let op = openai.PrepareCreateVectorStoreFile("fixture-id", std.json.decode<openai.CreateVectorStoreFileRequest>(r#"{"file_id":"fixture"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.files.create",.Post,"/v1/vector_stores/fixture-id/files",r#"{"id":"fixture","created_at":1,"object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}"#)?
+}
+
+test "ContractGetVectorStoreFile" {
+    let op = openai.PrepareGetVectorStoreFile("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.files.retrieve",.Get,"/v1/vector_stores/fixture-id/files/fixture-id",r#"{"id":"fixture","created_at":1,"object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}"#)?
+}
+
+test "ContractUpdateVectorStoreFile" {
+    let op = openai.PrepareUpdateVectorStoreFile("fixture-id", "fixture-id", std.json.decode<openai.UpdateVectorStoreFileRequest>(r#"{"attributes":{"fixture-key":"fixture"}}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.files.update",.Post,"/v1/vector_stores/fixture-id/files/fixture-id",r#"{"id":"fixture","created_at":1,"object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}"#)?
+}
+
+test "ContractListVectorStoreFiles" {
+    let op = openai.PrepareListVectorStoreFiles("fixture-id", std.json.decode<openai.ListVectorStoreFilesQuery>(r#"{"after":"fixture","before":"fixture","filter":"in_progress","limit":1,"order":"asc"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.files.list",.Get,"/v1/vector_stores/fixture-id/files",r#"{"data":[{"id":"fixture","created_at":1,"object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}]}"#)?
+}
+
+test "ContractDeleteVectorStoreFile" {
+    let op = openai.PrepareDeleteVectorStoreFile("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.files.delete",.Delete,"/v1/vector_stores/fixture-id/files/fixture-id",r#"{"id":"fixture","deleted":true,"object":"vector_store.file.deleted"}"#)?
+}
+
+test "ContractGetVectorStoreFileContent" {
+    let op = openai.PrepareGetVectorStoreFileContent("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.files.content",.Get,"/v1/vector_stores/fixture-id/files/fixture-id/content",r#"{"data":[{}],"object":"fixture"}"#)?
+}
+
+test "ContractCreateVectorStoreFileBatch" {
+    let op = openai.PrepareCreateVectorStoreFileBatch("fixture-id", std.json.decode<openai.CreateVectorStoreFileBatchRequest>(r#"{}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.file_batches.create",.Post,"/v1/vector_stores/fixture-id/file_batches",r#"{"id":"fixture","created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"object":"vector_store.files_batch","status":"in_progress","vector_store_id":"fixture"}"#)?
+}
+
+test "ContractGetVectorStoreFileBatch" {
+    let op = openai.PrepareGetVectorStoreFileBatch("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.file_batches.retrieve",.Get,"/v1/vector_stores/fixture-id/file_batches/fixture-id",r#"{"id":"fixture","created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"object":"vector_store.files_batch","status":"in_progress","vector_store_id":"fixture"}"#)?
+}
+
+test "ContractCancelVectorStoreFileBatch" {
+    let op = openai.PrepareCancelVectorStoreFileBatch("fixture-id", "fixture-id")?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.file_batches.cancel",.Post,"/v1/vector_stores/fixture-id/file_batches/fixture-id/cancel",r#"{"id":"fixture","created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"object":"vector_store.files_batch","status":"in_progress","vector_store_id":"fixture"}"#)?
+}
+
+test "ContractListVectorStoreFileBatchFiles" {
+    let op = openai.PrepareListVectorStoreFileBatchFiles("fixture-id", "fixture-id", std.json.decode<openai.ListVectorStoreFileBatchFilesQuery>(r#"{"after":"fixture","before":"fixture","filter":"in_progress","limit":1,"order":"asc"}"#)?)?
+    let _ = VerifyBoundRoute(op,"client.vector_stores.file_batches.list_files",.Get,"/v1/vector_stores/fixture-id/file_batches/fixture-id/files",r#"{"data":[{"id":"fixture","created_at":1,"object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}]}"#)?
+}

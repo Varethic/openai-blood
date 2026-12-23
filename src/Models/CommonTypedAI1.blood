@@ -1,0 +1,402 @@
+namespace openai
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct CommonTypedFunctionParameters {
+    pub value: Map<str, std.json.Value>
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct CommonTypedMetadata {
+    pub value: Map<str, str>
+}
+
+@derive(std.Json)
+pub struct CommonTypedCreateEmbeddingResponse {
+    pub data: Vec<CommonTypedEmbedding>
+    pub model: str
+    pub object: CommonTypedCreateEmbeddingResponseObject
+    pub usage: CommonTypedCreateEmbeddingResponseUsage
+}
+
+@derive(std.Json)
+pub struct CommonTypedEmbedding {
+    pub embedding: Vec<f64>
+    pub index: i64
+    pub object: CommonTypedEmbeddingObject
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedEmbeddingObject { Embedding }
+
+impl std.Json for CommonTypedEmbeddingObject {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Embedding => std.json.put_str(mut out, mut at, "embedding"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedEmbeddingObject.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("embedding") { return .Embedding }
+        fail std.json.Bad { at: begin, expected: "CommonTypedEmbeddingObject", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedEmbeddingObject", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedCreateEmbeddingResponseObject { List }
+
+impl std.Json for CommonTypedCreateEmbeddingResponseObject {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .List => std.json.put_str(mut out, mut at, "list"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedCreateEmbeddingResponseObject.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("list") { return .List }
+        fail std.json.Bad { at: begin, expected: "CommonTypedCreateEmbeddingResponseObject", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedCreateEmbeddingResponseObject", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct CommonTypedCreateEmbeddingResponseUsage {
+    @std.Json(rename: "prompt_tokens")
+    pub promptTokens: i64
+    @std.Json(rename: "total_tokens")
+    pub totalTokens: i64
+}
+
+@derive(std.Json)
+pub struct CommonTypedModel {
+    pub id: str
+    pub created: i64
+    pub object: CommonTypedModelObject
+    @std.Json(rename: "owned_by")
+    pub ownedBy: str
+    @std.Json(rename: "shutdown_date")
+    pub shutdownDate: Option<str> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModelObject { Model }
+
+impl std.Json for CommonTypedModelObject {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Model => std.json.put_str(mut out, mut at, "model"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModelObject.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("model") { return .Model }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModelObject", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModelObject", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct CommonTypedModeration {
+    pub categories: CommonTypedModerationCategories
+    @std.Json(rename: "category_applied_input_types")
+    pub categoryAppliedInputTypes: CommonTypedModerationCategoryAppliedInputTypes
+    @std.Json(rename: "category_scores")
+    pub categoryScores: CommonTypedModerationCategoryScores
+    pub flagged: bool
+}
+
+@derive(std.Json, Copy)
+pub struct CommonTypedModerationCategories {
+    pub harassment: bool
+    @std.Json(rename: "harassment/threatening")
+    pub harassmentThreatening: bool
+    pub hate: bool
+    @std.Json(rename: "hate/threatening")
+    pub hateThreatening: bool
+    pub illicit: Option<bool> = .None
+    @std.Json(rename: "illicit/violent")
+    pub illicitViolent: Option<bool> = .None
+    @std.Json(rename: "self-harm")
+    pub selfHarm: bool
+    @std.Json(rename: "self-harm/instructions")
+    pub selfHarmInstructions: bool
+    @std.Json(rename: "self-harm/intent")
+    pub selfHarmIntent: bool
+    pub sexual: bool
+    @std.Json(rename: "sexual/minors")
+    pub sexualMinors: bool
+    pub violence: bool
+    @std.Json(rename: "violence/graphic")
+    pub violenceGraphic: bool
+}
+
+@derive(std.Json)
+pub struct CommonTypedModerationCategoryAppliedInputTypes {
+    pub harassment: Vec<CommonTypedModerationCategoryAppliedInputTypesHarassmentItem>
+    @std.Json(rename: "harassment/threatening")
+    pub harassmentThreatening: Vec<CommonTypedModerationCategoryAppliedInputTypesHarassmentThreateningItem>
+    pub hate: Vec<CommonTypedModerationCategoryAppliedInputTypesHateItem>
+    @std.Json(rename: "hate/threatening")
+    pub hateThreatening: Vec<CommonTypedModerationCategoryAppliedInputTypesHateThreateningItem>
+    pub illicit: Vec<CommonTypedModerationCategoryAppliedInputTypesIllicitItem>
+    @std.Json(rename: "illicit/violent")
+    pub illicitViolent: Vec<CommonTypedModerationCategoryAppliedInputTypesIllicitViolentItem>
+    @std.Json(rename: "self-harm")
+    pub selfHarm: Vec<CommonTypedModerationCategoryAppliedInputTypesSelfHarmItem>
+    @std.Json(rename: "self-harm/instructions")
+    pub selfHarmInstructions: Vec<CommonTypedModerationCategoryAppliedInputTypesSelfHarmInstructionsItem>
+    @std.Json(rename: "self-harm/intent")
+    pub selfHarmIntent: Vec<CommonTypedModerationCategoryAppliedInputTypesSelfHarmIntentItem>
+    pub sexual: Vec<CommonTypedModerationCategoryAppliedInputTypesSexualItem>
+    @std.Json(rename: "sexual/minors")
+    pub sexualMinors: Vec<CommonTypedModerationCategoryAppliedInputTypesSexualMinorsItem>
+    pub violence: Vec<CommonTypedModerationCategoryAppliedInputTypesViolenceItem>
+    @std.Json(rename: "violence/graphic")
+    pub violenceGraphic: Vec<CommonTypedModerationCategoryAppliedInputTypesViolenceGraphicItem>
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesHarassmentItem { Text }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesHarassmentItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesHarassmentItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesHarassmentItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesHarassmentItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesHarassmentThreateningItem { Text }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesHarassmentThreateningItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesHarassmentThreateningItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesHarassmentThreateningItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesHarassmentThreateningItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesHateItem { Text }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesHateItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesHateItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesHateItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesHateItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesHateThreateningItem { Text }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesHateThreateningItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesHateThreateningItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesHateThreateningItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesHateThreateningItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesIllicitItem { Text }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesIllicitItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesIllicitItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesIllicitItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesIllicitItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesIllicitViolentItem { Text }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesIllicitViolentItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesIllicitViolentItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesIllicitViolentItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesIllicitViolentItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesSelfHarmItem { Text, Image }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesSelfHarmItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+            .Image => std.json.put_str(mut out, mut at, "image"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesSelfHarmItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        if value.as_str() == .Some("image") { return .Image }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesSelfHarmItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesSelfHarmItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesSelfHarmInstructionsItem { Text, Image }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesSelfHarmInstructionsItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+            .Image => std.json.put_str(mut out, mut at, "image"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesSelfHarmInstructionsItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        if value.as_str() == .Some("image") { return .Image }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesSelfHarmInstructionsItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesSelfHarmInstructionsItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesSelfHarmIntentItem { Text, Image }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesSelfHarmIntentItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+            .Image => std.json.put_str(mut out, mut at, "image"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesSelfHarmIntentItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        if value.as_str() == .Some("image") { return .Image }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesSelfHarmIntentItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesSelfHarmIntentItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesSexualItem { Text, Image }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesSexualItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+            .Image => std.json.put_str(mut out, mut at, "image"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesSexualItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        if value.as_str() == .Some("image") { return .Image }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesSexualItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesSexualItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesSexualMinorsItem { Text }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesSexualMinorsItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesSexualMinorsItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesSexualMinorsItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesSexualMinorsItem", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum CommonTypedModerationCategoryAppliedInputTypesViolenceItem { Text, Image }
+
+impl std.Json for CommonTypedModerationCategoryAppliedInputTypesViolenceItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Text => std.json.put_str(mut out, mut at, "text"),
+            .Image => std.json.put_str(mut out, mut at, "image"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { CommonTypedModerationCategoryAppliedInputTypesViolenceItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("text") { return .Text }
+        if value.as_str() == .Some("image") { return .Image }
+        fail std.json.Bad { at: begin, expected: "CommonTypedModerationCategoryAppliedInputTypesViolenceItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "CommonTypedModerationCategoryAppliedInputTypesViolenceItem", found: .Missing } }
+}

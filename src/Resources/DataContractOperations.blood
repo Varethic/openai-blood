@@ -1,0 +1,149 @@
+namespace openai
+
+@derive(std.Json)
+pub struct DataContractRoute {
+    pub name: str
+    pub method: str
+    pub pathTemplate: str
+    pub requestShape: Option<str> = .None
+    pub responseShape: str
+    pub responsePage: Option<str> = .None
+    priv responseRule: u64
+}
+
+pub fn DataContractCatalog.RouteNames(catalog:DataContractCatalog) -> Vec<str> {
+    let names: Vec<str> = []
+    for route in catalog.routes { names.push(route.name.clone()) }
+    names
+}
+
+pub fn DataContractCatalog.Route(catalog:DataContractCatalog,name:str) -> DataContractRoute fails {DataContractFailure} {
+    for route in catalog.routes { if route.name == name { return route.clone() } }
+    fail ContractError(.UnknownRoute,"")
+}
+
+pub fn DataContractCatalog.ValidateRouteResponse(catalog:DataContractCatalog,name:str,value:std.json.Value,options:DataContractOptions = DataContractOptions {}) fails {DataContractFailure} {
+    let route = catalog.Route(name)?
+    ContractOptionsCheck(options)?
+    let steps:u64 = 0
+    ValidateContractRule(catalog,route.responseRule,value,"",0,mut steps,options)?
+}
+
+priv fn ContractMethodName(method:http.Method) -> str {
+    match method { .Get => "GET", .Post => "POST", .Delete => "DELETE", .Patch => "PATCH", .Put => "PUT", _ => "" }
+}
+
+priv fn ContractRouteVariables(route:DataContractRoute,method:http.Method,path:str) -> Map<str,str> fails {DataContractFailure} {
+    if ContractMethodName(method) != route.method { fail ContractError(.RouteMismatch,"") }
+    let template = route.pathTemplate.split("/")
+    let actual = path.split("/")
+    if template.len() != actual.len() { fail ContractError(.RouteMismatch,"") }
+    let variables:Map<str,str> = Map.new()
+    for i in 0..template.len() {
+        let part = template[i]
+        if part.starts_with("{") && part.ends_with("}") {
+            if actual[i].is_empty() { fail ContractError(.RouteMismatch,"") }
+            let name = part[1..part.len()-1].clone()
+            variables.insert(move name,actual[i].clone())
+        } else if part != actual[i] { fail ContractError(.RouteMismatch,"") }
+    }
+    variables
+}
+
+priv fn ContractRequestFields(catalog:DataContractCatalog,shape:Option<str>) -> Map<str,u64> fails {DataContractFailure} {
+    let fields:Map<str,u64> = Map.new()
+    if shape is .Some(name) {
+        let idx = catalog.EntryRule(name)?
+        if idx >= catalog.rules.len() { fail ContractError(.InvalidCatalog,"") }
+        let rule = catalog.rules[idx]
+        if rule.kind != .Record { fail ContractError(.InvalidCatalog,"") }
+        for field in rule.fields { fields.insert(field.name.clone(),field.rule) }
+    }
+    fields
+}
+
+priv fn ContractQueryWireValue(catalog:DataContractCatalog,fields:Map<str,u64>,item:QueryParam) -> std.json.Value fails {DataContractFailure} {
+    if fields.lookup(item.name) is .Some(index) {
+        if index >= catalog.rules.len() { fail ContractError(.InvalidCatalog,"") }
+        let rule = catalog.rules[index]
+        if rule.kind == .Integer || rule.kind == .Number || rule.kind == .Boolean {
+            return try { std.json.decode<std.json.Value>(item.value)? }
+                catch { e => { let _ = e; fail ContractError(.WrongKind,ContractPath("",item.name),.Some(rule.kind)) } }
+        }
+    }
+    .Str {value:item.value.clone()}
+}
+
+priv fn ContractBodyObject(body:Option<str>) -> std.json.Value fails {DataContractFailure} {
+    if body is .Some(raw) {
+        let parsed = try { std.json.decode<std.json.Value>(raw)? }
+            catch { e => { let _ = e; fail ContractError(.InvalidJson,"") } }
+        if !parsed.is_object() { fail ContractError(.WrongKind,"",.Some(.Record)) }
+        return parsed
+    }
+    let empty = std.json.object()
+    std.json.ObjectBuilder.finish(move empty)
+}
+
+pub fn DataOperation.ContractName<T>(op:DataOperation<T>) -> str { op.contractName.clone() }
+
+/// Inspect exactly the prepared data operation's logical input, including effective inherited query defaults.
+/// Path arguments are already percent encoded by the normal SDK; they are checked as nonempty wire strings.
+pub fn DataOperation.ValidateContract<T>(op:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,options:DataContractOptions = DataContractOptions {}) fails {DataContractFailure} {
+    let route = catalog.Route(op.contractName)?
+    ContractOptionsCheck(options)?
+    let variables = ContractRouteVariables(route,op.method,op.path)?
+    let fields = ContractRequestFields(catalog,route.requestShape)?
+    let input = std.json.object()
+    let base = ContractBodyObject(op.body)?
+    let .Object {keys,values} = base else { fail ContractError(.InvalidCatalog,"") }
+    if keys.len() > options.maxContainerItems { fail ContractError(.ContainerLimit,"") }
+    for i in 0..keys.len() { input.push(keys[i],values[i]) }
+    for key in variables.keys_view() {
+        if fields.contains(key) {
+            if variables.lookup(key) is .Some(value) { input.push(key,.Str {value:value.clone()}) }
+        }
+    }
+    let query = MergeQuery(config.defaultQuery,op.query)
+    if query.len() > options.maxContainerItems { fail ContractError(.ContainerLimit,"") }
+    let metadata = std.json.object()
+    let hasMetadata:bool = false
+    for item in query {
+        if fields.contains("metadata") && item.name.starts_with("metadata[") && item.name.ends_with("]") {
+            let key = item.name[9..item.name.len()-1].clone()
+            metadata.push(key,.Str {value:item.value.clone()})
+            hasMetadata = true
+        } else if fields.contains("metadata") && item.name == "metadata" && item.value == "null" {
+            input.push("metadata",.Null)
+        } else {
+            input.push(item.name,ContractQueryWireValue(catalog,fields,item)?)
+        }
+    }
+    if hasMetadata { input.push("metadata",std.json.ObjectBuilder.finish(move metadata)) }
+    if route.requestShape is .Some(shape) {
+        catalog.Validate(shape,std.json.ObjectBuilder.finish(move input),options)?
+    } else {
+        if input.keys.len() > options.maxContainerItems { fail ContractError(.ContainerLimit,"") }
+        if options.rejectUnknownFields && input.keys.len() != 0 { fail ContractError(.UnexpectedField,"/*") }
+        let seen: Set<str> = Set.new()
+        for i in 0..input.keys.len() {
+            if seen.contains_str(input.keys[i]) { fail ContractError(.DuplicateField,"/*") }
+            let _ = seen.insert_str_view(input.keys[i])
+        }
+    }
+}
+
+priv fn ParseContractReply<T:std.Json>(reply:DataReply<T>,catalog:DataContractCatalog,name:str,options:DataContractOptions) -> DataModelRecord<T> fails {SdkError,DataContractFailure} {
+    let raw = try { reply.response.json<std.json.Value>()? }
+        catch { e => { let _ = e; fail ContractError(.InvalidJson,"") } }
+    catalog.ValidateRouteResponse(name,raw,options)?
+    let model = reply.Parse()?
+    DataModelRecord<T> {model:move model,wire:DataWireNode {value:move raw},statusCode:.Some(reply.response.status),requestId:reply.response.headers.get("x-request-id")}
+}
+
+/// Opt-in strict preflight and raw response validation for the exact pinned logical operation.
+/// Keeps both typed data and raw provider JSON, without replaying the request.
+pub fn DataOperation.SendVerifiedRecord<T:std.Json>(op:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,options:DataContractOptions = DataContractOptions {}) -> DataModelRecord<T> needs {http.Client} fails {SdkError,DataContractFailure} {
+    op.ValidateContract(config,catalog,options)?
+    ParseContractReply<T>(op.SendRaw(config)?,catalog,op.contractName,options)?
+}

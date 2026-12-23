@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 2565/2565 native SDK tests (fresh exact-name shards), 2/2 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 3958/3958 native SDK tests (fresh exact-name discovery/execution shards), 6/6 independent consumer tests, and type checking passed. Lint exited 0 with 126 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -95,3 +95,17 @@ The 132-symbol runtime inventory remains zero-drift on Blood 0.0.20. The full
 suite passed using disjoint exact-name native shards of the compiler-enumerated
 all-reaching tests; every discovered test executed without a failed, skipped or
 refused result. A single-process out-of-memory interruption is not a test pass.
+
+### v0.13.0 configured client and strict wire registries
+
+Audit URL authority/port parsing, credential redaction, timeout projection,
+retry-header generation, JSON wire registries and required/null/discriminator
+validation, media reader progress/body close, and generated native models.
+Regenerate Common/Responses source/test/catalog inputs and verify the advanced,
+data and media AST-only pinned source contracts. The scoped runtime checker
+continues to resolve all 132 baseline signatures/definition hashes with zero
+changes. Native test discovery and execution can be split into disjoint bounded
+exact-name shards when the unfiltered compiler process exceeds memory. Match
+every explicit SDK test declaration one-to-one to the compiler-discovered native
+choice and require every test to pass (no omissions, refusals or skips), then
+exercise the separate public consumer. Do not count terminated processes as passes.

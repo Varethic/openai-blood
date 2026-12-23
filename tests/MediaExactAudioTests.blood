@@ -1,0 +1,25 @@
+namespace openai
+
+test "ExactAudioTranscriptionUsesTaggedDurationOrTokenUsage" {
+    CheckExactMediaFixture<ExactMediaAudioTranscription>(r#"{"text":"hello","languages":[{"code":"en"}],"logprobs":[{"token":"hello","bytes":[104],"logprob":-0.2}],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3,"type":"tokens","input_token_details":{"audio_tokens":1,"text_tokens":null}}}"#,["text"],[ExactMediaMutation {key:"usage",json:r#"{"type":"tokens","input_tokens":1,"total_tokens":3}"#}, ExactMediaMutation {key:"usage",json:r#"{"type":"bad","seconds":1}"#}, ExactMediaMutation {key:"languages",json:r#"[{}]"#}, ExactMediaMutation {key:"usage",json:r#"{"type":"duration"}"#}])?
+}
+
+test "ExactVerboseAudioTranscriptionOnlyAcceptsDurationAccounting" {
+    CheckExactMediaFixture<ExactMediaAudioTranscriptionVerbose>(r#"{"duration":1.5,"language":"en","text":"hello","usage":{"seconds":1.5,"type":"duration"},"segments":[{"id":0,"avg_logprob":-0.25,"compression_ratio":1.5,"end":1.25,"no_speech_prob":0.001,"seek":0,"start":0,"temperature":0,"text":"hello","tokens":[1,2]}],"words":[{"word":"hello","end":1,"start":0}]}"#,["duration","language","text"],[ExactMediaMutation {key:"usage",json:r#"{"input_tokens":1,"output_tokens":2,"total_tokens":3,"type":"tokens","input_token_details":{"audio_tokens":1,"text_tokens":null}}"#}, ExactMediaMutation {key:"usage",json:r#"{"type":"duration"}"#}, ExactMediaMutation {key:"segments",json:r#"[{"id":0,"avg_logprob":-0.25,"compression_ratio":1.5,"end":1.25,"no_speech_prob":0.001,"seek":null,"start":0,"temperature":0,"text":"hello","tokens":[1,2]}]"#}, ExactMediaMutation {key:"words",json:r#"[{"word":"missing"}]"#}])?
+}
+
+test "ExactDiarizedAudioTaskAndSegmentDiscriminants" {
+    CheckExactMediaFixture<ExactMediaAudioTranscriptionDiarized>(r#"{"duration":1.5,"segments":[{"id":"s1","end":1.25,"speaker":"speaker","start":0,"text":"hi","type":"transcript.text.segment"}],"task":"transcribe","text":"hi","usage":{"seconds":1.5,"type":"duration"}}"#,["duration","segments","task","text"],[ExactMediaMutation {key:"task",json:r#""wrong""#}, ExactMediaMutation {key:"segments",json:r#"[{"id":"s1","end":1.25,"speaker":"speaker","start":0,"text":"hi","type":"transcript.text.delta"}]"#}, ExactMediaMutation {key:"segments",json:r#"[{"id":"s1","end":1.25,"speaker":null,"start":0,"text":"hi","type":"transcript.text.segment"}]"#}])?
+}
+
+test "ExactTranscriptionDeltaLogprobsAndDiscriminator" {
+    CheckExactMediaFixture<ExactMediaTranscriptionEvent>(r#"{"type":"transcript.text.delta","delta":"hello","segment_id":null,"logprobs":[{"token":"hi","bytes":[104,105],"logprob":-0.1}]}"#,["type","delta"],[ExactMediaMutation {key:"type",json:r#""text""#}, ExactMediaMutation {key:"logprobs",json:r#"[{"bytes":[0,-1]}]"#}])?
+}
+
+test "ExactTranscriptionSegmentRequiresEveryWireField" {
+    CheckExactMediaFixture<ExactMediaTranscriptionEvent>(r#"{"id":"s1","end":1.25,"speaker":"speaker","start":0,"text":"hi","type":"transcript.text.segment"}"#,["id","end","speaker","start","text","type"],[])?
+}
+
+test "ExactTranscriptionDoneOnlyAcceptsTokenUsage" {
+    CheckExactMediaFixture<ExactMediaTranscriptionEvent>(r#"{"type":"transcript.text.done","text":"done","languages":[{"code":"en"}],"logprobs":[{"token":null,"bytes":null,"logprob":null}],"usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3,"type":"tokens","input_token_details":{"audio_tokens":1,"text_tokens":null}}}"#,["type","text"],[ExactMediaMutation {key:"usage",json:r#"{"seconds":1.5,"type":"duration"}"#}, ExactMediaMutation {key:"usage",json:r#"{"type":"tokens","input_tokens":1,"total_tokens":2}"#}])?
+}
