@@ -1,0 +1,76 @@
+namespace openai
+
+test "Advanced prepared wire definition captures beta headers encoded IDs and overrides" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let plan = PrepareBetaThreadsMessagesRetrieve(cfg, "t/a", "m?z")?
+    let extra: Map<str, std.json.Value> = Map.new()
+    extra.insert("future_option", std.json.Value.Null)
+    let changed = AdvancedCall.WithBodyFields(move plan, extra)?
+    let withQuery = AdvancedCall.WithQuery(move changed, [QueryParam { name: "expand[]", value: "a b" }])
+    let hdrs = AdvancedCall.WithHeaders(move withQuery, [QueryParam { name: "X-Client-Request-Id", value: "example" }])
+    let wire = BuildHttpRequestWithHeaders(hdrs.config, hdrs.verb, hdrs.relativePath, hdrs.query, hdrs.payload, hdrs.mediaType, hdrs.headers)?
+    assert wire.url == "https://example.test/v1/threads/t%2Fa/messages/m%3Fz?expand%5B%5D=a%20b"
+    assert wire.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+    assert wire.headers.get("X-Client-Request-Id") == .Some("example")
+    assert wire.body is .Json { data: r#"{"future_option":null}"# }
+}
+
+test "Advanced next page uses four cursor families preserves filters and refuses repeats" {
+    let sample = std.json.Value.parse(r#"{"id":"i2"}"#)?
+    let page = AdvancedPage<std.json.Value> { data: [sample], lastId: .Some("last"), nextToken: .Some("next") }
+    let .Some(p1) = AdvancedNextQuery(page, .ItemId, [QueryParam { name: "limit", value: "3" }, QueryParam { name: "after", value: "i1" }])? else { assert false; return }
+    assert p1.len() == 2 && p1[0].name == "limit" && p1[1].value == "i2"
+    let .Some(p2) = AdvancedNextQuery(page, .LastId, [])? else { assert false; return }
+    assert p2[0].name == "after" && p2[0].value == "last"
+    let .Some(p3) = AdvancedNextQuery(page, .Next, [])? else { assert false; return }
+    assert p3[0].name == "after" && p3[0].value == "next"
+    let .Some(p4) = AdvancedNextQuery(page, .PageToken, [])? else { assert false; return }
+    assert p4[0].name == "page" && p4[0].value == "next"
+    assert try { let _ = AdvancedNextQuery(page, .Next, p3)?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+    let done = AdvancedPage<std.json.Value> { data: [], hasMore: .Some(false), lastId: .Some("last") }
+    assert AdvancedNextQuery(done, .LastId, [])? is .None
+}
+
+test "Legacy completion SSE survives a byte at a time and stops before trailing invalid data" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let headers = http.ClientHeaders.new()
+    headers.append("Content-Type", "text/event-stream; charset=utf-8")?
+    let stream = "id: 7\nevent: chunk\ndata: {\"text\":\"ไทย\"}\n\ndata: [DONE]\n\ndata: invalid\n\n"
+    let route = http.StubRoute.ok(.Post, .Exact { path: "/v1/completions" }, 200, move headers, std.bytes.of_str(stream))
+    let stub = http.ClientStubConfig { routes: [move route], chunk_size: 1 }
+    provide { http.Client.Stub(move stub) } {
+        let result = CompletionsCreateStream(cfg, CompletionsCreateRequest { model: "fixture", prompt: .Some(std.json.Value.Str { value: "test" }) }, |ev| {
+            ev.eventType == "chunk" && ev.eventId == .Some("7") && ev.data.encode() == r#"{"text":"ไทย"}"#
+        })?
+        assert result is .Done
+    }
+}
+test "Legacy completion SSE refuses non-stream content types before decoding" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post, .Any, 200, "{}"))
+    provide { http.Client.Stub(move stub) } {
+        assert try { let _ = CompletionsCreateStream(cfg, CompletionsCreateRequest { model: "fixture" }, |_| true)?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+    }
+}
+test "Advanced typed queries keep empty strings false zero and bracketed lists" {
+    let q = EncodeAdvancedQuery(r#"{"a":false,"b":0,"c":"","ids":["x","y"],"filter":{"state":"on"},"skip":null}"#)?
+    assert q.len() == 6
+    assert q[0].value == "false" && q[1].value == "0" && q[2].value.is_empty()
+    assert q[3].name == "ids[]" && q[4].value == "y" && q[5].name == "filter[state]"
+}
+test "Skills and SDP use distinct wire representations preserving field media types" {
+    let file = MediaFile { filename: "z.zip", data: [0u8, 1u8] }
+    let a = EncodeSkillUpload(.File { file: file.clone() })?
+    let b = EncodeSkillUpload(.Files { files: [file] })?
+    let original = match a.wireBody { .Bytes { data } => std.text.from_utf8_slice(data)?, _ => "" }
+    let plural = match b.wireBody { .Bytes { data } => std.text.from_utf8_slice(data)?, _ => "" }
+    assert original.contains("name=\"files\"; filename=\"z.zip\"")
+    assert plural.contains("name=\"files[]\"; filename=\"z.zip\"")
+    let raw = EncodeRealtimeOffer("v=0", .None)?
+    assert raw.mediaType == .Some("application/sdp")
+    assert raw.wireBody is .Text { data: "v=0" }
+    let complex = EncodeRealtimeOffer("v=0", .Some(std.json.Value.Null))?
+    let bodyValue = match complex.wireBody { .Bytes { data } => std.text.from_utf8_slice(data)?, _ => "" }
+    assert bodyValue.contains("Content-Type: application/sdp\r\n\r\nv=0")
+    assert bodyValue.contains("Content-Type: application/json\r\n\r\nnull")
+}

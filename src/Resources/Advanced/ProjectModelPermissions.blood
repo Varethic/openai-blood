@@ -1,19 +1,31 @@
 namespace openai
 
-pub fn OrgProjectsModelPermissionsRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsModelPermissionsRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsModelPermissionsRetrieve(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/model_permissions", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsModelPermissionsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/model_permissions", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsModelPermissionsRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsModelPermissionsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsModelPermissionsRetrieve(config, projectId)?
+    call.Decode<OrgProjectsModelPermissionsRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsModelPermissionsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsModelPermissionsUpdateRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/model_permissions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsModelPermissionsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsModelPermissionsUpdateRequest) -> OrgProjectsModelPermissionsUpdateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsModelPermissionsUpdate(config, projectId, request)?
+    call.Decode<OrgProjectsModelPermissionsUpdateResult>()?
+}
+
+pub fn PrepareOrgProjectsModelPermissionsDelete(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/model_permissions", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsModelPermissionsUpdateResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/projects/${projectIdPath}/model_permissions", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsModelPermissionsDelete(config: AdminConfig, projectId: str) -> OrgProjectsModelPermissionsDeleteResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/projects/${projectIdPath}/model_permissions", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsModelPermissionsDeleteResult>(jsonText)?
+    let call = PrepareOrgProjectsModelPermissionsDelete(config, projectId)?
+    call.Decode<OrgProjectsModelPermissionsDeleteResult>()?
 }

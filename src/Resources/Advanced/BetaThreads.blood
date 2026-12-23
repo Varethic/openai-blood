@@ -1,117 +1,222 @@
 namespace openai
 
+pub fn PrepareBetaThreadsCreate(config: SdkConfig, request: BetaThreadsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
+}
+
 pub fn BetaThreadsCreate(config: SdkConfig, request: BetaThreadsCreateRequest) -> BetaThreadsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsCreateResult>(jsonText)?
+    let call = PrepareBetaThreadsCreate(config, request)?
+    call.Decode<BetaThreadsCreateResult>()?
+}
+
+pub fn PrepareBetaThreadsRetrieve(config: SdkConfig, threadId: str) -> AdvancedCall fails { SdkError } {
+    let threadIdPath = EncodePathSegment(threadId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/threads/${threadIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRetrieve(config: SdkConfig, threadId: str) -> BetaThreadsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRetrieve(config, threadId)?
+    call.Decode<BetaThreadsRetrieveResult>()?
+}
+
+pub fn PrepareBetaThreadsUpdate(config: SdkConfig, threadId: str, request: BetaThreadsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/threads/${threadIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/${threadIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsUpdate(config: SdkConfig, threadId: str, request: BetaThreadsUpdateRequest) -> BetaThreadsUpdateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsUpdate(config, threadId, request)?
+    call.Decode<BetaThreadsUpdateResult>()?
+}
+
+pub fn PrepareBetaThreadsDelete(config: SdkConfig, threadId: str) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/${threadIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsUpdateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/threads/${threadIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsDelete(config: SdkConfig, threadId: str) -> BetaThreadsDeleteResult needs { http.Client } fails { SdkError } {
-    let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/threads/${threadIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsDeleteResult>(jsonText)?
+    let call = PrepareBetaThreadsDelete(config, threadId)?
+    call.Decode<BetaThreadsDeleteResult>()?
+}
+
+pub fn PrepareBetaThreadsCreateAndRun(config: SdkConfig, request: BetaThreadsCreateAndRunRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/runs", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsCreateAndRun(config: SdkConfig, request: BetaThreadsCreateAndRunRequest) -> BetaThreadsCreateAndRunResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/runs", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsCreateAndRunResult>(jsonText)?
+    let call = PrepareBetaThreadsCreateAndRun(config, request)?
+    call.Decode<BetaThreadsCreateAndRunResult>()?
+}
+
+pub fn BetaThreadsCreateAndRunStream(config: SdkConfig, request: BetaThreadsCreateAndRunRequest, onEvent: |AdvancedStreamEvent| -> bool) -> AdvancedStreamOutcome needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsCreateAndRun(config, request)?
+    call.StreamEvents(onEvent)?
+}
+
+pub fn PrepareBetaThreadsRunsCreate(config: SdkConfig, threadId: str, request: BetaThreadsRunsCreateRequest, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    let threadIdPath = EncodePathSegment(threadId)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/${threadIdPath}/runs", query: query.clone(), payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRunsCreate(config: SdkConfig, threadId: str, request: BetaThreadsRunsCreateRequest, query: Vec<QueryParam>) -> BetaThreadsRunsCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsCreate(config, threadId, request, query)?
+    call.Decode<BetaThreadsRunsCreateResult>()?
+}
+
+pub fn BetaThreadsRunsCreateStream(config: SdkConfig, threadId: str, request: BetaThreadsRunsCreateRequest, query: Vec<QueryParam>, onEvent: |AdvancedStreamEvent| -> bool) -> AdvancedStreamOutcome needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsCreate(config, threadId, request, query)?
+    call.StreamEvents(onEvent)?
+}
+
+pub fn PrepareBetaThreadsRunsRetrieve(config: SdkConfig, threadId: str, runId: str) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/${threadIdPath}/runs", query, .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsRunsCreateResult>(jsonText)?
+    let runIdPath = EncodePathSegment(runId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/threads/${threadIdPath}/runs/${runIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRunsRetrieve(config: SdkConfig, threadId: str, runId: str) -> BetaThreadsRunsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsRetrieve(config, threadId, runId)?
+    call.Decode<BetaThreadsRunsRetrieveResult>()?
+}
+
+pub fn PrepareBetaThreadsRunsUpdate(config: SdkConfig, threadId: str, runId: str, request: BetaThreadsRunsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
     let runIdPath = EncodePathSegment(runId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/threads/${threadIdPath}/runs/${runIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsRunsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/${threadIdPath}/runs/${runIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRunsUpdate(config: SdkConfig, threadId: str, runId: str, request: BetaThreadsRunsUpdateRequest) -> BetaThreadsRunsUpdateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsUpdate(config, threadId, runId, request)?
+    call.Decode<BetaThreadsRunsUpdateResult>()?
+}
+
+pub fn PrepareBetaThreadsRunsList(config: SdkConfig, threadId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let runIdPath = EncodePathSegment(runId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/${threadIdPath}/runs/${runIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsRunsUpdateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/threads/${threadIdPath}/runs", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRunsList(config: SdkConfig, threadId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaThreadsRunsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsList(config, threadId, query)?
+    call.Decode<AdvancedPage<BetaThreadsRunsListResult>>()?
+}
+
+pub fn BetaThreadsRunsListNext(config: SdkConfig, threadId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaThreadsRunsListResult>) -> Option<AdvancedPage<BetaThreadsRunsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaThreadsRunsList(config, threadId, nextQuery)?)
+}
+
+pub fn PrepareBetaThreadsRunsCancel(config: SdkConfig, threadId: str, runId: str) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/threads/${threadIdPath}/runs", query, .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaThreadsRunsListResult>>(jsonText)?
+    let runIdPath = EncodePathSegment(runId)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/${threadIdPath}/runs/${runIdPath}/cancel", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRunsCancel(config: SdkConfig, threadId: str, runId: str) -> BetaThreadsRunsCancelResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsCancel(config, threadId, runId)?
+    call.Decode<BetaThreadsRunsCancelResult>()?
+}
+
+pub fn PrepareBetaThreadsRunsSubmitToolOutputs(config: SdkConfig, threadId: str, runId: str, request: BetaThreadsRunsSubmitToolOutputsRequest) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
     let runIdPath = EncodePathSegment(runId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/${threadIdPath}/runs/${runIdPath}/cancel", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsRunsCancelResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/${threadIdPath}/runs/${runIdPath}/submit_tool_outputs", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRunsSubmitToolOutputs(config: SdkConfig, threadId: str, runId: str, request: BetaThreadsRunsSubmitToolOutputsRequest) -> BetaThreadsRunsSubmitToolOutputsResult needs { http.Client } fails { SdkError } {
-    let threadIdPath = EncodePathSegment(threadId)?
-    let runIdPath = EncodePathSegment(runId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/${threadIdPath}/runs/${runIdPath}/submit_tool_outputs", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsRunsSubmitToolOutputsResult>(jsonText)?
+    let call = PrepareBetaThreadsRunsSubmitToolOutputs(config, threadId, runId, request)?
+    call.Decode<BetaThreadsRunsSubmitToolOutputsResult>()?
 }
 
-pub fn BetaThreadsRunsStepsRetrieve(config: SdkConfig, threadId: str, runId: str, stepId: str, query: Vec<QueryParam>) -> BetaThreadsRunsStepsRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn BetaThreadsRunsSubmitToolOutputsStream(config: SdkConfig, threadId: str, runId: str, request: BetaThreadsRunsSubmitToolOutputsRequest, onEvent: |AdvancedStreamEvent| -> bool) -> AdvancedStreamOutcome needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsSubmitToolOutputs(config, threadId, runId, request)?
+    call.StreamEvents(onEvent)?
+}
+
+pub fn PrepareBetaThreadsRunsStepsRetrieve(config: SdkConfig, threadId: str, runId: str, stepId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
     let runIdPath = EncodePathSegment(runId)?
     let stepIdPath = EncodePathSegment(stepId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/threads/${threadIdPath}/runs/${runIdPath}/steps/${stepIdPath}", query, .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsRunsStepsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/threads/${threadIdPath}/runs/${runIdPath}/steps/${stepIdPath}", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
+}
+
+pub fn BetaThreadsRunsStepsRetrieve(config: SdkConfig, threadId: str, runId: str, stepId: str, query: Vec<QueryParam>) -> BetaThreadsRunsStepsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsStepsRetrieve(config, threadId, runId, stepId, query)?
+    call.Decode<BetaThreadsRunsStepsRetrieveResult>()?
+}
+
+pub fn PrepareBetaThreadsRunsStepsList(config: SdkConfig, threadId: str, runId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    let threadIdPath = EncodePathSegment(threadId)?
+    let runIdPath = EncodePathSegment(runId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/threads/${threadIdPath}/runs/${runIdPath}/steps", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsRunsStepsList(config: SdkConfig, threadId: str, runId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaThreadsRunsStepsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsRunsStepsList(config, threadId, runId, query)?
+    call.Decode<AdvancedPage<BetaThreadsRunsStepsListResult>>()?
+}
+
+pub fn BetaThreadsRunsStepsListNext(config: SdkConfig, threadId: str, runId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaThreadsRunsStepsListResult>) -> Option<AdvancedPage<BetaThreadsRunsStepsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaThreadsRunsStepsList(config, threadId, runId, nextQuery)?)
+}
+
+pub fn PrepareBetaThreadsMessagesCreate(config: SdkConfig, threadId: str, request: BetaThreadsMessagesCreateRequest) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let runIdPath = EncodePathSegment(runId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/threads/${threadIdPath}/runs/${runIdPath}/steps", query, .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaThreadsRunsStepsListResult>>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/${threadIdPath}/messages", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsMessagesCreate(config: SdkConfig, threadId: str, request: BetaThreadsMessagesCreateRequest) -> BetaThreadsMessagesCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsMessagesCreate(config, threadId, request)?
+    call.Decode<BetaThreadsMessagesCreateResult>()?
+}
+
+pub fn PrepareBetaThreadsMessagesRetrieve(config: SdkConfig, threadId: str, messageId: str) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/${threadIdPath}/messages", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsMessagesCreateResult>(jsonText)?
+    let messageIdPath = EncodePathSegment(messageId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/threads/${threadIdPath}/messages/${messageIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsMessagesRetrieve(config: SdkConfig, threadId: str, messageId: str) -> BetaThreadsMessagesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsMessagesRetrieve(config, threadId, messageId)?
+    call.Decode<BetaThreadsMessagesRetrieveResult>()?
+}
+
+pub fn PrepareBetaThreadsMessagesUpdate(config: SdkConfig, threadId: str, messageId: str, request: BetaThreadsMessagesUpdateRequest) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
     let messageIdPath = EncodePathSegment(messageId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/threads/${threadIdPath}/messages/${messageIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsMessagesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/threads/${threadIdPath}/messages/${messageIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsMessagesUpdate(config: SdkConfig, threadId: str, messageId: str, request: BetaThreadsMessagesUpdateRequest) -> BetaThreadsMessagesUpdateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsMessagesUpdate(config, threadId, messageId, request)?
+    call.Decode<BetaThreadsMessagesUpdateResult>()?
+}
+
+pub fn PrepareBetaThreadsMessagesList(config: SdkConfig, threadId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let messageIdPath = EncodePathSegment(messageId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/threads/${threadIdPath}/messages/${messageIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsMessagesUpdateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/threads/${threadIdPath}/messages", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsMessagesList(config: SdkConfig, threadId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaThreadsMessagesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaThreadsMessagesList(config, threadId, query)?
+    call.Decode<AdvancedPage<BetaThreadsMessagesListResult>>()?
+}
+
+pub fn BetaThreadsMessagesListNext(config: SdkConfig, threadId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaThreadsMessagesListResult>) -> Option<AdvancedPage<BetaThreadsMessagesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaThreadsMessagesList(config, threadId, nextQuery)?)
+}
+
+pub fn PrepareBetaThreadsMessagesDelete(config: SdkConfig, threadId: str, messageId: str) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/threads/${threadIdPath}/messages", query, .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaThreadsMessagesListResult>>(jsonText)?
+    let messageIdPath = EncodePathSegment(messageId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/threads/${threadIdPath}/messages/${messageIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaThreadsMessagesDelete(config: SdkConfig, threadId: str, messageId: str) -> BetaThreadsMessagesDeleteResult needs { http.Client } fails { SdkError } {
-    let threadIdPath = EncodePathSegment(threadId)?
-    let messageIdPath = EncodePathSegment(messageId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/threads/${threadIdPath}/messages/${messageIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaThreadsMessagesDeleteResult>(jsonText)?
+    let call = PrepareBetaThreadsMessagesDelete(config, threadId, messageId)?
+    call.Decode<BetaThreadsMessagesDeleteResult>()?
 }

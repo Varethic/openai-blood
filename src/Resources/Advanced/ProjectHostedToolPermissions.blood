@@ -1,13 +1,21 @@
 namespace openai
 
-pub fn OrgProjectsHostedToolPermissionsRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsHostedToolPermissionsRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsHostedToolPermissionsRetrieve(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/hosted_tool_permissions", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsHostedToolPermissionsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/hosted_tool_permissions", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsHostedToolPermissionsRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsHostedToolPermissionsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsHostedToolPermissionsRetrieve(config, projectId)?
+    call.Decode<OrgProjectsHostedToolPermissionsRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsHostedToolPermissionsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsHostedToolPermissionsUpdateRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/hosted_tool_permissions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsHostedToolPermissionsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsHostedToolPermissionsUpdateRequest) -> OrgProjectsHostedToolPermissionsUpdateResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/hosted_tool_permissions", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsHostedToolPermissionsUpdateResult>(jsonText)?
+    let call = PrepareOrgProjectsHostedToolPermissionsUpdate(config, projectId, request)?
+    call.Decode<OrgProjectsHostedToolPermissionsUpdateResult>()?
 }

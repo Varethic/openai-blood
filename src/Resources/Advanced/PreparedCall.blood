@@ -1,0 +1,95 @@
+namespace openai
+
+/// A complete request plan. It contains credentials: do not print or store it.
+/// Prepared calls share Core validation, error handling and transport with the typed wrappers.
+pub struct AdvancedCall {
+    priv config: SdkConfig
+    priv verb: http.Method
+    priv relativePath: str
+    priv query: Vec<QueryParam>
+    priv payload: http.ClientBody
+    priv mediaType: Option<str>
+    priv headers: Vec<QueryParam>
+}
+
+pub fn AdvancedCall.Raw(call: AdvancedCall) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    RequestRawWithHeaders(call.config, call.verb, call.relativePath, call.query, call.payload, call.mediaType, call.headers)?
+}
+
+/// The caller must consume the returned handle with http.OpenedResponse.close (or into_parts).
+pub fn AdvancedCall.Open(call: AdvancedCall) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    OpenRawWithHeaders(call.config, call.verb, call.relativePath, call.query, call.payload, call.mediaType, call.headers)?
+}
+
+pub fn AdvancedCall.Decode<T: std.Json>(call: AdvancedCall) -> T needs { http.Client } fails { SdkError } {
+    let response = call.Raw()?
+    let jsonText = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeAdvancedJson<T>(jsonText)?
+}
+
+pub fn AdvancedCall.WithQuery(move call: AdvancedCall, params: Vec<QueryParam>) -> AdvancedCall {
+    for param in params { call.query.push(param.clone()) }
+    move call
+}
+
+/// Core checks the header allowlist before sending; the caller cannot override credentials or Host.
+pub fn AdvancedCall.WithHeaders(move call: AdvancedCall, headers: Vec<QueryParam>) -> AdvancedCall {
+    for header in headers { call.headers.push(header.clone()) }
+    move call
+}
+
+/// Merge fields into a JSON object. Explicit null is preserved, and extra fields win on collision.
+pub fn AdvancedCall.WithBodyFields(move call: AdvancedCall, extras: Map<str, std.json.Value>) -> AdvancedCall fails { SdkError } {
+    let existing: Map<str, std.json.Value> = match call.payload {
+        .Empty => Map.new(),
+        .Json { data } => try { std.json.decode<Map<str, std.json.Value>>(data)? } catch { _ => fail SdkError.InvalidRequest },
+        _ => fail SdkError.InvalidRequest,
+    }
+    for (key, value) in extras.entries() { existing.insert(key.clone(), value.clone()) }
+    call.payload = .Json { data: std.json.encode(existing) }
+    move call
+}
+
+pub struct AdvancedStreamEvent {
+    pub eventType: str
+    pub data: std.json.Value
+    pub eventId: Option<str> = .None
+}
+@derive(std.Eq, Copy)
+pub enum AdvancedStreamOutcome { Done, EndOfStream, Cancelled }
+
+/// Open a POST stream using the same models, path and beta headers. Handles split UTF-8 and
+/// multiline SSE through Blood's standard parser. A callback returning false closes the body.
+pub fn AdvancedCall.StreamEvents(call: AdvancedCall, onEvent: |AdvancedStreamEvent| -> bool) -> AdvancedStreamOutcome needs { http.Client } fails { SdkError } {
+    let extra: Map<str, std.json.Value> = Map.new()
+    extra.insert("stream", std.json.Value.Bool { value: true })
+    let stream = AdvancedCall.WithBodyFields(call.clone(), extra)?
+    let headers = stream.headers.clone()
+    headers.push(QueryParam { name: "Accept", value: "text/event-stream" })
+    let opened = OpenRawWithHeaders(stream.config, stream.verb, stream.relativePath, stream.query, stream.payload, stream.mediaType, headers)?
+    ReadAdvancedStream(move opened, onEvent)?
+}
+
+pub fn ReadAdvancedStream(move opened: http.OpenedResponse, onEvent: |AdvancedStreamEvent| -> bool) -> AdvancedStreamOutcome needs { http.Client } fails { SdkError } {
+    let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    if status < 200 || status >= 300 { fail .HttpStatus { status } }
+    let ct = std.text.ascii_lower_str(headers.get("Content-Type") ?? "")
+    let media = ct.split(";")
+    if media.is_empty() || media[0].trim() != "text/event-stream" { fail .InvalidResponse }
+    let parser = http.SseParser.new()
+    loop {
+        let chunk = try { http.Client.read_body(mut handle, 16384)? } catch { _ => fail SdkError.Transport }
+        let offset: u64 = 0
+        loop {
+            let next = try { parser.step(chunk.data.view_of(), mut offset)? } catch { _ => fail SdkError.InvalidResponse }
+            let .Some(wire) = next else { break }
+            if wire.data == "[DONE]" { return .Done }
+            let data = DecodeAdvancedJson<std.json.Value>(wire.data)?
+            let e = AdvancedStreamEvent { eventType: wire.event.clone(), data: data, eventId: if wire.id.is_empty() { .None } else { .Some(wire.id.clone()) } }
+            if !onEvent(e) { return .Cancelled }
+        }
+        if chunk.done { return .EndOfStream }
+        if chunk.data.is_empty() { fail .Transport }
+    }
+}

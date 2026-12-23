@@ -1,29 +1,55 @@
 namespace openai
 
+pub fn PrepareOrgRolesCreate(config: AdminConfig, request: OrgRolesCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/roles", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgRolesCreate(config: AdminConfig, request: OrgRolesCreateRequest) -> OrgRolesCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/roles", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgRolesCreateResult>(jsonText)?
+    let call = PrepareOrgRolesCreate(config, request)?
+    call.Decode<OrgRolesCreateResult>()?
+}
+
+pub fn PrepareOrgRolesRetrieve(config: AdminConfig, roleId: str) -> AdvancedCall fails { SdkError } {
+    let roleIdPath = EncodePathSegment(roleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/roles/${roleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgRolesRetrieve(config: AdminConfig, roleId: str) -> OrgRolesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgRolesRetrieve(config, roleId)?
+    call.Decode<OrgRolesRetrieveResult>()?
+}
+
+pub fn PrepareOrgRolesUpdate(config: AdminConfig, roleId: str, request: OrgRolesUpdateRequest) -> AdvancedCall fails { SdkError } {
     let roleIdPath = EncodePathSegment(roleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/roles/${roleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgRolesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/roles/${roleIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgRolesUpdate(config: AdminConfig, roleId: str, request: OrgRolesUpdateRequest) -> OrgRolesUpdateResult needs { http.Client } fails { SdkError } {
-    let roleIdPath = EncodePathSegment(roleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/roles/${roleIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgRolesUpdateResult>(jsonText)?
+    let call = PrepareOrgRolesUpdate(config, roleId, request)?
+    call.Decode<OrgRolesUpdateResult>()?
 }
 
-pub fn OrgRolesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/roles", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgRolesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/roles", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgRolesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgRolesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgRolesList(config, query)?
+    call.Decode<AdvancedPage<OrgRolesListResult>>()?
+}
+
+pub fn OrgRolesListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgRolesListResult>) -> Option<AdvancedPage<OrgRolesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .Next, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgRolesList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgRolesDelete(config: AdminConfig, roleId: str) -> AdvancedCall fails { SdkError } {
+    let roleIdPath = EncodePathSegment(roleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/roles/${roleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgRolesDelete(config: AdminConfig, roleId: str) -> OrgRolesDeleteResult needs { http.Client } fails { SdkError } {
-    let roleIdPath = EncodePathSegment(roleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/roles/${roleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgRolesDeleteResult>(jsonText)?
+    let call = PrepareOrgRolesDelete(config, roleId)?
+    call.Decode<OrgRolesDeleteResult>()?
 }

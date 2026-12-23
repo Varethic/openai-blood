@@ -3,6 +3,8 @@ namespace openai
 /// The same authenticated WebSocket transport is shared by Realtime and Live.
 pub enum SocketEndpoint {
     Realtime,
+    BetaRealtime,
+    Responses,
     Translations,
     Live,
     LiveSideband { sessionId: str },
@@ -12,11 +14,17 @@ pub enum SocketEndpoint {
 pub struct SocketHandshake {
     pub url: str
     priv authorization: str
+    priv headers: Vec<(str, str)>
 }
 
 pub fn BuildSocketHandshake(config: SdkConfig, endpoint: SocketEndpoint, query: Vec<QueryParam>) -> SocketHandshake fails { SdkError } {
+    BuildSocketHandshakeWithHeaders(config, endpoint, query, [])?
+}
+
+pub fn BuildSocketHandshakeWithHeaders(config: SdkConfig, endpoint: SocketEndpoint, query: Vec<QueryParam>, extra: Vec<QueryParam>) -> SocketHandshake fails { SdkError } {
     let path = match endpoint {
-        .Realtime => "/realtime",
+        .Realtime | .BetaRealtime => "/realtime",
+        .Responses => "/responses",
         .Translations => "/realtime/translations",
         .Live => "/live/sessions",
         .LiveSideband { sessionId } => {
@@ -28,10 +36,18 @@ pub fn BuildSocketHandshake(config: SdkConfig, endpoint: SocketEndpoint, query: 
             "/live/sessions/${encoded}/fork"
         },
     }
-    let request = BuildHttpRequest(config, .Get, path, query, .Empty, .None)?
+    let extras: Vec<QueryParam> = []
+    if endpoint is .BetaRealtime { extras.push(QueryParam { name: "OpenAI-Beta", value: "realtime=v1" }) }
+    for item in extra { extras.push(item.clone()) }
+    let request = BuildHttpRequestWithHeaders(config, .Get, path, query, .Empty, .None, extras)?
+    let output: Vec<(str, str)> = []
+    for hdr in request.headers.entries() {
+        let value = try { std.text.from_utf8_slice(hdr.value)? } catch { _ => fail SdkError.InvalidRequest }
+        output.push((hdr.name.clone(), value))
+    }
     let url = request.url
     let auth = request.headers.get("Authorization") ?? fail SdkError.InvalidConfig
-    SocketHandshake { url: "wss://${url[8..url.len()]}", authorization: auth }
+    SocketHandshake { url: "wss://${url[8..url.len()]}", authorization: auth, headers: output }
 }
 
 /// Experimental native Blood transport. Requires standard system roots and refuses plaintext.
@@ -39,9 +55,15 @@ pub fn BuildSocketHandshake(config: SdkConfig, endpoint: SocketEndpoint, query: 
 pub fn ConnectSocket(config: SdkConfig, endpoint: SocketEndpoint, query: Vec<QueryParam>) -> http.WsConn
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
     fails { SdkError } {
-    let handshake = BuildSocketHandshake(config, endpoint, query)?
+    ConnectSocketWithHeaders(config, endpoint, query, [])?
+}
+
+pub fn ConnectSocketWithHeaders(config: SdkConfig, endpoint: SocketEndpoint, query: Vec<QueryParam>, extra: Vec<QueryParam>) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { SdkError } {
+    let handshake = BuildSocketHandshakeWithHeaders(config, endpoint, query, extra)?
     try {
-        http.WsConn.connect(handshake.url, [("Authorization", handshake.authorization)], .None, http.WsDialConfig {})?
+        http.WsConn.connect(handshake.url, handshake.headers, .None, http.WsDialConfig {})?
     } catch { _ => fail SdkError.Transport }
 }
 

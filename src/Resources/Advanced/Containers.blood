@@ -1,27 +1,50 @@
 namespace openai
 
+pub fn PrepareContainersCreate(config: SdkConfig, request: ContainersCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/containers", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn ContainersCreate(config: SdkConfig, request: ContainersCreateRequest) -> ContainersCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/containers", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<ContainersCreateResult>(jsonText)?
+    let call = PrepareContainersCreate(config, request)?
+    call.Decode<ContainersCreateResult>()?
+}
+
+pub fn PrepareContainersRetrieve(config: SdkConfig, containerId: str) -> AdvancedCall fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/containers/${containerIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn ContainersRetrieve(config: SdkConfig, containerId: str) -> ContainersRetrieveResult needs { http.Client } fails { SdkError } {
-    let containerIdPath = EncodePathSegment(containerId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers/${containerIdPath}", [], .None, [])?
-    DecodeAdvancedJson<ContainersRetrieveResult>(jsonText)?
+    let call = PrepareContainersRetrieve(config, containerId)?
+    call.Decode<ContainersRetrieveResult>()?
+}
+
+pub fn PrepareContainersList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/containers", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn ContainersList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<ContainersListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<ContainersListResult>>(jsonText)?
+    let call = PrepareContainersList(config, query)?
+    call.Decode<AdvancedPage<ContainersListResult>>()?
+}
+
+pub fn ContainersListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<ContainersListResult>) -> Option<AdvancedPage<ContainersListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(ContainersList(config, nextQuery)?)
+}
+
+pub fn PrepareContainersDelete(config: SdkConfig, containerId: str) -> AdvancedCall fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/containers/${containerIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn ContainersDelete(config: SdkConfig, containerId: str) needs { http.Client } fails { SdkError } {
-    let containerIdPath = EncodePathSegment(containerId)?
-    let _ = RequestJsonWithHeaders(config, .Delete, "/containers/${containerIdPath}", [], .None, [QueryParam { name: "Accept", value: "*/*" }])?
+    let call = PrepareContainersDelete(config, containerId)?
+    let _ = call.Raw()?
 }
 
-pub fn ContainersFilesCreate(config: SdkConfig, containerId: str, source: ContainerFileSource) -> ContainersFilesCreateResult needs { http.Client } fails { SdkError } {
+pub fn PrepareContainersFilesCreate(config: SdkConfig, containerId: str, source: ContainerFileSource) -> AdvancedCall fails { SdkError } {
     let containerIdPath = EncodePathSegment(containerId)?
     let wireBody: http.ClientBody = .Empty
     let mediaType: Option<str> = .None
@@ -36,32 +59,59 @@ pub fn ContainersFilesCreate(config: SdkConfig, containerId: str, source: Contai
             mediaType = .Some(form.contentType)
         }
     }
-    let response = RequestRawWithHeaders(config, .Post, "/containers/${containerIdPath}/files", [], wireBody, mediaType, [])?
-    let jsonText = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
-    DecodeAdvancedJson<ContainersFilesCreateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/containers/${containerIdPath}/files", query: [], payload: wireBody, mediaType: mediaType, headers: [] }
+}
+
+pub fn ContainersFilesCreate(config: SdkConfig, containerId: str, source: ContainerFileSource) -> ContainersFilesCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareContainersFilesCreate(config, containerId, source)?
+    call.Decode<ContainersFilesCreateResult>()?
+}
+
+pub fn PrepareContainersFilesRetrieve(config: SdkConfig, containerId: str, fileId: str) -> AdvancedCall fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let fileIdPath = EncodePathSegment(fileId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/containers/${containerIdPath}/files/${fileIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn ContainersFilesRetrieve(config: SdkConfig, containerId: str, fileId: str) -> ContainersFilesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareContainersFilesRetrieve(config, containerId, fileId)?
+    call.Decode<ContainersFilesRetrieveResult>()?
+}
+
+pub fn PrepareContainersFilesList(config: SdkConfig, containerId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let containerIdPath = EncodePathSegment(containerId)?
-    let fileIdPath = EncodePathSegment(fileId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers/${containerIdPath}/files/${fileIdPath}", [], .None, [])?
-    DecodeAdvancedJson<ContainersFilesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/containers/${containerIdPath}/files", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn ContainersFilesList(config: SdkConfig, containerId: str, query: Vec<QueryParam>) -> AdvancedPage<ContainersFilesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareContainersFilesList(config, containerId, query)?
+    call.Decode<AdvancedPage<ContainersFilesListResult>>()?
+}
+
+pub fn ContainersFilesListNext(config: SdkConfig, containerId: str, query: Vec<QueryParam>, previous: AdvancedPage<ContainersFilesListResult>) -> Option<AdvancedPage<ContainersFilesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(ContainersFilesList(config, containerId, nextQuery)?)
+}
+
+pub fn PrepareContainersFilesDelete(config: SdkConfig, containerId: str, fileId: str) -> AdvancedCall fails { SdkError } {
     let containerIdPath = EncodePathSegment(containerId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers/${containerIdPath}/files", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<ContainersFilesListResult>>(jsonText)?
+    let fileIdPath = EncodePathSegment(fileId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/containers/${containerIdPath}/files/${fileIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn ContainersFilesDelete(config: SdkConfig, containerId: str, fileId: str) needs { http.Client } fails { SdkError } {
+    let call = PrepareContainersFilesDelete(config, containerId, fileId)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareContainersFilesContentRetrieve(config: SdkConfig, containerId: str, fileId: str) -> AdvancedCall fails { SdkError } {
     let containerIdPath = EncodePathSegment(containerId)?
     let fileIdPath = EncodePathSegment(fileId)?
-    let _ = RequestJsonWithHeaders(config, .Delete, "/containers/${containerIdPath}/files/${fileIdPath}", [], .None, [QueryParam { name: "Accept", value: "*/*" }])?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/containers/${containerIdPath}/files/${fileIdPath}/content", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "application/binary" }] }
 }
 
 pub fn ContainersFilesContentRetrieve(config: SdkConfig, containerId: str, fileId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
-    let containerIdPath = EncodePathSegment(containerId)?
-    let fileIdPath = EncodePathSegment(fileId)?
-    RequestRawWithHeaders(config, .Get, "/containers/${containerIdPath}/files/${fileIdPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+    let call = PrepareContainersFilesContentRetrieve(config, containerId, fileId)?
+    call.Raw()?
 }

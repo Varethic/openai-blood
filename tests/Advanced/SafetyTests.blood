@@ -6,7 +6,12 @@ test "Advanced SafetyCasesRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = SafetyCasesRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"created_at\":2,\"entity_identifier\":\"fixture\",\"notice\":null,\"object\":\"fixture\"}")?
+        let plan = PrepareSafetyCasesRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,6 +21,11 @@ test "Advanced SafetyAlertsRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = SafetyAlertsRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"created_at\":2,\"error_type\":\"fixture\",\"model\":\"fixture\",\"object\":\"fixture\",\"request_id\":\"fixture\",\"request_paused\":true,\"response_id\":\"fixture\"}")?
+        let plan = PrepareSafetyAlertsRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

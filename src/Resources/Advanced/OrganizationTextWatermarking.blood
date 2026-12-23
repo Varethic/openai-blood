@@ -1,11 +1,19 @@
 namespace openai
 
+pub fn PrepareOrgTextWatermarkingRetrieve(config: AdminConfig) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/text_watermarking", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
 pub fn OrgTextWatermarkingRetrieve(config: AdminConfig) -> OrgTextWatermarkingRetrieveResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/text_watermarking", [], .None, [])?
-    DecodeAdvancedJson<OrgTextWatermarkingRetrieveResult>(jsonText)?
+    let call = PrepareOrgTextWatermarkingRetrieve(config)?
+    call.Decode<OrgTextWatermarkingRetrieveResult>()?
+}
+
+pub fn PrepareOrgTextWatermarkingUpdate(config: AdminConfig, request: OrgTextWatermarkingUpdateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/text_watermarking", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgTextWatermarkingUpdate(config: AdminConfig, request: OrgTextWatermarkingUpdateRequest) -> OrgTextWatermarkingUpdateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/text_watermarking", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgTextWatermarkingUpdateResult>(jsonText)?
+    let call = PrepareOrgTextWatermarkingUpdate(config, request)?
+    call.Decode<OrgTextWatermarkingUpdateResult>()?
 }

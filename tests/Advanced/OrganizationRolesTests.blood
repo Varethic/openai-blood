@@ -6,7 +6,12 @@ test "Advanced OrgRolesCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgRolesCreate(cfg, OrgRolesCreateRequest { permissions: [], roleName: "fixture" })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"name\":\"fixture\",\"object\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}")?
+        let plan = PrepareOrgRolesCreate(cfg, OrgRolesCreateRequest { permissions: [], roleName: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,7 +21,12 @@ test "Advanced OrgRolesRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgRolesRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"name\":\"fixture\",\"object\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}")?
+        let plan = PrepareOrgRolesRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -26,17 +36,27 @@ test "Advanced OrgRolesUpdate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgRolesUpdate(cfg, "x", OrgRolesUpdateRequest {  })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"name\":\"fixture\",\"object\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}")?
+        let plan = PrepareOrgRolesUpdate(cfg, "x", OrgRolesUpdateRequest {  })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
 test "Advanced OrgRolesList dispatches its pinned route" {
     let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/roles" }, 200, "{\"data\":[{}],\"has_more\":false}")
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/roles" }, 200, "{\"data\":[{\"id\":\"fixture\",\"name\":\"fixture\",\"object\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}],\"has_more\":false}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgRolesList(cfg, [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{\"id\":\"fixture\",\"name\":\"fixture\",\"object\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}],\"has_more\":false}")?
+        let plan = PrepareOrgRolesList(cfg, [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -46,6 +66,11 @@ test "Advanced OrgRolesDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgRolesDelete(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"deleted\":true,\"object\":\"fixture\"}")?
+        let plan = PrepareOrgRolesDelete(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

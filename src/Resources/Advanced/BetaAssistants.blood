@@ -1,29 +1,55 @@
 namespace openai
 
+pub fn PrepareBetaAssistantsCreate(config: SdkConfig, request: BetaAssistantsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/assistants", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
+}
+
 pub fn BetaAssistantsCreate(config: SdkConfig, request: BetaAssistantsCreateRequest) -> BetaAssistantsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/assistants", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaAssistantsCreateResult>(jsonText)?
+    let call = PrepareBetaAssistantsCreate(config, request)?
+    call.Decode<BetaAssistantsCreateResult>()?
+}
+
+pub fn PrepareBetaAssistantsRetrieve(config: SdkConfig, assistantId: str) -> AdvancedCall fails { SdkError } {
+    let assistantIdPath = EncodePathSegment(assistantId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/assistants/${assistantIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaAssistantsRetrieve(config: SdkConfig, assistantId: str) -> BetaAssistantsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAssistantsRetrieve(config, assistantId)?
+    call.Decode<BetaAssistantsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAssistantsUpdate(config: SdkConfig, assistantId: str, request: BetaAssistantsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let assistantIdPath = EncodePathSegment(assistantId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/assistants/${assistantIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaAssistantsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/assistants/${assistantIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaAssistantsUpdate(config: SdkConfig, assistantId: str, request: BetaAssistantsUpdateRequest) -> BetaAssistantsUpdateResult needs { http.Client } fails { SdkError } {
-    let assistantIdPath = EncodePathSegment(assistantId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/assistants/${assistantIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaAssistantsUpdateResult>(jsonText)?
+    let call = PrepareBetaAssistantsUpdate(config, assistantId, request)?
+    call.Decode<BetaAssistantsUpdateResult>()?
+}
+
+pub fn PrepareBetaAssistantsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/assistants", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaAssistantsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<BetaAssistantsListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/assistants", query, .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAssistantsListResult>>(jsonText)?
+    let call = PrepareBetaAssistantsList(config, query)?
+    call.Decode<AdvancedPage<BetaAssistantsListResult>>()?
+}
+
+pub fn BetaAssistantsListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<BetaAssistantsListResult>) -> Option<AdvancedPage<BetaAssistantsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAssistantsList(config, nextQuery)?)
+}
+
+pub fn PrepareBetaAssistantsDelete(config: SdkConfig, assistantId: str) -> AdvancedCall fails { SdkError } {
+    let assistantIdPath = EncodePathSegment(assistantId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/assistants/${assistantIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaAssistantsDelete(config: SdkConfig, assistantId: str) -> BetaAssistantsDeleteResult needs { http.Client } fails { SdkError } {
-    let assistantIdPath = EncodePathSegment(assistantId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/assistants/${assistantIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaAssistantsDeleteResult>(jsonText)?
+    let call = PrepareBetaAssistantsDelete(config, assistantId)?
+    call.Decode<BetaAssistantsDeleteResult>()?
 }

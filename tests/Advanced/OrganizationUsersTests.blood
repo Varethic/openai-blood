@@ -6,7 +6,12 @@ test "Advanced OrgUsersRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"added_at\":2,\"object\":\"fixture\"}")?
+        let plan = PrepareOrgUsersRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,17 +21,27 @@ test "Advanced OrgUsersUpdate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersUpdate(cfg, "x", OrgUsersUpdateRequest {  })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"added_at\":2,\"object\":\"fixture\"}")?
+        let plan = PrepareOrgUsersUpdate(cfg, "x", OrgUsersUpdateRequest {  })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
 test "Advanced OrgUsersList dispatches its pinned route" {
     let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/users" }, 200, "{\"data\":[{}],\"has_more\":false}")
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/users" }, 200, "{\"data\":[{\"id\":\"fixture\",\"added_at\":2,\"object\":\"fixture\"}],\"has_more\":false}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersList(cfg, [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{\"id\":\"fixture\",\"added_at\":2,\"object\":\"fixture\"}],\"has_more\":false}")?
+        let plan = PrepareOrgUsersList(cfg, [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -36,7 +51,12 @@ test "Advanced OrgUsersDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersDelete(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"deleted\":true,\"object\":\"fixture\"}")?
+        let plan = PrepareOrgUsersDelete(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -46,7 +66,12 @@ test "Advanced OrgUsersRolesCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersRolesCreate(cfg, "x", OrgUsersRolesCreateRequest { roleId: "fixture" })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"object\":\"fixture\",\"role\":null,\"user\":null}")?
+        let plan = PrepareOrgUsersRolesCreate(cfg, "x", OrgUsersRolesCreateRequest { roleId: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -56,17 +81,27 @@ test "Advanced OrgUsersRolesRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersRolesRetrieve(cfg, "x", "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"name\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}")?
+        let plan = PrepareOrgUsersRolesRetrieve(cfg, "x", "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
 test "Advanced OrgUsersRolesList dispatches its pinned route" {
     let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/users/x/roles" }, 200, "{\"data\":[{}],\"has_more\":false}")
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/users/x/roles" }, 200, "{\"data\":[{\"id\":\"fixture\",\"name\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}],\"has_more\":false}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersRolesList(cfg, "x", [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{\"id\":\"fixture\",\"name\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}],\"has_more\":false}")?
+        let plan = PrepareOrgUsersRolesList(cfg, "x", [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -76,6 +111,11 @@ test "Advanced OrgUsersRolesDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgUsersRolesDelete(cfg, "x", "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"deleted\":true,\"object\":\"fixture\"}")?
+        let plan = PrepareOrgUsersRolesDelete(cfg, "x", "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

@@ -1,29 +1,55 @@
 namespace openai
 
+pub fn PrepareOrgSpendAlertsCreate(config: AdminConfig, request: OrgSpendAlertsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/spend_alerts", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgSpendAlertsCreate(config: AdminConfig, request: OrgSpendAlertsCreateRequest) -> OrgSpendAlertsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/spend_alerts", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgSpendAlertsCreateResult>(jsonText)?
+    let call = PrepareOrgSpendAlertsCreate(config, request)?
+    call.Decode<OrgSpendAlertsCreateResult>()?
+}
+
+pub fn PrepareOrgSpendAlertsRetrieve(config: AdminConfig, alertId: str) -> AdvancedCall fails { SdkError } {
+    let alertIdPath = EncodePathSegment(alertId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/spend_alerts/${alertIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgSpendAlertsRetrieve(config: AdminConfig, alertId: str) -> OrgSpendAlertsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgSpendAlertsRetrieve(config, alertId)?
+    call.Decode<OrgSpendAlertsRetrieveResult>()?
+}
+
+pub fn PrepareOrgSpendAlertsUpdate(config: AdminConfig, alertId: str, request: OrgSpendAlertsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/spend_alerts/${alertIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgSpendAlertsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/spend_alerts/${alertIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgSpendAlertsUpdate(config: AdminConfig, alertId: str, request: OrgSpendAlertsUpdateRequest) -> OrgSpendAlertsUpdateResult needs { http.Client } fails { SdkError } {
-    let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/spend_alerts/${alertIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgSpendAlertsUpdateResult>(jsonText)?
+    let call = PrepareOrgSpendAlertsUpdate(config, alertId, request)?
+    call.Decode<OrgSpendAlertsUpdateResult>()?
 }
 
-pub fn OrgSpendAlertsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/spend_alerts", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgSpendAlertsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/spend_alerts", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgSpendAlertsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgSpendAlertsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgSpendAlertsList(config, query)?
+    call.Decode<AdvancedPage<OrgSpendAlertsListResult>>()?
+}
+
+pub fn OrgSpendAlertsListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgSpendAlertsListResult>) -> Option<AdvancedPage<OrgSpendAlertsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgSpendAlertsList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgSpendAlertsDelete(config: AdminConfig, alertId: str) -> AdvancedCall fails { SdkError } {
+    let alertIdPath = EncodePathSegment(alertId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/spend_alerts/${alertIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgSpendAlertsDelete(config: AdminConfig, alertId: str) -> OrgSpendAlertsDeleteResult needs { http.Client } fails { SdkError } {
-    let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/spend_alerts/${alertIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgSpendAlertsDeleteResult>(jsonText)?
+    let call = PrepareOrgSpendAlertsDelete(config, alertId)?
+    call.Decode<OrgSpendAlertsDeleteResult>()?
 }

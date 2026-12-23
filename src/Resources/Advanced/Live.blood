@@ -1,37 +1,70 @@
 namespace openai
 
+pub fn PrepareLiveCreate(config: SdkConfig, request: LiveCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/live/sessions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn LiveCreate(config: SdkConfig, request: LiveCreateRequest) -> LiveCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/live/sessions", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<LiveCreateResult>(jsonText)?
+    let call = PrepareLiveCreate(config, request)?
+    call.Decode<LiveCreateResult>()?
+}
+
+pub fn PrepareLiveSessionsAccept(config: SdkConfig, sessionId: str, request: LiveSessionsAcceptRequest) -> AdvancedCall fails { SdkError } {
+    let sessionIdPath = EncodePathSegment(sessionId)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/live/sessions/${sessionIdPath}/accept", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn LiveSessionsAccept(config: SdkConfig, sessionId: str, request: LiveSessionsAcceptRequest) needs { http.Client } fails { SdkError } {
+    let call = PrepareLiveSessionsAccept(config, sessionId, request)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareLiveSessionsDownloadRecording(config: SdkConfig, sessionId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/live/sessions/${sessionIdPath}/accept", [], .Some(std.json.encode(request)), [QueryParam { name: "Accept", value: "*/*" }])?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/live/sessions/${sessionIdPath}/content", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "application/binary" }] }
 }
 
 pub fn LiveSessionsDownloadRecording(config: SdkConfig, sessionId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let call = PrepareLiveSessionsDownloadRecording(config, sessionId)?
+    call.Raw()?
+}
+
+pub fn PrepareLiveSessionsFork(config: SdkConfig, sessionId: str, request: LiveSessionsForkRequest) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    RequestRawWithHeaders(config, .Get, "/live/sessions/${sessionIdPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/live/sessions/${sessionIdPath}/fork", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn LiveSessionsFork(config: SdkConfig, sessionId: str, request: LiveSessionsForkRequest) -> LiveSessionsForkResult needs { http.Client } fails { SdkError } {
+    let call = PrepareLiveSessionsFork(config, sessionId, request)?
+    call.Decode<LiveSessionsForkResult>()?
+}
+
+pub fn PrepareLiveSessionsHangup(config: SdkConfig, sessionId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/live/sessions/${sessionIdPath}/fork", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<LiveSessionsForkResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/live/sessions/${sessionIdPath}/hangup", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn LiveSessionsHangup(config: SdkConfig, sessionId: str) needs { http.Client } fails { SdkError } {
+    let call = PrepareLiveSessionsHangup(config, sessionId)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareLiveSessionsRefer(config: SdkConfig, sessionId: str, request: LiveSessionsReferRequest) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/live/sessions/${sessionIdPath}/hangup", [], .None, [QueryParam { name: "Accept", value: "*/*" }])?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/live/sessions/${sessionIdPath}/refer", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn LiveSessionsRefer(config: SdkConfig, sessionId: str, request: LiveSessionsReferRequest) needs { http.Client } fails { SdkError } {
+    let call = PrepareLiveSessionsRefer(config, sessionId, request)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareLiveSessionsReject(config: SdkConfig, sessionId: str, request: LiveSessionsRejectRequest) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/live/sessions/${sessionIdPath}/refer", [], .Some(std.json.encode(request)), [QueryParam { name: "Accept", value: "*/*" }])?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/live/sessions/${sessionIdPath}/reject", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn LiveSessionsReject(config: SdkConfig, sessionId: str, request: LiveSessionsRejectRequest) needs { http.Client } fails { SdkError } {
-    let sessionIdPath = EncodePathSegment(sessionId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/live/sessions/${sessionIdPath}/reject", [], .Some(std.json.encode(request)), [QueryParam { name: "Accept", value: "*/*" }])?
+    let call = PrepareLiveSessionsReject(config, sessionId, request)?
+    let _ = call.Raw()?
 }

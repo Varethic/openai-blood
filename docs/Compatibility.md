@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 550/550 SDK tests, 7/7 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 1216/1216 SDK tests, 8/8 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -41,3 +41,7 @@ Track the pinned upstream operation catalog in `docs/AdvancedOperations.json` an
 ### v0.6.0 media surface
 
 Track std.bytes, std.text UTF-8, std.fs file handles, http.ClientBody, response body ownership/close, stream callbacks, JSON and safe media headers. Re-run media multipart, byte framing, cursor, transfer and SSE lifecycle tests after compiler/library upgrades. Native file operations and TLS adapters remain platform-sensitive.
+
+### v0.7.0 typed events and prepared transports
+
+Audit JSON codecs, Option and open discriminant semantics, HTTP body ownership, SSE parser fragmentation, WebSocket service contract and frame validation on Blood upgrades. Use `blood test --all-reaching` for the full suite (the default selector may cap at 500). Verify the Responses shape catalog and deterministic generator against the pinned Python source.

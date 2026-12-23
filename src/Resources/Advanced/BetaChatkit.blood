@@ -1,35 +1,65 @@
 namespace openai
 
+pub fn PrepareBetaChatkitSessionsCreate(config: SdkConfig, request: BetaChatkitSessionsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/chatkit/sessions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }] }
+}
+
 pub fn BetaChatkitSessionsCreate(config: SdkConfig, request: BetaChatkitSessionsCreateRequest) -> BetaChatkitSessionsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/chatkit/sessions", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }])?
-    DecodeAdvancedJson<BetaChatkitSessionsCreateResult>(jsonText)?
+    let call = PrepareBetaChatkitSessionsCreate(config, request)?
+    call.Decode<BetaChatkitSessionsCreateResult>()?
+}
+
+pub fn PrepareBetaChatkitSessionsCancel(config: SdkConfig, sessionId: str) -> AdvancedCall fails { SdkError } {
+    let sessionIdPath = EncodePathSegment(sessionId)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/chatkit/sessions/${sessionIdPath}/cancel", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }] }
 }
 
 pub fn BetaChatkitSessionsCancel(config: SdkConfig, sessionId: str) -> BetaChatkitSessionsCancelResult needs { http.Client } fails { SdkError } {
-    let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/chatkit/sessions/${sessionIdPath}/cancel", [], .None, [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }])?
-    DecodeAdvancedJson<BetaChatkitSessionsCancelResult>(jsonText)?
+    let call = PrepareBetaChatkitSessionsCancel(config, sessionId)?
+    call.Decode<BetaChatkitSessionsCancelResult>()?
+}
+
+pub fn PrepareBetaChatkitThreadsRetrieve(config: SdkConfig, threadId: str) -> AdvancedCall fails { SdkError } {
+    let threadIdPath = EncodePathSegment(threadId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/chatkit/threads/${threadIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }] }
 }
 
 pub fn BetaChatkitThreadsRetrieve(config: SdkConfig, threadId: str) -> BetaChatkitThreadsRetrieveResult needs { http.Client } fails { SdkError } {
-    let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/chatkit/threads/${threadIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }])?
-    DecodeAdvancedJson<BetaChatkitThreadsRetrieveResult>(jsonText)?
+    let call = PrepareBetaChatkitThreadsRetrieve(config, threadId)?
+    call.Decode<BetaChatkitThreadsRetrieveResult>()?
 }
 
-pub fn BetaChatkitThreadsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/chatkit/threads", query, .None, [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareBetaChatkitThreadsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/chatkit/threads", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }] }
+}
+
+pub fn BetaChatkitThreadsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<BetaChatkitThreadsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaChatkitThreadsList(config, query)?
+    call.Decode<AdvancedPage<BetaChatkitThreadsListResult>>()?
+}
+
+pub fn BetaChatkitThreadsListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<BetaChatkitThreadsListResult>) -> Option<AdvancedPage<BetaChatkitThreadsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaChatkitThreadsList(config, nextQuery)?)
+}
+
+pub fn PrepareBetaChatkitThreadsDelete(config: SdkConfig, threadId: str) -> AdvancedCall fails { SdkError } {
+    let threadIdPath = EncodePathSegment(threadId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/chatkit/threads/${threadIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }] }
 }
 
 pub fn BetaChatkitThreadsDelete(config: SdkConfig, threadId: str) -> BetaChatkitThreadsDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaChatkitThreadsDelete(config, threadId)?
+    call.Decode<BetaChatkitThreadsDeleteResult>()?
+}
+
+pub fn PrepareBetaChatkitThreadsListItems(config: SdkConfig, threadId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/chatkit/threads/${threadIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }])?
-    DecodeAdvancedJson<BetaChatkitThreadsDeleteResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/chatkit/threads/${threadIdPath}/items", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }] }
 }
 
 pub fn BetaChatkitThreadsListItems(config: SdkConfig, threadId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let threadIdPath = EncodePathSegment(threadId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/chatkit/threads/${threadIdPath}/items", query, .None, [QueryParam { name: "OpenAI-Beta", value: "chatkit_beta=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    let call = PrepareBetaChatkitThreadsListItems(config, threadId, query)?
+    call.Decode<AdvancedPage<std.json.Value>>()?
 }

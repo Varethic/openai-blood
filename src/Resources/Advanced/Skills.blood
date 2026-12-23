@@ -1,74 +1,130 @@
 namespace openai
 
-pub fn SkillsCreate(config: SdkConfig, files: SkillUpload) -> SkillsCreateResult needs { http.Client } fails { SdkError } {
+pub fn PrepareSkillsCreate(config: SdkConfig, files: SkillUpload) -> AdvancedCall fails { SdkError } {
     let encoded = EncodeSkillUpload(files)?
     let wireBody = encoded.wireBody
     let mediaType = encoded.mediaType
-    let response = RequestRawWithHeaders(config, .Post, "/skills", [], wireBody, mediaType, [])?
-    let jsonText = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
-    DecodeAdvancedJson<SkillsCreateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/skills", query: [], payload: wireBody, mediaType: mediaType, headers: [] }
+}
+
+pub fn SkillsCreate(config: SdkConfig, files: SkillUpload) -> SkillsCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareSkillsCreate(config, files)?
+    call.Decode<SkillsCreateResult>()?
+}
+
+pub fn PrepareSkillsRetrieve(config: SdkConfig, skillId: str) -> AdvancedCall fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/skills/${skillIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn SkillsRetrieve(config: SdkConfig, skillId: str) -> SkillsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareSkillsRetrieve(config, skillId)?
+    call.Decode<SkillsRetrieveResult>()?
+}
+
+pub fn PrepareSkillsUpdate(config: SdkConfig, skillId: str, request: SkillsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let skillIdPath = EncodePathSegment(skillId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills/${skillIdPath}", [], .None, [])?
-    DecodeAdvancedJson<SkillsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/skills/${skillIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn SkillsUpdate(config: SdkConfig, skillId: str, request: SkillsUpdateRequest) -> SkillsUpdateResult needs { http.Client } fails { SdkError } {
-    let skillIdPath = EncodePathSegment(skillId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/skills/${skillIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<SkillsUpdateResult>(jsonText)?
+    let call = PrepareSkillsUpdate(config, skillId, request)?
+    call.Decode<SkillsUpdateResult>()?
+}
+
+pub fn PrepareSkillsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/skills", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn SkillsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<SkillsListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<SkillsListResult>>(jsonText)?
+    let call = PrepareSkillsList(config, query)?
+    call.Decode<AdvancedPage<SkillsListResult>>()?
+}
+
+pub fn SkillsListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<SkillsListResult>) -> Option<AdvancedPage<SkillsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(SkillsList(config, nextQuery)?)
+}
+
+pub fn PrepareSkillsDelete(config: SdkConfig, skillId: str) -> AdvancedCall fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/skills/${skillIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn SkillsDelete(config: SdkConfig, skillId: str) -> SkillsDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareSkillsDelete(config, skillId)?
+    call.Decode<SkillsDeleteResult>()?
+}
+
+pub fn PrepareSkillsContentRetrieve(config: SdkConfig, skillId: str) -> AdvancedCall fails { SdkError } {
     let skillIdPath = EncodePathSegment(skillId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/skills/${skillIdPath}", [], .None, [])?
-    DecodeAdvancedJson<SkillsDeleteResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/skills/${skillIdPath}/content", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "application/binary" }] }
 }
 
 pub fn SkillsContentRetrieve(config: SdkConfig, skillId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
-    let skillIdPath = EncodePathSegment(skillId)?
-    RequestRawWithHeaders(config, .Get, "/skills/${skillIdPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+    let call = PrepareSkillsContentRetrieve(config, skillId)?
+    call.Raw()?
 }
 
-pub fn SkillsVersionsCreate(config: SdkConfig, skillId: str, files: SkillUpload) -> SkillsVersionsCreateResult needs { http.Client } fails { SdkError } {
+pub fn PrepareSkillsVersionsCreate(config: SdkConfig, skillId: str, files: SkillUpload) -> AdvancedCall fails { SdkError } {
     let skillIdPath = EncodePathSegment(skillId)?
     let encoded = EncodeSkillUpload(files)?
     let wireBody = encoded.wireBody
     let mediaType = encoded.mediaType
-    let response = RequestRawWithHeaders(config, .Post, "/skills/${skillIdPath}/versions", [], wireBody, mediaType, [])?
-    let jsonText = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
-    DecodeAdvancedJson<SkillsVersionsCreateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/skills/${skillIdPath}/versions", query: [], payload: wireBody, mediaType: mediaType, headers: [] }
+}
+
+pub fn SkillsVersionsCreate(config: SdkConfig, skillId: str, files: SkillUpload) -> SkillsVersionsCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareSkillsVersionsCreate(config, skillId, files)?
+    call.Decode<SkillsVersionsCreateResult>()?
+}
+
+pub fn PrepareSkillsVersionsRetrieve(config: SdkConfig, skillId: str, version: str) -> AdvancedCall fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let versionPath = EncodePathSegment(version)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/skills/${skillIdPath}/versions/${versionPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn SkillsVersionsRetrieve(config: SdkConfig, skillId: str, version: str) -> SkillsVersionsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareSkillsVersionsRetrieve(config, skillId, version)?
+    call.Decode<SkillsVersionsRetrieveResult>()?
+}
+
+pub fn PrepareSkillsVersionsList(config: SdkConfig, skillId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let skillIdPath = EncodePathSegment(skillId)?
-    let versionPath = EncodePathSegment(version)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills/${skillIdPath}/versions/${versionPath}", [], .None, [])?
-    DecodeAdvancedJson<SkillsVersionsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/skills/${skillIdPath}/versions", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn SkillsVersionsList(config: SdkConfig, skillId: str, query: Vec<QueryParam>) -> AdvancedPage<SkillsVersionsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareSkillsVersionsList(config, skillId, query)?
+    call.Decode<AdvancedPage<SkillsVersionsListResult>>()?
+}
+
+pub fn SkillsVersionsListNext(config: SdkConfig, skillId: str, query: Vec<QueryParam>, previous: AdvancedPage<SkillsVersionsListResult>) -> Option<AdvancedPage<SkillsVersionsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(SkillsVersionsList(config, skillId, nextQuery)?)
+}
+
+pub fn PrepareSkillsVersionsDelete(config: SdkConfig, skillId: str, version: str) -> AdvancedCall fails { SdkError } {
     let skillIdPath = EncodePathSegment(skillId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills/${skillIdPath}/versions", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<SkillsVersionsListResult>>(jsonText)?
+    let versionPath = EncodePathSegment(version)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/skills/${skillIdPath}/versions/${versionPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn SkillsVersionsDelete(config: SdkConfig, skillId: str, version: str) -> SkillsVersionsDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareSkillsVersionsDelete(config, skillId, version)?
+    call.Decode<SkillsVersionsDeleteResult>()?
+}
+
+pub fn PrepareSkillsVersionsContentRetrieve(config: SdkConfig, skillId: str, version: str) -> AdvancedCall fails { SdkError } {
     let skillIdPath = EncodePathSegment(skillId)?
     let versionPath = EncodePathSegment(version)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/skills/${skillIdPath}/versions/${versionPath}", [], .None, [])?
-    DecodeAdvancedJson<SkillsVersionsDeleteResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/skills/${skillIdPath}/versions/${versionPath}/content", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "application/binary" }] }
 }
 
 pub fn SkillsVersionsContentRetrieve(config: SdkConfig, skillId: str, version: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
-    let skillIdPath = EncodePathSegment(skillId)?
-    let versionPath = EncodePathSegment(version)?
-    RequestRawWithHeaders(config, .Get, "/skills/${skillIdPath}/versions/${versionPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+    let call = PrepareSkillsVersionsContentRetrieve(config, skillId, version)?
+    call.Raw()?
 }

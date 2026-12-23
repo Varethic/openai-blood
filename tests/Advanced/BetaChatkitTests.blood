@@ -6,7 +6,12 @@ test "Advanced BetaChatkitSessionsCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = BetaChatkitSessionsCreate(cfg, BetaChatkitSessionsCreateRequest { user: "fixture", workflow: std.json.Value.Null })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"chatkit_configuration\":null,\"client_secret\":\"fixture\",\"expires_at\":2,\"max_requests_per_1_minute\":2,\"object\":\"fixture\",\"rate_limits\":null,\"status\":null,\"user\":\"fixture\",\"workflow\":null}")?
+        let plan = PrepareBetaChatkitSessionsCreate(cfg, BetaChatkitSessionsCreateRequest { user: "fixture", workflow: std.json.Value.Null })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,7 +21,12 @@ test "Advanced BetaChatkitSessionsCancel dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = BetaChatkitSessionsCancel(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"chatkit_configuration\":null,\"client_secret\":\"fixture\",\"expires_at\":2,\"max_requests_per_1_minute\":2,\"object\":\"fixture\",\"rate_limits\":null,\"status\":null,\"user\":\"fixture\",\"workflow\":null}")?
+        let plan = PrepareBetaChatkitSessionsCancel(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -26,17 +36,27 @@ test "Advanced BetaChatkitThreadsRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = BetaChatkitThreadsRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"status\":null,\"user\":\"fixture\"}")?
+        let plan = PrepareBetaChatkitThreadsRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
 test "Advanced BetaChatkitThreadsList dispatches its pinned route" {
     let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/chatkit/threads" }, 200, "{\"data\":[{}],\"has_more\":false}")
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/chatkit/threads" }, 200, "{\"data\":[{\"id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"status\":null,\"user\":\"fixture\"}],\"has_more\":false}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = BetaChatkitThreadsList(cfg, [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{\"id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"status\":null,\"user\":\"fixture\"}],\"has_more\":false}")?
+        let plan = PrepareBetaChatkitThreadsList(cfg, [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -46,7 +66,12 @@ test "Advanced BetaChatkitThreadsDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = BetaChatkitThreadsDelete(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"deleted\":true,\"object\":\"fixture\"}")?
+        let plan = PrepareBetaChatkitThreadsDelete(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -56,6 +81,11 @@ test "Advanced BetaChatkitThreadsListItems dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = BetaChatkitThreadsListItems(cfg, "x", [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{}],\"has_more\":false}")?
+        let plan = PrepareBetaChatkitThreadsListItems(cfg, "x", [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

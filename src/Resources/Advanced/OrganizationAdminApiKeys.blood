@@ -1,23 +1,45 @@
 namespace openai
 
+pub fn PrepareOrgAdminApiKeysCreate(config: AdminConfig, request: OrgAdminApiKeysCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/admin_api_keys", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgAdminApiKeysCreate(config: AdminConfig, request: OrgAdminApiKeysCreateRequest) -> OrgAdminApiKeysCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/admin_api_keys", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgAdminApiKeysCreateResult>(jsonText)?
+    let call = PrepareOrgAdminApiKeysCreate(config, request)?
+    call.Decode<OrgAdminApiKeysCreateResult>()?
+}
+
+pub fn PrepareOrgAdminApiKeysRetrieve(config: AdminConfig, keyId: str) -> AdvancedCall fails { SdkError } {
+    let keyIdPath = EncodePathSegment(keyId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/admin_api_keys/${keyIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgAdminApiKeysRetrieve(config: AdminConfig, keyId: str) -> OrgAdminApiKeysRetrieveResult needs { http.Client } fails { SdkError } {
-    let keyIdPath = EncodePathSegment(keyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/admin_api_keys/${keyIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgAdminApiKeysRetrieveResult>(jsonText)?
+    let call = PrepareOrgAdminApiKeysRetrieve(config, keyId)?
+    call.Decode<OrgAdminApiKeysRetrieveResult>()?
+}
+
+pub fn PrepareOrgAdminApiKeysList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/admin_api_keys", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgAdminApiKeysList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgAdminApiKeysListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/admin_api_keys", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<OrgAdminApiKeysListResult>>(jsonText)?
+    let call = PrepareOrgAdminApiKeysList(config, query)?
+    call.Decode<AdvancedPage<OrgAdminApiKeysListResult>>()?
+}
+
+pub fn OrgAdminApiKeysListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgAdminApiKeysListResult>) -> Option<AdvancedPage<OrgAdminApiKeysListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgAdminApiKeysList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgAdminApiKeysDelete(config: AdminConfig, keyId: str) -> AdvancedCall fails { SdkError } {
+    let keyIdPath = EncodePathSegment(keyId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/admin_api_keys/${keyIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgAdminApiKeysDelete(config: AdminConfig, keyId: str) -> OrgAdminApiKeysDeleteResult needs { http.Client } fails { SdkError } {
-    let keyIdPath = EncodePathSegment(keyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/admin_api_keys/${keyIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgAdminApiKeysDeleteResult>(jsonText)?
+    let call = PrepareOrgAdminApiKeysDelete(config, keyId)?
+    call.Decode<OrgAdminApiKeysDeleteResult>()?
 }

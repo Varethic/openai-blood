@@ -6,7 +6,12 @@ test "Advanced OrgAdminApiKeysCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgAdminApiKeysCreate(cfg, OrgAdminApiKeysCreateRequest { name: "fixture" })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"value\":\"fixture\"}")?
+        let plan = PrepareOrgAdminApiKeysCreate(cfg, OrgAdminApiKeysCreateRequest { name: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,7 +21,12 @@ test "Advanced OrgAdminApiKeysRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgAdminApiKeysRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"owner\":null,\"redacted_value\":\"fixture\"}")?
+        let plan = PrepareOrgAdminApiKeysRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -26,7 +36,12 @@ test "Advanced OrgAdminApiKeysList dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgAdminApiKeysList(cfg, [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{\"id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"owner\":null,\"redacted_value\":\"fixture\"}],\"has_more\":false}")?
+        let plan = PrepareOrgAdminApiKeysList(cfg, [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -36,6 +51,11 @@ test "Advanced OrgAdminApiKeysDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgAdminApiKeysDelete(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"deleted\":true,\"object\":\"fixture\"}")?
+        let plan = PrepareOrgAdminApiKeysDelete(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

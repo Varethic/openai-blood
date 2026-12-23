@@ -1,14 +1,28 @@
 namespace openai
 
-pub fn OrgProjectsRateLimitsListRateLimits(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsRateLimitsListRateLimits(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/rate_limits", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/rate_limits", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsRateLimitsListRateLimits(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<OrgProjectsRateLimitsListRateLimitsResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsRateLimitsListRateLimits(config, projectId, query)?
+    call.Decode<AdvancedPage<OrgProjectsRateLimitsListRateLimitsResult>>()?
+}
+
+pub fn OrgProjectsRateLimitsListRateLimitsNext(config: AdminConfig, projectId: str, query: Vec<QueryParam>, previous: AdvancedPage<OrgProjectsRateLimitsListRateLimitsResult>) -> Option<AdvancedPage<OrgProjectsRateLimitsListRateLimitsResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgProjectsRateLimitsListRateLimits(config, projectId, nextQuery)?)
+}
+
+pub fn PrepareOrgProjectsRateLimitsUpdateRateLimit(config: AdminConfig, projectId: str, rateLimitId: str, request: OrgProjectsRateLimitsUpdateRateLimitRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    let rateLimitIdPath = EncodePathSegment(rateLimitId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/rate_limits/${rateLimitIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsRateLimitsUpdateRateLimit(config: AdminConfig, projectId: str, rateLimitId: str, request: OrgProjectsRateLimitsUpdateRateLimitRequest) -> OrgProjectsRateLimitsUpdateRateLimitResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let rateLimitIdPath = EncodePathSegment(rateLimitId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/rate_limits/${rateLimitIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsRateLimitsUpdateRateLimitResult>(jsonText)?
+    let call = PrepareOrgProjectsRateLimitsUpdateRateLimit(config, projectId, rateLimitId, request)?
+    call.Decode<OrgProjectsRateLimitsUpdateRateLimitResult>()?
 }

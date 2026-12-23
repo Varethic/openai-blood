@@ -1,6 +1,10 @@
 namespace openai
 
+pub fn PrepareDecisionsCreate(config: SdkConfig, request: DecisionsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/decisions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn DecisionsCreate(config: SdkConfig, request: DecisionsCreateRequest) -> DecisionsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/decisions", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<DecisionsCreateResult>(jsonText)?
+    let call = PrepareDecisionsCreate(config, request)?
+    call.Decode<DecisionsCreateResult>()?
 }

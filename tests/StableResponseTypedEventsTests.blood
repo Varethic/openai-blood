@@ -1,0 +1,531 @@
+namespace openai
+
+test "StableTypedEventResponseErrorEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"code":"code_fixture","message":"message_fixture","param":"param_fixture","sequence_number":7,"type":"error"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.Error)
+    let decoded = DecodeResponseErrorEvent(event)?
+    assert decoded.wireType == "error"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseFailedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"response":{"id":"resp_fixture","object":"response","model":"fixture","status":"completed","output":[]},"sequence_number":7,"type":"response.failed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.Failed)
+    let decoded = DecodeResponseFailedEvent(event)?
+    assert decoded.wireType == "response.failed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseQueuedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"response":{"id":"resp_fixture","object":"response","model":"fixture","status":"completed","output":[]},"sequence_number":7,"type":"response.queued"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.Queued)
+    let decoded = DecodeResponseQueuedEvent(event)?
+    assert decoded.wireType == "response.queued"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCreatedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"response":{"id":"resp_fixture","object":"response","model":"fixture","status":"completed","output":[]},"sequence_number":7,"type":"response.created"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.Created)
+    let decoded = DecodeResponseCreatedEvent(event)?
+    assert decoded.wireType == "response.created"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCompletedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"response":{"id":"resp_fixture","object":"response","model":"fixture","status":"completed","output":[]},"sequence_number":7,"type":"response.completed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.Completed)
+    let decoded = DecodeResponseCompletedEvent(event)?
+    assert decoded.wireType == "response.completed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseTextDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"item_id":"item_id_fixture","logprobs":[{"fixture":true}],"output_index":7,"sequence_number":7,"text":"text_fixture","type":"response.output_text.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.TextDone)
+    let decoded = DecodeResponseTextDoneEvent(event)?
+    assert decoded.wireType == "response.output_text.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseAudioDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"sequence_number":7,"type":"response.audio.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.AudioDone)
+    let decoded = DecodeResponseAudioDoneEvent(event)?
+    assert decoded.wireType == "response.audio.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseIncompleteEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"response":{"id":"resp_fixture","object":"response","model":"fixture","status":"completed","output":[]},"sequence_number":7,"type":"response.incomplete"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.Incomplete)
+    let decoded = DecodeResponseIncompleteEvent(event)?
+    assert decoded.wireType == "response.incomplete"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseTextDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"delta":"delta_fixture","item_id":"item_id_fixture","logprobs":[{"fixture":true}],"output_index":7,"sequence_number":7,"type":"response.output_text.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.TextDelta)
+    let decoded = DecodeResponseTextDeltaEvent(event)?
+    assert decoded.wireType == "response.output_text.delta"
+    assert decoded.sequenceNumber == 7
+}
+
+test "StableTypedEventResponseAudioDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"delta":"delta_fixture","sequence_number":7,"type":"response.audio.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.AudioDelta)
+    let decoded = DecodeResponseAudioDeltaEvent(event)?
+    assert decoded.wireType == "response.audio.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseInProgressEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"response":{"id":"resp_fixture","object":"response","model":"fixture","status":"completed","output":[]},"sequence_number":7,"type":"response.in_progress"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.InProgress)
+    let decoded = DecodeResponseInProgressEvent(event)?
+    assert decoded.wireType == "response.in_progress"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseRefusalDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"item_id":"item_id_fixture","output_index":7,"refusal":"refusal_fixture","sequence_number":7,"type":"response.refusal.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.RefusalDone)
+    let decoded = DecodeResponseRefusalDoneEvent(event)?
+    assert decoded.wireType == "response.refusal.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseRefusalDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"delta":"delta_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.refusal.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.RefusalDelta)
+    let decoded = DecodeResponseRefusalDeltaEvent(event)?
+    assert decoded.wireType == "response.refusal.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpCallFailedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_call.failed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpCallFailed)
+    let decoded = DecodeResponseMcpCallFailedEvent(event)?
+    assert decoded.wireType == "response.mcp_call.failed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseOutputItemDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item":{"type":"message","id":"msg_fixture","role":"assistant","content":[]},"output_index":7,"sequence_number":7,"type":"response.output_item.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.OutputItemDone)
+    let decoded = DecodeResponseOutputItemDoneEvent(event)?
+    assert decoded.wireType == "response.output_item.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseContentPartDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"item_id":"item_id_fixture","output_index":7,"part":{"type":"output_text","text":"fixture","annotations":[]},"sequence_number":7,"type":"response.content_part.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ContentPartDone)
+    let decoded = DecodeResponseContentPartDoneEvent(event)?
+    assert decoded.wireType == "response.content_part.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseOutputItemAddedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item":{"type":"message","id":"msg_fixture","role":"assistant","content":[]},"output_index":7,"sequence_number":7,"type":"response.output_item.added"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.OutputItemAdded)
+    let decoded = DecodeResponseOutputItemAddedEvent(event)?
+    assert decoded.wireType == "response.output_item.added"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseContentPartAddedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"item_id":"item_id_fixture","output_index":7,"part":{"type":"output_text","text":"fixture","annotations":[]},"sequence_number":7,"type":"response.content_part.added"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ContentPartAdded)
+    let decoded = DecodeResponseContentPartAddedEvent(event)?
+    assert decoded.wireType == "response.content_part.added"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpCallCompletedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_call.completed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpCallCompleted)
+    let decoded = DecodeResponseMcpCallCompletedEvent(event)?
+    assert decoded.wireType == "response.mcp_call.completed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseReasoningTextDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"text":"text_fixture","type":"response.reasoning_text.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ReasoningTextDone)
+    let decoded = DecodeResponseReasoningTextDoneEvent(event)?
+    assert decoded.wireType == "response.reasoning_text.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpCallInProgressEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_call.in_progress"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpCallInProgress)
+    let decoded = DecodeResponseMcpCallInProgressEvent(event)?
+    assert decoded.wireType == "response.mcp_call.in_progress"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseReasoningTextDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"content_index":7,"delta":"delta_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.reasoning_text.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ReasoningTextDelta)
+    let decoded = DecodeResponseReasoningTextDeltaEvent(event)?
+    assert decoded.wireType == "response.reasoning_text.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseAudioTranscriptDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"sequence_number":7,"type":"response.audio.transcript.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.AudioTranscriptDone)
+    let decoded = DecodeResponseAudioTranscriptDoneEvent(event)?
+    assert decoded.wireType == "response.audio.transcript.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCompactionCompactingEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.compaction.compacting"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CompactionCompacting)
+    let decoded = DecodeResponseCompactionCompactingEvent(event)?
+    assert decoded.wireType == "response.compaction.compacting"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpListToolsFailedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_list_tools.failed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpListToolsFailed)
+    let decoded = DecodeResponseMcpListToolsFailedEvent(event)?
+    assert decoded.wireType == "response.mcp_list_tools.failed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseAudioTranscriptDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"delta":"delta_fixture","sequence_number":7,"type":"response.audio.transcript.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.AudioTranscriptDelta)
+    let decoded = DecodeResponseAudioTranscriptDeltaEvent(event)?
+    assert decoded.wireType == "response.audio.transcript.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpCallArgumentsDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"arguments":"arguments_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_call_arguments.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpCallArgumentsDone)
+    let decoded = DecodeResponseMcpCallArgumentsDoneEvent(event)?
+    assert decoded.wireType == "response.mcp_call_arguments.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseShellCallCommandDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"command":"command_fixture","command_index":7,"output_index":7,"sequence_number":7,"type":"response.shell_call_command.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ShellCallCommandDone)
+    let decoded = DecodeResponseShellCallCommandDoneEvent(event)?
+    assert decoded.wireType == "response.shell_call_command.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseImageGenCallCompletedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.image_generation_call.completed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ImageGenCallCompleted)
+    let decoded = DecodeResponseImageGenCallCompletedEvent(event)?
+    assert decoded.wireType == "response.image_generation_call.completed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpCallArgumentsDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"delta":"delta_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_call_arguments.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpCallArgumentsDelta)
+    let decoded = DecodeResponseMcpCallArgumentsDeltaEvent(event)?
+    assert decoded.wireType == "response.mcp_call_arguments.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpListToolsCompletedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_list_tools.completed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpListToolsCompleted)
+    let decoded = DecodeResponseMcpListToolsCompletedEvent(event)?
+    assert decoded.wireType == "response.mcp_list_tools.completed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseShellCallCommandAddedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"command":"command_fixture","command_index":7,"output_index":7,"sequence_number":7,"type":"response.shell_call_command.added"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ShellCallCommandAdded)
+    let decoded = DecodeResponseShellCallCommandAddedEvent(event)?
+    assert decoded.wireType == "response.shell_call_command.added"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseShellCallCommandDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"command_index":7,"delta":"delta_fixture","output_index":7,"sequence_number":7,"type":"response.shell_call_command.delta","obfuscation":"obfuscation_fixture"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ShellCallCommandDelta)
+    let decoded = DecodeResponseShellCallCommandDeltaEvent(event)?
+    assert decoded.wireType == "response.shell_call_command.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseImageGenCallGeneratingEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.image_generation_call.generating"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ImageGenCallGenerating)
+    let decoded = DecodeResponseImageGenCallGeneratingEvent(event)?
+    assert decoded.wireType == "response.image_generation_call.generating"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseWebSearchCallCompletedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.web_search_call.completed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.WebSearchCallCompleted)
+    let decoded = DecodeResponseWebSearchCallCompletedEvent(event)?
+    assert decoded.wireType == "response.web_search_call.completed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseWebSearchCallSearchingEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.web_search_call.searching"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.WebSearchCallSearching)
+    let decoded = DecodeResponseWebSearchCallSearchingEvent(event)?
+    assert decoded.wireType == "response.web_search_call.searching"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseFileSearchCallCompletedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.file_search_call.completed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.FileSearchCallCompleted)
+    let decoded = DecodeResponseFileSearchCallCompletedEvent(event)?
+    assert decoded.wireType == "response.file_search_call.completed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseFileSearchCallSearchingEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.file_search_call.searching"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.FileSearchCallSearching)
+    let decoded = DecodeResponseFileSearchCallSearchingEvent(event)?
+    assert decoded.wireType == "response.file_search_call.searching"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseImageGenCallInProgressEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.image_generation_call.in_progress"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ImageGenCallInProgress)
+    let decoded = DecodeResponseImageGenCallInProgressEvent(event)?
+    assert decoded.wireType == "response.image_generation_call.in_progress"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseMcpListToolsInProgressEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.mcp_list_tools.in_progress"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.McpListToolsInProgress)
+    let decoded = DecodeResponseMcpListToolsInProgressEvent(event)?
+    assert decoded.wireType == "response.mcp_list_tools.in_progress"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCustomToolCallInputDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"input":"input_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.custom_tool_call_input.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CustomToolCallInputDone)
+    let decoded = DecodeResponseCustomToolCallInputDoneEvent(event)?
+    assert decoded.wireType == "response.custom_tool_call_input.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseReasoningSummaryPartDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"part":{"type":"output_text","text":"fixture","annotations":[]},"sequence_number":7,"summary_index":7,"type":"response.reasoning_summary_part.done","status":"incomplete"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ReasoningSummaryPartDone)
+    let decoded = DecodeResponseReasoningSummaryPartDoneEvent(event)?
+    assert decoded.wireType == "response.reasoning_summary_part.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseReasoningSummaryTextDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"summary_index":7,"text":"text_fixture","type":"response.reasoning_summary_text.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ReasoningSummaryTextDone)
+    let decoded = DecodeResponseReasoningSummaryTextDoneEvent(event)?
+    assert decoded.wireType == "response.reasoning_summary_text.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseWebSearchCallInProgressEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.web_search_call.in_progress"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.WebSearchCallInProgress)
+    let decoded = DecodeResponseWebSearchCallInProgressEvent(event)?
+    assert decoded.wireType == "response.web_search_call.in_progress"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCustomToolCallInputDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"delta":"delta_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.custom_tool_call_input.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CustomToolCallInputDelta)
+    let decoded = DecodeResponseCustomToolCallInputDeltaEvent(event)?
+    assert decoded.wireType == "response.custom_tool_call_input.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseFileSearchCallInProgressEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.file_search_call.in_progress"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.FileSearchCallInProgress)
+    let decoded = DecodeResponseFileSearchCallInProgressEvent(event)?
+    assert decoded.wireType == "response.file_search_call.in_progress"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseFunctionCallArgumentsDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"arguments":"arguments_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.function_call_arguments.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.FunctionCallArgumentsDone)
+    let decoded = DecodeResponseFunctionCallArgumentsDoneEvent(event)?
+    assert decoded.wireType == "response.function_call_arguments.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseImageGenCallPartialImageEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"partial_image_b64":"partial_image_b64_fixture","partial_image_index":7,"sequence_number":7,"type":"response.image_generation_call.partial_image","background":"background_fixture","output_format":"output_format_fixture","quality":"quality_fixture","size":"size_fixture"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ImageGenCallPartialImage)
+    let decoded = DecodeResponseImageGenCallPartialImageEvent(event)?
+    assert decoded.wireType == "response.image_generation_call.partial_image"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseOutputTextAnnotationAddedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"annotation":{"type":"url_citation","url":"https://example.test","title":"fixture","start_index":0,"end_index":7},"annotation_index":7,"content_index":7,"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.output_text.annotation.added"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.OutputTextAnnotationAdded)
+    let decoded = DecodeResponseOutputTextAnnotationAddedEvent(event)?
+    assert decoded.wireType == "response.output_text.annotation.added"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseReasoningSummaryPartAddedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"part":{"type":"output_text","text":"fixture","annotations":[]},"sequence_number":7,"summary_index":7,"type":"response.reasoning_summary_part.added"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ReasoningSummaryPartAdded)
+    let decoded = DecodeResponseReasoningSummaryPartAddedEvent(event)?
+    assert decoded.wireType == "response.reasoning_summary_part.added"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseReasoningSummaryTextDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"delta":"delta_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"summary_index":7,"type":"response.reasoning_summary_text.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ReasoningSummaryTextDelta)
+    let decoded = DecodeResponseReasoningSummaryTextDeltaEvent(event)?
+    assert decoded.wireType == "response.reasoning_summary_text.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseFunctionCallArgumentsDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"delta":"delta_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.function_call_arguments.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.FunctionCallArgumentsDelta)
+    let decoded = DecodeResponseFunctionCallArgumentsDeltaEvent(event)?
+    assert decoded.wireType == "response.function_call_arguments.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseShellCallOutputContentDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"command_index":7,"item_id":"item_id_fixture","output":[{"fixture":true}],"output_index":7,"sequence_number":7,"type":"response.shell_call_output_content.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ShellCallOutputContentDone)
+    let decoded = DecodeResponseShellCallOutputContentDoneEvent(event)?
+    assert decoded.wireType == "response.shell_call_output_content.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCodeInterpreterCallCodeDoneEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"code":"code_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.code_interpreter_call_code.done"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CodeInterpreterCallCodeDone)
+    let decoded = DecodeResponseCodeInterpreterCallCodeDoneEvent(event)?
+    assert decoded.wireType == "response.code_interpreter_call_code.done"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCodeInterpreterCallCompletedEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.code_interpreter_call.completed"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CodeInterpreterCallCompleted)
+    let decoded = DecodeResponseCodeInterpreterCallCompletedEvent(event)?
+    assert decoded.wireType == "response.code_interpreter_call.completed"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseShellCallOutputContentDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"command_index":7,"delta":{"type":"output_text","text":"fixture"},"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.shell_call_output_content.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.ShellCallOutputContentDelta)
+    let decoded = DecodeResponseShellCallOutputContentDeltaEvent(event)?
+    assert decoded.wireType == "response.shell_call_output_content.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCodeInterpreterCallCodeDeltaEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"delta":"delta_fixture","item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.code_interpreter_call_code.delta"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CodeInterpreterCallCodeDelta)
+    let decoded = DecodeResponseCodeInterpreterCallCodeDeltaEvent(event)?
+    assert decoded.wireType == "response.code_interpreter_call_code.delta"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCodeInterpreterCallInProgressEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.code_interpreter_call.in_progress"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CodeInterpreterCallInProgress)
+    let decoded = DecodeResponseCodeInterpreterCallInProgressEvent(event)?
+    assert decoded.wireType == "response.code_interpreter_call.in_progress"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}
+
+test "StableTypedEventResponseCodeInterpreterCallInterpretingEvent" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"item_id":"item_id_fixture","output_index":7,"sequence_number":7,"type":"response.code_interpreter_call.interpreting"}"# })?
+    assert IdentifyResponseEvent(event.wireType) is .Some(DetailedResponseEventKind.CodeInterpreterCallInterpreting)
+    let decoded = DecodeResponseCodeInterpreterCallInterpretingEvent(event)?
+    assert decoded.wireType == "response.code_interpreter_call.interpreting"
+    assert decoded.sequenceNumber == 7
+    assert std.json.encode(decoded) == std.json.encode(event.payload)
+}

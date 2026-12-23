@@ -1,23 +1,45 @@
 namespace openai
 
+pub fn PrepareOrgInvitesCreate(config: AdminConfig, request: OrgInvitesCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/invites", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgInvitesCreate(config: AdminConfig, request: OrgInvitesCreateRequest) -> OrgInvitesCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/invites", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgInvitesCreateResult>(jsonText)?
+    let call = PrepareOrgInvitesCreate(config, request)?
+    call.Decode<OrgInvitesCreateResult>()?
+}
+
+pub fn PrepareOrgInvitesRetrieve(config: AdminConfig, inviteId: str) -> AdvancedCall fails { SdkError } {
+    let inviteIdPath = EncodePathSegment(inviteId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/invites/${inviteIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgInvitesRetrieve(config: AdminConfig, inviteId: str) -> OrgInvitesRetrieveResult needs { http.Client } fails { SdkError } {
-    let inviteIdPath = EncodePathSegment(inviteId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/invites/${inviteIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgInvitesRetrieveResult>(jsonText)?
+    let call = PrepareOrgInvitesRetrieve(config, inviteId)?
+    call.Decode<OrgInvitesRetrieveResult>()?
 }
 
-pub fn OrgInvitesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/invites", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgInvitesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/invites", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgInvitesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgInvitesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgInvitesList(config, query)?
+    call.Decode<AdvancedPage<OrgInvitesListResult>>()?
+}
+
+pub fn OrgInvitesListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgInvitesListResult>) -> Option<AdvancedPage<OrgInvitesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgInvitesList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgInvitesDelete(config: AdminConfig, inviteId: str) -> AdvancedCall fails { SdkError } {
+    let inviteIdPath = EncodePathSegment(inviteId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/invites/${inviteIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgInvitesDelete(config: AdminConfig, inviteId: str) -> OrgInvitesDeleteResult needs { http.Client } fails { SdkError } {
-    let inviteIdPath = EncodePathSegment(inviteId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/invites/${inviteIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgInvitesDeleteResult>(jsonText)?
+    let call = PrepareOrgInvitesDelete(config, inviteId)?
+    call.Decode<OrgInvitesDeleteResult>()?
 }

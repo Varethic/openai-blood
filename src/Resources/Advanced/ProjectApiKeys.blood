@@ -1,28 +1,50 @@
 namespace openai
 
-pub fn OrgProjectsApiKeysRetrieve(config: AdminConfig, projectId: str, apiKeyId: str, query: Vec<QueryParam>) -> OrgProjectsApiKeysRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsApiKeysRetrieve(config: AdminConfig, projectId: str, apiKeyId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
     let apiKeyIdPath = EncodePathSegment(apiKeyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/api_keys/${apiKeyIdPath}", query, .None, [])?
-    DecodeAdvancedJson<OrgProjectsApiKeysRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/api_keys/${apiKeyIdPath}", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsApiKeysRetrieve(config: AdminConfig, projectId: str, apiKeyId: str, query: Vec<QueryParam>) -> OrgProjectsApiKeysRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsApiKeysRetrieve(config, projectId, apiKeyId, query)?
+    call.Decode<OrgProjectsApiKeysRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsApiKeysUpdate(config: AdminConfig, projectId: str, apiKeyId: str, request: OrgProjectsApiKeysUpdateRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    let apiKeyIdPath = EncodePathSegment(apiKeyId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/api_keys/${apiKeyIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsApiKeysUpdate(config: AdminConfig, projectId: str, apiKeyId: str, request: OrgProjectsApiKeysUpdateRequest) -> OrgProjectsApiKeysUpdateResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let apiKeyIdPath = EncodePathSegment(apiKeyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/api_keys/${apiKeyIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsApiKeysUpdateResult>(jsonText)?
+    let call = PrepareOrgProjectsApiKeysUpdate(config, projectId, apiKeyId, request)?
+    call.Decode<OrgProjectsApiKeysUpdateResult>()?
 }
 
-pub fn OrgProjectsApiKeysList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsApiKeysList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/api_keys", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/api_keys", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsApiKeysList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<OrgProjectsApiKeysListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsApiKeysList(config, projectId, query)?
+    call.Decode<AdvancedPage<OrgProjectsApiKeysListResult>>()?
+}
+
+pub fn OrgProjectsApiKeysListNext(config: AdminConfig, projectId: str, query: Vec<QueryParam>, previous: AdvancedPage<OrgProjectsApiKeysListResult>) -> Option<AdvancedPage<OrgProjectsApiKeysListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgProjectsApiKeysList(config, projectId, nextQuery)?)
+}
+
+pub fn PrepareOrgProjectsApiKeysDelete(config: AdminConfig, projectId: str, apiKeyId: str) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    let apiKeyIdPath = EncodePathSegment(apiKeyId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/projects/${projectIdPath}/api_keys/${apiKeyIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsApiKeysDelete(config: AdminConfig, projectId: str, apiKeyId: str) -> OrgProjectsApiKeysDeleteResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let apiKeyIdPath = EncodePathSegment(apiKeyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/projects/${projectIdPath}/api_keys/${apiKeyIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsApiKeysDeleteResult>(jsonText)?
+    let call = PrepareOrgProjectsApiKeysDelete(config, projectId, apiKeyId)?
+    call.Decode<OrgProjectsApiKeysDeleteResult>()?
 }

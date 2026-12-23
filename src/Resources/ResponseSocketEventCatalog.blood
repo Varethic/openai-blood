@@ -1,0 +1,34 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum ResponseSocketEventKind {
+    Stream { kind: DetailedResponseEventKind },
+    Error,
+    SteerAccepted,
+    SteerPending,
+    SteerFailed,
+    InjectCreated,
+    InjectFailed,
+    BufferCreated,
+    BufferAppended,
+    BufferDeleted,
+    Unknown,
+}
+
+pub fn IdentifyResponseSocketEvent(wireType: str) -> ResponseSocketEventKind {
+    match wireType {
+        "error" => .Error,
+        "response.steer.accepted" => .SteerAccepted,
+        "response.steer.pending" => .SteerPending,
+        "response.steer.failed" => .SteerFailed,
+        "response.inject.created" => .InjectCreated,
+        "response.inject.failed" => .InjectFailed,
+        "content_part_buffer.created" => .BufferCreated,
+        "content_part_buffer.appended" => .BufferAppended,
+        "content_part_buffer.deleted" => .BufferDeleted,
+        _ => match IdentifyResponseEvent(wireType) {
+            .Some(kind) => .Stream { kind },
+            .None => .Unknown,
+        },
+    }
+}

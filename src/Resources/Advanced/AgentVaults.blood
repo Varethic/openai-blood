@@ -1,62 +1,114 @@
 namespace openai
 
+pub fn PrepareBetaAgentsVaultsCreate(config: SdkConfig, request: BetaAgentsVaultsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/vaults", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
+}
+
 pub fn BetaAgentsVaultsCreate(config: SdkConfig, request: BetaAgentsVaultsCreateRequest) -> BetaAgentsVaultsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/vaults", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsCreateResult>(jsonText)?
+    let call = PrepareBetaAgentsVaultsCreate(config, request)?
+    call.Decode<BetaAgentsVaultsCreateResult>()?
+}
+
+pub fn PrepareBetaAgentsVaultsRetrieve(config: SdkConfig, vaultId: str) -> AdvancedCall fails { SdkError } {
+    let vaultIdPath = EncodePathSegment(vaultId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/vaults/${vaultIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsRetrieve(config: SdkConfig, vaultId: str) -> BetaAgentsVaultsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsVaultsRetrieve(config, vaultId)?
+    call.Decode<BetaAgentsVaultsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsVaultsUpdate(config: SdkConfig, vaultId: str, request: BetaAgentsVaultsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let vaultIdPath = EncodePathSegment(vaultId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/vaults/${vaultIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/vaults/${vaultIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsUpdate(config: SdkConfig, vaultId: str, request: BetaAgentsVaultsUpdateRequest) -> BetaAgentsVaultsUpdateResult needs { http.Client } fails { SdkError } {
-    let vaultIdPath = EncodePathSegment(vaultId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/vaults/${vaultIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsUpdateResult>(jsonText)?
+    let call = PrepareBetaAgentsVaultsUpdate(config, vaultId, request)?
+    call.Decode<BetaAgentsVaultsUpdateResult>()?
+}
+
+pub fn PrepareBetaAgentsVaultsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/vaults", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsVaultsListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/vaults", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsVaultsListResult>>(jsonText)?
+    let call = PrepareBetaAgentsVaultsList(config, query)?
+    call.Decode<AdvancedPage<BetaAgentsVaultsListResult>>()?
+}
+
+pub fn BetaAgentsVaultsListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsVaultsListResult>) -> Option<AdvancedPage<BetaAgentsVaultsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsVaultsList(config, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsVaultsDelete(config: SdkConfig, vaultId: str) -> AdvancedCall fails { SdkError } {
+    let vaultIdPath = EncodePathSegment(vaultId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/vaults/${vaultIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsDelete(config: SdkConfig, vaultId: str) -> BetaAgentsVaultsDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsVaultsDelete(config, vaultId)?
+    call.Decode<BetaAgentsVaultsDeleteResult>()?
+}
+
+pub fn PrepareBetaAgentsVaultsCredentialsCreate(config: SdkConfig, vaultId: str, request: BetaAgentsVaultsCredentialsCreateRequest) -> AdvancedCall fails { SdkError } {
     let vaultIdPath = EncodePathSegment(vaultId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/vaults/${vaultIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsDeleteResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/vaults/${vaultIdPath}/credentials", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsCredentialsCreate(config: SdkConfig, vaultId: str, request: BetaAgentsVaultsCredentialsCreateRequest) -> BetaAgentsVaultsCredentialsCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsVaultsCredentialsCreate(config, vaultId, request)?
+    call.Decode<BetaAgentsVaultsCredentialsCreateResult>()?
+}
+
+pub fn PrepareBetaAgentsVaultsCredentialsRetrieve(config: SdkConfig, vaultId: str, credentialId: str) -> AdvancedCall fails { SdkError } {
     let vaultIdPath = EncodePathSegment(vaultId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/vaults/${vaultIdPath}/credentials", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsCredentialsCreateResult>(jsonText)?
+    let credentialIdPath = EncodePathSegment(credentialId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/vaults/${vaultIdPath}/credentials/${credentialIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsCredentialsRetrieve(config: SdkConfig, vaultId: str, credentialId: str) -> BetaAgentsVaultsCredentialsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsVaultsCredentialsRetrieve(config, vaultId, credentialId)?
+    call.Decode<BetaAgentsVaultsCredentialsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsVaultsCredentialsUpdate(config: SdkConfig, vaultId: str, credentialId: str, request: BetaAgentsVaultsCredentialsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let vaultIdPath = EncodePathSegment(vaultId)?
     let credentialIdPath = EncodePathSegment(credentialId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/vaults/${vaultIdPath}/credentials/${credentialIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsCredentialsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/vaults/${vaultIdPath}/credentials/${credentialIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsCredentialsUpdate(config: SdkConfig, vaultId: str, credentialId: str, request: BetaAgentsVaultsCredentialsUpdateRequest) -> BetaAgentsVaultsCredentialsUpdateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsVaultsCredentialsUpdate(config, vaultId, credentialId, request)?
+    call.Decode<BetaAgentsVaultsCredentialsUpdateResult>()?
+}
+
+pub fn PrepareBetaAgentsVaultsCredentialsList(config: SdkConfig, vaultId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let vaultIdPath = EncodePathSegment(vaultId)?
-    let credentialIdPath = EncodePathSegment(credentialId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/vaults/${vaultIdPath}/credentials/${credentialIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsCredentialsUpdateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/vaults/${vaultIdPath}/credentials", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsCredentialsList(config: SdkConfig, vaultId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsVaultsCredentialsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsVaultsCredentialsList(config, vaultId, query)?
+    call.Decode<AdvancedPage<BetaAgentsVaultsCredentialsListResult>>()?
+}
+
+pub fn BetaAgentsVaultsCredentialsListNext(config: SdkConfig, vaultId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsVaultsCredentialsListResult>) -> Option<AdvancedPage<BetaAgentsVaultsCredentialsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsVaultsCredentialsList(config, vaultId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsVaultsCredentialsDelete(config: SdkConfig, vaultId: str, credentialId: str) -> AdvancedCall fails { SdkError } {
     let vaultIdPath = EncodePathSegment(vaultId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/vaults/${vaultIdPath}/credentials", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsVaultsCredentialsListResult>>(jsonText)?
+    let credentialIdPath = EncodePathSegment(credentialId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/vaults/${vaultIdPath}/credentials/${credentialIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsVaultsCredentialsDelete(config: SdkConfig, vaultId: str, credentialId: str) -> BetaAgentsVaultsCredentialsDeleteResult needs { http.Client } fails { SdkError } {
-    let vaultIdPath = EncodePathSegment(vaultId)?
-    let credentialIdPath = EncodePathSegment(credentialId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/vaults/${vaultIdPath}/credentials/${credentialIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsVaultsCredentialsDeleteResult>(jsonText)?
+    let call = PrepareBetaAgentsVaultsCredentialsDelete(config, vaultId, credentialId)?
+    call.Decode<BetaAgentsVaultsCredentialsDeleteResult>()?
 }

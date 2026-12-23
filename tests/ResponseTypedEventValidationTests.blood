@@ -1,0 +1,25 @@
+namespace openai
+
+test "ResponseTypedEventRejectsWrongDiscriminant" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"type":"response.audio.done","sequence_number":7}"# })?
+    let wrong = try DecodeResponseMcpCallFailedEvent(event)
+    assert wrong is .Err(SdkError.InvalidResponse)
+    let correct = DecodeResponseAudioDoneEvent(event)?
+    assert correct.sequenceNumber == 7
+    assert IdentifyResponseEvent("response.not_in_pinned_union").is_none()
+}
+
+test "ResponseTypedEventRejectsMissingRequiredField" {
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"type":"response.output_text.done","sequence_number":1}"# })?
+    let missing = try DecodeResponseTextDoneEvent(event)
+    assert missing is .Err(SdkError.InvalidResponse)
+}
+
+test "BetaResponseTypedEventRetainsAgentAndAllowsAbsentOptionalAgent" {
+    let first = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"type":"response.audio.done","sequence_number":2,"agent":{"id":"agent_fixture","extra":true}}"# })?
+    let typed = DecodeBetaResponseAudioDoneEvent(first)?
+    assert typed.agent.is_some()
+    if typed.agent is .Some(agent) { assert std.json.encode(agent.get("extra")?) == "true" }
+    let second = DecodeResponseStreamEvent(http.SseEvent { data: r#"{"type":"response.audio.done","sequence_number":3}"# })?
+    assert DecodeBetaResponseAudioDoneEvent(second)?.agent.is_none()
+}

@@ -81,3 +81,7 @@ Advanced resources and records are grouped under `src/Resources/Advanced` and `s
 ### Media expansion (v0.6.0)
 
 Media DTOs and explicit tagged variants are under Models; Resources handles multipart, incremental event streams, file transfer and bounded pagination. Prepared media plans offer typed, buffered raw and owned response streams. The exact pinned operation inventory and checker validate method-name coverage without making runtime semantics claims.
+
+### Advanced and Responses expansion (v0.7.0)
+
+AdvancedCall captures prepared transport state, and explicit next-page functions preserve filters and cursors. Responses top-level shape/event DTOs are source-mapped; unknown nested content can stay dynamic. Socket services remain injectable; no native TLS/WebSocket production support is implied.

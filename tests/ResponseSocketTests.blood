@@ -1,0 +1,104 @@
+namespace openai
+
+test "ResponseSocketCreateUsesFlattenedRequestAndExplicitWebSocketOptions" {
+    let params = ResponseCreateParams { model: .Some("fixture"), input: .Some(std.json.Value.Str { value: "hello" }), store: .Some(false) }
+    let event = EncodeResponseSocketClientEvent(ResponseSocketCreate { request: params, streamId: .Some("stream_fixture"), generate: .Some(false) }, .Stable)?
+    let body = std.json.encode(event)
+    assert body.contains(r#""type":"response.create""#)
+    assert body.contains(r#""model":"fixture""#)
+    assert body.contains(r#""input":"hello""#)
+    assert body.contains(r#""stream_id":"stream_fixture""#)
+    assert body.contains(r#""generate":false"#)
+    assert !body.contains(r#""request""#)
+    let beta = EncodeResponseSocketClientEvent(ResponseSocketCreate { request: ResponseCreateParams {}, multiAgent: .Some(std.json.decode<std.json.Value>(r#"{"enabled":true}"#)?) }, .Beta)?
+    assert std.json.encode(beta.get("multi_agent")?) == r#"{"enabled":true}"#
+    let invalid = try ValidateResponseSocketClientEvent(beta, .Stable)
+    assert invalid is .Err(SdkError.InvalidRequest)
+}
+
+test "ResponseSocketSteerInjectAndAudioBufferEvents" {
+    let steerInput = std.json.decode<std.json.Value>(r#"[{"type":"message","role":"user","content":[{"type":"input_text","text":"continue"}]}]"#)?
+    let steer = EncodeResponseSocketClientEvent(ResponseSteerEvent { previousResponseId: "resp_previous", input: steerInput }, .Stable)?
+    assert std.json.encode(steer.get("previous_response_id")?) == r#""resp_previous""#
+    let textSteer = EncodeResponseSocketClientEvent(ResponseSteerEvent { previousResponseId: "resp_previous", input: std.json.Value.Str { value: "continue" } }, .Stable)?
+    assert std.json.encode(textSteer.get("input")?) == r#""continue""#
+    let item = std.json.decode<std.json.Value>(r#"{"type":"message","role":"user","content":"hello"}"#)?
+    let inject = EncodeResponseSocketClientEvent(BetaResponseInjectEvent { responseId: "resp_previous", input: [item] }, .Beta)?
+    assert std.json.encode(inject.get("type")?) == r#""response.inject""#
+    let prohibited = try ValidateResponseSocketClientEvent(inject, .Stable)
+    assert prohibited is .Err(SdkError.InvalidRequest)
+    let audioContent = std.json.decode<std.json.Value>(r#"{"type":"input_audio","format":{"type":"audio/pcm","sample_rate":16000}}"#)?
+    let create = EncodeResponseSocketClientEvent(ResponseContentPartBufferCreateEvent { bufferId: "buf_fixture", content: audioContent }, .Stable)?
+    assert std.json.encode(create.get("type")?) == r#""content_part_buffer.create""#
+    let append = EncodeResponseSocketClientEvent(ResponseContentPartBufferAppendEvent { bufferId: "buf_fixture", data: "AAAA", streamId: .Some("stream_fixture") }, .Stable)?
+    assert std.json.encode(append.get("data")?) == r#""AAAA""#
+    let deleted = EncodeResponseSocketClientEvent(ResponseContentPartBufferDeleteEvent { bufferId: "buf_fixture" }, .Beta)?
+    assert std.json.encode(deleted.get("type")?) == r#""content_part_buffer.delete""#
+}
+
+test "ResponseSocketRejectsMalformedOrUnknownClientEvents" {
+    let noId = try EncodeResponseSocketClientEvent(ResponseContentPartBufferDeleteEvent { bufferId: "" }, .Stable)
+    assert noId is .Err(SdkError.InvalidRequest)
+    let empty = try EncodeResponseSocketClientEvent(ResponseContentPartBufferAppendEvent { bufferId: "buf_fixture", data: "" }, .Stable)
+    assert empty is .Err(SdkError.InvalidRequest)
+    let badSteer = try EncodeResponseSocketClientEvent(ResponseSteerEvent { previousResponseId: "resp_previous", input: .Null }, .Stable)
+    assert badSteer is .Err(SdkError.InvalidRequest)
+    let unknown = try ValidateResponseSocketClientEvent(std.json.decode<std.json.Value>(r#"{"type":"future.event"}"#)?, .Stable)
+    assert unknown is .Err(SdkError.InvalidRequest)
+    let noKind = try ValidateResponseSocketClientEvent(std.json.decode<std.json.Value>(r#"{}"#)?, .Beta)
+    assert noKind is .Err(SdkError.InvalidRequest)
+}
+
+test "ResponseSocketHandshakeAndSansIoWireRoundTrip" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+    let handshake = BuildResponsesSocketHandshake(config, [QueryParam { name: "trace", value: "example/fixture" }], [QueryParam { name: "OpenAI-Project", value: "test-project" }])?
+    assert handshake.url == "wss://example.test/v1/responses?trace=example%2Ffixture"
+    let nonce: [u8; 16] = [116u8,104u8,101u8,32u8,115u8,97u8,109u8,112u8,108u8,101u8,32u8,110u8,111u8,110u8,99u8,101u8]
+    let client = http.WsClient.connect("example.test", "/v1/responses?trace=example%2Ffixture", nonce, handshake.headers, .None, http.WsClientConfig {})?
+    assert std.text.from_utf8_slice(client.tx_view())?.contains("Authorization: Bearer fixture")
+    client.consume_tx(client.tx_view().len())
+    let events: Vec<http.WsEvent> = []
+    client.receive("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n", mut events)?
+    assert client.phase() is .Open
+    let payload = EncodeResponseSocketClientEvent(ResponseSocketCreate { request: ResponseCreateParams { model: .Some("fixture") }, streamId: .Some("stream_fixture") }, .Stable)?
+    client.send_text(std.json.encode(payload), [1u8,2u8,3u8,4u8])?
+    let decoded = http.ws_decode_frame(client.tx_view(), 65536)
+    if decoded is .Frame { frame, consumed } {
+        assert frame.masked && consumed == client.tx_view().len()
+        assert std.text.from_utf8_slice(frame.payload.view_of())? == std.json.encode(payload)
+    } else { assert false }
+    client.consume_tx(client.tx_view().len())
+    events.clear()
+    let wire = r#"{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_fixture","output_index":0,"content_index":0,"delta":"hello","stream_id":"stream_fixture"}"#
+    let serverFrame = http.ws_encode_frame(true, 1u8, wire, .None)
+    client.receive(serverFrame.view_of(), mut events)?
+    assert events.len() == 1
+    if events[0] is .Message(.Text(text)) {
+        let event = DecodeResponseSocketEvent(DecodeSocketEvent(text)?)?
+        assert (event.streamId ?? "") == "stream_fixture"
+        assert event.event.kind is .TextDelta
+        let .Some(delta) = event.event.GetTextDelta()? else { assert false; fail SdkError.InvalidResponse }
+        assert delta.delta == "hello"
+    } else { assert false }
+}
+
+test "ResponseSocketBetaTypedClientEventsAndServerCatalog" {
+    let steer = EncodeResponseSocketClientEvent(BetaResponseSteerEvent { previousResponseId: "resp_fixture", input: std.json.Value.Str { value: "hello" } }, .Beta)?
+    assert std.json.encode(steer.get("type")?) == r#""response.steer""#
+    let content = std.json.decode<std.json.Value>(r#"{"type":"input_audio","format":{"type":"audio/wav"}}"#)?
+    let created = EncodeResponseSocketClientEvent(BetaResponseContentPartBufferCreateEvent { bufferId: "buffer_fixture", content }, .Beta)?
+    assert std.json.encode(created.get("buffer_id")?) == r#""buffer_fixture""#
+    let appended = EncodeResponseSocketClientEvent(BetaResponseContentPartBufferAppendEvent { bufferId: "buffer_fixture", data: "AAAA" }, .Beta)?
+    assert std.json.encode(appended.get("data")?) == r#""AAAA""#
+    let deleted = EncodeResponseSocketClientEvent(BetaResponseContentPartBufferDeleteEvent { bufferId: "buffer_fixture" }, .Beta)?
+    assert std.json.encode(deleted.get("type")?) == r#""content_part_buffer.delete""#
+    assert IdentifyResponseSocketEvent("response.inject.created") is .InjectCreated
+    assert IdentifyResponseSocketEvent("content_part_buffer.appended") is .BufferAppended
+    assert IdentifyResponseSocketEvent("response.steer.pending") is .SteerPending
+    assert IdentifyResponseSocketEvent("error") is .Error
+    assert IdentifyResponseSocketEvent("response.output_text.delta") is .Stream { kind: DetailedResponseEventKind.TextDelta }
+    assert IdentifyResponseSocketEvent("future.event") is .Unknown
+    let event = DecodeResponseSocketEvent(std.json.decode<std.json.Value>(r#"{"type":"content_part_buffer.deleted","buffer_id":"buffer_fixture","stream_id":"stream_fixture"}"#)?)?
+    let wrong = try DecodeResponseContentPartBufferCreatedEvent(event)
+    assert wrong is .Err(SdkError.InvalidResponse)
+}

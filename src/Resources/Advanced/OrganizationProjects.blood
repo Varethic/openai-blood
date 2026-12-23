@@ -1,29 +1,55 @@
 namespace openai
 
+pub fn PrepareOrgProjectsCreate(config: AdminConfig, request: OrgProjectsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgProjectsCreate(config: AdminConfig, request: OrgProjectsCreateRequest) -> OrgProjectsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsCreateResult>(jsonText)?
+    let call = PrepareOrgProjectsCreate(config, request)?
+    call.Decode<OrgProjectsCreateResult>()?
+}
+
+pub fn PrepareOrgProjectsRetrieve(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsRetrieve(config, projectId)?
+    call.Decode<OrgProjectsRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsUpdateRequest) -> OrgProjectsUpdateResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsUpdateResult>(jsonText)?
+    let call = PrepareOrgProjectsUpdate(config, projectId, request)?
+    call.Decode<OrgProjectsUpdateResult>()?
 }
 
-pub fn OrgProjectsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgProjectsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgProjectsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsList(config, query)?
+    call.Decode<AdvancedPage<OrgProjectsListResult>>()?
+}
+
+pub fn OrgProjectsListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgProjectsListResult>) -> Option<AdvancedPage<OrgProjectsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgProjectsList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgProjectsArchive(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/archive", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsArchive(config: AdminConfig, projectId: str) -> OrgProjectsArchiveResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/archive", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsArchiveResult>(jsonText)?
+    let call = PrepareOrgProjectsArchive(config, projectId)?
+    call.Decode<OrgProjectsArchiveResult>()?
 }

@@ -1,0 +1,55 @@
+namespace openai
+
+pub fn DecodeDetailedResponse(body: str) -> DetailedResponseEnvelope fails { SdkError } {
+    let payload = DecodeMarkedJson(body, "response")?
+    let response = try { std.json.decode<DetailedResponse>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if response.id.is_empty() || response.model.is_empty() { fail .InvalidResponse }
+    DetailedResponseEnvelope { response, payload }
+}
+
+pub fn CreateDetailedResponse(config: SdkConfig, params: ResponseCreateParams) -> DetailedResponseEnvelope needs { http.Client } fails { SdkError } {
+    let body = EncodeResponseCreateParams(params)?
+    ValidateResponseStreamFlag(body, false)?
+    DecodeDetailedResponse(PostJson(config, "/responses", body)?)?
+}
+
+pub fn RetrieveDetailedResponse(config: SdkConfig, responseId: str, params: ResponseRetrieveParams) -> DetailedResponseEnvelope needs { http.Client } fails { SdkError } {
+    DecodeDetailedResponse(GetJsonWithQuery(config, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, false, false))?)?
+}
+
+pub fn CancelDetailedResponse(config: SdkConfig, responseId: str) -> DetailedResponseEnvelope needs { http.Client } fails { SdkError } {
+    let path = ResponsesPath(responseId)?
+    DecodeDetailedResponse(RequestJson(config, http.Method.Post, "$path/cancel", .None)?)?
+}
+
+pub fn ResponseStreamEvent.GetDetailedResponse(event: ResponseStreamEvent) -> Option<DetailedResponseEnvelope> fails { SdkError } {
+    if !(event.kind is .Completed) && !(event.kind is .Failed) && !(event.kind is .Incomplete) && !(event.kind is .Created) && !(event.kind is .InProgress) && !(event.kind is .Queued) { return .None }
+    let value = try { event.payload.get("response")? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    .Some(DecodeDetailedResponse(std.json.encode(value))?)
+}
+
+pub fn EncodeResponseCompactParams(params: ResponseCompactParams) -> str fails { SdkError } {
+    if params.model.trim().is_empty() { fail .InvalidRequest }
+    std.json.encode(params)
+}
+
+pub fn EncodeResponseInputTokenCountParams(params: ResponseInputTokenCountParams) -> str fails { SdkError } {
+    if params.model is .Some(model) && model.trim().is_empty() { fail .InvalidRequest }
+    std.json.encode(params)
+}
+
+pub fn CompactResponseWithParams(config: SdkConfig, params: ResponseCompactParams) -> CompactedResponse needs { http.Client } fails { SdkError } {
+    CompactResponse(config, EncodeResponseCompactParams(params)?)?
+}
+
+pub fn CountResponseInputTokensWithParams(config: SdkConfig, params: ResponseInputTokenCountParams) -> ResponseInputTokenCount needs { http.Client } fails { SdkError } {
+    CountResponseInputTokens(config, EncodeResponseInputTokenCountParams(params)?)?
+}
+
+pub fn CompactBetaResponseWithParams(config: SdkConfig, params: ResponseCompactParams) -> CompactedResponse needs { http.Client } fails { SdkError } {
+    CompactBetaResponse(config, EncodeResponseCompactParams(params)?)?
+}
+
+pub fn CountBetaResponseInputTokensWithParams(config: SdkConfig, params: ResponseInputTokenCountParams) -> ResponseInputTokenCount needs { http.Client } fails { SdkError } {
+    CountBetaResponseInputTokens(config, EncodeResponseInputTokenCountParams(params)?)?
+}

@@ -1,41 +1,71 @@
 namespace openai
 
-pub fn OrgProjectsHealthAlertsRetrieve(config: AdminConfig, projectId: str, alertId: str) -> OrgProjectsHealthAlertsRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsHealthAlertsRetrieve(config: AdminConfig, projectId: str, alertId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
     let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/health/alerts/${alertIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsHealthAlertsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/health/alerts/${alertIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsHealthAlertsRetrieve(config: AdminConfig, projectId: str, alertId: str) -> OrgProjectsHealthAlertsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsHealthAlertsRetrieve(config, projectId, alertId)?
+    call.Decode<OrgProjectsHealthAlertsRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsHealthAlertRulesCreate(config: AdminConfig, projectId: str, request: OrgProjectsHealthAlertRulesCreateRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/health/alert_rules", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsHealthAlertRulesCreate(config: AdminConfig, projectId: str, request: OrgProjectsHealthAlertRulesCreateRequest) -> OrgProjectsHealthAlertRulesCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsHealthAlertRulesCreate(config, projectId, request)?
+    call.Decode<OrgProjectsHealthAlertRulesCreateResult>()?
+}
+
+pub fn PrepareOrgProjectsHealthAlertRulesRetrieve(config: AdminConfig, projectId: str, alertRuleId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/health/alert_rules", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsHealthAlertRulesCreateResult>(jsonText)?
+    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/health/alert_rules/${alertRuleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsHealthAlertRulesRetrieve(config: AdminConfig, projectId: str, alertRuleId: str) -> OrgProjectsHealthAlertRulesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsHealthAlertRulesRetrieve(config, projectId, alertRuleId)?
+    call.Decode<OrgProjectsHealthAlertRulesRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsHealthAlertRulesUpdate(config: AdminConfig, projectId: str, alertRuleId: str, request: OrgProjectsHealthAlertRulesUpdateRequest) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
     let alertRuleIdPath = EncodePathSegment(alertRuleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/health/alert_rules/${alertRuleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsHealthAlertRulesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/health/alert_rules/${alertRuleIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsHealthAlertRulesUpdate(config: AdminConfig, projectId: str, alertRuleId: str, request: OrgProjectsHealthAlertRulesUpdateRequest) -> OrgProjectsHealthAlertRulesUpdateResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/health/alert_rules/${alertRuleIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsHealthAlertRulesUpdateResult>(jsonText)?
+    let call = PrepareOrgProjectsHealthAlertRulesUpdate(config, projectId, alertRuleId, request)?
+    call.Decode<OrgProjectsHealthAlertRulesUpdateResult>()?
 }
 
-pub fn OrgProjectsHealthAlertRulesList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsHealthAlertRulesList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/health/alert_rules", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/health/alert_rules", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsHealthAlertRulesList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<OrgProjectsHealthAlertRulesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsHealthAlertRulesList(config, projectId, query)?
+    call.Decode<AdvancedPage<OrgProjectsHealthAlertRulesListResult>>()?
+}
+
+pub fn OrgProjectsHealthAlertRulesListNext(config: AdminConfig, projectId: str, query: Vec<QueryParam>, previous: AdvancedPage<OrgProjectsHealthAlertRulesListResult>) -> Option<AdvancedPage<OrgProjectsHealthAlertRulesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .PageToken, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgProjectsHealthAlertRulesList(config, projectId, nextQuery)?)
+}
+
+pub fn PrepareOrgProjectsHealthAlertRulesDelete(config: AdminConfig, projectId: str, alertRuleId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/projects/${projectIdPath}/health/alert_rules/${alertRuleIdPath}", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsHealthAlertRulesDelete(config: AdminConfig, projectId: str, alertRuleId: str, query: Vec<QueryParam>) -> OrgProjectsHealthAlertRulesDeleteResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/projects/${projectIdPath}/health/alert_rules/${alertRuleIdPath}", query, .None, [])?
-    DecodeAdvancedJson<OrgProjectsHealthAlertRulesDeleteResult>(jsonText)?
+    let call = PrepareOrgProjectsHealthAlertRulesDelete(config, projectId, alertRuleId, query)?
+    call.Decode<OrgProjectsHealthAlertRulesDeleteResult>()?
 }

@@ -6,7 +6,12 @@ test "Advanced OrgProjectsDataRetentionRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgProjectsDataRetentionRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"object\":\"fixture\",\"type\":\"fixture\"}")?
+        let plan = PrepareOrgProjectsDataRetentionRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,6 +21,11 @@ test "Advanced OrgProjectsDataRetentionUpdate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgProjectsDataRetentionUpdate(cfg, "x", OrgProjectsDataRetentionUpdateRequest { retentionType: "fixture" })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"object\":\"fixture\",\"type\":\"fixture\"}")?
+        let plan = PrepareOrgProjectsDataRetentionUpdate(cfg, "x", OrgProjectsDataRetentionUpdateRequest { retentionType: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

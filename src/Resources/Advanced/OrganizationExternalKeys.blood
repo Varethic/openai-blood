@@ -1,29 +1,55 @@
 namespace openai
 
+pub fn PrepareOrgExternalKeysCreate(config: AdminConfig, request: OrgExternalKeysCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/external_keys", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgExternalKeysCreate(config: AdminConfig, request: OrgExternalKeysCreateRequest) -> OrgExternalKeysCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/external_keys", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgExternalKeysCreateResult>(jsonText)?
+    let call = PrepareOrgExternalKeysCreate(config, request)?
+    call.Decode<OrgExternalKeysCreateResult>()?
+}
+
+pub fn PrepareOrgExternalKeysRetrieve(config: AdminConfig, externalKeyId: str) -> AdvancedCall fails { SdkError } {
+    let externalKeyIdPath = EncodePathSegment(externalKeyId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/external_keys/${externalKeyIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalKeysRetrieve(config: AdminConfig, externalKeyId: str) -> OrgExternalKeysRetrieveResult needs { http.Client } fails { SdkError } {
-    let externalKeyIdPath = EncodePathSegment(externalKeyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/external_keys/${externalKeyIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgExternalKeysRetrieveResult>(jsonText)?
+    let call = PrepareOrgExternalKeysRetrieve(config, externalKeyId)?
+    call.Decode<OrgExternalKeysRetrieveResult>()?
+}
+
+pub fn PrepareOrgExternalKeysList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/external_keys", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalKeysList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgExternalKeysListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/external_keys", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<OrgExternalKeysListResult>>(jsonText)?
+    let call = PrepareOrgExternalKeysList(config, query)?
+    call.Decode<AdvancedPage<OrgExternalKeysListResult>>()?
+}
+
+pub fn OrgExternalKeysListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgExternalKeysListResult>) -> Option<AdvancedPage<OrgExternalKeysListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgExternalKeysList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgExternalKeysDelete(config: AdminConfig, externalKeyId: str) -> AdvancedCall fails { SdkError } {
+    let externalKeyIdPath = EncodePathSegment(externalKeyId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/external_keys/${externalKeyIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalKeysDelete(config: AdminConfig, externalKeyId: str) -> OrgExternalKeysDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgExternalKeysDelete(config, externalKeyId)?
+    call.Decode<OrgExternalKeysDeleteResult>()?
+}
+
+pub fn PrepareOrgExternalKeysValidate(config: AdminConfig, externalKeyId: str) -> AdvancedCall fails { SdkError } {
     let externalKeyIdPath = EncodePathSegment(externalKeyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/external_keys/${externalKeyIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgExternalKeysDeleteResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/external_keys/${externalKeyIdPath}/validate", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalKeysValidate(config: AdminConfig, externalKeyId: str) -> OrgExternalKeysValidateResult needs { http.Client } fails { SdkError } {
-    let externalKeyIdPath = EncodePathSegment(externalKeyId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/external_keys/${externalKeyIdPath}/validate", [], .None, [])?
-    DecodeAdvancedJson<OrgExternalKeysValidateResult>(jsonText)?
+    let call = PrepareOrgExternalKeysValidate(config, externalKeyId)?
+    call.Decode<OrgExternalKeysValidateResult>()?
 }

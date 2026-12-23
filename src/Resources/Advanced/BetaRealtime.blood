@@ -1,11 +1,19 @@
 namespace openai
 
+pub fn PrepareBetaRealtimeSessionsCreate(config: SdkConfig, request: BetaRealtimeSessionsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/sessions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
+}
+
 pub fn BetaRealtimeSessionsCreate(config: SdkConfig, request: BetaRealtimeSessionsCreateRequest) -> BetaRealtimeSessionsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/realtime/sessions", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<BetaRealtimeSessionsCreateResult>(jsonText)?
+    let call = PrepareBetaRealtimeSessionsCreate(config, request)?
+    call.Decode<BetaRealtimeSessionsCreateResult>()?
+}
+
+pub fn PrepareBetaRealtimeTranscriptionSessionsCreate(config: SdkConfig, request: BetaRealtimeTranscriptionSessionsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/transcription_sessions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }] }
 }
 
 pub fn BetaRealtimeTranscriptionSessionsCreate(config: SdkConfig, request: BetaRealtimeTranscriptionSessionsCreateRequest) -> std.json.Value needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/realtime/transcription_sessions", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }])?
-    DecodeAdvancedJson<std.json.Value>(jsonText)?
+    let call = PrepareBetaRealtimeTranscriptionSessionsCreate(config, request)?
+    call.Decode<std.json.Value>()?
 }

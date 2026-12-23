@@ -1,11 +1,19 @@
 namespace openai
 
+pub fn PrepareOrgDataRetentionRetrieve(config: AdminConfig) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/data_retention", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
 pub fn OrgDataRetentionRetrieve(config: AdminConfig) -> OrgDataRetentionRetrieveResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/data_retention", [], .None, [])?
-    DecodeAdvancedJson<OrgDataRetentionRetrieveResult>(jsonText)?
+    let call = PrepareOrgDataRetentionRetrieve(config)?
+    call.Decode<OrgDataRetentionRetrieveResult>()?
+}
+
+pub fn PrepareOrgDataRetentionUpdate(config: AdminConfig, request: OrgDataRetentionUpdateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/data_retention", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgDataRetentionUpdate(config: AdminConfig, request: OrgDataRetentionUpdateRequest) -> OrgDataRetentionUpdateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/data_retention", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgDataRetentionUpdateResult>(jsonText)?
+    let call = PrepareOrgDataRetentionUpdate(config, request)?
+    call.Decode<OrgDataRetentionUpdateResult>()?
 }

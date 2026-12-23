@@ -6,7 +6,12 @@ test "Advanced OrgProjectsSpendLimitRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgProjectsSpendLimitRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"currency\":\"fixture\",\"enforcement\":null,\"interval\":\"fixture\",\"object\":\"fixture\",\"threshold_amount\":2}")?
+        let plan = PrepareOrgProjectsSpendLimitRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,7 +21,12 @@ test "Advanced OrgProjectsSpendLimitUpdate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgProjectsSpendLimitUpdate(cfg, "x", OrgProjectsSpendLimitUpdateRequest { currency: "fixture", interval: "fixture", thresholdAmount: 2 })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"currency\":\"fixture\",\"enforcement\":null,\"interval\":\"fixture\",\"object\":\"fixture\",\"threshold_amount\":2}")?
+        let plan = PrepareOrgProjectsSpendLimitUpdate(cfg, "x", OrgProjectsSpendLimitUpdateRequest { currency: "fixture", interval: "fixture", thresholdAmount: 2 })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -26,6 +36,11 @@ test "Advanced OrgProjectsSpendLimitDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgProjectsSpendLimitDelete(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"deleted\":true,\"object\":\"fixture\"}")?
+        let plan = PrepareOrgProjectsSpendLimitDelete(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

@@ -1,56 +1,104 @@
 namespace openai
 
+pub fn PrepareBetaAgentsMemoryStoresCreate(config: SdkConfig, request: BetaAgentsMemoryStoresCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/memory_stores", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
+}
+
 pub fn BetaAgentsMemoryStoresCreate(config: SdkConfig, request: BetaAgentsMemoryStoresCreateRequest) -> BetaAgentsMemoryStoresCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/memory_stores", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsMemoryStoresCreateResult>(jsonText)?
+    let call = PrepareBetaAgentsMemoryStoresCreate(config, request)?
+    call.Decode<BetaAgentsMemoryStoresCreateResult>()?
+}
+
+pub fn PrepareBetaAgentsMemoryStoresRetrieve(config: SdkConfig, storeId: str) -> AdvancedCall fails { SdkError } {
+    let storeIdPath = EncodePathSegment(storeId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/memory_stores/${storeIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsMemoryStoresRetrieve(config: SdkConfig, storeId: str) -> BetaAgentsMemoryStoresRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsMemoryStoresRetrieve(config, storeId)?
+    call.Decode<BetaAgentsMemoryStoresRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsMemoryStoresUpdate(config: SdkConfig, storeId: str, request: BetaAgentsMemoryStoresUpdateRequest) -> AdvancedCall fails { SdkError } {
     let storeIdPath = EncodePathSegment(storeId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/memory_stores/${storeIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsMemoryStoresRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/memory_stores/${storeIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsMemoryStoresUpdate(config: SdkConfig, storeId: str, request: BetaAgentsMemoryStoresUpdateRequest) -> BetaAgentsMemoryStoresUpdateResult needs { http.Client } fails { SdkError } {
-    let storeIdPath = EncodePathSegment(storeId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/memory_stores/${storeIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsMemoryStoresUpdateResult>(jsonText)?
+    let call = PrepareBetaAgentsMemoryStoresUpdate(config, storeId, request)?
+    call.Decode<BetaAgentsMemoryStoresUpdateResult>()?
 }
 
-pub fn BetaAgentsMemoryStoresList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/memory_stores", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareBetaAgentsMemoryStoresList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/memory_stores", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
+}
+
+pub fn BetaAgentsMemoryStoresList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsMemoryStoresListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsMemoryStoresList(config, query)?
+    call.Decode<AdvancedPage<BetaAgentsMemoryStoresListResult>>()?
+}
+
+pub fn BetaAgentsMemoryStoresListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsMemoryStoresListResult>) -> Option<AdvancedPage<BetaAgentsMemoryStoresListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .PageToken, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsMemoryStoresList(config, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsMemoryStoresNotesCreate(config: SdkConfig, storeId: str, request: BetaAgentsMemoryStoresNotesCreateRequest) -> AdvancedCall fails { SdkError } {
+    let storeIdPath = EncodePathSegment(storeId)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/memory_stores/${storeIdPath}/notes", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsMemoryStoresNotesCreate(config: SdkConfig, storeId: str, request: BetaAgentsMemoryStoresNotesCreateRequest) -> BetaAgentsMemoryStoresNotesCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsMemoryStoresNotesCreate(config, storeId, request)?
+    call.Decode<BetaAgentsMemoryStoresNotesCreateResult>()?
+}
+
+pub fn PrepareBetaAgentsMemoryStoresNotesRetrieve(config: SdkConfig, storeId: str, noteId: str) -> AdvancedCall fails { SdkError } {
     let storeIdPath = EncodePathSegment(storeId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/memory_stores/${storeIdPath}/notes", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsMemoryStoresNotesCreateResult>(jsonText)?
+    let noteIdPath = EncodePathSegment(noteId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/memory_stores/${storeIdPath}/notes/${noteIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsMemoryStoresNotesRetrieve(config: SdkConfig, storeId: str, noteId: str) -> BetaAgentsMemoryStoresNotesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsMemoryStoresNotesRetrieve(config, storeId, noteId)?
+    call.Decode<BetaAgentsMemoryStoresNotesRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsMemoryStoresNotesUpdate(config: SdkConfig, storeId: str, noteId: str, request: BetaAgentsMemoryStoresNotesUpdateRequest) -> AdvancedCall fails { SdkError } {
     let storeIdPath = EncodePathSegment(storeId)?
     let noteIdPath = EncodePathSegment(noteId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/memory_stores/${storeIdPath}/notes/${noteIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsMemoryStoresNotesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/memory_stores/${storeIdPath}/notes/${noteIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsMemoryStoresNotesUpdate(config: SdkConfig, storeId: str, noteId: str, request: BetaAgentsMemoryStoresNotesUpdateRequest) -> BetaAgentsMemoryStoresNotesUpdateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsMemoryStoresNotesUpdate(config, storeId, noteId, request)?
+    call.Decode<BetaAgentsMemoryStoresNotesUpdateResult>()?
+}
+
+pub fn PrepareBetaAgentsMemoryStoresNotesList(config: SdkConfig, storeId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let storeIdPath = EncodePathSegment(storeId)?
-    let noteIdPath = EncodePathSegment(noteId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/memory_stores/${storeIdPath}/notes/${noteIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsMemoryStoresNotesUpdateResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/memory_stores/${storeIdPath}/notes", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsMemoryStoresNotesList(config: SdkConfig, storeId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsMemoryStoresNotesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsMemoryStoresNotesList(config, storeId, query)?
+    call.Decode<AdvancedPage<BetaAgentsMemoryStoresNotesListResult>>()?
+}
+
+pub fn BetaAgentsMemoryStoresNotesListNext(config: SdkConfig, storeId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsMemoryStoresNotesListResult>) -> Option<AdvancedPage<BetaAgentsMemoryStoresNotesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsMemoryStoresNotesList(config, storeId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsMemoryStoresNotesDelete(config: SdkConfig, storeId: str, noteId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let storeIdPath = EncodePathSegment(storeId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/memory_stores/${storeIdPath}/notes", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsMemoryStoresNotesListResult>>(jsonText)?
+    let noteIdPath = EncodePathSegment(noteId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/agents/memory_stores/${storeIdPath}/notes/${noteIdPath}", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsMemoryStoresNotesDelete(config: SdkConfig, storeId: str, noteId: str, query: Vec<QueryParam>) -> BetaAgentsMemoryStoresNotesDeleteResult needs { http.Client } fails { SdkError } {
-    let storeIdPath = EncodePathSegment(storeId)?
-    let noteIdPath = EncodePathSegment(noteId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/agents/memory_stores/${storeIdPath}/notes/${noteIdPath}", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsMemoryStoresNotesDeleteResult>(jsonText)?
+    let call = PrepareBetaAgentsMemoryStoresNotesDelete(config, storeId, noteId, query)?
+    call.Decode<BetaAgentsMemoryStoresNotesDeleteResult>()?
 }

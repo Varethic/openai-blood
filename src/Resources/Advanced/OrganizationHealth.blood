@@ -1,35 +1,65 @@
 namespace openai
 
-pub fn OrgHealthAlertsRetrieve(config: AdminConfig, alertId: str) -> OrgHealthAlertsRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgHealthAlertsRetrieve(config: AdminConfig, alertId: str) -> AdvancedCall fails { SdkError } {
     let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/health/alerts/${alertIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgHealthAlertsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/health/alerts/${alertIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgHealthAlertsRetrieve(config: AdminConfig, alertId: str) -> OrgHealthAlertsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgHealthAlertsRetrieve(config, alertId)?
+    call.Decode<OrgHealthAlertsRetrieveResult>()?
+}
+
+pub fn PrepareOrgHealthAlertRulesCreate(config: AdminConfig, request: OrgHealthAlertRulesCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/health/alert_rules", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgHealthAlertRulesCreate(config: AdminConfig, request: OrgHealthAlertRulesCreateRequest) -> OrgHealthAlertRulesCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/health/alert_rules", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgHealthAlertRulesCreateResult>(jsonText)?
+    let call = PrepareOrgHealthAlertRulesCreate(config, request)?
+    call.Decode<OrgHealthAlertRulesCreateResult>()?
+}
+
+pub fn PrepareOrgHealthAlertRulesRetrieve(config: AdminConfig, alertRuleId: str) -> AdvancedCall fails { SdkError } {
+    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/health/alert_rules/${alertRuleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgHealthAlertRulesRetrieve(config: AdminConfig, alertRuleId: str) -> OrgHealthAlertRulesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgHealthAlertRulesRetrieve(config, alertRuleId)?
+    call.Decode<OrgHealthAlertRulesRetrieveResult>()?
+}
+
+pub fn PrepareOrgHealthAlertRulesUpdate(config: AdminConfig, alertRuleId: str, request: OrgHealthAlertRulesUpdateRequest) -> AdvancedCall fails { SdkError } {
     let alertRuleIdPath = EncodePathSegment(alertRuleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/health/alert_rules/${alertRuleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgHealthAlertRulesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/health/alert_rules/${alertRuleIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgHealthAlertRulesUpdate(config: AdminConfig, alertRuleId: str, request: OrgHealthAlertRulesUpdateRequest) -> OrgHealthAlertRulesUpdateResult needs { http.Client } fails { SdkError } {
-    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/health/alert_rules/${alertRuleIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgHealthAlertRulesUpdateResult>(jsonText)?
+    let call = PrepareOrgHealthAlertRulesUpdate(config, alertRuleId, request)?
+    call.Decode<OrgHealthAlertRulesUpdateResult>()?
 }
 
-pub fn OrgHealthAlertRulesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/health/alert_rules", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgHealthAlertRulesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/health/alert_rules", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgHealthAlertRulesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgHealthAlertRulesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgHealthAlertRulesList(config, query)?
+    call.Decode<AdvancedPage<OrgHealthAlertRulesListResult>>()?
+}
+
+pub fn OrgHealthAlertRulesListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgHealthAlertRulesListResult>) -> Option<AdvancedPage<OrgHealthAlertRulesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .PageToken, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgHealthAlertRulesList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgHealthAlertRulesDelete(config: AdminConfig, alertRuleId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/health/alert_rules/${alertRuleIdPath}", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgHealthAlertRulesDelete(config: AdminConfig, alertRuleId: str, query: Vec<QueryParam>) -> OrgHealthAlertRulesDeleteResult needs { http.Client } fails { SdkError } {
-    let alertRuleIdPath = EncodePathSegment(alertRuleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/health/alert_rules/${alertRuleIdPath}", query, .None, [])?
-    DecodeAdvancedJson<OrgHealthAlertRulesDeleteResult>(jsonText)?
+    let call = PrepareOrgHealthAlertRulesDelete(config, alertRuleId, query)?
+    call.Decode<OrgHealthAlertRulesDeleteResult>()?
 }

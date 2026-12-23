@@ -4,6 +4,18 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.7.0] - 2026-12-24
+
+### Added
+- Advanced prepared calls across 318 route bindings supporting buffered raw and owned streaming responses, 62 next-page operations across four pagination protocols, five incremental SSE overloads, and additive request options.
+- Injectable Responses WebSocket channel with explicit headers and fail-closed transport.
+- 59 stable and 59 beta Responses SSE event discriminators with typed top-level event records; detailed Response envelope preserving arbitrary raw fields, typed input-token and compaction parameters.
+- 132 Responses WebSocket server event DTO fixtures, five socket/transport validation cases, and 394 source-mapped Responses/Conversations polymorphic top-level shape classes/decoders with 397 codec/validation tests.
+
+### Verification
+- Blood 0.0.20: 1,216/1,216 integrated native offline tests (all-reaching), 8/8 independent external consumer tests; check/lint passed (28 upstream dependency advisories only).
+- REST binding denominator remains 429/429 (427 distinct routes). Typed top-level shape coverage with selected dynamic nested values, offline sockets/SSE, not full Python nested schema, live native TLS/WebSocket or async parity.
+
 ## [0.6.0] - 2026-12-24
 
 ### Added

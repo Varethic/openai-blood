@@ -1,57 +1,115 @@
 namespace openai
 
+pub fn PrepareBetaAgentsEnvironmentsCreate(config: SdkConfig, request: BetaAgentsEnvironmentsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/environments", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
+}
+
 pub fn BetaAgentsEnvironmentsCreate(config: SdkConfig, request: BetaAgentsEnvironmentsCreateRequest) -> BetaAgentsEnvironmentsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/environments", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsEnvironmentsCreateResult>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsCreate(config, request)?
+    call.Decode<BetaAgentsEnvironmentsCreateResult>()?
+}
+
+pub fn PrepareBetaAgentsEnvironmentsRetrieve(config: SdkConfig, environmentId: str) -> AdvancedCall fails { SdkError } {
+    let environmentIdPath = EncodePathSegment(environmentId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/environments/${environmentIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsRetrieve(config: SdkConfig, environmentId: str) -> BetaAgentsEnvironmentsRetrieveResult needs { http.Client } fails { SdkError } {
-    let environmentIdPath = EncodePathSegment(environmentId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/environments/${environmentIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsEnvironmentsRetrieveResult>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsRetrieve(config, environmentId)?
+    call.Decode<BetaAgentsEnvironmentsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsEnvironmentsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/environments", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsEnvironmentsListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/environments", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsEnvironmentsListResult>>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsList(config, query)?
+    call.Decode<AdvancedPage<BetaAgentsEnvironmentsListResult>>()?
+}
+
+pub fn BetaAgentsEnvironmentsListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsEnvironmentsListResult>) -> Option<AdvancedPage<BetaAgentsEnvironmentsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsEnvironmentsList(config, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsEnvironmentsFilesCreate(config: SdkConfig, environmentId: str, request: BetaAgentsEnvironmentsFilesCreateRequest) -> AdvancedCall fails { SdkError } {
+    let environmentIdPath = EncodePathSegment(environmentId)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/environments/${environmentIdPath}/files", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsFilesCreate(config: SdkConfig, environmentId: str, request: BetaAgentsEnvironmentsFilesCreateRequest) -> BetaAgentsEnvironmentsFilesCreateResult needs { http.Client } fails { SdkError } {
-    let environmentIdPath = EncodePathSegment(environmentId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/environments/${environmentIdPath}/files", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsEnvironmentsFilesCreateResult>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsFilesCreate(config, environmentId, request)?
+    call.Decode<BetaAgentsEnvironmentsFilesCreateResult>()?
 }
 
-pub fn BetaAgentsEnvironmentsFilesList(config: SdkConfig, environmentId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareBetaAgentsEnvironmentsFilesList(config: SdkConfig, environmentId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let environmentIdPath = EncodePathSegment(environmentId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/environments/${environmentIdPath}/files", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/environments/${environmentIdPath}/files", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
+}
+
+pub fn BetaAgentsEnvironmentsFilesList(config: SdkConfig, environmentId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsEnvironmentsFilesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsEnvironmentsFilesList(config, environmentId, query)?
+    call.Decode<AdvancedPage<BetaAgentsEnvironmentsFilesListResult>>()?
+}
+
+pub fn BetaAgentsEnvironmentsFilesListNext(config: SdkConfig, environmentId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsEnvironmentsFilesListResult>) -> Option<AdvancedPage<BetaAgentsEnvironmentsFilesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .PageToken, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsEnvironmentsFilesList(config, environmentId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsEnvironmentsTemplatesCreate(config: SdkConfig, request: BetaAgentsEnvironmentsTemplatesCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/environments/templates", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsTemplatesCreate(config: SdkConfig, request: BetaAgentsEnvironmentsTemplatesCreateRequest) -> BetaAgentsEnvironmentsTemplatesCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/environments/templates", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsEnvironmentsTemplatesCreateResult>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsTemplatesCreate(config, request)?
+    call.Decode<BetaAgentsEnvironmentsTemplatesCreateResult>()?
+}
+
+pub fn PrepareBetaAgentsEnvironmentsTemplatesRetrieve(config: SdkConfig, environmentTemplateId: str) -> AdvancedCall fails { SdkError } {
+    let environmentTemplateIdPath = EncodePathSegment(environmentTemplateId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/environments/templates/${environmentTemplateIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsTemplatesRetrieve(config: SdkConfig, environmentTemplateId: str) -> BetaAgentsEnvironmentsTemplatesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsEnvironmentsTemplatesRetrieve(config, environmentTemplateId)?
+    call.Decode<BetaAgentsEnvironmentsTemplatesRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsEnvironmentsTemplatesUpdate(config: SdkConfig, environmentTemplateId: str, request: BetaAgentsEnvironmentsTemplatesUpdateRequest) -> AdvancedCall fails { SdkError } {
     let environmentTemplateIdPath = EncodePathSegment(environmentTemplateId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/environments/templates/${environmentTemplateIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsEnvironmentsTemplatesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/environments/templates/${environmentTemplateIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsTemplatesUpdate(config: SdkConfig, environmentTemplateId: str, request: BetaAgentsEnvironmentsTemplatesUpdateRequest) -> BetaAgentsEnvironmentsTemplatesUpdateResult needs { http.Client } fails { SdkError } {
-    let environmentTemplateIdPath = EncodePathSegment(environmentTemplateId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/environments/templates/${environmentTemplateIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsEnvironmentsTemplatesUpdateResult>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsTemplatesUpdate(config, environmentTemplateId, request)?
+    call.Decode<BetaAgentsEnvironmentsTemplatesUpdateResult>()?
+}
+
+pub fn PrepareBetaAgentsEnvironmentsTemplatesList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/environments/templates", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsTemplatesList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsEnvironmentsTemplatesListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/environments/templates", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsEnvironmentsTemplatesListResult>>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsTemplatesList(config, query)?
+    call.Decode<AdvancedPage<BetaAgentsEnvironmentsTemplatesListResult>>()?
+}
+
+pub fn BetaAgentsEnvironmentsTemplatesListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsEnvironmentsTemplatesListResult>) -> Option<AdvancedPage<BetaAgentsEnvironmentsTemplatesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsEnvironmentsTemplatesList(config, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsEnvironmentsTemplatesDelete(config: SdkConfig, environmentTemplateId: str) -> AdvancedCall fails { SdkError } {
+    let environmentTemplateIdPath = EncodePathSegment(environmentTemplateId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/agents/environments/templates/${environmentTemplateIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsEnvironmentsTemplatesDelete(config: SdkConfig, environmentTemplateId: str) -> BetaAgentsEnvironmentsTemplatesDeleteResult needs { http.Client } fails { SdkError } {
-    let environmentTemplateIdPath = EncodePathSegment(environmentTemplateId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/agents/environments/templates/${environmentTemplateIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsEnvironmentsTemplatesDeleteResult>(jsonText)?
+    let call = PrepareBetaAgentsEnvironmentsTemplatesDelete(config, environmentTemplateId)?
+    call.Decode<BetaAgentsEnvironmentsTemplatesDeleteResult>()?
 }

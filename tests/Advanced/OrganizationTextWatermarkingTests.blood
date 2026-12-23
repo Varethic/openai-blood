@@ -6,7 +6,12 @@ test "Advanced OrgTextWatermarkingRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgTextWatermarkingRetrieve(cfg)?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"enabled_model_ids\":[],\"object\":\"fixture\"}")?
+        let plan = PrepareOrgTextWatermarkingRetrieve(cfg)?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,6 +21,11 @@ test "Advanced OrgTextWatermarkingUpdate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgTextWatermarkingUpdate(cfg, OrgTextWatermarkingUpdateRequest {  })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"enabled_model_ids\":[],\"object\":\"fixture\"}")?
+        let plan = PrepareOrgTextWatermarkingUpdate(cfg, OrgTextWatermarkingUpdateRequest {  })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

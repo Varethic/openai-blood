@@ -6,7 +6,12 @@ test "Advanced RealtimeClientSecretsCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = RealtimeClientSecretsCreate(cfg, RealtimeClientSecretsCreateRequest {  })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"expires_at\":2,\"session\":null,\"value\":\"fixture\"}")?
+        let plan = PrepareRealtimeClientSecretsCreate(cfg, RealtimeClientSecretsCreateRequest {  })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -17,6 +22,11 @@ test "Advanced RealtimeCallsCreate dispatches its pinned route" {
     provide { http.Client.Stub(move stub) } {
         let response = RealtimeCallsCreate(cfg, "v=0", .None)?
         assert response.text()? == "data"
+        let plan = PrepareRealtimeCallsCreate(cfg, "v=0", .None)?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -26,6 +36,11 @@ test "Advanced RealtimeCallsAccept dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         RealtimeCallsAccept(cfg, "x", RealtimeCallsAcceptRequest { typeValue: "fixture" })?
+        let plan = PrepareRealtimeCallsAccept(cfg, "x", RealtimeCallsAcceptRequest { typeValue: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -35,6 +50,11 @@ test "Advanced RealtimeCallsHangup dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         RealtimeCallsHangup(cfg, "x")?
+        let plan = PrepareRealtimeCallsHangup(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -44,6 +64,11 @@ test "Advanced RealtimeCallsRefer dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         RealtimeCallsRefer(cfg, "x", RealtimeCallsReferRequest { targetUri: "fixture" })?
+        let plan = PrepareRealtimeCallsRefer(cfg, "x", RealtimeCallsReferRequest { targetUri: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -53,6 +78,11 @@ test "Advanced RealtimeCallsReject dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         RealtimeCallsReject(cfg, "x", RealtimeCallsRejectRequest {  })?
+        let plan = PrepareRealtimeCallsReject(cfg, "x", RealtimeCallsRejectRequest {  })?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -62,6 +92,11 @@ test "Advanced RealtimeTranslationsClientSecretsCreate dispatches its pinned rou
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = RealtimeTranslationsClientSecretsCreate(cfg, RealtimeTranslationsClientSecretsCreateRequest { session: std.json.Value.Null })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"expires_at\":2,\"session\":null,\"value\":\"fixture\"}")?
+        let plan = PrepareRealtimeTranslationsClientSecretsCreate(cfg, RealtimeTranslationsClientSecretsCreateRequest { session: std.json.Value.Null })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

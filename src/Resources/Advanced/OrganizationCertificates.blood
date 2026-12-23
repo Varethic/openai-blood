@@ -1,39 +1,73 @@
 namespace openai
 
+pub fn PrepareOrgCertificatesCreate(config: AdminConfig, request: OrgCertificatesCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/certificates", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgCertificatesCreate(config: AdminConfig, request: OrgCertificatesCreateRequest) -> OrgCertificatesCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/certificates", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgCertificatesCreateResult>(jsonText)?
+    let call = PrepareOrgCertificatesCreate(config, request)?
+    call.Decode<OrgCertificatesCreateResult>()?
+}
+
+pub fn PrepareOrgCertificatesRetrieve(config: AdminConfig, certificateId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    let certificateIdPath = EncodePathSegment(certificateId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/certificates/${certificateIdPath}", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgCertificatesRetrieve(config: AdminConfig, certificateId: str, query: Vec<QueryParam>) -> OrgCertificatesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgCertificatesRetrieve(config, certificateId, query)?
+    call.Decode<OrgCertificatesRetrieveResult>()?
+}
+
+pub fn PrepareOrgCertificatesUpdate(config: AdminConfig, certificateId: str, request: OrgCertificatesUpdateRequest) -> AdvancedCall fails { SdkError } {
     let certificateIdPath = EncodePathSegment(certificateId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/certificates/${certificateIdPath}", query, .None, [])?
-    DecodeAdvancedJson<OrgCertificatesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/certificates/${certificateIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgCertificatesUpdate(config: AdminConfig, certificateId: str, request: OrgCertificatesUpdateRequest) -> OrgCertificatesUpdateResult needs { http.Client } fails { SdkError } {
-    let certificateIdPath = EncodePathSegment(certificateId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/certificates/${certificateIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgCertificatesUpdateResult>(jsonText)?
+    let call = PrepareOrgCertificatesUpdate(config, certificateId, request)?
+    call.Decode<OrgCertificatesUpdateResult>()?
 }
 
-pub fn OrgCertificatesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/certificates", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgCertificatesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/certificates", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgCertificatesList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgCertificatesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgCertificatesList(config, query)?
+    call.Decode<AdvancedPage<OrgCertificatesListResult>>()?
+}
+
+pub fn OrgCertificatesListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgCertificatesListResult>) -> Option<AdvancedPage<OrgCertificatesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgCertificatesList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgCertificatesDelete(config: AdminConfig, certificateId: str) -> AdvancedCall fails { SdkError } {
+    let certificateIdPath = EncodePathSegment(certificateId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/certificates/${certificateIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgCertificatesDelete(config: AdminConfig, certificateId: str) -> OrgCertificatesDeleteResult needs { http.Client } fails { SdkError } {
-    let certificateIdPath = EncodePathSegment(certificateId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/certificates/${certificateIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgCertificatesDeleteResult>(jsonText)?
+    let call = PrepareOrgCertificatesDelete(config, certificateId)?
+    call.Decode<OrgCertificatesDeleteResult>()?
+}
+
+pub fn PrepareOrgCertificatesActivate(config: AdminConfig, request: OrgCertificatesActivateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/certificates/activate", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgCertificatesActivate(config: AdminConfig, request: OrgCertificatesActivateRequest) -> AdvancedPage<OrgCertificatesActivateResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/certificates/activate", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<AdvancedPage<OrgCertificatesActivateResult>>(jsonText)?
+    let call = PrepareOrgCertificatesActivate(config, request)?
+    call.Decode<AdvancedPage<OrgCertificatesActivateResult>>()?
+}
+
+pub fn PrepareOrgCertificatesDeactivate(config: AdminConfig, request: OrgCertificatesDeactivateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/certificates/deactivate", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgCertificatesDeactivate(config: AdminConfig, request: OrgCertificatesDeactivateRequest) -> AdvancedPage<OrgCertificatesDeactivateResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/certificates/deactivate", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<AdvancedPage<OrgCertificatesDeactivateResult>>(jsonText)?
+    let call = PrepareOrgCertificatesDeactivate(config, request)?
+    call.Decode<AdvancedPage<OrgCertificatesDeactivateResult>>()?
 }

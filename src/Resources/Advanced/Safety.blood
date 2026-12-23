@@ -1,13 +1,21 @@
 namespace openai
 
-pub fn SafetyCasesRetrieve(config: SdkConfig, id: str) -> SafetyCasesRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareSafetyCasesRetrieve(config: SdkConfig, id: str) -> AdvancedCall fails { SdkError } {
     let idPath = EncodePathSegment(id)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/safety/cases/${idPath}", [], .None, [])?
-    DecodeAdvancedJson<SafetyCasesRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/safety/cases/${idPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn SafetyCasesRetrieve(config: SdkConfig, id: str) -> SafetyCasesRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareSafetyCasesRetrieve(config, id)?
+    call.Decode<SafetyCasesRetrieveResult>()?
+}
+
+pub fn PrepareSafetyAlertsRetrieve(config: SdkConfig, id: str) -> AdvancedCall fails { SdkError } {
+    let idPath = EncodePathSegment(id)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/safety/alerts/${idPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn SafetyAlertsRetrieve(config: SdkConfig, id: str) -> SafetyAlertsRetrieveResult needs { http.Client } fails { SdkError } {
-    let idPath = EncodePathSegment(id)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/safety/alerts/${idPath}", [], .None, [])?
-    DecodeAdvancedJson<SafetyAlertsRetrieveResult>(jsonText)?
+    let call = PrepareSafetyAlertsRetrieve(config, id)?
+    call.Decode<SafetyAlertsRetrieveResult>()?
 }

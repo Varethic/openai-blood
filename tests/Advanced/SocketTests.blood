@@ -6,7 +6,7 @@ test "Socket handshake uses WSS and puts credentials only in the Authorization h
     assert handshake.url == "wss://example.test/v1/realtime?model=a%2Fb"
     assert handshake.authorization == "Bearer offline-fixture"
     let nonce: [u8; 16] = [65u8; 16]
-    let client = http.WsClient.connect("example.test", "/v1/realtime?model=a%2Fb", nonce, [("Authorization", handshake.authorization)], .None, http.WsClientConfig {})?
+    let client = http.WsClient.connect("example.test", "/v1/realtime?model=a%2Fb", nonce, handshake.headers, .None, http.WsClientConfig {})?
     let request = std.text.from_utf8_slice(client.tx_view())?
     assert request.contains("GET /v1/realtime?model=a%2Fb HTTP/1.1")
     assert request.contains("Authorization: Bearer offline-fixture\r\n")
@@ -14,6 +14,7 @@ test "Socket handshake uses WSS and puts credentials only in the Authorization h
 }
 test "Socket routes for Live sideband fork and translations use the configured host" {
     let conf = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    assert BuildSocketHandshake(conf, .Responses, [])?.url == "wss://example.test/v1/responses"
     assert BuildSocketHandshake(conf, .Translations, [])?.url == "wss://example.test/v1/realtime/translations"
     assert BuildSocketHandshake(conf, .Live, [])?.url == "wss://example.test/v1/live/sessions"
     assert BuildSocketHandshake(conf, .LiveFork { sessionId: "s/x" }, [])?.url == "wss://example.test/v1/live/sessions/s%2Fx/fork"
@@ -27,4 +28,13 @@ test "Socket event discriminator preserves unrecognized event data and rejects i
     assert event.get("opaque")?.encode() == r#"{"x":[1,2]}"#
     assert try { let _ = DecodeSocketEvent("{}")?; false } catch { SdkError.InvalidResponse => true, other => fail other }
     assert try { let _ = DecodeSocketEvent("bad-json")?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+}
+
+test "Beta Realtime adds its protocol header and the socket rejects unsafe caller headers" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let plan = BuildSocketHandshakeWithHeaders(cfg, .BetaRealtime, [], [QueryParam { name: "OpenAI-Project", value: "p1" }])?
+    let c = http.WsClient.connect("example.test", "/v1/realtime", [41u8; 16], plan.headers, .None, http.WsClientConfig {})?
+    let r = std.text.from_utf8_slice(c.tx_view())?
+    assert r.contains("OpenAI-Beta: realtime=v1") && r.contains("OpenAI-Project: p1")
+    assert try { let _ = BuildSocketHandshakeWithHeaders(cfg, .Live, [], [QueryParam {name: "Host", value: "other.test"}])?; false } catch { SdkError.InvalidRequest => true, other => fail other }
 }

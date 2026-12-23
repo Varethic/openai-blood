@@ -1,155 +1,325 @@
 namespace openai
 
+pub fn PrepareBetaAgentsSessionsCreate(config: SdkConfig, request: BetaAgentsSessionsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/sessions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
+}
+
 pub fn BetaAgentsSessionsCreate(config: SdkConfig, request: BetaAgentsSessionsCreateRequest) -> BetaAgentsSessionsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/sessions", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsCreateResult>(jsonText)?
+    let call = PrepareBetaAgentsSessionsCreate(config, request)?
+    call.Decode<BetaAgentsSessionsCreateResult>()?
+}
+
+pub fn BetaAgentsSessionsCreateStream(config: SdkConfig, request: BetaAgentsSessionsCreateRequest, onEvent: |AdvancedStreamEvent| -> bool) -> AdvancedStreamOutcome needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsCreate(config, request)?
+    call.StreamEvents(onEvent)?
+}
+
+pub fn PrepareBetaAgentsSessionsRetrieve(config: SdkConfig, sessionId: str) -> AdvancedCall fails { SdkError } {
+    let sessionIdPath = EncodePathSegment(sessionId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsRetrieve(config: SdkConfig, sessionId: str) -> BetaAgentsSessionsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsRetrieve(config, sessionId)?
+    call.Decode<BetaAgentsSessionsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsUpdate(config: SdkConfig, sessionId: str, request: BetaAgentsSessionsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/sessions/${sessionIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsUpdate(config: SdkConfig, sessionId: str, request: BetaAgentsSessionsUpdateRequest) -> BetaAgentsSessionsUpdateResult needs { http.Client } fails { SdkError } {
-    let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/agents/sessions/${sessionIdPath}", [], .Some(std.json.encode(request)), [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsUpdateResult>(jsonText)?
+    let call = PrepareBetaAgentsSessionsUpdate(config, sessionId, request)?
+    call.Decode<BetaAgentsSessionsUpdateResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsSessionsListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsSessionsListResult>>(jsonText)?
+    let call = PrepareBetaAgentsSessionsList(config, query)?
+    call.Decode<AdvancedPage<BetaAgentsSessionsListResult>>()?
+}
+
+pub fn BetaAgentsSessionsListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsSessionsListResult>) -> Option<AdvancedPage<BetaAgentsSessionsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsList(config, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsDelete(config: SdkConfig, sessionId: str) -> AdvancedCall fails { SdkError } {
+    let sessionIdPath = EncodePathSegment(sessionId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/agents/sessions/${sessionIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsDelete(config: SdkConfig, sessionId: str) -> BetaAgentsSessionsDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsDelete(config, sessionId)?
+    call.Decode<BetaAgentsSessionsDeleteResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsSubagentsRetrieve(config: SdkConfig, sessionId: str, subagentId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/agents/sessions/${sessionIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsDeleteResult>(jsonText)?
+    let subagentIdPath = EncodePathSegment(subagentId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsSubagentsRetrieve(config: SdkConfig, sessionId: str, subagentId: str) -> BetaAgentsSessionsSubagentsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsSubagentsRetrieve(config, sessionId, subagentId)?
+    call.Decode<BetaAgentsSessionsSubagentsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsSubagentsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let subagentIdPath = EncodePathSegment(subagentId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsSubagentsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/subagents", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsSubagentsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsSessionsSubagentsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsSubagentsList(config, sessionId, query)?
+    call.Decode<AdvancedPage<BetaAgentsSessionsSubagentsListResult>>()?
+}
+
+pub fn BetaAgentsSessionsSubagentsListNext(config: SdkConfig, sessionId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsSessionsSubagentsListResult>) -> Option<AdvancedPage<BetaAgentsSessionsSubagentsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsSubagentsList(config, sessionId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsSubagentsItemsList(config: SdkConfig, sessionId: str, subagentId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/subagents", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsSessionsSubagentsListResult>>(jsonText)?
+    let subagentIdPath = EncodePathSegment(subagentId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/items", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsSubagentsItemsList(config: SdkConfig, sessionId: str, subagentId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsSubagentsItemsList(config, sessionId, subagentId, query)?
+    call.Decode<AdvancedPage<std.json.Value>>()?
+}
+
+pub fn BetaAgentsSessionsSubagentsItemsListNext(config: SdkConfig, sessionId: str, subagentId: str, query: Vec<QueryParam>, previous: AdvancedPage<std.json.Value>) -> Option<AdvancedPage<std.json.Value>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsSubagentsItemsList(config, sessionId, subagentId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsSubagentsTurnsRetrieve(config: SdkConfig, sessionId: str, subagentId: str, turnId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
     let subagentIdPath = EncodePathSegment(subagentId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/items", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    let turnIdPath = EncodePathSegment(turnId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/turns/${turnIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsSubagentsTurnsRetrieve(config: SdkConfig, sessionId: str, subagentId: str, turnId: str) -> BetaAgentsSessionsSubagentsTurnsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsSubagentsTurnsRetrieve(config, sessionId, subagentId, turnId)?
+    call.Decode<BetaAgentsSessionsSubagentsTurnsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsSubagentsTurnsList(config: SdkConfig, sessionId: str, subagentId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
     let subagentIdPath = EncodePathSegment(subagentId)?
-    let turnIdPath = EncodePathSegment(turnId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/turns/${turnIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsSubagentsTurnsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/turns", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsSubagentsTurnsList(config: SdkConfig, sessionId: str, subagentId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsSessionsSubagentsTurnsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsSubagentsTurnsList(config, sessionId, subagentId, query)?
+    call.Decode<AdvancedPage<BetaAgentsSessionsSubagentsTurnsListResult>>()?
+}
+
+pub fn BetaAgentsSessionsSubagentsTurnsListNext(config: SdkConfig, sessionId: str, subagentId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsSessionsSubagentsTurnsListResult>) -> Option<AdvancedPage<BetaAgentsSessionsSubagentsTurnsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsSubagentsTurnsList(config, sessionId, subagentId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsSubagentsTurnsItemsList(config: SdkConfig, sessionId: str, subagentId: str, turnId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
     let subagentIdPath = EncodePathSegment(subagentId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/turns", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsSessionsSubagentsTurnsListResult>>(jsonText)?
+    let turnIdPath = EncodePathSegment(turnId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/turns/${turnIdPath}/items", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsSubagentsTurnsItemsList(config: SdkConfig, sessionId: str, subagentId: str, turnId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsSubagentsTurnsItemsList(config, sessionId, subagentId, turnId, query)?
+    call.Decode<AdvancedPage<std.json.Value>>()?
+}
+
+pub fn BetaAgentsSessionsSubagentsTurnsItemsListNext(config: SdkConfig, sessionId: str, subagentId: str, turnId: str, query: Vec<QueryParam>, previous: AdvancedPage<std.json.Value>) -> Option<AdvancedPage<std.json.Value>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsSubagentsTurnsItemsList(config, sessionId, subagentId, turnId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsArtifactsRetrieve(config: SdkConfig, sessionId: str, artifactId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let subagentIdPath = EncodePathSegment(subagentId)?
-    let turnIdPath = EncodePathSegment(turnId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/subagents/${subagentIdPath}/turns/${turnIdPath}/items", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    let artifactIdPath = EncodePathSegment(artifactId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/artifacts/${artifactIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsArtifactsRetrieve(config: SdkConfig, sessionId: str, artifactId: str) -> BetaAgentsSessionsArtifactsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsArtifactsRetrieve(config, sessionId, artifactId)?
+    call.Decode<BetaAgentsSessionsArtifactsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsArtifactsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let artifactIdPath = EncodePathSegment(artifactId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/artifacts/${artifactIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsArtifactsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/artifacts", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsArtifactsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsSessionsArtifactsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsArtifactsList(config, sessionId, query)?
+    call.Decode<AdvancedPage<BetaAgentsSessionsArtifactsListResult>>()?
+}
+
+pub fn BetaAgentsSessionsArtifactsListNext(config: SdkConfig, sessionId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsSessionsArtifactsListResult>) -> Option<AdvancedPage<BetaAgentsSessionsArtifactsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsArtifactsList(config, sessionId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsArtifactsDelete(config: SdkConfig, sessionId: str, artifactId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/artifacts", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsSessionsArtifactsListResult>>(jsonText)?
+    let artifactIdPath = EncodePathSegment(artifactId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/agents/sessions/${sessionIdPath}/artifacts/${artifactIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsArtifactsDelete(config: SdkConfig, sessionId: str, artifactId: str) -> BetaAgentsSessionsArtifactsDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsArtifactsDelete(config, sessionId, artifactId)?
+    call.Decode<BetaAgentsSessionsArtifactsDeleteResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsArtifactsContent(config: SdkConfig, sessionId: str, artifactId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
     let artifactIdPath = EncodePathSegment(artifactId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/agents/sessions/${sessionIdPath}/artifacts/${artifactIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsArtifactsDeleteResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/artifacts/${artifactIdPath}/content", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "application/octet-stream" }, QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsArtifactsContent(config: SdkConfig, sessionId: str, artifactId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsArtifactsContent(config, sessionId, artifactId)?
+    call.Raw()?
+}
+
+pub fn PrepareBetaAgentsSessionsItemsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let artifactIdPath = EncodePathSegment(artifactId)?
-    RequestRawWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/artifacts/${artifactIdPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/octet-stream" }, QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/items", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsItemsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsItemsList(config, sessionId, query)?
+    call.Decode<AdvancedPage<std.json.Value>>()?
+}
+
+pub fn BetaAgentsSessionsItemsListNext(config: SdkConfig, sessionId: str, query: Vec<QueryParam>, previous: AdvancedPage<std.json.Value>) -> Option<AdvancedPage<std.json.Value>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsItemsList(config, sessionId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsEventsCreate(config: SdkConfig, sessionId: str, request: BetaAgentsSessionsEventsCreateRequest) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/items", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/agents/sessions/${sessionIdPath}/events", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }, QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsEventsCreate(config: SdkConfig, sessionId: str, request: BetaAgentsSessionsEventsCreateRequest) needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsEventsCreate(config, sessionId, request)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareBetaAgentsSessionsEventsStream(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/agents/sessions/${sessionIdPath}/events", [], .Some(std.json.encode(request)), [QueryParam { name: "Accept", value: "*/*" }, QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/events", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "text/event-stream" }, QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsEventsStream(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsEventsStream(config, sessionId, query)?
+    call.Open()?
+}
+
+pub fn PrepareBetaAgentsSessionsTracesList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    OpenRawWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/events", query, .Empty, .None, [QueryParam { name: "Accept", value: "text/event-stream" }, QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/traces", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsTracesList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsSessionsTracesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsTracesList(config, sessionId, query)?
+    call.Decode<AdvancedPage<BetaAgentsSessionsTracesListResult>>()?
+}
+
+pub fn BetaAgentsSessionsTracesListNext(config: SdkConfig, sessionId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsSessionsTracesListResult>) -> Option<AdvancedPage<BetaAgentsSessionsTracesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsTracesList(config, sessionId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsTurnsRetrieve(config: SdkConfig, sessionId: str, turnId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/traces", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsSessionsTracesListResult>>(jsonText)?
+    let turnIdPath = EncodePathSegment(turnId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/turns/${turnIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsTurnsRetrieve(config: SdkConfig, sessionId: str, turnId: str) -> BetaAgentsSessionsTurnsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsTurnsRetrieve(config, sessionId, turnId)?
+    call.Decode<BetaAgentsSessionsTurnsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsTurnsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let turnIdPath = EncodePathSegment(turnId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/turns/${turnIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsTurnsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/turns", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsTurnsList(config: SdkConfig, sessionId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsSessionsTurnsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsTurnsList(config, sessionId, query)?
+    call.Decode<AdvancedPage<BetaAgentsSessionsTurnsListResult>>()?
+}
+
+pub fn BetaAgentsSessionsTurnsListNext(config: SdkConfig, sessionId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsSessionsTurnsListResult>) -> Option<AdvancedPage<BetaAgentsSessionsTurnsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsTurnsList(config, sessionId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsTurnsItemsList(config: SdkConfig, sessionId: str, turnId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/turns", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsSessionsTurnsListResult>>(jsonText)?
+    let turnIdPath = EncodePathSegment(turnId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/turns/${turnIdPath}/items", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsTurnsItemsList(config: SdkConfig, sessionId: str, turnId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let sessionIdPath = EncodePathSegment(sessionId)?
-    let turnIdPath = EncodePathSegment(turnId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/turns/${turnIdPath}/items", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    let call = PrepareBetaAgentsSessionsTurnsItemsList(config, sessionId, turnId, query)?
+    call.Decode<AdvancedPage<std.json.Value>>()?
 }
 
-pub fn BetaAgentsSessionsOutcomeEvaluationsRetrieve(config: SdkConfig, sessionId: str, outcomeId: str, evaluationId: str) -> BetaAgentsSessionsOutcomeEvaluationsRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn BetaAgentsSessionsTurnsItemsListNext(config: SdkConfig, sessionId: str, turnId: str, query: Vec<QueryParam>, previous: AdvancedPage<std.json.Value>) -> Option<AdvancedPage<std.json.Value>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsTurnsItemsList(config, sessionId, turnId, nextQuery)?)
+}
+
+pub fn PrepareBetaAgentsSessionsOutcomeEvaluationsRetrieve(config: SdkConfig, sessionId: str, outcomeId: str, evaluationId: str) -> AdvancedCall fails { SdkError } {
     let sessionIdPath = EncodePathSegment(sessionId)?
     let outcomeIdPath = EncodePathSegment(outcomeId)?
     let evaluationIdPath = EncodePathSegment(evaluationId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/outcomes/${outcomeIdPath}/evaluations/${evaluationIdPath}", [], .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<BetaAgentsSessionsOutcomeEvaluationsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/outcomes/${outcomeIdPath}/evaluations/${evaluationIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
+}
+
+pub fn BetaAgentsSessionsOutcomeEvaluationsRetrieve(config: SdkConfig, sessionId: str, outcomeId: str, evaluationId: str) -> BetaAgentsSessionsOutcomeEvaluationsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaAgentsSessionsOutcomeEvaluationsRetrieve(config, sessionId, outcomeId, evaluationId)?
+    call.Decode<BetaAgentsSessionsOutcomeEvaluationsRetrieveResult>()?
+}
+
+pub fn PrepareBetaAgentsSessionsOutcomeEvaluationsList(config: SdkConfig, sessionId: str, outcomeId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    let sessionIdPath = EncodePathSegment(sessionId)?
+    let outcomeIdPath = EncodePathSegment(outcomeId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/agents/sessions/${sessionIdPath}/outcomes/${outcomeIdPath}/evaluations", query: query.clone(), payload: .Empty, mediaType: .None, headers: [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }] }
 }
 
 pub fn BetaAgentsSessionsOutcomeEvaluationsList(config: SdkConfig, sessionId: str, outcomeId: str, query: Vec<QueryParam>) -> AdvancedPage<BetaAgentsSessionsOutcomeEvaluationsListResult> needs { http.Client } fails { SdkError } {
-    let sessionIdPath = EncodePathSegment(sessionId)?
-    let outcomeIdPath = EncodePathSegment(outcomeId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/agents/sessions/${sessionIdPath}/outcomes/${outcomeIdPath}/evaluations", query, .None, [QueryParam { name: "OpenAI-Beta", value: "agents=v1" }])?
-    DecodeAdvancedJson<AdvancedPage<BetaAgentsSessionsOutcomeEvaluationsListResult>>(jsonText)?
+    let call = PrepareBetaAgentsSessionsOutcomeEvaluationsList(config, sessionId, outcomeId, query)?
+    call.Decode<AdvancedPage<BetaAgentsSessionsOutcomeEvaluationsListResult>>()?
+}
+
+pub fn BetaAgentsSessionsOutcomeEvaluationsListNext(config: SdkConfig, sessionId: str, outcomeId: str, query: Vec<QueryParam>, previous: AdvancedPage<BetaAgentsSessionsOutcomeEvaluationsListResult>) -> Option<AdvancedPage<BetaAgentsSessionsOutcomeEvaluationsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(BetaAgentsSessionsOutcomeEvaluationsList(config, sessionId, outcomeId, nextQuery)?)
 }

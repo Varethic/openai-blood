@@ -6,6 +6,11 @@ test "Advanced DecisionsCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = DecisionsCreate(cfg, DecisionsCreateRequest { model: "fixture", input: std.json.Value.Null, questions: [] })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"answers\":[],\"model\":\"fixture\",\"usage\":null}")?
+        let plan = PrepareDecisionsCreate(cfg, DecisionsCreateRequest { model: "fixture", input: std.json.Value.Null, questions: [] })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

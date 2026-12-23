@@ -1,6 +1,16 @@
 namespace openai
 
-pub fn OrgAuditLogsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/audit_logs", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgAuditLogsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/audit_logs", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgAuditLogsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgAuditLogsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgAuditLogsList(config, query)?
+    call.Decode<AdvancedPage<OrgAuditLogsListResult>>()?
+}
+
+pub fn OrgAuditLogsListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgAuditLogsListResult>) -> Option<AdvancedPage<OrgAuditLogsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgAuditLogsList(config, nextQuery)?)
 }

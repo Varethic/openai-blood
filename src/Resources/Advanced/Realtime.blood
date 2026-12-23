@@ -1,38 +1,71 @@
 namespace openai
 
-pub fn RealtimeClientSecretsCreate(config: SdkConfig, request: RealtimeClientSecretsCreateRequest) -> RealtimeClientSecretsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/realtime/client_secrets", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<RealtimeClientSecretsCreateResult>(jsonText)?
+pub fn PrepareRealtimeClientSecretsCreate(config: SdkConfig, request: RealtimeClientSecretsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/client_secrets", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
-pub fn RealtimeCallsCreate(config: SdkConfig, sdp: str, session: Option<std.json.Value>) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+pub fn RealtimeClientSecretsCreate(config: SdkConfig, request: RealtimeClientSecretsCreateRequest) -> RealtimeClientSecretsCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareRealtimeClientSecretsCreate(config, request)?
+    call.Decode<RealtimeClientSecretsCreateResult>()?
+}
+
+pub fn PrepareRealtimeCallsCreate(config: SdkConfig, sdp: str, session: Option<std.json.Value>) -> AdvancedCall fails { SdkError } {
     let encoded = EncodeRealtimeOffer(sdp, session)?
     let wireBody = encoded.wireBody
     let mediaType = encoded.mediaType
-    RequestRawWithHeaders(config, .Post, "/realtime/calls", [], wireBody, mediaType, [QueryParam { name: "Accept", value: "application/sdp" }])?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/calls", query: [], payload: wireBody, mediaType: mediaType, headers: [QueryParam { name: "Accept", value: "application/sdp" }] }
+}
+
+pub fn RealtimeCallsCreate(config: SdkConfig, sdp: str, session: Option<std.json.Value>) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let call = PrepareRealtimeCallsCreate(config, sdp, session)?
+    call.Raw()?
+}
+
+pub fn PrepareRealtimeCallsAccept(config: SdkConfig, callId: str, request: RealtimeCallsAcceptRequest) -> AdvancedCall fails { SdkError } {
+    let callIdPath = EncodePathSegment(callId)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/calls/${callIdPath}/accept", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn RealtimeCallsAccept(config: SdkConfig, callId: str, request: RealtimeCallsAcceptRequest) needs { http.Client } fails { SdkError } {
+    let call = PrepareRealtimeCallsAccept(config, callId, request)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareRealtimeCallsHangup(config: SdkConfig, callId: str) -> AdvancedCall fails { SdkError } {
     let callIdPath = EncodePathSegment(callId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/realtime/calls/${callIdPath}/accept", [], .Some(std.json.encode(request)), [QueryParam { name: "Accept", value: "*/*" }])?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/calls/${callIdPath}/hangup", query: [], payload: .Empty, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn RealtimeCallsHangup(config: SdkConfig, callId: str) needs { http.Client } fails { SdkError } {
+    let call = PrepareRealtimeCallsHangup(config, callId)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareRealtimeCallsRefer(config: SdkConfig, callId: str, request: RealtimeCallsReferRequest) -> AdvancedCall fails { SdkError } {
     let callIdPath = EncodePathSegment(callId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/realtime/calls/${callIdPath}/hangup", [], .None, [QueryParam { name: "Accept", value: "*/*" }])?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/calls/${callIdPath}/refer", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn RealtimeCallsRefer(config: SdkConfig, callId: str, request: RealtimeCallsReferRequest) needs { http.Client } fails { SdkError } {
+    let call = PrepareRealtimeCallsRefer(config, callId, request)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareRealtimeCallsReject(config: SdkConfig, callId: str, request: RealtimeCallsRejectRequest) -> AdvancedCall fails { SdkError } {
     let callIdPath = EncodePathSegment(callId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/realtime/calls/${callIdPath}/refer", [], .Some(std.json.encode(request)), [QueryParam { name: "Accept", value: "*/*" }])?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/calls/${callIdPath}/reject", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [QueryParam { name: "Accept", value: "*/*" }] }
 }
 
 pub fn RealtimeCallsReject(config: SdkConfig, callId: str, request: RealtimeCallsRejectRequest) needs { http.Client } fails { SdkError } {
-    let callIdPath = EncodePathSegment(callId)?
-    let _ = RequestJsonWithHeaders(config, .Post, "/realtime/calls/${callIdPath}/reject", [], .Some(std.json.encode(request)), [QueryParam { name: "Accept", value: "*/*" }])?
+    let call = PrepareRealtimeCallsReject(config, callId, request)?
+    let _ = call.Raw()?
+}
+
+pub fn PrepareRealtimeTranslationsClientSecretsCreate(config: SdkConfig, request: RealtimeTranslationsClientSecretsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/realtime/translations/client_secrets", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn RealtimeTranslationsClientSecretsCreate(config: SdkConfig, request: RealtimeTranslationsClientSecretsCreateRequest) -> RealtimeTranslationsClientSecretsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/realtime/translations/client_secrets", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<RealtimeTranslationsClientSecretsCreateResult>(jsonText)?
+    let call = PrepareRealtimeTranslationsClientSecretsCreate(config, request)?
+    call.Decode<RealtimeTranslationsClientSecretsCreateResult>()?
 }

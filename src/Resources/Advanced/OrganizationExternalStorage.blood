@@ -1,29 +1,55 @@
 namespace openai
 
+pub fn PrepareOrgExternalStorageCreate(config: AdminConfig, request: OrgExternalStorageCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/external_storage", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgExternalStorageCreate(config: AdminConfig, request: OrgExternalStorageCreateRequest) -> OrgExternalStorageCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/external_storage", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgExternalStorageCreateResult>(jsonText)?
+    let call = PrepareOrgExternalStorageCreate(config, request)?
+    call.Decode<OrgExternalStorageCreateResult>()?
+}
+
+pub fn PrepareOrgExternalStorageRetrieve(config: AdminConfig, externalStorageId: str) -> AdvancedCall fails { SdkError } {
+    let externalStorageIdPath = EncodePathSegment(externalStorageId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/external_storage/${externalStorageIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalStorageRetrieve(config: AdminConfig, externalStorageId: str) -> OrgExternalStorageRetrieveResult needs { http.Client } fails { SdkError } {
-    let externalStorageIdPath = EncodePathSegment(externalStorageId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/external_storage/${externalStorageIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgExternalStorageRetrieveResult>(jsonText)?
+    let call = PrepareOrgExternalStorageRetrieve(config, externalStorageId)?
+    call.Decode<OrgExternalStorageRetrieveResult>()?
+}
+
+pub fn PrepareOrgExternalStorageList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/external_storage", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalStorageList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgExternalStorageListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/external_storage", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<OrgExternalStorageListResult>>(jsonText)?
+    let call = PrepareOrgExternalStorageList(config, query)?
+    call.Decode<AdvancedPage<OrgExternalStorageListResult>>()?
+}
+
+pub fn OrgExternalStorageListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgExternalStorageListResult>) -> Option<AdvancedPage<OrgExternalStorageListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgExternalStorageList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgExternalStorageDelete(config: AdminConfig, externalStorageId: str) -> AdvancedCall fails { SdkError } {
+    let externalStorageIdPath = EncodePathSegment(externalStorageId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/external_storage/${externalStorageIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalStorageDelete(config: AdminConfig, externalStorageId: str) -> OrgExternalStorageDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgExternalStorageDelete(config, externalStorageId)?
+    call.Decode<OrgExternalStorageDeleteResult>()?
+}
+
+pub fn PrepareOrgExternalStorageValidate(config: AdminConfig, externalStorageId: str) -> AdvancedCall fails { SdkError } {
     let externalStorageIdPath = EncodePathSegment(externalStorageId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/external_storage/${externalStorageIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgExternalStorageDeleteResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/external_storage/${externalStorageIdPath}/validate", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgExternalStorageValidate(config: AdminConfig, externalStorageId: str) -> OrgExternalStorageValidateResult needs { http.Client } fails { SdkError } {
-    let externalStorageIdPath = EncodePathSegment(externalStorageId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/external_storage/${externalStorageIdPath}/validate", [], .None, [])?
-    DecodeAdvancedJson<OrgExternalStorageValidateResult>(jsonText)?
+    let call = PrepareOrgExternalStorageValidate(config, externalStorageId)?
+    call.Decode<OrgExternalStorageValidateResult>()?
 }

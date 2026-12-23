@@ -1,0 +1,24 @@
+namespace openai
+
+priv fn DecodeResponseShape<T: std.Json>(value: std.json.Value, tags: Vec<str>, allowAbsent: bool, requiredKeys: Vec<str>) -> T fails { SdkError } {
+    if !(value is .Object { .. }) { fail .InvalidResponse }
+    for key in requiredKeys {
+        let _ = try { value.get(key)? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    }
+    if !tags.is_empty() {
+        let wire: Option<std.json.Value> = try { .Some(value.get("type")?) } catch { NotFound {} => .None }
+        if wire is .Some(kind) {
+            if kind is .Str { value: name } {
+                if !tags.contains(name) { fail .InvalidResponse }
+            } else if !(kind is .Null && allowAbsent) { fail .InvalidResponse }
+        } else if !allowAbsent { fail .InvalidResponse }
+    }
+    try { std.json.decode<T>(std.json.encode(value))? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+}
+
+pub fn EncodeResponseShape<T: std.Json>(value: T) -> std.json.Value fails { SdkError } {
+    let encoded = std.json.encode(value)
+    let payload = try { std.json.decode<std.json.Value>(encoded)? } catch { std.json.Bad { .. } => fail SdkError.InvalidRequest }
+    if !(payload is .Object { .. }) { fail .InvalidRequest }
+    payload
+}

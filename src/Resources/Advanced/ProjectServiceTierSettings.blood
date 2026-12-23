@@ -1,13 +1,21 @@
 namespace openai
 
-pub fn OrgProjectsServiceTierSettingsRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsServiceTierSettingsRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsServiceTierSettingsRetrieve(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/service_tier_settings", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsServiceTierSettingsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/service_tier_settings", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsServiceTierSettingsRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsServiceTierSettingsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsServiceTierSettingsRetrieve(config, projectId)?
+    call.Decode<OrgProjectsServiceTierSettingsRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsServiceTierSettingsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsServiceTierSettingsUpdateRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/service_tier_settings", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsServiceTierSettingsUpdate(config: AdminConfig, projectId: str, request: OrgProjectsServiceTierSettingsUpdateRequest) -> OrgProjectsServiceTierSettingsUpdateResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/service_tier_settings", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsServiceTierSettingsUpdateResult>(jsonText)?
+    let call = PrepareOrgProjectsServiceTierSettingsUpdate(config, projectId, request)?
+    call.Decode<OrgProjectsServiceTierSettingsUpdateResult>()?
 }

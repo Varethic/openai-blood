@@ -1,50 +1,94 @@
 namespace openai
 
-pub fn OrgUsersRetrieve(config: AdminConfig, userId: str) -> OrgUsersRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgUsersRetrieve(config: AdminConfig, userId: str) -> AdvancedCall fails { SdkError } {
     let userIdPath = EncodePathSegment(userId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/users/${userIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgUsersRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/users/${userIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgUsersRetrieve(config: AdminConfig, userId: str) -> OrgUsersRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgUsersRetrieve(config, userId)?
+    call.Decode<OrgUsersRetrieveResult>()?
+}
+
+pub fn PrepareOrgUsersUpdate(config: AdminConfig, userId: str, request: OrgUsersUpdateRequest) -> AdvancedCall fails { SdkError } {
+    let userIdPath = EncodePathSegment(userId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/users/${userIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgUsersUpdate(config: AdminConfig, userId: str, request: OrgUsersUpdateRequest) -> OrgUsersUpdateResult needs { http.Client } fails { SdkError } {
-    let userIdPath = EncodePathSegment(userId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/users/${userIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgUsersUpdateResult>(jsonText)?
+    let call = PrepareOrgUsersUpdate(config, userId, request)?
+    call.Decode<OrgUsersUpdateResult>()?
 }
 
-pub fn OrgUsersList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/users", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgUsersList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/users", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgUsersList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgUsersListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgUsersList(config, query)?
+    call.Decode<AdvancedPage<OrgUsersListResult>>()?
+}
+
+pub fn OrgUsersListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgUsersListResult>) -> Option<AdvancedPage<OrgUsersListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgUsersList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgUsersDelete(config: AdminConfig, userId: str) -> AdvancedCall fails { SdkError } {
+    let userIdPath = EncodePathSegment(userId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/users/${userIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgUsersDelete(config: AdminConfig, userId: str) -> OrgUsersDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgUsersDelete(config, userId)?
+    call.Decode<OrgUsersDeleteResult>()?
+}
+
+pub fn PrepareOrgUsersRolesCreate(config: AdminConfig, userId: str, request: OrgUsersRolesCreateRequest) -> AdvancedCall fails { SdkError } {
     let userIdPath = EncodePathSegment(userId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/users/${userIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgUsersDeleteResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/users/${userIdPath}/roles", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgUsersRolesCreate(config: AdminConfig, userId: str, request: OrgUsersRolesCreateRequest) -> OrgUsersRolesCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgUsersRolesCreate(config, userId, request)?
+    call.Decode<OrgUsersRolesCreateResult>()?
+}
+
+pub fn PrepareOrgUsersRolesRetrieve(config: AdminConfig, userId: str, roleId: str) -> AdvancedCall fails { SdkError } {
     let userIdPath = EncodePathSegment(userId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/users/${userIdPath}/roles", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgUsersRolesCreateResult>(jsonText)?
+    let roleIdPath = EncodePathSegment(roleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/users/${userIdPath}/roles/${roleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgUsersRolesRetrieve(config: AdminConfig, userId: str, roleId: str) -> OrgUsersRolesRetrieveResult needs { http.Client } fails { SdkError } {
-    let userIdPath = EncodePathSegment(userId)?
-    let roleIdPath = EncodePathSegment(roleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/users/${userIdPath}/roles/${roleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgUsersRolesRetrieveResult>(jsonText)?
+    let call = PrepareOrgUsersRolesRetrieve(config, userId, roleId)?
+    call.Decode<OrgUsersRolesRetrieveResult>()?
 }
 
-pub fn OrgUsersRolesList(config: AdminConfig, userId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgUsersRolesList(config: AdminConfig, userId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let userIdPath = EncodePathSegment(userId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/users/${userIdPath}/roles", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/users/${userIdPath}/roles", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgUsersRolesList(config: AdminConfig, userId: str, query: Vec<QueryParam>) -> AdvancedPage<OrgUsersRolesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgUsersRolesList(config, userId, query)?
+    call.Decode<AdvancedPage<OrgUsersRolesListResult>>()?
+}
+
+pub fn OrgUsersRolesListNext(config: AdminConfig, userId: str, query: Vec<QueryParam>, previous: AdvancedPage<OrgUsersRolesListResult>) -> Option<AdvancedPage<OrgUsersRolesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .Next, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgUsersRolesList(config, userId, nextQuery)?)
+}
+
+pub fn PrepareOrgUsersRolesDelete(config: AdminConfig, userId: str, roleId: str) -> AdvancedCall fails { SdkError } {
+    let userIdPath = EncodePathSegment(userId)?
+    let roleIdPath = EncodePathSegment(roleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/users/${userIdPath}/roles/${roleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgUsersRolesDelete(config: AdminConfig, userId: str, roleId: str) -> OrgUsersRolesDeleteResult needs { http.Client } fails { SdkError } {
-    let userIdPath = EncodePathSegment(userId)?
-    let roleIdPath = EncodePathSegment(roleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/users/${userIdPath}/roles/${roleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgUsersRolesDeleteResult>(jsonText)?
+    let call = PrepareOrgUsersRolesDelete(config, userId, roleId)?
+    call.Decode<OrgUsersRolesDeleteResult>()?
 }

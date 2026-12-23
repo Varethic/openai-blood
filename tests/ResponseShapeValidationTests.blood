@@ -1,0 +1,34 @@
+namespace openai
+
+test "ResponseShapePreservesRequiredNullAndOptionalOmission" {
+    let input = ResponseToolParamShapeFunctionToolParam { name: "Lookup", parameters: .None, strict: .None }
+    let payload = EncodeResponseShape(input)?
+    assert std.json.encode(payload) == r#"{"name":"Lookup","parameters":null,"strict":null,"type":"function"}"#
+    let decoded = DecodeResponseToolParamShapeFunctionToolParam(payload)?
+    assert decoded.parameters.is_none() && decoded.strict.is_none()
+    let missing = std.json.decode<std.json.Value>(r#"{"name":"Lookup","strict":null,"type":"function"}"#)?
+    let invalid = try DecodeResponseToolParamShapeFunctionToolParam(missing)
+    assert invalid is .Err(SdkError.InvalidResponse)
+    let wrong = std.json.decode<std.json.Value>(r#"{"name":"Lookup","parameters":null,"strict":null,"type":"file_search"}"#)?
+    let wrongType = try DecodeResponseToolParamShapeFunctionToolParam(wrong)
+    assert wrongType is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponseShapePreservesReservedAsyncWireName" {
+    let call = std.json.decode<std.json.Value>(r#"{"arguments":"{}","call_id":"call_fixture","name":"Lookup","type":"function_call","id":"fc_fixture","async":true}"#)?
+    let decoded = DecodeResponseOutputShapeFunctionToolCall(call)?
+    assert decoded.async == .Some(true)
+    let encoded = std.json.encode(decoded)
+    assert encoded.contains(r#""async":true"#) && !encoded.contains(r#""async_""#)
+    let param = ResponseInputParamShapeFunctionToolCallParam { arguments: "{}", callId: "call_fixture", name: "Lookup", async: .Some(false) }
+    assert std.json.encode(param).contains(r#""async":false"#)
+}
+
+test "ResponseShapeOptionalMessageDiscriminant" {
+    let message = std.json.decode<std.json.Value>(r#"{"role":"user","content":"hello"}"#)?
+    let decoded = DecodeResponseInputParamShapeEasyInputMessageParam(message)?
+    assert decoded.wireType.is_none()
+    assert std.json.encode(decoded.content) == r#""hello""#
+    let encoded = std.json.encode(decoded)
+    assert !encoded.contains(r#""type""#)
+}

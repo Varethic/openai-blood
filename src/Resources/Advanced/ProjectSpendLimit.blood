@@ -1,19 +1,31 @@
 namespace openai
 
-pub fn OrgProjectsSpendLimitRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsSpendLimitRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsSpendLimitRetrieve(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/spend_limit", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsSpendLimitRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/spend_limit", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsSpendLimitRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsSpendLimitRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsSpendLimitRetrieve(config, projectId)?
+    call.Decode<OrgProjectsSpendLimitRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsSpendLimitUpdate(config: AdminConfig, projectId: str, request: OrgProjectsSpendLimitUpdateRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/spend_limit", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsSpendLimitUpdate(config: AdminConfig, projectId: str, request: OrgProjectsSpendLimitUpdateRequest) -> OrgProjectsSpendLimitUpdateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsSpendLimitUpdate(config, projectId, request)?
+    call.Decode<OrgProjectsSpendLimitUpdateResult>()?
+}
+
+pub fn PrepareOrgProjectsSpendLimitDelete(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/spend_limit", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsSpendLimitUpdateResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/projects/${projectIdPath}/spend_limit", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsSpendLimitDelete(config: AdminConfig, projectId: str) -> OrgProjectsSpendLimitDeleteResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/projects/${projectIdPath}/spend_limit", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsSpendLimitDeleteResult>(jsonText)?
+    let call = PrepareOrgProjectsSpendLimitDelete(config, projectId)?
+    call.Decode<OrgProjectsSpendLimitDeleteResult>()?
 }

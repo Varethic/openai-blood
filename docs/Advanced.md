@@ -61,3 +61,29 @@ Tests in `tests/Advanced/` dispatch each indexed method against an in-memory
 HTTP stub; none require an API key or actual service. Additional tests cover
 webhook signature interoperability and timestamp bounds, optional/null
 semantics, and offline WebSocket upgrade/event behavior.
+
+## Prepared calls, pagination and streaming
+
+Every operation has a corresponding `Prepare<Operation>` function in the index.
+It performs no network I/O. On a prepared call, `.Raw()` returns status, headers
+and buffered bytes; `.Open()` exposes a linear body handle; `.Decode<T>()` parses
+a caller-specified JSON type. All modes share the very same request definition.
+`WithQuery` appends query entries, `WithBodyFields` merges an object into a JSON
+body (preserving explicit nulls), and `WithHeaders` is restricted to headers
+allowed by Core. A prepared call contains credentials, so keep it in memory.
+
+A paginated operation's `<Operation>Next` preserves existing filters, replaces
+the correct token and returns `.None` at the end. Cursor-by-item, explicit
+`last_id`, `next`-as-after, and `next`-as-page releases follow the upstream
+pagination class. Repeated cursors are treated as invalid responses rather
+than looping. For APIs returning an unpaginated list, no next helper is exposed.
+
+Streaming overloads for Completions and applicable Agents/Assistants methods
+set the JSON streaming option and request event-stream bytes. Events are decoded
+incrementally; the callback can stop early. `.Done` denotes the explicit
+`[DONE]` event, not an arbitrary EOF. `.EndOfStream` denotes actual EOF.
+Raw streaming alternatives remain available even for unrecognized future events.
+
+For WebSockets, `.Responses` uses `/responses` without a beta header, while the
+deprecated `.BetaRealtime` route supplies `OpenAI-Beta: realtime=v1` automatically.
+`ConnectSocketWithHeaders` accepts Core's validated header subset.

@@ -1,13 +1,21 @@
 namespace openai
 
-pub fn OrgProjectsDataRetentionRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsDataRetentionRetrieveResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsDataRetentionRetrieve(config: AdminConfig, projectId: str) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/data_retention", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsDataRetentionRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/data_retention", query: [], payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsDataRetentionRetrieve(config: AdminConfig, projectId: str) -> OrgProjectsDataRetentionRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsDataRetentionRetrieve(config, projectId)?
+    call.Decode<OrgProjectsDataRetentionRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsDataRetentionUpdate(config: AdminConfig, projectId: str, request: OrgProjectsDataRetentionUpdateRequest) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/data_retention", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsDataRetentionUpdate(config: AdminConfig, projectId: str, request: OrgProjectsDataRetentionUpdateRequest) -> OrgProjectsDataRetentionUpdateResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/data_retention", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsDataRetentionUpdateResult>(jsonText)?
+    let call = PrepareOrgProjectsDataRetentionUpdate(config, projectId, request)?
+    call.Decode<OrgProjectsDataRetentionUpdateResult>()?
 }

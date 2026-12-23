@@ -6,7 +6,12 @@ test "Advanced ContainersCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = ContainersCreate(cfg, ContainersCreateRequest { name: "fixture" })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"status\":\"fixture\"}")?
+        let plan = PrepareContainersCreate(cfg, ContainersCreateRequest { name: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,7 +21,12 @@ test "Advanced ContainersRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = ContainersRetrieve(cfg, "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"status\":\"fixture\"}")?
+        let plan = PrepareContainersRetrieve(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -26,7 +36,12 @@ test "Advanced ContainersList dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = ContainersList(cfg, [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"status\":\"fixture\"}],\"has_more\":false}")?
+        let plan = PrepareContainersList(cfg, [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -36,6 +51,11 @@ test "Advanced ContainersDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         ContainersDelete(cfg, "x")?
+        let plan = PrepareContainersDelete(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -45,7 +65,12 @@ test "Advanced ContainersFilesCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = ContainersFilesCreate(cfg, "x", ContainerFileSource.Existing { id: "file123" })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"bytes\":2,\"container_id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"path\":\"fixture\",\"source\":\"fixture\"}")?
+        let plan = PrepareContainersFilesCreate(cfg, "x", ContainerFileSource.Existing { id: "file123" })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -55,7 +80,12 @@ test "Advanced ContainersFilesRetrieve dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = ContainersFilesRetrieve(cfg, "x", "x")?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"bytes\":2,\"container_id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"path\":\"fixture\",\"source\":\"fixture\"}")?
+        let plan = PrepareContainersFilesRetrieve(cfg, "x", "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -65,7 +95,12 @@ test "Advanced ContainersFilesList dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = ContainersFilesList(cfg, "x", [])?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"data\":[{\"id\":\"fixture\",\"bytes\":2,\"container_id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"path\":\"fixture\",\"source\":\"fixture\"}],\"has_more\":false}")?
+        let plan = PrepareContainersFilesList(cfg, "x", [])?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -75,6 +110,11 @@ test "Advanced ContainersFilesDelete dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         ContainersFilesDelete(cfg, "x", "x")?
+        let plan = PrepareContainersFilesDelete(cfg, "x", "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -85,5 +125,10 @@ test "Advanced ContainersFilesContentRetrieve dispatches its pinned route" {
     provide { http.Client.Stub(move stub) } {
         let response = ContainersFilesContentRetrieve(cfg, "x", "x")?
         assert response.text()? == "data"
+        let plan = PrepareContainersFilesContentRetrieve(cfg, "x", "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

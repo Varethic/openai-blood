@@ -1,6 +1,15 @@
 namespace openai
 
+pub fn PrepareCompletionsCreate(config: SdkConfig, request: CompletionsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/completions", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn CompletionsCreate(config: SdkConfig, request: CompletionsCreateRequest) -> CompletionsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/completions", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<CompletionsCreateResult>(jsonText)?
+    let call = PrepareCompletionsCreate(config, request)?
+    call.Decode<CompletionsCreateResult>()?
+}
+
+pub fn CompletionsCreateStream(config: SdkConfig, request: CompletionsCreateRequest, onEvent: |AdvancedStreamEvent| -> bool) -> AdvancedStreamOutcome needs { http.Client } fails { SdkError } {
+    let call = PrepareCompletionsCreate(config, request)?
+    call.StreamEvents(onEvent)?
 }

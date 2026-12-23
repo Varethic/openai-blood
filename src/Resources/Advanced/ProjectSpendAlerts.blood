@@ -1,34 +1,60 @@
 namespace openai
 
-pub fn OrgProjectsSpendAlertsCreate(config: AdminConfig, projectId: str, request: OrgProjectsSpendAlertsCreateRequest) -> OrgProjectsSpendAlertsCreateResult needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsSpendAlertsCreate(config: AdminConfig, projectId: str, request: OrgProjectsSpendAlertsCreateRequest) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/spend_alerts", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsSpendAlertsCreateResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/spend_alerts", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsSpendAlertsCreate(config: AdminConfig, projectId: str, request: OrgProjectsSpendAlertsCreateRequest) -> OrgProjectsSpendAlertsCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsSpendAlertsCreate(config, projectId, request)?
+    call.Decode<OrgProjectsSpendAlertsCreateResult>()?
+}
+
+pub fn PrepareOrgProjectsSpendAlertsRetrieve(config: AdminConfig, projectId: str, alertId: str) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    let alertIdPath = EncodePathSegment(alertId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/spend_alerts/${alertIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsSpendAlertsRetrieve(config: AdminConfig, projectId: str, alertId: str) -> OrgProjectsSpendAlertsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsSpendAlertsRetrieve(config, projectId, alertId)?
+    call.Decode<OrgProjectsSpendAlertsRetrieveResult>()?
+}
+
+pub fn PrepareOrgProjectsSpendAlertsUpdate(config: AdminConfig, projectId: str, alertId: str, request: OrgProjectsSpendAlertsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
     let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/spend_alerts/${alertIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsSpendAlertsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/projects/${projectIdPath}/spend_alerts/${alertIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsSpendAlertsUpdate(config: AdminConfig, projectId: str, alertId: str, request: OrgProjectsSpendAlertsUpdateRequest) -> OrgProjectsSpendAlertsUpdateResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/projects/${projectIdPath}/spend_alerts/${alertIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgProjectsSpendAlertsUpdateResult>(jsonText)?
+    let call = PrepareOrgProjectsSpendAlertsUpdate(config, projectId, alertId, request)?
+    call.Decode<OrgProjectsSpendAlertsUpdateResult>()?
 }
 
-pub fn OrgProjectsSpendAlertsList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgProjectsSpendAlertsList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let projectIdPath = EncodePathSegment(projectId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/projects/${projectIdPath}/spend_alerts", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/projects/${projectIdPath}/spend_alerts", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgProjectsSpendAlertsList(config: AdminConfig, projectId: str, query: Vec<QueryParam>) -> AdvancedPage<OrgProjectsSpendAlertsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgProjectsSpendAlertsList(config, projectId, query)?
+    call.Decode<AdvancedPage<OrgProjectsSpendAlertsListResult>>()?
+}
+
+pub fn OrgProjectsSpendAlertsListNext(config: AdminConfig, projectId: str, query: Vec<QueryParam>, previous: AdvancedPage<OrgProjectsSpendAlertsListResult>) -> Option<AdvancedPage<OrgProjectsSpendAlertsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .LastId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgProjectsSpendAlertsList(config, projectId, nextQuery)?)
+}
+
+pub fn PrepareOrgProjectsSpendAlertsDelete(config: AdminConfig, projectId: str, alertId: str) -> AdvancedCall fails { SdkError } {
+    let projectIdPath = EncodePathSegment(projectId)?
+    let alertIdPath = EncodePathSegment(alertId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/projects/${projectIdPath}/spend_alerts/${alertIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgProjectsSpendAlertsDelete(config: AdminConfig, projectId: str, alertId: str) -> OrgProjectsSpendAlertsDeleteResult needs { http.Client } fails { SdkError } {
-    let projectIdPath = EncodePathSegment(projectId)?
-    let alertIdPath = EncodePathSegment(alertId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/projects/${projectIdPath}/spend_alerts/${alertIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgProjectsSpendAlertsDeleteResult>(jsonText)?
+    let call = PrepareOrgProjectsSpendAlertsDelete(config, projectId, alertId)?
+    call.Decode<OrgProjectsSpendAlertsDeleteResult>()?
 }

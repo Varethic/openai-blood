@@ -1,0 +1,102 @@
+namespace openai
+
+@derive(std.Json)
+priv struct ResponseSocketEventHeader {
+    @std.Json(rename: "stream_id")
+    priv streamId: Option<str> = .None
+}
+
+pub fn DecodeResponseSocketEvent(payload: std.json.Value) -> ResponseSocketEvent fails { SdkError } {
+    let body = std.json.encode(payload)
+    let header = try { std.json.decode<ResponseSocketEventHeader>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: body })?
+    ResponseSocketEvent { event, streamId: header.streamId }
+}
+
+priv fn ParseResponseSocketClient<T: std.Json>(payload: std.json.Value) -> T fails { SdkError } {
+    try { std.json.decode<T>(std.json.encode(payload))? } catch { std.json.Bad { .. } => fail SdkError.InvalidRequest }
+}
+
+priv fn RequireResponseSocketId(id: str) fails { SdkError } {
+    if id.trim().is_empty() { fail .InvalidRequest }
+}
+
+pub fn ValidateResponseSocketClientEvent(payload: std.json.Value, dialect: ResponseSocketDialect) fails { SdkError } {
+    let wireType = try { SocketEventType(payload)? } catch { _ => fail SdkError.InvalidRequest }
+    match wireType {
+        "response.create" => {
+            let request = ParseResponseSocketClient<ResponseSocketCreate>(payload)?
+            let _ = EncodeResponseCreateParams(request.request)?
+            if dialect is .Stable && request.multiAgent.is_some() { fail .InvalidRequest }
+        },
+        "response.steer" => {
+            let event = ParseResponseSocketClient<ResponseSteerEvent>(payload)?
+            RequireResponseSocketId(event.previousResponseId)?
+            match event.input {
+                .Str { value } => { if value.is_empty() { fail .InvalidRequest } },
+                .List { items } => {
+                    if items.len() == 0 { fail .InvalidRequest }
+                    for i in 0..items.len() {
+                        if !(items.get(i) is .Object { .. }) { fail .InvalidRequest }
+                    }
+                },
+                _ => fail .InvalidRequest,
+            }
+        },
+        "response.inject" => {
+            if !(dialect is .Beta) { fail .InvalidRequest }
+            let event = ParseResponseSocketClient<BetaResponseInjectEvent>(payload)?
+            RequireResponseSocketId(event.responseId)?
+            if event.input.is_empty() { fail .InvalidRequest }
+            for item in event.input {
+                if !(item is .Object { .. }) { fail .InvalidRequest }
+            }
+        },
+        "content_part_buffer.create" => {
+            let event = ParseResponseSocketClient<ResponseContentPartBufferCreateEvent>(payload)?
+            RequireResponseSocketId(event.bufferId)?
+            if !(event.content is .Object { .. }) { fail .InvalidRequest }
+        },
+        "content_part_buffer.append" => {
+            let event = ParseResponseSocketClient<ResponseContentPartBufferAppendEvent>(payload)?
+            RequireResponseSocketId(event.bufferId)?
+            if event.data.is_empty() { fail .InvalidRequest }
+        },
+        "content_part_buffer.delete" => {
+            let event = ParseResponseSocketClient<ResponseContentPartBufferDeleteEvent>(payload)?
+            RequireResponseSocketId(event.bufferId)?
+        },
+        _ => fail .InvalidRequest,
+    }
+}
+
+pub fn EncodeResponseSocketClientEvent<T: std.Json>(event: T, dialect: ResponseSocketDialect) -> std.json.Value fails { SdkError } {
+    let payload = try { std.json.decode<std.json.Value>(std.json.encode(event))? } catch { std.json.Bad { .. } => fail SdkError.InvalidRequest }
+    ValidateResponseSocketClientEvent(payload, dialect)?
+    payload
+}
+
+pub fn BuildResponsesSocketHandshake(config: SdkConfig, query: Vec<QueryParam>, headers: Vec<QueryParam>) -> SocketHandshake fails { SdkError } {
+    BuildSocketHandshakeWithHeaders(config, .Responses, query, headers)?
+}
+
+// Stable and beta share the pinned /responses WebSocket path.
+pub fn ConnectResponsesSocket(config: SdkConfig, query: Vec<QueryParam>, headers: Vec<QueryParam>) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup } fails { SdkError } {
+    ConnectSocketWithHeaders(config, .Responses, query, headers)?
+}
+
+pub fn SendResponsesSocketEvent(mut conn: http.WsConn, payload: std.json.Value, dialect: ResponseSocketDialect, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    ValidateResponseSocketClientEvent(payload, dialect)?
+    SendSocketEvent(mut conn, payload, deadline)?
+}
+
+pub fn ReceiveResponsesSocketEvent(mut conn: http.WsConn, deadline: u64) -> Option<ResponseSocketEvent>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let next = ReceiveSocketEvent(mut conn, deadline)?
+    match next {
+        .Some(payload) => .Some(DecodeResponseSocketEvent(payload)?),
+        .None => .None,
+    }
+}

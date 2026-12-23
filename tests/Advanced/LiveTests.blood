@@ -6,7 +6,12 @@ test "Advanced LiveCreate dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = LiveCreate(cfg, LiveCreateRequest { session: std.json.Value.Null, transport: std.json.Value.Null })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"session\":null,\"transport\":null}")?
+        let plan = PrepareLiveCreate(cfg, LiveCreateRequest { session: std.json.Value.Null, transport: std.json.Value.Null })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -16,6 +21,11 @@ test "Advanced LiveSessionsAccept dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         LiveSessionsAccept(cfg, "x", LiveSessionsAcceptRequest { session: std.json.Value.Null })?
+        let plan = PrepareLiveSessionsAccept(cfg, "x", LiveSessionsAcceptRequest { session: std.json.Value.Null })?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -26,6 +36,11 @@ test "Advanced LiveSessionsDownloadRecording dispatches its pinned route" {
     provide { http.Client.Stub(move stub) } {
         let response = LiveSessionsDownloadRecording(cfg, "x")?
         assert response.text()? == "data"
+        let plan = PrepareLiveSessionsDownloadRecording(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -35,7 +50,12 @@ test "Advanced LiveSessionsFork dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = LiveSessionsFork(cfg, "x", LiveSessionsForkRequest { transport: std.json.Value.Null })?
-        assert std.json.encode(value).len() > 0
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"session\":null,\"transport\":null}")?
+        let plan = PrepareLiveSessionsFork(cfg, "x", LiveSessionsForkRequest { transport: std.json.Value.Null })?
+        let raw = plan.Raw()?
+        assert raw.status == 200
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -45,6 +65,11 @@ test "Advanced LiveSessionsHangup dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         LiveSessionsHangup(cfg, "x")?
+        let plan = PrepareLiveSessionsHangup(cfg, "x")?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -54,6 +79,11 @@ test "Advanced LiveSessionsRefer dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         LiveSessionsRefer(cfg, "x", LiveSessionsReferRequest { targetUri: "fixture" })?
+        let plan = PrepareLiveSessionsRefer(cfg, "x", LiveSessionsReferRequest { targetUri: "fixture" })?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }
 
@@ -63,5 +93,10 @@ test "Advanced LiveSessionsReject dispatches its pinned route" {
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         LiveSessionsReject(cfg, "x", LiveSessionsRejectRequest { statusCode: 2 })?
+        let plan = PrepareLiveSessionsReject(cfg, "x", LiveSessionsRejectRequest { statusCode: 2 })?
+        let raw = plan.Raw()?
+        assert raw.status == 204
+        let opened = plan.Open()?
+        http.OpenedResponse.close(move opened)?
     }
 }

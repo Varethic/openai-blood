@@ -1,0 +1,77 @@
+namespace openai
+
+priv fn DetailedResponseFixture() -> str {
+    r#"{"id":"resp_detail","object":"response","model":"test-model","created_at":123.5,"parallel_tool_calls":false,"tool_choice":"auto","tools":[{"type":"function","name":"Lookup"}],"output":[{"type":"function_call","id":"fc_fixture","call_id":"call_fixture","name":"Lookup","arguments":"{\"id\":1}"},{"type":"unknown_future","content":{"different":true}}],"status":"completed","conversation":{"id":"conv_fixture"},"usage":{"input_tokens":9,"output_tokens":4,"total_tokens":13,"input_tokens_details":{"cached_tokens":2,"cache_write_tokens":1},"output_tokens_details":{"reasoning_tokens":3}},"future":{"retain":true}}"#
+}
+
+test "DetailedResponsePreservesFullTopLevelAndPolymorphicItems" {
+    let decoded = DecodeDetailedResponse(DetailedResponseFixture())?
+    assert decoded.response.id == "resp_detail"
+    assert decoded.response.createdAt == 123.5
+    assert !decoded.response.parallelToolCalls
+    assert std.json.encode(decoded.response.toolChoice) == r#""auto""#
+    assert std.json.encode(decoded.response.output[1].get("content")?) == r#"{"different":true}"#
+    assert std.json.encode(decoded.payload.get("future")?) == r#"{"retain":true}"#
+    let .Some(usage) = decoded.response.usage else { assert false; fail SdkError.InvalidResponse }
+    assert usage.inputTokensDetails.cachedTokens == 2
+    assert usage.outputTokensDetails.reasoningTokens == 3
+    assert usage.totalTokens == 13
+    let .Some(conversation) = decoded.response.conversation else { assert false; fail SdkError.InvalidResponse }
+    assert conversation.id == "conv_fixture"
+}
+
+test "DetailedResponseEntryPoints" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        http.ClientStubCtrl.on_post("/v1/responses", 200, DetailedResponseFixture())
+        http.ClientStubCtrl.on_get("/v1/responses/resp_detail", 200, DetailedResponseFixture())
+        http.ClientStubCtrl.on_post("/v1/responses/resp_detail/cancel", 200, DetailedResponseFixture())
+        let input = std.json.Value.Str { value: "hello" }
+        let response = CreateDetailedResponse(config, ResponseCreateParams { model: .Some("test-model"), input: .Some(input) })?
+        assert response.response.id == "resp_detail"
+        assert RetrieveDetailedResponse(config, "resp_detail", ResponseRetrieveParams {})?.response.id == "resp_detail"
+        assert CancelDetailedResponse(config, "resp_detail")?.response.id == "resp_detail"
+        assert http.ClientStubCtrl.request_count() == 3
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "DetailedResponseStreamAccessor" {
+    let fixture = DetailedResponseFixture()
+    let body = r#"{"type":"response.completed","sequence_number":7,"response":"#
+    body.push(fixture)
+    body.push("}")
+    let event = DecodeResponseStreamEvent(http.SseEvent { data: body })?
+    let .Some(response) = event.GetDetailedResponse()? else { assert false; fail SdkError.InvalidResponse }
+    assert response.response.id == "resp_detail"
+    let bad = try DecodeDetailedResponse(r#"{"id":"resp_detail","object":"response","model":"example"}"#)
+    assert bad is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponseCompactAndTokenParams" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+        let compactFixture = r#"{"id":"compact","object":"response.compaction","created_at":17,"output":[],"usage":{"input_tokens":3,"output_tokens":1,"total_tokens":4}}"#
+        let countFixture = r#"{"object":"response.input_tokens","input_tokens":17}"#
+        http.ClientStubCtrl.on_post("/v1/responses/compact", 200, compactFixture)
+        http.ClientStubCtrl.on_post("/v1/responses/input_tokens", 200, countFixture)
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/compact?beta=true" }, 200, compactFixture)
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/input_tokens?beta=true" }, 200, countFixture)
+        let compactParams = ResponseCompactParams { model: "example", input: .Some(std.json.Value.Str { value: "hello" }), previousResponseId: .Some("resp_fixture"), promptCacheRetention: .Some("24h") }
+        let countParams = ResponseInputTokenCountParams { model: .Some("example"), input: .Some(std.json.Value.Str { value: "hello" }), parallelToolCalls: .Some(false), personality: .Some("friendly") }
+        assert CompactResponseWithParams(config, compactParams)?.id == "compact"
+        assert CountResponseInputTokensWithParams(config, countParams)?.inputTokens == 17
+        assert CompactBetaResponseWithParams(config, compactParams)?.id == "compact"
+        assert CountBetaResponseInputTokensWithParams(config, countParams)?.inputTokens == 17
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 4
+        if reqs[0].body is .Json { data } {
+            assert data.contains(r#""previous_response_id":"resp_fixture""#)
+            assert data.contains(r#""prompt_cache_retention":"24h""#)
+        } else { assert false }
+        if reqs[1].body is .Json { data } {
+            assert data.contains(r#""parallel_tool_calls":false"#)
+            assert data.contains(r#""personality":"friendly""#)
+        } else { assert false }
+    }
+}

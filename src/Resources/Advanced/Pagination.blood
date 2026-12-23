@@ -1,0 +1,32 @@
+namespace openai
+
+pub enum AdvancedPageMode { ItemId, LastId, Next, PageToken }
+
+/// Return None for the final page; reject repeated cursors rather than looping forever.
+pub fn AdvancedNextQuery<T: std.Json>(page: AdvancedPage<T>, mode: AdvancedPageMode, previous: Vec<QueryParam>) -> Option<Vec<QueryParam>> fails { SdkError } {
+    if page.hasMore is .Some(false) { return .None }
+    let token: Option<str> = match mode {
+        .LastId => page.lastId.clone(),
+        .Next | .PageToken => page.nextToken.clone(),
+        .ItemId => {
+            if page.data.is_empty() { return .None }
+            let last = page.data[page.data.len() - 1]
+            let item = DecodeAdvancedJson<std.json.Value>(std.json.encode(last))?
+            let id = try { item.get("id")? } catch { std.NotFound {} => return .None }
+            match id { .Str { value } => Option<str>.Some(value.clone()), _ => Option<str>.None }
+        },
+    }
+    let .Some(cursor) = token else { return .None }
+    if cursor.is_empty() { return .None }
+    let name = if mode is .PageToken { "page" } else { "after" }
+    let result: Vec<QueryParam> = []
+    for param in previous {
+        if param.name == name {
+            if param.value == cursor { fail .InvalidResponse }
+        } else {
+            result.push(param.clone())
+        }
+    }
+    result.push(QueryParam { name: name, value: cursor.clone() })
+    .Some(result)
+}

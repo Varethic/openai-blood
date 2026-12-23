@@ -1,81 +1,151 @@
 namespace openai
 
+pub fn PrepareOrgGroupsCreate(config: AdminConfig, request: OrgGroupsCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/groups", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgGroupsCreate(config: AdminConfig, request: OrgGroupsCreateRequest) -> OrgGroupsCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/groups", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgGroupsCreateResult>(jsonText)?
+    let call = PrepareOrgGroupsCreate(config, request)?
+    call.Decode<OrgGroupsCreateResult>()?
+}
+
+pub fn PrepareOrgGroupsRetrieve(config: AdminConfig, groupId: str) -> AdvancedCall fails { SdkError } {
+    let groupIdPath = EncodePathSegment(groupId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/groups/${groupIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsRetrieve(config: AdminConfig, groupId: str) -> OrgGroupsRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsRetrieve(config, groupId)?
+    call.Decode<OrgGroupsRetrieveResult>()?
+}
+
+pub fn PrepareOrgGroupsUpdate(config: AdminConfig, groupId: str, request: OrgGroupsUpdateRequest) -> AdvancedCall fails { SdkError } {
     let groupIdPath = EncodePathSegment(groupId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/groups/${groupIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgGroupsRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/groups/${groupIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsUpdate(config: AdminConfig, groupId: str, request: OrgGroupsUpdateRequest) -> OrgGroupsUpdateResult needs { http.Client } fails { SdkError } {
-    let groupIdPath = EncodePathSegment(groupId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/groups/${groupIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgGroupsUpdateResult>(jsonText)?
+    let call = PrepareOrgGroupsUpdate(config, groupId, request)?
+    call.Decode<OrgGroupsUpdateResult>()?
 }
 
-pub fn OrgGroupsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/groups", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+pub fn PrepareOrgGroupsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/groups", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgGroupsList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgGroupsListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsList(config, query)?
+    call.Decode<AdvancedPage<OrgGroupsListResult>>()?
+}
+
+pub fn OrgGroupsListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgGroupsListResult>) -> Option<AdvancedPage<OrgGroupsListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .Next, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgGroupsList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgGroupsDelete(config: AdminConfig, groupId: str) -> AdvancedCall fails { SdkError } {
+    let groupIdPath = EncodePathSegment(groupId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/groups/${groupIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsDelete(config: AdminConfig, groupId: str) -> OrgGroupsDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsDelete(config, groupId)?
+    call.Decode<OrgGroupsDeleteResult>()?
+}
+
+pub fn PrepareOrgGroupsUsersCreate(config: AdminConfig, groupId: str, request: OrgGroupsUsersCreateRequest) -> AdvancedCall fails { SdkError } {
     let groupIdPath = EncodePathSegment(groupId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/groups/${groupIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgGroupsDeleteResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/groups/${groupIdPath}/users", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsUsersCreate(config: AdminConfig, groupId: str, request: OrgGroupsUsersCreateRequest) -> OrgGroupsUsersCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsUsersCreate(config, groupId, request)?
+    call.Decode<OrgGroupsUsersCreateResult>()?
+}
+
+pub fn PrepareOrgGroupsUsersRetrieve(config: AdminConfig, groupId: str, userId: str) -> AdvancedCall fails { SdkError } {
     let groupIdPath = EncodePathSegment(groupId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/groups/${groupIdPath}/users", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgGroupsUsersCreateResult>(jsonText)?
+    let userIdPath = EncodePathSegment(userId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/groups/${groupIdPath}/users/${userIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsUsersRetrieve(config: AdminConfig, groupId: str, userId: str) -> OrgGroupsUsersRetrieveResult needs { http.Client } fails { SdkError } {
-    let groupIdPath = EncodePathSegment(groupId)?
-    let userIdPath = EncodePathSegment(userId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/groups/${groupIdPath}/users/${userIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgGroupsUsersRetrieveResult>(jsonText)?
+    let call = PrepareOrgGroupsUsersRetrieve(config, groupId, userId)?
+    call.Decode<OrgGroupsUsersRetrieveResult>()?
 }
 
-pub fn OrgGroupsUsersList(config: AdminConfig, groupId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgGroupsUsersList(config: AdminConfig, groupId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let groupIdPath = EncodePathSegment(groupId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/groups/${groupIdPath}/users", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/groups/${groupIdPath}/users", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgGroupsUsersList(config: AdminConfig, groupId: str, query: Vec<QueryParam>) -> AdvancedPage<OrgGroupsUsersListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsUsersList(config, groupId, query)?
+    call.Decode<AdvancedPage<OrgGroupsUsersListResult>>()?
+}
+
+pub fn OrgGroupsUsersListNext(config: AdminConfig, groupId: str, query: Vec<QueryParam>, previous: AdvancedPage<OrgGroupsUsersListResult>) -> Option<AdvancedPage<OrgGroupsUsersListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .Next, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgGroupsUsersList(config, groupId, nextQuery)?)
+}
+
+pub fn PrepareOrgGroupsUsersDelete(config: AdminConfig, groupId: str, userId: str) -> AdvancedCall fails { SdkError } {
+    let groupIdPath = EncodePathSegment(groupId)?
+    let userIdPath = EncodePathSegment(userId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/groups/${groupIdPath}/users/${userIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsUsersDelete(config: AdminConfig, groupId: str, userId: str) -> OrgGroupsUsersDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsUsersDelete(config, groupId, userId)?
+    call.Decode<OrgGroupsUsersDeleteResult>()?
+}
+
+pub fn PrepareOrgGroupsRolesCreate(config: AdminConfig, groupId: str, request: OrgGroupsRolesCreateRequest) -> AdvancedCall fails { SdkError } {
     let groupIdPath = EncodePathSegment(groupId)?
-    let userIdPath = EncodePathSegment(userId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/groups/${groupIdPath}/users/${userIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgGroupsUsersDeleteResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/groups/${groupIdPath}/roles", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsRolesCreate(config: AdminConfig, groupId: str, request: OrgGroupsRolesCreateRequest) -> OrgGroupsRolesCreateResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsRolesCreate(config, groupId, request)?
+    call.Decode<OrgGroupsRolesCreateResult>()?
+}
+
+pub fn PrepareOrgGroupsRolesRetrieve(config: AdminConfig, groupId: str, roleId: str) -> AdvancedCall fails { SdkError } {
     let groupIdPath = EncodePathSegment(groupId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/groups/${groupIdPath}/roles", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgGroupsRolesCreateResult>(jsonText)?
+    let roleIdPath = EncodePathSegment(roleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/groups/${groupIdPath}/roles/${roleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsRolesRetrieve(config: AdminConfig, groupId: str, roleId: str) -> OrgGroupsRolesRetrieveResult needs { http.Client } fails { SdkError } {
-    let groupIdPath = EncodePathSegment(groupId)?
-    let roleIdPath = EncodePathSegment(roleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/groups/${groupIdPath}/roles/${roleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgGroupsRolesRetrieveResult>(jsonText)?
+    let call = PrepareOrgGroupsRolesRetrieve(config, groupId, roleId)?
+    call.Decode<OrgGroupsRolesRetrieveResult>()?
 }
 
-pub fn OrgGroupsRolesList(config: AdminConfig, groupId: str, query: Vec<QueryParam>) -> AdvancedPage<std.json.Value> needs { http.Client } fails { SdkError } {
+pub fn PrepareOrgGroupsRolesList(config: AdminConfig, groupId: str, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
     let groupIdPath = EncodePathSegment(groupId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/groups/${groupIdPath}/roles", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<std.json.Value>>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/groups/${groupIdPath}/roles", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
+}
+
+pub fn OrgGroupsRolesList(config: AdminConfig, groupId: str, query: Vec<QueryParam>) -> AdvancedPage<OrgGroupsRolesListResult> needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgGroupsRolesList(config, groupId, query)?
+    call.Decode<AdvancedPage<OrgGroupsRolesListResult>>()?
+}
+
+pub fn OrgGroupsRolesListNext(config: AdminConfig, groupId: str, query: Vec<QueryParam>, previous: AdvancedPage<OrgGroupsRolesListResult>) -> Option<AdvancedPage<OrgGroupsRolesListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .Next, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgGroupsRolesList(config, groupId, nextQuery)?)
+}
+
+pub fn PrepareOrgGroupsRolesDelete(config: AdminConfig, groupId: str, roleId: str) -> AdvancedCall fails { SdkError } {
+    let groupIdPath = EncodePathSegment(groupId)?
+    let roleIdPath = EncodePathSegment(roleId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/groups/${groupIdPath}/roles/${roleIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgGroupsRolesDelete(config: AdminConfig, groupId: str, roleId: str) -> OrgGroupsRolesDeleteResult needs { http.Client } fails { SdkError } {
-    let groupIdPath = EncodePathSegment(groupId)?
-    let roleIdPath = EncodePathSegment(roleId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/groups/${groupIdPath}/roles/${roleIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgGroupsRolesDeleteResult>(jsonText)?
+    let call = PrepareOrgGroupsRolesDelete(config, groupId, roleId)?
+    call.Decode<OrgGroupsRolesDeleteResult>()?
 }

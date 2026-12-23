@@ -1,46 +1,84 @@
 namespace openai
 
+pub fn PrepareWebhooksCreate(config: SdkConfig, request: WebhooksCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/webhook_endpoints", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn WebhooksCreate(config: SdkConfig, request: WebhooksCreateRequest) -> WebhooksCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/webhook_endpoints", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<WebhooksCreateResult>(jsonText)?
+    let call = PrepareWebhooksCreate(config, request)?
+    call.Decode<WebhooksCreateResult>()?
+}
+
+pub fn PrepareWebhooksRetrieve(config: SdkConfig, webhookEndpointId: str) -> AdvancedCall fails { SdkError } {
+    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/webhook_endpoints/${webhookEndpointIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn WebhooksRetrieve(config: SdkConfig, webhookEndpointId: str) -> WebhooksRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareWebhooksRetrieve(config, webhookEndpointId)?
+    call.Decode<WebhooksRetrieveResult>()?
+}
+
+pub fn PrepareWebhooksUpdate(config: SdkConfig, webhookEndpointId: str, request: WebhooksUpdateRequest) -> AdvancedCall fails { SdkError } {
     let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/webhook_endpoints/${webhookEndpointIdPath}", [], .None, [])?
-    DecodeAdvancedJson<WebhooksRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/webhook_endpoints/${webhookEndpointIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn WebhooksUpdate(config: SdkConfig, webhookEndpointId: str, request: WebhooksUpdateRequest) -> WebhooksUpdateResult needs { http.Client } fails { SdkError } {
-    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/webhook_endpoints/${webhookEndpointIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<WebhooksUpdateResult>(jsonText)?
+    let call = PrepareWebhooksUpdate(config, webhookEndpointId, request)?
+    call.Decode<WebhooksUpdateResult>()?
+}
+
+pub fn PrepareWebhooksList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/webhook_endpoints", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn WebhooksList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<WebhooksListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/webhook_endpoints", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<WebhooksListResult>>(jsonText)?
+    let call = PrepareWebhooksList(config, query)?
+    call.Decode<AdvancedPage<WebhooksListResult>>()?
+}
+
+pub fn WebhooksListNext(config: SdkConfig, query: Vec<QueryParam>, previous: AdvancedPage<WebhooksListResult>) -> Option<AdvancedPage<WebhooksListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(WebhooksList(config, nextQuery)?)
+}
+
+pub fn PrepareWebhooksDelete(config: SdkConfig, webhookEndpointId: str) -> AdvancedCall fails { SdkError } {
+    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
+    AdvancedCall { config: config.clone(), verb: .Delete, relativePath: "/webhook_endpoints/${webhookEndpointIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn WebhooksDelete(config: SdkConfig, webhookEndpointId: str) -> WebhooksDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareWebhooksDelete(config, webhookEndpointId)?
+    call.Decode<WebhooksDeleteResult>()?
+}
+
+pub fn PrepareWebhooksRotateSecret(config: SdkConfig, webhookEndpointId: str, request: WebhooksRotateSecretRequest) -> AdvancedCall fails { SdkError } {
     let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config, .Delete, "/webhook_endpoints/${webhookEndpointIdPath}", [], .None, [])?
-    DecodeAdvancedJson<WebhooksDeleteResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/webhook_endpoints/${webhookEndpointIdPath}/rotate_secret", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn WebhooksRotateSecret(config: SdkConfig, webhookEndpointId: str, request: WebhooksRotateSecretRequest) -> WebhooksRotateSecretResult needs { http.Client } fails { SdkError } {
+    let call = PrepareWebhooksRotateSecret(config, webhookEndpointId, request)?
+    call.Decode<WebhooksRotateSecretResult>()?
+}
+
+pub fn PrepareWebhooksTest(config: SdkConfig, webhookEndpointId: str, request: WebhooksTestRequest) -> AdvancedCall fails { SdkError } {
     let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/webhook_endpoints/${webhookEndpointIdPath}/rotate_secret", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<WebhooksRotateSecretResult>(jsonText)?
+    AdvancedCall { config: config.clone(), verb: .Post, relativePath: "/webhook_endpoints/${webhookEndpointIdPath}/test", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn WebhooksTest(config: SdkConfig, webhookEndpointId: str, request: WebhooksTestRequest) -> WebhooksTestResult needs { http.Client } fails { SdkError } {
-    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config, .Post, "/webhook_endpoints/${webhookEndpointIdPath}/test", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<WebhooksTestResult>(jsonText)?
+    let call = PrepareWebhooksTest(config, webhookEndpointId, request)?
+    call.Decode<WebhooksTestResult>()?
+}
+
+pub fn PrepareWebhooksEventTypesList(config: SdkConfig) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.clone(), verb: .Get, relativePath: "/webhook_event_types", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn WebhooksEventTypesList(config: SdkConfig) -> WebhooksEventTypesListResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config, .Get, "/webhook_event_types", [], .None, [])?
-    DecodeAdvancedJson<WebhooksEventTypesListResult>(jsonText)?
+    let call = PrepareWebhooksEventTypesList(config)?
+    call.Decode<WebhooksEventTypesListResult>()?
 }

@@ -1,46 +1,84 @@
 namespace openai
 
+pub fn PrepareOrgWebhooksCreate(config: AdminConfig, request: OrgWebhooksCreateRequest) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/webhook_endpoints", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
+}
+
 pub fn OrgWebhooksCreate(config: AdminConfig, request: OrgWebhooksCreateRequest) -> OrgWebhooksCreateResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/webhook_endpoints", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgWebhooksCreateResult>(jsonText)?
+    let call = PrepareOrgWebhooksCreate(config, request)?
+    call.Decode<OrgWebhooksCreateResult>()?
+}
+
+pub fn PrepareOrgWebhooksRetrieve(config: AdminConfig, webhookEndpointId: str) -> AdvancedCall fails { SdkError } {
+    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/webhook_endpoints/${webhookEndpointIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgWebhooksRetrieve(config: AdminConfig, webhookEndpointId: str) -> OrgWebhooksRetrieveResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgWebhooksRetrieve(config, webhookEndpointId)?
+    call.Decode<OrgWebhooksRetrieveResult>()?
+}
+
+pub fn PrepareOrgWebhooksUpdate(config: AdminConfig, webhookEndpointId: str, request: OrgWebhooksUpdateRequest) -> AdvancedCall fails { SdkError } {
     let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/webhook_endpoints/${webhookEndpointIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgWebhooksRetrieveResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/webhook_endpoints/${webhookEndpointIdPath}", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgWebhooksUpdate(config: AdminConfig, webhookEndpointId: str, request: OrgWebhooksUpdateRequest) -> OrgWebhooksUpdateResult needs { http.Client } fails { SdkError } {
-    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/webhook_endpoints/${webhookEndpointIdPath}", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgWebhooksUpdateResult>(jsonText)?
+    let call = PrepareOrgWebhooksUpdate(config, webhookEndpointId, request)?
+    call.Decode<OrgWebhooksUpdateResult>()?
+}
+
+pub fn PrepareOrgWebhooksList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/webhook_endpoints", query: query.clone(), payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgWebhooksList(config: AdminConfig, query: Vec<QueryParam>) -> AdvancedPage<OrgWebhooksListResult> needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/webhook_endpoints", query, .None, [])?
-    DecodeAdvancedJson<AdvancedPage<OrgWebhooksListResult>>(jsonText)?
+    let call = PrepareOrgWebhooksList(config, query)?
+    call.Decode<AdvancedPage<OrgWebhooksListResult>>()?
+}
+
+pub fn OrgWebhooksListNext(config: AdminConfig, query: Vec<QueryParam>, previous: AdvancedPage<OrgWebhooksListResult>) -> Option<AdvancedPage<OrgWebhooksListResult>> needs { http.Client } fails { SdkError } {
+    let next = AdvancedNextQuery(previous, .ItemId, query)?
+    let .Some(nextQuery) = next else { return .None }
+    .Some(OrgWebhooksList(config, nextQuery)?)
+}
+
+pub fn PrepareOrgWebhooksDelete(config: AdminConfig, webhookEndpointId: str) -> AdvancedCall fails { SdkError } {
+    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Delete, relativePath: "/organization/webhook_endpoints/${webhookEndpointIdPath}", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgWebhooksDelete(config: AdminConfig, webhookEndpointId: str) -> OrgWebhooksDeleteResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgWebhooksDelete(config, webhookEndpointId)?
+    call.Decode<OrgWebhooksDeleteResult>()?
+}
+
+pub fn PrepareOrgWebhooksRotateSecret(config: AdminConfig, webhookEndpointId: str, request: OrgWebhooksRotateSecretRequest) -> AdvancedCall fails { SdkError } {
     let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Delete, "/organization/webhook_endpoints/${webhookEndpointIdPath}", [], .None, [])?
-    DecodeAdvancedJson<OrgWebhooksDeleteResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/webhook_endpoints/${webhookEndpointIdPath}/rotate_secret", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgWebhooksRotateSecret(config: AdminConfig, webhookEndpointId: str, request: OrgWebhooksRotateSecretRequest) -> OrgWebhooksRotateSecretResult needs { http.Client } fails { SdkError } {
+    let call = PrepareOrgWebhooksRotateSecret(config, webhookEndpointId, request)?
+    call.Decode<OrgWebhooksRotateSecretResult>()?
+}
+
+pub fn PrepareOrgWebhooksTest(config: AdminConfig, webhookEndpointId: str, request: OrgWebhooksTestRequest) -> AdvancedCall fails { SdkError } {
     let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/webhook_endpoints/${webhookEndpointIdPath}/rotate_secret", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgWebhooksRotateSecretResult>(jsonText)?
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Post, relativePath: "/organization/webhook_endpoints/${webhookEndpointIdPath}/test", query: [], payload: .Json { data: std.json.encode(request) }, mediaType: .None, headers: [] }
 }
 
 pub fn OrgWebhooksTest(config: AdminConfig, webhookEndpointId: str, request: OrgWebhooksTestRequest) -> OrgWebhooksTestResult needs { http.Client } fails { SdkError } {
-    let webhookEndpointIdPath = EncodePathSegment(webhookEndpointId)?
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Post, "/organization/webhook_endpoints/${webhookEndpointIdPath}/test", [], .Some(std.json.encode(request)), [])?
-    DecodeAdvancedJson<OrgWebhooksTestResult>(jsonText)?
+    let call = PrepareOrgWebhooksTest(config, webhookEndpointId, request)?
+    call.Decode<OrgWebhooksTestResult>()?
+}
+
+pub fn PrepareOrgWebhooksEventTypesList(config: AdminConfig) -> AdvancedCall fails { SdkError } {
+    AdvancedCall { config: config.AsSdkConfig(), verb: .Get, relativePath: "/organization/webhook_event_types", query: [], payload: .Empty, mediaType: .None, headers: [] }
 }
 
 pub fn OrgWebhooksEventTypesList(config: AdminConfig) -> OrgWebhooksEventTypesListResult needs { http.Client } fails { SdkError } {
-    let jsonText = RequestJsonWithHeaders(config.AsSdkConfig(), .Get, "/organization/webhook_event_types", [], .None, [])?
-    DecodeAdvancedJson<OrgWebhooksEventTypesListResult>(jsonText)?
+    let call = PrepareOrgWebhooksEventTypesList(config)?
+    call.Decode<OrgWebhooksEventTypesListResult>()?
 }
