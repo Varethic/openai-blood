@@ -11,6 +11,8 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 | Tests | http.Client.Stub, http.StubRoute.text, http.ClientStubConfig.empty, with_route, HTTP method variants, ClientStubCtrl inspection, and mock URL matching | Tests must never contact a live provider. |
 | Workspace and consumers | .Blood resolution, transitive capability grants, package.lock, workspace toolchain pin, public symbols in namespace openai | Validate a separate consumer package calling openai.EncodeResponseRequest and openai.DecodeResponse. |
 
+| Files and Uploads | http.ClientBody.Bytes, ClientResponse.body, std.bytes.Bytes and std.sys.Clock | [Files.md](Files.md), multipart, binary download and polling tests. |
+
 ## For each upstream release
 
 1. Review the official release notes, UPGRADE.md and api-diff.txt where provided, and reread the release's Blood skill. Compare compiler/stdlib, each public symbol above, package API changes, test discovery, and wire-format behavior.
@@ -20,6 +22,6 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 42/42 SDK tests, 2/2 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 51/51 SDK tests, 3/3 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)

@@ -1,0 +1,39 @@
+namespace openai
+
+test "Multipart preserves file bytes and serializes exact form framing" {
+    let file = MediaFile { filename: "sample.bin", data: [0, 128, 255] }
+    let parts: Vec<MediaPart> = [
+        .Field { name: "purpose", value: "user_data" },
+        .File { name: "file", file: move file },
+    ]
+    let body = EncodeMediaMultipart(parts)?
+    assert body.contentType == "multipart/form-data; boundary=BloodSdkBoundary0"
+    let expected = std.bytes.Bytes.new()
+    expected.push_str("--BloodSdkBoundary0\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\nuser_data\r\n")
+    expected.push_str("--BloodSdkBoundary0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"sample.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+    expected.push_byte(0)
+    expected.push_byte(128)
+    expected.push_byte(255)
+    expected.push_str("\r\n--BloodSdkBoundary0--\r\n")
+    assert body.data == std.bytes.Bytes.into_vec(move expected)
+}
+
+test "Multipart changes a boundary that occurs inside file bytes" {
+    let file = MediaFile { filename: "a.txt", contentType: "text/plain", data: std.bytes.of_str("BloodSdkBoundary0") }
+    let body = EncodeMediaMultipart([MediaPart.File { name: "files[]", file: move file }])?
+    assert body.contentType == "multipart/form-data; boundary=BloodSdkBoundary1"
+}
+
+test "Multipart rejects unsafe part names filenames and media types" {
+    let badName = try { let _ = EncodeMediaMultipart([MediaPart.Field { name: "x\r\nInjected", value: "x" }])?; false }
+        catch { e => e is SdkError.InvalidRequest }
+    assert badName
+    let badFile = MediaFile { filename: "../sample", data: [] }
+    let unsafeFile = try { let _ = EncodeMediaMultipart([MediaPart.File { name: "file", file: move badFile }])?; false }
+        catch { e => e is SdkError.InvalidRequest }
+    assert unsafeFile
+    let badMime = MediaFile { filename: "sample", contentType: "text/plain\r\nextra: 1", data: [] }
+    let unsafeMime = try { let _ = EncodeMediaMultipart([MediaPart.File { name: "file", file: move badMime }])?; false }
+        catch { e => e is SdkError.InvalidRequest }
+    assert unsafeMime
+}

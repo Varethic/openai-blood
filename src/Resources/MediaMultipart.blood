@@ -1,0 +1,103 @@
+namespace openai
+
+pub struct MediaFile {
+    pub filename: str,
+    pub data: Vec<u8>,
+    pub contentType: str = "application/octet-stream",
+}
+
+pub enum MediaPart {
+    Field { name: str, value: str },
+    File { name: str, file: MediaFile },
+}
+
+pub struct MediaMultipart {
+    pub contentType: str,
+    pub data: Vec<u8>,
+}
+
+priv fn MediaTokenByte(byte: u8) -> bool {
+    (byte >= 48 && byte <= 57) || (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 45 || byte == 46 || byte == 95
+}
+
+priv fn MediaFieldName(value: str) -> bool {
+    if value.is_empty() { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if !MediaTokenByte(b) && b != 91 && b != 93 { return false }
+    }
+    true
+}
+
+priv fn MediaFilename(value: str) -> bool {
+    if value.is_empty() || value == "." || value == ".." { return false }
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b < 32 || b == 127 || b == 34 || b == 47 || b == 92 { return false }
+    }
+    true
+}
+
+priv fn MediaMime(value: str) -> bool {
+    let slash: u64 = 0
+    for i in 0..value.len() {
+        let b = value.byte(i)
+        if b == 47 {
+            if i == 0 || i + 1 == value.len() { return false }
+            slash += 1
+        } else if !MediaTokenByte(b) && b != 43 { return false }
+    }
+    slash == 1
+}
+
+priv fn MediaContainsBytes(data: [u8], needle: str) -> bool {
+    if needle.is_empty() || data.len() < needle.len() { return false }
+    for start in 0..=(data.len() - needle.len()) {
+        let matches = for i in 0..needle.len() {
+            if data[start + i] != needle.byte(i) { break false }
+        } else { true }
+        if matches { return true }
+    }
+    false
+}
+
+pub fn EncodeMediaMultipart(parts: Vec<MediaPart>) -> MediaMultipart fails { SdkError } {
+    if parts.is_empty() { fail .InvalidRequest }
+    let boundary: str = ""
+    for trial in 0..32 {
+        let candidate: str = "BloodSdkBoundary${trial}"
+        let collision = false
+        for part in parts {
+            match part {
+                .Field { name, value } => {
+                    if !MediaFieldName(name) { fail SdkError.InvalidRequest }
+                    if value.contains(candidate) { collision = true }
+                }
+                .File { name, file } => {
+                    if !MediaFieldName(name) || !MediaFilename(file.filename) || !MediaMime(file.contentType) { fail SdkError.InvalidRequest }
+                    if MediaContainsBytes(file.data, candidate) { collision = true }
+                }
+            }
+        }
+        if !collision { boundary = candidate; break }
+    }
+    if boundary.is_empty() { fail .InvalidRequest }
+    let body = std.bytes.Bytes.new()
+    for part in parts {
+        body.push_str("--$boundary\r\n")
+        match part {
+            .Field { name, value } => {
+                body.push_str("Content-Disposition: form-data; name=\"$name\"\r\n\r\n")
+                body.push_str(value)
+            }
+            .File { name, file } => {
+                body.push_str("Content-Disposition: form-data; name=\"$name\"; filename=\"${file.filename}\"\r\n")
+                body.push_str("Content-Type: ${file.contentType}\r\n\r\n")
+                body.push_bytes(file.data)
+            }
+        }
+        body.push_str("\r\n")
+    }
+    body.push_str("--$boundary--\r\n")
+    MediaMultipart { contentType: "multipart/form-data; boundary=$boundary", data: std.bytes.Bytes.into_vec(move body) }
+}

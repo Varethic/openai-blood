@@ -4,6 +4,19 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.2.0] - 2026-12-24
+
+### Added
+
+- Files and Uploads/Parts typed operations, filtering, binary content and multipart uploads.
+- Bounded file-processing polling, in-memory chunked upload completion and content provenance checks.
+- Binary-safe multipart framing, metadata validation and boundary collision protection. See [Files guide](docs/Files.md).
+
+### Verified
+
+- 51/51 integrated SDK tests, 3/3 separate consumer tests, type check passed, lint exit 0 with 28 upstream-only advisories; Blood 0.0.20.
+- No new live calls. Disk streaming, automatic page iteration and full SDK parity remain gaps.
+
 ## [0.1.0] - 2026-12-24
 
 ### Added

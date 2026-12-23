@@ -61,3 +61,7 @@ embedding network calls into individual resources.
 For supported compiler and dependency changes, follow
 [Compatibility.md](Compatibility.md). For examples of the implemented resource
 and consumer use, see [Responses.md](Responses.md) and [Consumer.md](Consumer.md).
+
+## Files and Uploads
+
+[Files.md](Files.md) describes the typed resource and binary-safe multipart encoder. The resource uses the shared injected transport, preserving byte bodies; polling is bounded and uses the clock service.

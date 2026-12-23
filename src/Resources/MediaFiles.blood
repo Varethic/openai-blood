@@ -1,0 +1,129 @@
+namespace openai
+
+pub struct FileListOptions {
+    pub after: Option<str> = .None,
+    pub limit: Option<u64> = .None,
+    pub order: Option<str> = .None,
+    pub purpose: Option<str> = .None,
+}
+
+pub fn DecodeMediaJson<T: std.Json>(body: str) -> T fails { SdkError } {
+    try { std.json.decode<T>(body)? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+
+priv fn MediaText(response: http.ClientResponse) -> str fails { SdkError } {
+    try { response.text()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+
+pub fn PostMediaForm(config: SdkConfig, path: str, parts: Vec<MediaPart>) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let form = EncodeMediaMultipart(parts)?
+    RequestRaw(config, http.Method.Post, path, [], http.ClientBody.Bytes { data: form.data }, .Some(form.contentType))?
+}
+
+pub fn CreateFile(config: SdkConfig, move file: MediaFile, purpose: str, expiresAfter: Option<UploadExpiry> = .None) -> FileObject needs { http.Client } fails { SdkError } {
+    if purpose.trim().is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "purpose", value: purpose.clone() }, .File { name: "file", file: move file }]
+    if expiresAfter is .Some(expiry) {
+        parts.push(.Field { name: "expires_after[anchor]", value: expiry.anchor.clone() })
+        parts.push(.Field { name: "expires_after[seconds]", value: "${expiry.seconds}" })
+    }
+    DecodeMediaJson<FileObject>(MediaText(PostMediaForm(config, "/files", parts)?)?)?
+}
+
+pub fn RetrieveFile(config: SdkConfig, fileId: str) -> FileObject needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    DecodeMediaJson<FileObject>(GetJson(config, "/files/$id")?)?
+}
+
+pub fn ListFiles(config: SdkConfig, options: FileListOptions = FileListOptions {}) -> FilePage needs { http.Client } fails { SdkError } {
+    let query: Vec<QueryParam> = []
+    if options.after is .Some(v) { query.push(QueryParam { name: "after", value: v.clone() }) }
+    if options.limit is .Some(v) { query.push(QueryParam { name: "limit", value: "$v" }) }
+    if options.order is .Some(v) { query.push(QueryParam { name: "order", value: v.clone() }) }
+    if options.purpose is .Some(v) { query.push(QueryParam { name: "purpose", value: v.clone() }) }
+    DecodeMediaJson<FilePage>(GetJsonWithQuery(config, "/files", query)?)?
+}
+
+pub fn DeleteFile(config: SdkConfig, fileId: str) -> FileDeleted needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    DecodeMediaJson<FileDeleted>(DeleteJson(config, "/files/$id")?)?
+}
+
+pub fn FileContent(config: SdkConfig, fileId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    RequestRaw(config, http.Method.Get, "/files/$id/content", [], http.ClientBody.Empty, .None)?
+}
+
+pub fn RetrieveFileContent(config: SdkConfig, fileId: str) -> str needs { http.Client } fails { SdkError } {
+    MediaText(FileContent(config, fileId)?)?
+}
+
+pub fn CreateUpload(config: SdkConfig, request: UploadCreateRequest) -> Upload needs { http.Client } fails { SdkError } {
+    if request.filename.is_empty() || request.purpose.is_empty() || request.mimeType.is_empty() { fail .InvalidRequest }
+    DecodeMediaJson<Upload>(PostJson(config, "/uploads", std.json.encode(request))?)?
+}
+
+pub fn CancelUpload(config: SdkConfig, uploadId: str) -> Upload needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(uploadId)?
+    DecodeMediaJson<Upload>(RequestJson(config, http.Method.Post, "/uploads/$id/cancel", .None)?)?
+}
+
+pub fn CompleteUpload(config: SdkConfig, uploadId: str, request: UploadCompleteRequest) -> Upload needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(uploadId)?
+    DecodeMediaJson<Upload>(PostJson(config, "/uploads/$id/complete", std.json.encode(request))?)?
+}
+
+pub fn CreateUploadPart(config: SdkConfig, uploadId: str, move file: MediaFile) -> UploadPart needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(uploadId)?
+    let parts: Vec<MediaPart> = [.File { name: "data", file: move file }]
+    DecodeMediaJson<UploadPart>(MediaText(PostMediaForm(config, "/uploads/$id/parts", parts)?)?)?
+}
+
+pub fn UploadFileChunked(config: SdkConfig, file: MediaFile, purpose: str, partSize: u64 = 67108864, md5: Option<str> = .None) -> Upload needs { http.Client } fails { SdkError } {
+    if partSize == 0 || partSize > 67108864 || file.data.is_empty() || !MediaFilename(file.filename) || !MediaMime(file.contentType) { fail .InvalidRequest }
+    let upload = CreateUpload(config, UploadCreateRequest { byteCount: file.data.len(), filename: file.filename.clone(), mimeType: file.contentType.clone(), purpose: purpose.clone() })?
+    let ids: Vec<str> = []
+    let offset: u64 = 0
+    while offset < file.data.len() {
+        let size = std.num.min<u64>(file.data.len() - offset, partSize)
+        let next = offset + size
+        let part = MediaFile { filename: file.filename.clone(), contentType: file.contentType.clone(), data: file.data.slice(offset, next) }
+        let added = CreateUploadPart(config, upload.id, move part)?
+        ids.push(added.id)
+        offset = next
+    }
+    CompleteUpload(config, upload.id, UploadCompleteRequest { partIds: ids, md5: md5.clone() })?
+}
+
+pub fn CreateContentProvenanceCheck(config: SdkConfig, move file: MediaFile) -> ContentProvenanceCheck needs { http.Client } fails { SdkError } {
+    let parts: Vec<MediaPart> = [.File { name: "file", file: move file }]
+    DecodeMediaJson<ContentProvenanceCheck>(MediaText(PostMediaForm(config, "/content_provenance_checks", parts)?)?)?
+}
+
+
+@derive(Copy)
+pub enum MediaPollError { Timeout }
+
+@derive(Copy)
+pub struct MediaPollOptions {
+    pub intervalMs: u64 = 5000,
+    pub maxWaitMs: u64 = 1800000,
+}
+
+priv fn WaitMediaPoll(start: u64, options: MediaPollOptions) needs { std.sys.Clock } fails { SdkError, MediaPollError } {
+    if options.intervalMs == 0 || options.maxWaitMs > std.u64.MAX / 1000000 { fail SdkError.InvalidRequest }
+    let elapsed = std.sys.Clock.now() - start
+    let maxNs = options.maxWaitMs * 1000000
+    if elapsed >= maxNs { fail MediaPollError.Timeout }
+    let delay = std.num.min<u64>(options.intervalMs, options.maxWaitMs) * 1000000
+    std.sys.Clock.sleep(std.time.nanos(std.num.min<u64>(delay, maxNs - elapsed)))
+}
+
+pub fn WaitForFileProcessing(config: SdkConfig, fileId: str, options: MediaPollOptions = MediaPollOptions {}) -> FileObject needs { http.Client, std.sys.Clock } fails { SdkError, MediaPollError } {
+    let start = std.sys.Clock.now()
+    loop {
+        let file = RetrieveFile(config, fileId)?
+        if file.status == "processed" || file.status == "error" || file.status == "deleted" { return file }
+        WaitMediaPoll(start, options)?
+    }
+}

@@ -1,0 +1,79 @@
+namespace openai
+
+priv fn MediaFileFixture() -> str { "{\"id\":\"file1\",\"object\":\"file\",\"bytes\":3,\"created_at\":42,\"filename\":\"note.txt\",\"purpose\":\"user_data\",\"status\":\"processed\"}" }
+
+priv fn MediaUploadFixture() -> str { "{\"id\":\"up1\",\"bytes\":5,\"created_at\":1,\"expires_at\":2,\"filename\":\"note.bin\",\"object\":\"upload\",\"purpose\":\"user_data\",\"status\":\"pending\"}" }
+
+test "File multipart creation and cursor query round trip against an offline provider" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let made = http.StubRoute.text(.Post, .Exact { path: "/v1/files" }, 200, MediaFileFixture())
+    let listed = http.StubRoute.text(.Get, .Target { target: "/v1/files?after=file%2F0&limit=2&order=asc&purpose=user_data" }, 200, "{\"data\":[${MediaFileFixture()}],\"has_more\":false}")
+    let stub = http.ClientStubConfig.empty().with_route(move made).with_route(move listed)
+    provide { http.Client.Stub(move stub) } {
+        let sample = MediaFile { filename: "note.txt", data: std.bytes.of_str("abc"), contentType: "text/plain" }
+        let file = CreateFile(cfg, move sample, "user_data", .Some(UploadExpiry { anchor: "created_at", seconds: 86400 }))?
+        assert file.id == "file1" && file.byteCount == 3
+        let page = ListFiles(cfg, FileListOptions { after: .Some("file/0"), limit: .Some(2), order: .Some("asc"), purpose: .Some("user_data") })?
+        assert page.data.len() == 1 && page.data[0].filename == "note.txt" && page.hasMore == .Some(false)
+    }
+}
+
+test "File binary retrieval preserves invalid UTF8 and text alias rejects it" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.ok(.Get, .Exact { path: "/v1/files/file1/content" }, 200, http.ClientHeaders.new(), [255,0,129])
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let result = FileContent(cfg, "file1")?
+        assert result.body == [255,0,129]
+        let rejected = try { let _ = RetrieveFileContent(cfg, "file1")?; false } catch { e => e is SdkError.InvalidResponse }
+        assert rejected
+    }
+}
+
+test "Files retrieval deletion and terminal polling handle typed results" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let get = http.StubRoute.text(.Get, .Exact { path: "/v1/files/file1" }, 200, MediaFileFixture())
+    let del = http.StubRoute.text(.Delete, .Exact { path: "/v1/files/file1" }, 200, "{\"object\":\"file\",\"id\":\"file1\",\"deleted\":true}")
+    let stub = http.ClientStubConfig.empty().with_route(move get).with_route(move del)
+    provide { http.Client.Stub(move stub), std.sys.Clock.Live } {
+        assert RetrieveFile(cfg, "file1")?.purpose == "user_data"
+        assert WaitForFileProcessing(cfg, "file1")?.status == "processed"
+        assert DeleteFile(cfg, "file1")?.deleted
+    }
+}
+
+test "Multi part upload creates session parts then completes in order" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let opened = http.StubRoute.text(.Post, .Exact { path: "/v1/uploads" }, 200, MediaUploadFixture())
+    let part = http.StubRoute.text(.Post, .Exact { path: "/v1/uploads/up1/parts" }, 200, "{\"object\":\"upload.part\",\"id\":\"part1\",\"upload_id\":\"up1\",\"created_at\":1}")
+    let done = http.StubRoute.text(.Post, .Exact { path: "/v1/uploads/up1/complete" }, 200, MediaUploadFixture().replace("pending", "completed"))
+    let stub = http.ClientStubConfig.empty().with_route(move opened).with_route(move part).with_route(move done)
+    provide { http.Client.Stub(move stub) } {
+        let f = MediaFile { filename: "note.bin", data: [0,1,127,128,255] }
+        let upload = UploadFileChunked(cfg, f, "user_data", 2)?
+        assert upload.status == "completed"
+    }
+}
+
+test "Cancelled upload and media provenance responses decode real wire fields" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let stop = http.StubRoute.text(.Post, .Exact { path: "/v1/uploads/up1/cancel" }, 200, MediaUploadFixture().replace("pending", "cancelled"))
+    let check = http.StubRoute.text(.Post, .Exact { path: "/v1/content_provenance_checks" }, 200, "{\"created_at\":10,\"object\":\"content_provenance_check\",\"results\":[{\"type\":\"synthid\",\"outcome\":\"not_detected\"}]}")
+    let stub = http.ClientStubConfig.empty().with_route(move stop).with_route(move check)
+    provide { http.Client.Stub(move stub) } {
+        assert CancelUpload(cfg, "up1")?.status == "cancelled"
+        let f = MediaFile { filename: "placeholder.png", data: [1,2,3] }
+        let result = CreateContentProvenanceCheck(cfg, move f)?
+        assert result.results[0].kind == "synthid" && result.results[0].outcome == "not_detected"
+    }
+}
+
+test "Invalid JSON from a successful file route fails as invalid response" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Exact { path: "/v1/files/f" }, 200, "not JSON")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let rejected = provide { http.Client.Stub(move stub) } {
+        try { let _ = RetrieveFile(cfg, "f")?; false } catch { e => e is SdkError.InvalidResponse }
+    }
+    assert rejected
+}
