@@ -1,0 +1,212 @@
+namespace openai
+
+pub struct SdkConfig {
+    pub baseUrl: str = "https://api.openai.com/v1",
+    pub apiKey: str,
+}
+
+@derive(std.Eq, Copy)
+pub enum SdkError {
+    InvalidConfig,
+    InvalidRequest,
+    InvalidResponse,
+    Transport,
+    HttpStatus { status: u16 },
+}
+
+pub struct QueryParam {
+    pub name: str
+    pub value: str
+}
+
+priv fn HexValue(byte: u8) -> u8 fails { SdkError } {
+    if byte >= 48 && byte <= 57 { return byte - 48 }
+    if byte >= 65 && byte <= 70 { return byte - 55 }
+    if byte >= 97 && byte <= 102 { return byte - 87 }
+    fail .InvalidRequest
+}
+
+priv fn ValidateRelativePath(path: str) fails { SdkError } {
+    if !path.starts_with("/") || path.starts_with("//") || path.contains("?") || path.contains("#") || path.contains("\\") {
+        fail .InvalidRequest
+    }
+    let decoded = std.bytes.Bytes.new()
+    let offset: u64 = 0
+    while offset < path.len() {
+        let byte: u8 = path.byte(offset)
+        offset += 1
+        if byte <= 32 || byte >= 127 { fail .InvalidRequest }
+        if byte == 37 {
+            if offset + 1 >= path.len() { fail .InvalidRequest }
+            byte = HexValue(path.byte(offset))? * 16 + HexValue(path.byte(offset + 1))?
+            offset += 2
+            if byte < 32 || byte == 127 || byte == 92 || byte == 37 { fail .InvalidRequest }
+        }
+        decoded.push_byte(byte)
+    }
+    let value = try { decoded.to_str()? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+    if value.starts_with("//") { fail .InvalidRequest }
+    for segment in value.split("/") {
+        if segment == "." || segment == ".." { fail .InvalidRequest }
+    }
+}
+
+priv fn EncodeComponent(value: str) -> str fails { SdkError } {
+    let encoded = std.bytes.Bytes.new()
+    let digits = "0123456789ABCDEF"
+    for offset in 0..value.len() {
+        let byte: u8 = value.byte(offset)
+        if byte < 32 || byte == 127 { fail .InvalidRequest }
+        let unreserved = (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || (byte >= 48 && byte <= 57) || byte == 45 || byte == 46 || byte == 95 || byte == 126
+        if unreserved {
+            encoded.push_byte(byte)
+        } else {
+            encoded.push_byte(37)
+            encoded.push_byte(digits.byte((byte / 16).to_u64()))
+            encoded.push_byte(digits.byte((byte % 16).to_u64()))
+        }
+    }
+    try { encoded.to_str()? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+}
+
+pub fn EncodePathSegment(segment: str) -> str fails { SdkError } {
+    if segment.trim().is_empty() { fail .InvalidRequest }
+    let value = EncodeComponent(segment)?
+    ValidateRelativePath("/$value")?
+    value
+}
+
+pub fn EncodeQueryComponent(value: str) -> str fails { SdkError } {
+    EncodeComponent(value)?
+}
+
+priv fn BuildUrl(config: SdkConfig, path: str, query: Vec<QueryParam>) -> str fails { SdkError } {
+    let base = config.baseUrl
+    if !base.starts_with("https://") || base.len() <= 8 || base.byte(8) == 47 || base.contains("?") || base.contains("#") || base.contains("@") || base.contains("\\") {
+        fail .InvalidConfig
+    }
+    for offset in 0..base.len() {
+        if base.byte(offset) <= 32 || base.byte(offset) == 127 { fail .InvalidConfig }
+    }
+    ValidateRelativePath(path)?
+    let url = base.clone()
+    if base.ends_with("/") { url.push(path[1..path.len()]) } else { url.push(path) }
+    let first = true
+    for param in query {
+        if param.name.is_empty() { fail .InvalidRequest }
+        let name = EncodeQueryComponent(param.name)?
+        let value = EncodeQueryComponent(param.value)?
+        url.push(if first { "?" } else { "&" })
+        url.push(name)
+        url.push("=")
+        url.push(value)
+        first = false
+    }
+    url
+}
+
+pub fn BuildHttpRequest(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>) -> http.ClientRequest fails { SdkError } {
+    let url = BuildUrl(config, path, query)?
+    let request: http.ClientRequest = try {
+        http.ClientRequest.new(method, url).with_bearer(config.apiKey)?.with_header("Accept", "application/json")?
+    } catch { e => { let _ = e; fail SdkError.InvalidConfig } }
+    let populated = match body {
+        .Empty => move request,
+        .Text { data } => request.with_text_body(data),
+        .Json { data } => request.with_json_body(data),
+        .Bytes { data } => request.with_bytes_body(data.clone()),
+    }
+    if contentType is .Some(value) {
+        return try { populated.with_header("Content-Type", value)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+    }
+    populated
+}
+
+pub fn BuildHttpRequestWithHeaders(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>, headers: Vec<QueryParam>) -> http.ClientRequest fails { SdkError } {
+    let request = BuildHttpRequest(config, method, path, query, body, contentType)?
+    for header in headers {
+        let name = std.text.ascii_lower_str(header.name)
+        if name != "openai-beta" && name != "accept" && name != "idempotency-key" && name != "x-client-request-id" && name != "openai-organization" && name != "openai-project" {
+            fail .InvalidRequest
+        }
+        request = try { request.with_header(header.name, header.value)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+    }
+    request
+}
+
+pub fn BuildRequest(config: SdkConfig, path: str, body: str) -> http.ClientRequest fails { SdkError } {
+    BuildHttpRequest(config, http.Method.Post, path, [], .Json { data: body.clone() }, .None)?
+}
+
+pub fn BuildGetRequest(config: SdkConfig, path: str) -> http.ClientRequest fails { SdkError } {
+    BuildHttpRequest(config, http.Method.Get, path, [], .Empty, .None)?
+}
+
+pub fn RequestRaw(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    RequestRawWithHeaders(config, method, path, query, body, contentType, [])?
+}
+
+pub fn RequestRawWithHeaders(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>, headers: Vec<QueryParam>) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let req = BuildHttpRequestWithHeaders(config, method, path, query, body, contentType, headers)?
+    let resp: http.ClientResponse = try { http.Client.execute(req)? }
+        catch { e => { let _ = e; fail SdkError.Transport } }
+    if !resp.is_ok() { fail SdkError.HttpStatus { status: resp.status } }
+    resp
+}
+
+pub fn OpenRaw(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    OpenRawWithHeaders(config, method, path, query, body, contentType, [])?
+}
+
+pub fn OpenRawWithHeaders(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: http.ClientBody, contentType: Option<str>, headers: Vec<QueryParam>) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let req = BuildHttpRequestWithHeaders(config, method, path, query, body, contentType, headers)?
+    let resp: http.OpenedResponse = try { http.Client.open(req)? }
+        catch { e => { let _ = e; fail SdkError.Transport } }
+    if !resp.is_ok() {
+        let (status, _, handle) = http.OpenedResponse.into_parts(move resp)
+        http.Client.close_body(move handle) ?? ()
+        fail SdkError.HttpStatus { status }
+    }
+    move resp
+}
+
+pub fn RequestJsonWithQuery(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: Option<str>) -> str needs { http.Client } fails { SdkError } {
+    RequestJsonWithHeaders(config, method, path, query, body, [])?
+}
+
+pub fn RequestJsonWithHeaders(config: SdkConfig, method: http.Method, path: str, query: Vec<QueryParam>, body: Option<str>, headers: Vec<QueryParam>) -> str needs { http.Client } fails { SdkError } {
+    let payload: http.ClientBody = match body {
+        .None => .Empty,
+        .Some(value) => .Json { data: value.clone() },
+    }
+    let resp = RequestRawWithHeaders(config, method, path, query, payload, .None, headers)?
+    try { resp.text()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+}
+
+pub fn RequestJson(config: SdkConfig, method: http.Method, path: str, body: Option<str>) -> str needs { http.Client } fails { SdkError } {
+    RequestJsonWithQuery(config, method, path, [], body)?
+}
+
+pub fn PostJson(config: SdkConfig, path: str, body: str) -> str needs { http.Client } fails { SdkError } {
+    RequestJson(config, http.Method.Post, path, .Some(body.clone()))?
+}
+
+pub fn GetJson(config: SdkConfig, path: str) -> str needs { http.Client } fails { SdkError } {
+    RequestJson(config, http.Method.Get, path, .None)?
+}
+
+pub fn GetJsonWithQuery(config: SdkConfig, path: str, query: Vec<QueryParam>) -> str needs { http.Client } fails { SdkError } {
+    RequestJsonWithQuery(config, http.Method.Get, path, query, .None)?
+}
+
+pub fn DeleteJson(config: SdkConfig, path: str) -> str needs { http.Client } fails { SdkError } {
+    RequestJson(config, http.Method.Delete, path, .None)?
+}
+
+pub fn PatchJson(config: SdkConfig, path: str, body: str) -> str needs { http.Client } fails { SdkError } {
+    RequestJson(config, http.Method.Patch, path, .Some(body.clone()))?
+}
+
+pub fn PutJson(config: SdkConfig, path: str, body: str) -> str needs { http.Client } fails { SdkError } {
+    RequestJson(config, http.Method.Put, path, .Some(body.clone()))?
+}

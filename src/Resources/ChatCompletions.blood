@@ -1,0 +1,61 @@
+namespace openai
+
+pub fn EncodeChatCompletionRequest(request: ChatCompletionRequest) -> str fails { SdkError } {
+    if request.model.trim().is_empty() || request.messages.is_empty() {
+        fail .InvalidRequest
+    }
+    for message in request.messages {
+        if message.role is .Tool | .Function { fail .InvalidRequest }
+    }
+    if request.maxCompletionTokens is .Some(tokens) && tokens == 0 {
+        fail .InvalidRequest
+    }
+    if request.n is .Some(count) && count == 0 {
+        fail .InvalidRequest
+    }
+    if request.temperature is .Some(value) && !(value >= 0.0 && value <= 2.0) {
+        fail .InvalidRequest
+    }
+    if request.topP is .Some(value) && !(value >= 0.0 && value <= 1.0) {
+        fail .InvalidRequest
+    }
+    std.json.encode(request)
+}
+
+priv fn ValidateChatCompletion(completion: ChatCompletion) fails { SdkError } {
+    if completion.id.is_empty() || completion.model.is_empty() || completion.objectType != "chat.completion" {
+        fail .InvalidResponse
+    }
+    for choice in completion.choices {
+        if !(choice.message.role is .Assistant) || choice.finishReason.is_empty() {
+            fail .InvalidResponse
+        }
+    }
+}
+
+pub fn DecodeChatCompletion(body: str) -> ChatCompletion fails { SdkError } {
+    let completion = try { std.json.decode<ChatCompletion>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    ValidateChatCompletion(completion)?
+    completion
+}
+
+pub fn ChatCompletionChoice.GetOutputText(choice: ChatCompletionChoice) -> str {
+    match choice.message.content {
+        .Some(value) => value.clone(),
+        .None => "",
+    }
+}
+
+pub fn ChatCompletion.GetOutputText(completion: ChatCompletion) -> str {
+    if completion.choices.is_empty() {
+        return ""
+    }
+    completion.choices[0].GetOutputText()
+}
+
+pub fn CreateChatCompletion(config: SdkConfig, request: ChatCompletionRequest) -> ChatCompletion needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionRequest(request)?
+    DecodeChatCompletion(PostJson(config, "/chat/completions", body)?)?
+}

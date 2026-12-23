@@ -1,0 +1,106 @@
+namespace openai
+
+test "Bearer auth and JSON use the Responses endpoint" {
+    let cfg = SdkConfig { apiKey: "testkey", baseUrl: "https://example.test/v1/" }
+    let req = BuildRequest(cfg, "/responses", "{}")?
+    assert req.url == "https://example.test/v1/responses"
+    assert req.method == http.Method.Post
+    assert req.headers.get("Authorization") == .Some("Bearer testkey")
+    assert req.headers.get("Accept") == .Some("application/json")
+    assert req.body == http.ClientBody.Json { data: "{}" }
+}
+
+test "Invalid credentials and unsafe configuration fail before transport" {
+    let cfg = SdkConfig { apiKey: "bad\nkey" }
+    let invalid = try { let _ = BuildRequest(cfg, "/responses", "{}")?; false }
+        catch { e => e is SdkError.InvalidConfig }
+    assert invalid
+    let unsafeBase = SdkConfig { apiKey: "testkey", baseUrl: "http://example.test/v1" }
+    let rejectBase = try { let _ = BuildRequest(unsafeBase, "/responses", "{}")?; false }
+        catch { e => e is SdkError.InvalidConfig }
+    assert rejectBase
+    let safe = SdkConfig { apiKey: "testkey" }
+    let rejectPath = try { let _ = BuildRequest(safe, "//elsewhere", "{}")?; false }
+        catch { e => e is SdkError.InvalidRequest }
+    assert rejectPath
+}
+
+test "PostJson preserves a non success HTTP status" {
+    let cfg = SdkConfig { apiKey: "testkey" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://api.openai.com/v1/responses" }, 429, "rate limit")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let limited = provide { http.Client.Stub(move stub) } {
+        try { let _ = PostJson(cfg, "/responses", "{}")?; false }
+        catch { e => e is SdkError.HttpStatus { status: 429 } }
+    }
+    assert limited
+}
+
+test "GetRequestHasNoBodyAndUsesBearer" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1/", apiKey: "test-token" }
+    let request = BuildGetRequest(config, "/models")?
+    assert request.url == "https://example.test/v1/models"
+    assert request.method == http.Method.Get
+    assert request.body == http.ClientBody.Empty
+    assert request.headers.get("Authorization") == .Some("Bearer test-token")
+}
+
+test "RelativePathRejectsAmbiguousOrEscapedTraversal" {
+    let config = SdkConfig { apiKey: "test-token" }
+    let paths: Vec<str> = ["/models/../sample","/models/./sample","/models/%2E%2e","/models/a%2F..%2Fb","/%2Fexample.test","/models/%2500","/models/%GG","/models/%00","/models/%5c", "/models/a b", "/models/x?query", "/models/x#hash"]
+    for path in paths {
+        let invalid = try BuildGetRequest(config,path)
+        assert invalid is .Err(SdkError.InvalidRequest)
+    }
+    let safe = BuildGetRequest(config,"/models/model..variant")?
+    assert safe.url == "https://api.openai.com/v1/models/model..variant"
+}
+
+test "QueryPreservesDuplicatesAndEncodesReservedCharacters" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let query: Vec<QueryParam> = [QueryParam {name:"after",value:"a+b &c"}, QueryParam {name:"id[]",value:"one"}, QueryParam {name:"id[]",value:"two"}]
+    let request = BuildHttpRequest(config, http.Method.Get, "/items", query, .Empty, .None)?
+    assert request.url == "https://example.test/v1/items?after=a%2Bb%20%26c&id%5B%5D=one&id%5B%5D=two"
+}
+
+test "RequestRawPreservesBinaryAndExplicitContentType" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = BuildHttpRequest(config, http.Method.Put, "/files", [], .Bytes {data:[0,255,10]}, .Some("application/octet-stream"))?
+    assert request.body == http.ClientBody.Bytes {data:[0,255,10]}
+    assert request.headers.get("Content-Type") == .Some("application/octet-stream")
+}
+
+test "OpenRawPassesActualBodyHandleAndClosesNonSuccess" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let good = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/stream" }, 200, "hello")
+    let bad = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/missing" }, 404, "not found")
+    let stub = http.ClientStubConfig.empty().with_route(move good).with_route(move bad)
+    provide { http.Client.Stub(move stub) } {
+        let opened = OpenRaw(config,http.Method.Post,"/stream",[],.Json {data:"{}"},.None)?
+        let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+        defer http.Client.close_body(move handle)?
+        assert status == 200
+        let chunk = http.Client.read_body(mut handle,16)?
+        assert chunk.data == std.bytes.of_str("hello")
+        let missing = try {
+            let denied = OpenRaw(config,http.Method.Get,"/missing",[],.Empty,.None)?
+            let (_, _, extra) = http.OpenedResponse.into_parts(move denied)
+            http.Client.close_body(move extra)?
+            false
+        } catch { openai.SdkError.HttpStatus {status} => status == 404, _ => ? }
+        assert missing
+        assert http.ClientStubCtrl.open_body_count() == 1
+    }
+}
+
+test "SafeHeadersPreserveAuthAndRejectOverrides" {
+    let config = SdkConfig { apiKey: "test-token" }
+    let request = BuildHttpRequestWithHeaders(config,http.Method.Get,"/items",[],.Empty,.None,[QueryParam {name:"OpenAI-Beta",value:"assistants=v2"},QueryParam {name:"Accept",value:"text/event-stream"}])?
+    assert request.headers.get("openai-beta") == .Some("assistants=v2")
+    assert request.headers.get("Accept") == .Some("text/event-stream")
+    assert request.headers.get("Authorization") == .Some("Bearer test-token")
+    let blocked = try BuildHttpRequestWithHeaders(config,http.Method.Get,"/items",[],.Empty,.None,[QueryParam {name:"aUtHoRiZaTiOn",value:"Bearer changed"}])
+    let injected = try BuildHttpRequestWithHeaders(config,http.Method.Get,"/items",[],.Empty,.None,[QueryParam {name:"OpenAI-Beta",value:"x\r\nAuthorization: y"}])
+    assert blocked is .Err(SdkError.InvalidRequest)
+    assert injected is .Err(SdkError.InvalidRequest)
+}

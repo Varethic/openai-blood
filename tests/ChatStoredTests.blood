@@ -1,0 +1,91 @@
+namespace openai
+
+test "RetrieveChatCompletionUsesGet" {
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/chat/completions/chatcmpl_fixture" }, 200, r#"{"id":"chatcmpl_fixture","object":"chat.completion","created":1,"model":"test-model","choices":[]}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let result = provide { http.Client.Stub(move stub) } {
+        RetrieveChatCompletion(config, "chatcmpl_fixture")?
+    }
+    assert result.id == "chatcmpl_fixture"
+}
+
+test "UpdateChatCompletionPreservesMetadataAndNull" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions/chatcmpl_fixture" }, 200, r#"{"id":"chatcmpl_fixture","object":"chat.completion","created":1,"model":"test-model","choices":[],"metadata":{"topic":"test"}}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let metadata = Map.new<str, str>()
+    metadata.insert("topic", "test")
+    let request = ChatCompletionUpdateRequest { metadata: .Some(move metadata) }
+    let result = provide { http.Client.Stub(move stub) } {
+        let reply = UpdateChatCompletion(config, "chatcmpl_fixture", request)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].body == http.ClientBody.Json { data: r#"{"metadata":{"topic":"test"}}"# }
+        reply
+    }
+    assert result.metadata.is_some()
+    assert EncodeChatCompletionUpdate(ChatCompletionUpdateRequest { metadata: .None })? == r#"{"metadata":null}"#
+}
+
+test "ListChatCompletionsPreservesFiltersAndCursor" {
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/chat/completions?after=old&limit=2&order=desc&model=test-model&metadata%5Btopic%5D=sample%20value" }, 200, r#"{"object":"list","data":[{"id":"chatcmpl_fixture","object":"chat.completion","created":1,"model":"test-model","choices":[]}],"first_id":"chatcmpl_fixture","last_id":"chatcmpl_fixture","has_more":true}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let metadata = Map.new<str, str>()
+    metadata.insert("topic", "sample value")
+    let request = ChatCompletionListRequest { after: .Some("old"), limit: .Some(2), order: .Some(.Descending), model: .Some("test-model"), metadata: .Some(move metadata) }
+    let page = provide { http.Client.Stub(move stub) } {
+        ListChatCompletions(config, request)?
+    }
+    assert page.data.len() == 1
+    assert page.hasMore
+    assert page.GetNextAfter() == .Some("chatcmpl_fixture")
+}
+
+test "DeleteChatCompletionUsesDelete" {
+    let route = http.StubRoute.text(http.Method.Delete, .Url { url: "https://example.test/v1/chat/completions/chatcmpl_fixture" }, 200, r#"{"id":"chatcmpl_fixture","object":"chat.completion.deleted","deleted":true}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let result = provide { http.Client.Stub(move stub) } {
+        DeleteChatCompletion(config, "chatcmpl_fixture")?
+    }
+    assert result.id == "chatcmpl_fixture"
+    assert result.deleted
+}
+
+test "ListChatCompletionMessagesPreservesRoles" {
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/chat/completions/chatcmpl_fixture/messages?limit=2&order=asc" }, 200, r#"{"object":"list","data":[{"id":"msg_fixture1","role":"user","content":"Hi","name":null,"content_parts":null},{"id":"msg_fixture2","role":"tool","content":"result","content_parts":[{"type":"text","text":"result"}]}],"first_id":"msg_fixture1","last_id":"msg_fixture2","has_more":false}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let page = provide { http.Client.Stub(move stub) } {
+        ListChatCompletionMessages(config, "chatcmpl_fixture", ChatMessageListRequest { limit: .Some(2), order: .Some(.Ascending) })?
+    }
+    assert page.data.len() == 2
+    assert page.data[0].role is .User
+    assert page.data[1].role is .Tool
+    assert page.data[1].contentParts.is_some()
+    assert page.GetNextAfter().is_none()
+}
+
+test "StoredChatRejectsInvalidIdAndPageLimitsBeforeTransport" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let stub = http.ClientStubConfig.empty()
+    let result = provide { http.Client.Stub(move stub) } {
+        let badId = try RetrieveChatCompletion(config, "..")
+        let badLimit = try ListChatCompletions(config, ChatCompletionListRequest { limit: .Some(0) })
+        assert badId is .Err(SdkError.InvalidRequest)
+        assert badLimit is .Err(SdkError.InvalidRequest)
+        http.ClientStubCtrl.request_count()
+    }
+    assert result == 0
+}
+
+test "DecodeStoredChatRejectsInvalidListAndDeletedObjects" {
+    let badPage = try DecodeChatCompletionList(r#"{"object":"wrong","data":[]}"#)
+    let badMessage = try DecodeChatStoredMessageList(r#"{"object":"list","data":[{"id":"","role":"user"}]}"#)
+    let badDelete = try DecodeChatCompletionDeleted(r#"{"id":"chatcmpl_fixture","object":"wrong","deleted":true}"#)
+    assert badPage is .Err(SdkError.InvalidResponse)
+    assert badMessage is .Err(SdkError.InvalidResponse)
+    assert badDelete is .Err(SdkError.InvalidResponse)
+}

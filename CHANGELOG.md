@@ -1,0 +1,45 @@
+# Changelog
+
+This file records noteworthy SDK changes. A version tag identifies a tested
+development milestone; it does not establish production readiness or official
+OpenAI SDK parity.
+
+## [0.1.0] - 2026-12-24
+
+### Added
+
+- Initial Blood-native SDK package in the openai namespace and an injected HTTP
+  client, with HTTPS endpoint validation, bearer header authentication, typed
+  errors, ordered query parameters, safe path encoding, GET/POST/PUT/PATCH/DELETE,
+  explicit allowlisted headers, buffered raw bodies, and streamed body handles.
+- Typed Models operations: list, retrieve and delete, with URL segment encoding,
+  object validation and mock-backed route tests.
+- Chat Completions HTTP operations: create, retrieve, update, list, delete and
+  list messages. Text-input convenience types, stored objects, usage and output
+  text extraction, plus explicit page-query support.
+- Non-streaming text-input Responses baseline, typed request/response wire
+  models, usage decoding and ordered output-text extraction.
+- Organized source/model/resource directories, compiler pin and lock file,
+  isolated unit/integration/resource tests, external consumer example, and
+  architecture, compatibility, contribution and security guidance.
+- Apache 2.0 license, independent-project attribution and Blood dependency
+  notices.
+
+### Verified
+
+- Pinned Blood 0.0.20 and Clang 19.1.7, Linux x86-64: 42/42 SDK offline tests,
+  2/2 independent external-consumer tests, type/ownership check passed.
+- Lint exited 0; 28 advisories are in fetched upstream packages, none in
+  the SDK. Windows source/manifest bytes were compared against tested files.
+- Separate one-off Responses smoke through the SDK and an injected trusted TLS
+  adapter previously returned OK; native Blood TLS was not used.
+
+### Limitations
+
+- Experimental developer milestone, not full openai-python parity. Chat/Responses
+  typed convenience models cover subsets of wire schemas; the broader API,
+  streaming event iteration, asynchronous/Python helpers and automatic pagination
+  are not yet equivalent to the official Python SDK.
+- Native Windows compiler execution remains unverified.
+- Blood is pre-alpha; its TLS and cryptography are unaudited. Do not use native
+  Blood TLS with production credentials.

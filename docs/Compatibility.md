@@ -1,0 +1,25 @@
+# Blood compatibility
+
+This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pins the matching first-party HTTP package and its transitive dependencies to Blood commit aca318dd3399d2e5fd63f1c4ac201eb34419c615. Both are version-control inputs, not caches. The root package manifest is intentionally free of root-only toolchain settings so the SDK can also be used as a workspace member.
+
+## What's coupled
+
+| SDK location | Upstream contracts used | Verification |
+| --- | --- | --- |
+| src/Core/Core.blood | http.ClientRequest.new, with_bearer, with_header, with_json_body, with_bytes_body, with_text_body; http.Client.execute/open/read_body/close_body; http.ClientResponse.status, is_ok, text; OpenedResponse.into_parts; std.bytes.Bytes, std.text.ascii_lower_str | CoreTests covers bearer and Accept headers, JSON encoding, URL construction, invalid configuration, path/query escaping, safe extra headers, raw bodies, body handles, and HTTP error mapping. |
+| src/Models, src/Resources | std.Json derive and wire attributes, std.json.encode and decode, str and Vec operations, language ownership/effects | See Models.md, ChatCompletions.md, Responses.md and corresponding tests. |
+| Tests | http.Client.Stub, http.StubRoute.text, http.ClientStubConfig.empty, with_route, HTTP method variants, ClientStubCtrl inspection, and mock URL matching | Tests must never contact a live provider. |
+| Workspace and consumers | .Blood resolution, transitive capability grants, package.lock, workspace toolchain pin, public symbols in namespace openai | Validate a separate consumer package calling openai.EncodeResponseRequest and openai.DecodeResponse. |
+
+## For each upstream release
+
+1. Review the official release notes, UPGRADE.md and api-diff.txt where provided, and reread the release's Blood skill. Compare compiler/stdlib, each public symbol above, package API changes, test discovery, and wire-format behavior.
+2. In a separate development branch, install the checksum-verified toolchain and run `blood toolchain use <version>` and `blood pkg lock`. Inspect the diff for changed package revisions and capability grants before accepting it. Do not copy a newer lock into an older SDK without running the checks.
+3. Run `blood test --list`, `blood test`, `blood check`, `blood lint`, and a separate consumer smoke test. Track the number discovered as well as passes; do not waive regressions or approve a new upstream advisory without review.
+4. Update implementation and regression tests for changed APIs. Record the exact tested version, OS/toolchain, outstanding limits and outcome before claiming support. Keep local changes reviewable. Do not auto-push, publish, deploy or advance the production branch.
+
+## Verified baseline
+
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 42/42 SDK tests, 2/2 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+
+[Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)

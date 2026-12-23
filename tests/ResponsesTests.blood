@@ -1,0 +1,79 @@
+namespace openai
+
+test "EncodeResponseRequestOmitsOptionalFields" {
+    let body = EncodeResponseRequest(ResponseRequest { model: "test-model", input: "Say \"hello\"\n日本語" })?
+    assert body == r#"{"model":"test-model","input":"Say \"hello\"\n日本語"}"#
+}
+
+test "EncodeResponseRequestMapsWireFields" {
+    let body = EncodeResponseRequest(ResponseRequest {
+        model: "test-model",
+        input: "prompt",
+        instructions: .Some("Be concise"),
+        maxOutputTokens: .Some(64),
+        store: .Some(false),
+    })?
+    assert body.contains(r#""instructions":"Be concise""#)
+    assert body.contains(r#""max_output_tokens":64"#)
+    assert body.contains(r#""store":false"#)
+}
+
+test "EncodeResponseRequestRejectsInvalidModelAndInput" {
+    let badModel = try EncodeResponseRequest(ResponseRequest { model: " ", input: "prompt" })
+    let badInput = try EncodeResponseRequest(ResponseRequest { model: "test-model", input: "" })
+    let badTokens = try EncodeResponseRequest(ResponseRequest { model: "test-model", input: "prompt", maxOutputTokens: .Some(0) })
+    assert badModel is .Err(SdkError.InvalidRequest)
+    assert badInput is .Err(SdkError.InvalidRequest)
+    assert badTokens is .Err(SdkError.InvalidRequest)
+}
+
+test "DecodeResponseExtractsTextAndUsage" {
+    let response = DecodeResponse(r#"{"id":"resp_test","object":"response","model":"test-model","status":"completed","output":[{"type":"reasoning","id":"rs_test","summary":[]},{"type":"message","id":"msg_test","role":"assistant","content":[{"type":"output_text","text":"Hello","annotations":[]},{"type":"refusal","refusal":"No"},{"type":"output_text","text":" world"}]}],"usage":{"input_tokens":5,"output_tokens":2,"total_tokens":7},"future_field":true}"#)?
+    assert response.id == "resp_test"
+    assert (response.status ?? "") == "completed"
+    assert response.GetOutputText() == "Hello world"
+    assert response.usage.is_some()
+    if response.usage is .Some(usage) {
+        assert usage.totalTokens == 7
+        assert usage.inputTokens == 5
+        assert usage.outputTokens == 2
+    }
+}
+
+test "DecodeResponseAllowsAbsentUsageAndNoText" {
+    let response = DecodeResponse(r#"{"id":"resp_test","object":"response","model":"test-model","output":[{"type":"function_call","name":"GetWeather","arguments":"{}"}]}"#)?
+    assert response.usage.is_none()
+    assert response.GetOutputText() == ""
+}
+
+test "DecodeResponseRejectsMalformedAndWrongObject" {
+    let malformed = try DecodeResponse("{")
+    let missing = try DecodeResponse(r#"{"id":"missing","model":"test"}"#)
+    let wrongObject = try DecodeResponse(r#"{"id":"resp_test","object":"error","model":"test-model","output":[]}"#)
+    assert malformed is .Err(SdkError.InvalidResponse)
+    assert missing is .Err(SdkError.InvalidResponse)
+    assert wrongObject is .Err(SdkError.InvalidResponse)
+}
+
+test "CreateResponseUsesMockTransport" {
+    let route: http.StubRoute = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/responses" }, 200, r#"{"id":"resp_mock","object":"response","model":"test-model","output":[{"type":"message","content":[{"type":"output_text","text":"mock output"}]}]}"#)
+    let stub: http.ClientStubConfig = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ResponseRequest { model: "test-model", input: "mock prompt" }
+    let response: Response = provide { http.Client.Stub(move stub) } {
+        CreateResponse(config, request)?
+    }
+    assert response.id == "resp_mock"
+    assert response.GetOutputText() == "mock output"
+}
+
+test "CreateResponsePropagatesMalformedResponse" {
+    let route: http.StubRoute = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/responses" }, 200, "{")
+    let stub: http.ClientStubConfig = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ResponseRequest { model: "test-model", input: "mock prompt" }
+    let response = try {
+        provide { http.Client.Stub(move stub) } { CreateResponse(config, request)? }
+    }
+    assert response is .Err(SdkError.InvalidResponse)
+}

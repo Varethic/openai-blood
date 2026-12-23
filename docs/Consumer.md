@@ -1,0 +1,77 @@
+# Consuming openai-blood
+
+Blood references public symbols through their namespaces, not file imports. The
+package name and exported namespace are both `openai`. The following
+was exercised using a separate consumer package in a local workspace with
+Blood 0.0.20 on Linux.
+
+Start with the SDK checkout in a directory called `sdk` next to the
+consumer directory:
+
+```text
+Workspace/
+  workspace.blood
+  sdk/
+    package.blood
+    src/
+  consumer/
+    package.blood
+    Consumer.blood
+```
+
+Use this workspace manifest (the grants below are the Blood HTTP package's
+transitive capability requirements):
+
+```blood
+Workspace {
+    members: ["sdk", "consumer"]
+    toolchain: "0.0.20"
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] },
+        Grant { via: ["http", "tls"], caps: [.Fs] },
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] },
+    ]
+}
+```
+
+In `consumer/package.blood`:
+
+```blood
+Package {
+    name: "consumer"
+    deps: [
+        Dep {
+            name: "openai",
+            source: .Path { path: "../sdk" },
+            caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler],
+        },
+    ]
+}
+```
+
+A consumer test in `consumer/Consumer.blood` can use the SDK's public
+offline codec functions without a live HTTP connection:
+
+```blood
+namespace consumer
+
+test "ExternalPackageCallsOpenai" {
+    let request = openai.ResponseRequest { model: "example-model", input: "Hello" }
+    let body = openai.EncodeResponseRequest(request)?
+    assert body.contains(r#""model":"example-model""#)
+    let reply = openai.DecodeResponse(r#"{"id":"resp_mock","object":"response","model":"example-model","output":[]}"#)?
+    assert reply.id == "resp_mock"
+}
+```
+
+Run from the workspace root:
+
+```sh
+blood pkg lock
+blood test -k ExternalPackageCallsOpenai
+```
+
+For the mocked HTTP effect and a typed request to the Responses endpoint, see
+[Responses.md](Responses.md). This prototype is not suitable for production or
+real credentials while Blood's TLS implementation remains unaudited. There is
+no published or tagged package release yet; the example uses a local checkout.

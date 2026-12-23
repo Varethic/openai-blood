@@ -1,0 +1,38 @@
+namespace openai
+
+priv fn ValidateModel(model: Model) fails { SdkError } {
+    if model.id.trim().is_empty() || model.objectType != "model" { fail .InvalidResponse }
+}
+
+pub fn DecodeModel(body: str) -> Model fails { SdkError } {
+    let model = try { std.json.decode<Model>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    ValidateModel(model)?
+    model
+}
+
+pub fn DecodeModelList(body: str) -> ModelList fails { SdkError } {
+    let models = try { std.json.decode<ModelList>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if models.objectType != "list" { fail .InvalidResponse }
+    for model in models.data { ValidateModel(model)? }
+    models
+}
+
+pub fn ListModels(config: SdkConfig) -> ModelList needs { http.Client } fails { SdkError } {
+    DecodeModelList(GetJson(config, "/models")?)?
+}
+
+pub fn RetrieveModel(config: SdkConfig, modelId: str) -> Model needs { http.Client } fails { SdkError } {
+    let segment = EncodePathSegment(modelId)?
+    DecodeModel(GetJson(config, "/models/$segment")?)?
+}
+
+pub fn DecodeModelDeleted(body: str) -> ModelDeleted fails { SdkError } {
+    let result = try { std.json.decode<ModelDeleted>(body)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+    if result.id.trim().is_empty() || result.objectType != "model" { fail .InvalidResponse }
+    result
+}
+
+pub fn DeleteModel(config: SdkConfig, modelId: str) -> ModelDeleted needs { http.Client } fails { SdkError } {
+    let segment = EncodePathSegment(modelId)?
+    DecodeModelDeleted(DeleteJson(config, "/models/$segment")?)?
+}

@@ -1,0 +1,113 @@
+namespace openai
+
+test "DecodeModelMapsWireFields" {
+    let model = DecodeModel(r#"{"id":"owner/model","object":"model","created":1700000000,"owned_by":"owner","shutdown_date":"2027-01-01","unknown":true}"#)?
+    assert model.id == "owner/model"
+    assert model.created == 1700000000
+    assert model.ownedBy == "owner"
+    assert model.objectType == "model"
+    assert model.shutdownDate == .Some("2027-01-01")
+}
+
+test "DecodeModelListSupportsEmptyListAndNullShutdownDate" {
+    let empty = DecodeModelList(r#"{"object":"list","data":[]}"#)?
+    assert empty.data.is_empty()
+    let list = DecodeModelList(r#"{"object":"list","data":[{"id":"model","object":"model","created":1,"owned_by":"owner","shutdown_date":null}]}"#)?
+    assert list.data.len() == 1
+    assert list.data[0].shutdownDate.is_none()
+}
+
+test "DecodeModelsRejectsMalformedOrWrongObject" {
+    let broken = try DecodeModel("{")
+    let bad = try DecodeModel(r#"{"id":"x","object":"list","created":4,"owned_by":"owner"}"#)
+    let missing = try DecodeModel(r#"{"id":"x","object":"model","owned_by":"owner"}"#)
+    let badList = try DecodeModelList(r#"{"object":"model","data":[]}"#)
+    let badMember = try DecodeModelList(r#"{"object":"list","data":[{"id":"","object":"model","created":4,"owned_by":"owner"}]}"#)
+    assert broken is .Err(SdkError.InvalidResponse)
+    assert bad is .Err(SdkError.InvalidResponse)
+    assert missing is .Err(SdkError.InvalidResponse)
+    assert badList is .Err(SdkError.InvalidResponse)
+    assert badMember is .Err(SdkError.InvalidResponse)
+}
+
+test "ListModelsCallsAuthenticatedGet" {
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/models" }, 200, r#"{"object":"list","data":[{"id":"example","object":"model","created":1,"owned_by":"owner"}]}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    provide { http.Client.Stub(move stub) } {
+        let list = ListModels(config)?
+        assert list.data.len() == 1
+        assert list.data[0].id == "example"
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1
+        assert requests[0].method == http.Method.Get
+        assert requests[0].headers.get("Authorization") == .Some("Bearer test-token")
+        assert requests[0].headers.get("Accept") == .Some("application/json")
+        assert requests[0].body == http.ClientBody.Empty
+    }
+}
+
+test "RetrieveModelEncodesReservedAndUnicodeId" {
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/models/team%2Fmodel%20%C3%A9%3F%23" }, 200, r#"{"id":"team/model é?#","object":"model","created":5,"owned_by":"team"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1/", apiKey: "test-token" }
+    provide { http.Client.Stub(move stub) } {
+        let model = RetrieveModel(config,"team/model é?#")?
+        assert model.id == "team/model é?#"
+        assert http.ClientStubCtrl.request_count() == 1
+    }
+}
+
+test "RetrieveModelRejectsTraversalBeforeTransport" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let stub = http.ClientStubConfig.empty()
+    provide { http.Client.Stub(move stub) } {
+        let empty = try RetrieveModel(config,"")
+        let relative = try RetrieveModel(config,"../secret")
+        let encoded = try RetrieveModel(config,"%2e%2e")
+        let controls = try RetrieveModel(config,"model\n")
+        let slashes = try RetrieveModel(config,"\\windows")
+        assert empty is .Err(SdkError.InvalidRequest)
+        assert relative is .Err(SdkError.InvalidRequest)
+        assert encoded is .Err(SdkError.InvalidRequest)
+        assert controls is .Err(SdkError.InvalidRequest)
+        assert slashes is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "RetrieveModelPreservesHttpStatusAndMalformedResponse" {
+    let missing = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/models/missing" }, 404, r#"{"error":{"message":"not found"}}"#)
+    let bad = http.StubRoute.text(http.Method.Get, .Url { url: "https://example.test/v1/models/bad" }, 200, "invalid JSON")
+    let stub = http.ClientStubConfig.empty().with_route(move missing).with_route(move bad)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    provide { http.Client.Stub(move stub) } {
+        let notFound = try RetrieveModel(config,"missing")
+        let invalid = try RetrieveModel(config,"bad")
+        assert notFound is .Err(SdkError.HttpStatus { status: 404 })
+        assert invalid is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "DeleteModelCallsDeleteAndDecodesResult" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let route = http.StubRoute.text(http.Method.Delete, .Url { url: "https://example.test/v1/models/ft%3Aexample" }, 200, r#"{"id":"ft:example","object":"model","deleted":true}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let result = DeleteModel(config,"ft:example")?
+        assert result.deleted
+        assert result.id == "ft:example"
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1
+        assert requests[0].body == http.ClientBody.Empty
+        assert requests[0].method == http.Method.Delete
+    }
+}
+
+test "DeleteModelRejectsWrongObjectOrMissingBoolean" {
+    let wrong = try DecodeModelDeleted(r#"{"id":"x","object":"list","deleted":true}"#)
+    let missing = try DecodeModelDeleted(r#"{"id":"x","object":"model"}"#)
+    assert wrong is .Err(SdkError.InvalidResponse)
+    assert missing is .Err(SdkError.InvalidResponse)
+}

@@ -1,0 +1,117 @@
+namespace openai
+
+priv fn ChatCompletionPath(completionId: str) -> str fails { SdkError } {
+    let encoded = EncodePathSegment(completionId)?
+    "/chat/completions/$encoded"
+}
+
+priv fn ChatPageQuery(after: Option<str>, limit: Option<u64>, order: Option<ChatSortOrder>) -> Vec<QueryParam> fails { SdkError } {
+    let query: Vec<QueryParam> = []
+    if after is .Some(value) {
+        if value.is_empty() { fail .InvalidRequest }
+        query.push(QueryParam { name: "after", value: value.clone() })
+    }
+    if limit is .Some(value) {
+        if value == 0 { fail .InvalidRequest }
+        query.push(QueryParam { name: "limit", value: std.text.show(value) })
+    }
+    if order is .Some(value) {
+        let wire: str = match value {
+            .Ascending => "asc",
+            .Descending => "desc",
+        }
+        query.push(QueryParam { name: "order", value: wire })
+    }
+    query
+}
+
+pub fn BuildChatCompletionListQuery(request: ChatCompletionListRequest) -> Vec<QueryParam> fails { SdkError } {
+    let query = ChatPageQuery(request.after, request.limit, request.order)?
+    if request.model is .Some(value) {
+        if value.trim().is_empty() { fail .InvalidRequest }
+        query.push(QueryParam { name: "model", value: value.clone() })
+    }
+    if request.metadata is .Some(metadata) {
+        for key in metadata.keys_view() {
+            if key.is_empty() { fail .InvalidRequest }
+            let value = metadata.lookup(key) ?? ""
+            query.push(QueryParam { name: "metadata[$key]", value })
+        }
+    }
+    query
+}
+
+pub fn EncodeChatCompletionUpdate(request: ChatCompletionUpdateRequest) -> str fails { SdkError } {
+    if request.metadata is .Some(metadata) && metadata.len() > 16 {
+        fail .InvalidRequest
+    }
+    std.json.encode(request)
+}
+
+pub fn DecodeChatCompletionList(body: str) -> ChatCompletionList fails { SdkError } {
+    let page = try { std.json.decode<ChatCompletionList>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    if page.objectType != "list" { fail .InvalidResponse }
+    for completion in page.data {
+        ValidateChatCompletion(completion)?
+    }
+    page
+}
+
+pub fn DecodeChatStoredMessageList(body: str) -> ChatStoredMessageList fails { SdkError } {
+    let page = try { std.json.decode<ChatStoredMessageList>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    if page.objectType != "list" { fail .InvalidResponse }
+    for message in page.data {
+        if message.id.is_empty() { fail .InvalidResponse }
+    }
+    page
+}
+
+pub fn DecodeChatCompletionDeleted(body: str) -> ChatCompletionDeleted fails { SdkError } {
+    let result = try { std.json.decode<ChatCompletionDeleted>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    if result.id.is_empty() || result.objectType != "chat.completion.deleted" {
+        fail .InvalidResponse
+    }
+    result
+}
+
+pub fn ChatCompletionList.GetNextAfter(page: ChatCompletionList) -> Option<str> {
+    if !page.hasMore || page.data.is_empty() { return .None }
+    if page.lastId is .Some(value) { return .Some(value.clone()) }
+    .Some(page.data[page.data.len() - 1].id.clone())
+}
+
+pub fn ChatStoredMessageList.GetNextAfter(page: ChatStoredMessageList) -> Option<str> {
+    if !page.hasMore || page.data.is_empty() { return .None }
+    if page.lastId is .Some(value) { return .Some(value.clone()) }
+    .Some(page.data[page.data.len() - 1].id.clone())
+}
+
+pub fn RetrieveChatCompletion(config: SdkConfig, completionId: str) -> ChatCompletion needs { http.Client } fails { SdkError } {
+    DecodeChatCompletion(GetJson(config, ChatCompletionPath(completionId)?)?)?
+}
+
+pub fn UpdateChatCompletion(config: SdkConfig, completionId: str, request: ChatCompletionUpdateRequest) -> ChatCompletion needs { http.Client } fails { SdkError } {
+    let body = EncodeChatCompletionUpdate(request)?
+    DecodeChatCompletion(PostJson(config, ChatCompletionPath(completionId)?, body)?)?
+}
+
+pub fn ListChatCompletions(config: SdkConfig, request: ChatCompletionListRequest) -> ChatCompletionList needs { http.Client } fails { SdkError } {
+    let query = BuildChatCompletionListQuery(request)?
+    DecodeChatCompletionList(GetJsonWithQuery(config, "/chat/completions", query)?)?
+}
+
+pub fn DeleteChatCompletion(config: SdkConfig, completionId: str) -> ChatCompletionDeleted needs { http.Client } fails { SdkError } {
+    DecodeChatCompletionDeleted(DeleteJson(config, ChatCompletionPath(completionId)?)?)?
+}
+
+pub fn ListChatCompletionMessages(config: SdkConfig, completionId: str, request: ChatMessageListRequest) -> ChatStoredMessageList needs { http.Client } fails { SdkError } {
+    let path = ChatCompletionPath(completionId)?
+    let query = ChatPageQuery(request.after, request.limit, request.order)?
+    DecodeChatStoredMessageList(GetJsonWithQuery(config, "$path/messages", query)?)?
+}

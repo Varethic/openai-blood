@@ -1,0 +1,40 @@
+namespace openai
+
+pub fn EncodeResponseRequest(request: ResponseRequest) -> str fails { SdkError } {
+    if request.model.trim().is_empty() || request.input.is_empty() {
+        fail .InvalidRequest
+    }
+    if request.maxOutputTokens is .Some(tokens) && tokens == 0 {
+        fail .InvalidRequest
+    }
+    std.json.encode(request)
+}
+
+pub fn DecodeResponse(body: str) -> Response fails { SdkError } {
+    let response = try { std.json.decode<Response>(body)? } catch {
+        std.json.Bad { .. } => fail SdkError.InvalidResponse
+    }
+    if response.id.is_empty() || response.model.is_empty() || response.objectType != "response" {
+        fail .InvalidResponse
+    }
+    response
+}
+
+pub fn Response.GetOutputText(response: Response) -> str {
+    let output: str = ""
+    for item in response.output {
+        if item.kind == "message" {
+            for part in item.content {
+                if part.kind == "output_text" && part.text is .Some(value) {
+                    output.push(value)
+                }
+            }
+        }
+    }
+    output
+}
+
+pub fn CreateResponse(config: SdkConfig, request: ResponseRequest) -> Response needs { http.Client } fails { SdkError } {
+    let body = EncodeResponseRequest(request)?
+    DecodeResponse(PostJson(config, "/responses", body)?)?
+}

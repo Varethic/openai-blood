@@ -1,0 +1,129 @@
+namespace openai
+
+test "EncodeChatCompletionRequestMapsRolesAndOmitsSettings" {
+    let request = ChatCompletionRequest {
+        model: "test-model",
+        messages: [
+            ChatMessage { role: .System, content: "Be concise" },
+            ChatMessage { role: .Developer, content: "Follow instructions" },
+            ChatMessage { role: .User, content: "Say \"hello\"\nplease" },
+            ChatMessage { role: .Assistant, content: "Hello" },
+        ],
+    }
+    let body = EncodeChatCompletionRequest(request)?
+    assert body == r#"{"model":"test-model","messages":[{"role":"system","content":"Be concise"},{"role":"developer","content":"Follow instructions"},{"role":"user","content":"Say \"hello\"\nplease"},{"role":"assistant","content":"Hello"}]}"#
+}
+
+test "EncodeChatCompletionRequestMapsSettings" {
+    let request = ChatCompletionRequest {
+        model: "test-model",
+        messages: [ChatMessage { role: .User, content: "Hi" }],
+        maxCompletionTokens: .Some(64),
+        temperature: .Some(0.5),
+        topP: .Some(0.8),
+        n: .Some(2),
+        store: .Some(false),
+    }
+    let body = EncodeChatCompletionRequest(request)?
+    assert body.contains(r#""max_completion_tokens":64"#)
+    assert body.contains(r#""temperature":0.5"#)
+    assert body.contains(r#""top_p":0.8"#)
+    assert body.contains(r#""n":2"#)
+    assert body.contains(r#""store":false"#)
+    assert !body.contains("stream")
+}
+
+test "EncodeChatCompletionRequestRejectsInvalidInputs" {
+    let messages: Vec<ChatMessage> = [ChatMessage { role: .User, content: "Hi" }]
+    let model = try EncodeChatCompletionRequest(ChatCompletionRequest { model: " ", messages: messages.clone() })
+    let missing = try EncodeChatCompletionRequest(ChatCompletionRequest { model: "test-model", messages: [] })
+    let tokens = try EncodeChatCompletionRequest(ChatCompletionRequest { model: "test-model", messages: messages.clone(), maxCompletionTokens: .Some(0) })
+    let count = try EncodeChatCompletionRequest(ChatCompletionRequest { model: "test-model", messages: messages.clone(), n: .Some(0) })
+    let temperature = try EncodeChatCompletionRequest(ChatCompletionRequest { model: "test-model", messages: messages.clone(), temperature: .Some(2.1) })
+    let topP = try EncodeChatCompletionRequest(ChatCompletionRequest { model: "test-model", messages: messages.clone(), topP: .Some(-0.1) })
+    assert model is .Err(SdkError.InvalidRequest)
+    assert missing is .Err(SdkError.InvalidRequest)
+    assert tokens is .Err(SdkError.InvalidRequest)
+    assert count is .Err(SdkError.InvalidRequest)
+    assert temperature is .Err(SdkError.InvalidRequest)
+    assert topP is .Err(SdkError.InvalidRequest)
+}
+
+test "DecodeChatCompletionKeepsChoicesAndTokenUsage" {
+    let completion = DecodeChatCompletion(r#"{"id":"chatcmpl_fixture","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"First","refusal":null,"annotations":[]},"finish_reason":"stop","logprobs":null},{"index":1,"message":{"role":"assistant","content":"Second"},"finish_reason":"length"}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6},"provider_field":true}"#)?
+    assert completion.id == "chatcmpl_fixture"
+    assert completion.created == 1
+    assert completion.choices.len() == 2
+    assert completion.GetOutputText() == "First"
+    assert completion.choices[1].GetOutputText() == "Second"
+    assert completion.choices[1].index == 1
+    assert completion.choices[1].finishReason == "length"
+    assert completion.usage.is_some()
+    if completion.usage is .Some(usage) {
+        assert usage.promptTokens == 4
+        assert usage.completionTokens == 2
+        assert usage.totalTokens == 6
+    }
+}
+
+test "DecodeChatCompletionAllowsRefusalAndAbsentUsage" {
+    let completion = DecodeChatCompletion(r#"{"id":"chatcmpl_fixture","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":null,"refusal":"Unable to help"},"finish_reason":"content_filter"}]}"#)?
+    assert completion.GetOutputText() == ""
+    assert completion.choices[0].message.refusal == .Some("Unable to help")
+    assert completion.usage.is_none()
+    let empty = DecodeChatCompletion(r#"{"id":"chatcmpl_fixture","object":"chat.completion","created":1,"model":"test-model","choices":[],"usage":null}"#)?
+    assert empty.GetOutputText() == ""
+}
+
+test "DecodeChatCompletionRejectsInvalidResponse" {
+    let malformed = try DecodeChatCompletion("{")
+    let missing = try DecodeChatCompletion(r#"{"id":"chatcmpl_fixture","created":1}"#)
+    let wrongObject = try DecodeChatCompletion(r#"{"id":"chatcmpl_fixture","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[]}"#)
+    let wrongRole = try DecodeChatCompletion(r#"{"id":"chatcmpl_fixture","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"user","content":"bad role"},"finish_reason":"stop"}]}"#)
+    assert malformed is .Err(SdkError.InvalidResponse)
+    assert missing is .Err(SdkError.InvalidResponse)
+    assert wrongObject is .Err(SdkError.InvalidResponse)
+    assert wrongRole is .Err(SdkError.InvalidResponse)
+}
+
+test "CreateChatCompletionUsesMockTransport" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, r#"{"id":"chatcmpl_mock","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"mock output"},"finish_reason":"stop"}]}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ChatCompletionRequest { model: "test-model", messages: [ChatMessage { role: .User, content: "mock prompt" }] }
+    let body = EncodeChatCompletionRequest(request)?
+    let completion: ChatCompletion = provide { http.Client.Stub(move stub) } {
+        let result = CreateChatCompletion(config, request)?
+        let sent = http.ClientStubCtrl.requests()
+        assert sent.len() == 1
+        assert sent[0].method == http.Method.Post
+        assert sent[0].url == "https://example.test/v1/chat/completions"
+        assert sent[0].headers.get("Authorization") == .Some("Bearer test-token")
+        assert sent[0].body == http.ClientBody.Json { data: body.clone() }
+        result
+    }
+    assert completion.id == "chatcmpl_mock"
+    assert completion.GetOutputText() == "mock output"
+}
+
+test "CreateChatCompletionPropagatesHttpStatus" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 429, "rate limit")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ChatCompletionRequest { model: "test-model", messages: [ChatMessage { role: .User, content: "mock prompt" }] }
+    let result = try {
+        provide { http.Client.Stub(move stub) } { CreateChatCompletion(config, request)? }
+    }
+    assert result is .Err(SdkError.HttpStatus { status: 429 })
+}
+
+test "CreateChatCompletionPropagatesMalformedResponse" {
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://example.test/v1/chat/completions" }, 200, "{")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "test-token" }
+    let request = ChatCompletionRequest { model: "test-model", messages: [ChatMessage { role: .User, content: "mock prompt" }] }
+    let result = try {
+        provide { http.Client.Stub(move stub) } { CreateChatCompletion(config, request)? }
+    }
+    assert result is .Err(SdkError.InvalidResponse)
+}

@@ -1,0 +1,63 @@
+# Architecture
+
+openai-blood is a single Blood package named `openai`. All implemented
+public SDK symbols share the `openai` namespace. The folders separate
+responsibilities, not packages or network services.
+
+## Components
+
+| Location | Responsibility |
+| --- | --- |
+| [Core.blood](../src/Core/Core.blood) | SDK configuration, HTTPS base-URL and relative-path validation, authentication header, HTTP POST and SDK error mapping |
+| [Request.blood](../src/Models/Request.blood) | Typed Responses input and JSON wire-field mapping |
+| [Response.blood](../src/Models/Response.blood) | Typed response, output items, content and token-usage models |
+| [Responses.blood](../src/Resources/Responses.blood) | Request validation and encoding, response decoding, output-text helper and the Responses operation |
+| [ChatRequest.blood](../src/Models/ChatRequest.blood), [ChatResponse.blood](../src/Models/ChatResponse.blood), [ChatStored.blood](../src/Models/ChatStored.blood) | Text Chat input, choices/usage and stored-resource models |
+| [ChatCompletions.blood](../src/Resources/ChatCompletions.blood), [ChatStoredCompletions.blood](../src/Resources/ChatStoredCompletions.blood) | Chat creation, retrieval, metadata updates, listing, deletion and stored message listing |
+| [CoreTests.blood](../tests/CoreTests.blood) and [ResponsesTests.blood](../tests/ResponsesTests.blood) | Isolated core, codec and resource-flow verification |
+| [package.blood](../package.blood), [workspace.blood](../workspace.blood), [package.lock](../package.lock) | Public package definition, development toolchain/capabilities and pinned dependency graph |
+
+## Responses call flow
+
+```text
+Consumer
+  -> openai.CreateResponse(config, request)
+     -> EncodeResponseRequest: validate and encode typed input
+     -> PostJson
+        -> BuildRequest: validated HTTPS endpoint and headers
+        -> http.Client.execute: injected transport
+        <- HTTP status and response body
+     <- DecodeResponse: decode and validate JSON response
+  <- typed Response (GetOutputText is available to the consumer)
+```
+
+The resource supplies the relative `/responses` endpoint; the base
+URL includes `/v1`. Error types distinguish invalid configuration,
+invalid requests, invalid responses, transport failures and HTTP status
+failures. Non-message output and refusal text are not treated as generated text.
+
+## Trust boundaries
+
+The SDK does not embed a model or implement OpenAI services. It builds a request
+and uses the caller-provided Blood `http.Client` effect. Tests provide
+`http.Client.Stub` so the same application flow can be exercised without
+networking. The transport implementation is responsible for actual connections
+and its security properties. Review [SECURITY.md](../SECURITY.md) before
+considering live requests.
+
+The JSON models cover the implemented subset of the Responses schema; unknown
+fields are tolerated but not preserved. This is not a general-purpose schema
+generator or transparent proxy. Configuration, transport, request encoding and
+response decoding can be tested separately.
+
+## Extending the SDK
+
+Keep shared HTTP behavior in Core, API-specific operations in Resources, and
+wire models in Models. Start from the official API contract, explicitly map
+wire names, and add fixtures and a mock-backed resource test before adding a
+public operation. Continue to use the same injected transport instead of
+embedding network calls into individual resources.
+
+For supported compiler and dependency changes, follow
+[Compatibility.md](Compatibility.md). For examples of the implemented resource
+and consumer use, see [Responses.md](Responses.md) and [Consumer.md](Consumer.md).
