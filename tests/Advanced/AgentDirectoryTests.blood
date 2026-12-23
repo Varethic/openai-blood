@@ -1,0 +1,12 @@
+namespace openai
+
+test "Agent glob is bounded per component and a question mark matches one Unicode scalar" {
+    assert AgentSegmentMatches("?.txt","น.txt") && !AgentSegmentMatches("?.txt","นา.txt")
+    assert AgentSegmentMatches("a*z","abbbz") && !AgentSegmentMatches("a*z","abbb")
+    let (root, descend) = AgentGlobMatch(["src","**","*.md"],"src")
+    assert !root && descend
+    let (file, _) = AgentGlobMatch(["src","**","*.md"],"src/deep/file.md")
+    assert file
+    let (unused, sub) = AgentGlobMatch(["src","**","*.md"],"other")
+    assert !unused && !sub
+}

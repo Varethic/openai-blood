@@ -1,0 +1,661 @@
+namespace openai
+
+pub enum AdvLiveAudioFormatKind {
+    AudioPcm { value: AdvLiveAudioFormatAudioPCM },
+    AudioPcmu { value: AdvLiveAudioFormatAudioPCMU },
+    AudioPcma { value: AdvLiveAudioFormatAudioPCMA },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveAudioFormat.Kind(input: AdvLiveAudioFormat) -> AdvLiveAudioFormatKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "audio/pcm" => .AudioPcm { value: DecodeAdvancedJson<AdvLiveAudioFormatAudioPCM>(input.value.encode())? },
+        "audio/pcmu" => .AudioPcmu { value: DecodeAdvancedJson<AdvLiveAudioFormatAudioPCMU>(input.value.encode())? },
+        "audio/pcma" => .AudioPcma { value: DecodeAdvancedJson<AdvLiveAudioFormatAudioPCMA>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveBuiltInVoiceKind {
+    Alloy,
+    Ash,
+    Ballad,
+    Beacon,
+    Bossa,
+    Cedar,
+    Cinder,
+    Coral,
+    Delta,
+    Echo,
+    Gleam,
+    Marin,
+    Meridian,
+    Quartz,
+    Ripple,
+    Sage,
+    Shida,
+    Shimmer,
+    Stone,
+    Tempo,
+    Verse,
+    Vesper,
+    Willow,
+    Unknown { value: str },
+}
+
+pub fn AdvLiveBuiltInVoice.Kind(value: AdvLiveBuiltInVoice) -> AdvLiveBuiltInVoiceKind {
+    match value.value {
+        "alloy" => .Alloy,
+        "ash" => .Ash,
+        "ballad" => .Ballad,
+        "beacon" => .Beacon,
+        "bossa" => .Bossa,
+        "cedar" => .Cedar,
+        "cinder" => .Cinder,
+        "coral" => .Coral,
+        "delta" => .Delta,
+        "echo" => .Echo,
+        "gleam" => .Gleam,
+        "marin" => .Marin,
+        "meridian" => .Meridian,
+        "quartz" => .Quartz,
+        "ripple" => .Ripple,
+        "sage" => .Sage,
+        "shida" => .Shida,
+        "shimmer" => .Shimmer,
+        "stone" => .Stone,
+        "tempo" => .Tempo,
+        "verse" => .Verse,
+        "vesper" => .Vesper,
+        "willow" => .Willow,
+        _ => .Unknown { value: value.value.clone() },
+    }
+}
+
+pub enum AdvLiveClientEventKind {
+    SessionStart { value: AdvLiveSessionStartEvent },
+    SessionUpdate { value: AdvLiveSessionUpdateEvent },
+    SessionInputAudioAppend { value: AdvLiveInputAudioAppendEvent },
+    SessionInputAudioMute { value: AdvLiveInputAudioMuteEvent },
+    SessionInputAudioUnmute { value: AdvLiveInputAudioUnmuteEvent },
+    SessionOutputAudioFixturePlay { value: AdvLiveOutputAudioFixturePlayEvent },
+    SessionInstructionsAppend { value: AdvLiveInstructionsAppendEvent },
+    SessionThinkingAppend { value: AdvLiveThinkingAppendEvent },
+    SessionCommentaryAppend { value: AdvLiveCommentaryAppendEvent },
+    DecisionCreate { value: AdvLiveDecisionCreateEvent },
+    DecisionItemCreate { value: AdvLiveDecisionItemCreateEvent },
+    DecisionItemDelete { value: AdvLiveDecisionItemDeleteEvent },
+    ResponseItemCreate { value: AdvLiveResponseItemCreateEvent },
+    ResponseCreate { value: AdvLiveResponseCreateEvent },
+    SessionClose { value: AdvLiveSessionCloseEvent },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveClientEvent.Kind(input: AdvLiveClientEvent) -> AdvLiveClientEventKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "session.start" => .SessionStart { value: DecodeAdvancedJson<AdvLiveSessionStartEvent>(input.value.encode())? },
+        "session.update" => .SessionUpdate { value: DecodeAdvancedJson<AdvLiveSessionUpdateEvent>(input.value.encode())? },
+        "session.input_audio.append" => .SessionInputAudioAppend { value: DecodeAdvancedJson<AdvLiveInputAudioAppendEvent>(input.value.encode())? },
+        "session.input_audio.mute" => .SessionInputAudioMute { value: DecodeAdvancedJson<AdvLiveInputAudioMuteEvent>(input.value.encode())? },
+        "session.input_audio.unmute" => .SessionInputAudioUnmute { value: DecodeAdvancedJson<AdvLiveInputAudioUnmuteEvent>(input.value.encode())? },
+        "session.output_audio.fixture.play" => .SessionOutputAudioFixturePlay { value: DecodeAdvancedJson<AdvLiveOutputAudioFixturePlayEvent>(input.value.encode())? },
+        "session.instructions.append" => .SessionInstructionsAppend { value: DecodeAdvancedJson<AdvLiveInstructionsAppendEvent>(input.value.encode())? },
+        "session.thinking.append" => .SessionThinkingAppend { value: DecodeAdvancedJson<AdvLiveThinkingAppendEvent>(input.value.encode())? },
+        "session.commentary.append" => .SessionCommentaryAppend { value: DecodeAdvancedJson<AdvLiveCommentaryAppendEvent>(input.value.encode())? },
+        "decision.create" => .DecisionCreate { value: DecodeAdvancedJson<AdvLiveDecisionCreateEvent>(input.value.encode())? },
+        "decision.item.create" => .DecisionItemCreate { value: DecodeAdvancedJson<AdvLiveDecisionItemCreateEvent>(input.value.encode())? },
+        "decision.item.delete" => .DecisionItemDelete { value: DecodeAdvancedJson<AdvLiveDecisionItemDeleteEvent>(input.value.encode())? },
+        "response.item.create" => .ResponseItemCreate { value: DecodeAdvancedJson<AdvLiveResponseItemCreateEvent>(input.value.encode())? },
+        "response.create" => .ResponseCreate { value: DecodeAdvancedJson<AdvLiveResponseCreateEvent>(input.value.encode())? },
+        "session.close" => .SessionClose { value: DecodeAdvancedJson<AdvLiveSessionCloseEvent>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveConnectClientEventKind {
+    SessionUpdate { value: AdvLiveSessionUpdateEvent },
+    SessionInputAudioMute { value: AdvLiveInputAudioMuteEvent },
+    SessionInputAudioUnmute { value: AdvLiveInputAudioUnmuteEvent },
+    SessionOutputAudioFixturePlay { value: AdvLiveOutputAudioFixturePlayEvent },
+    TransportDtmfSend { value: AdvLiveConnectClientEventTransportDtmfSend },
+    SessionInstructionsAppend { value: AdvLiveInstructionsAppendEvent },
+    SessionThinkingAppend { value: AdvLiveThinkingAppendEvent },
+    SessionCommentaryAppend { value: AdvLiveCommentaryAppendEvent },
+    DecisionCreate { value: AdvLiveDecisionCreateEvent },
+    DecisionItemCreate { value: AdvLiveDecisionItemCreateEvent },
+    DecisionItemDelete { value: AdvLiveDecisionItemDeleteEvent },
+    ResponseItemCreate { value: AdvLiveResponseItemCreateEvent },
+    ResponseCreate { value: AdvLiveResponseCreateEvent },
+    SessionClose { value: AdvLiveSessionCloseEvent },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveConnectClientEvent.Kind(input: AdvLiveConnectClientEvent) -> AdvLiveConnectClientEventKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "session.update" => .SessionUpdate { value: DecodeAdvancedJson<AdvLiveSessionUpdateEvent>(input.value.encode())? },
+        "session.input_audio.mute" => .SessionInputAudioMute { value: DecodeAdvancedJson<AdvLiveInputAudioMuteEvent>(input.value.encode())? },
+        "session.input_audio.unmute" => .SessionInputAudioUnmute { value: DecodeAdvancedJson<AdvLiveInputAudioUnmuteEvent>(input.value.encode())? },
+        "session.output_audio.fixture.play" => .SessionOutputAudioFixturePlay { value: DecodeAdvancedJson<AdvLiveOutputAudioFixturePlayEvent>(input.value.encode())? },
+        "transport.dtmf.send" => .TransportDtmfSend { value: DecodeAdvancedJson<AdvLiveConnectClientEventTransportDtmfSend>(input.value.encode())? },
+        "session.instructions.append" => .SessionInstructionsAppend { value: DecodeAdvancedJson<AdvLiveInstructionsAppendEvent>(input.value.encode())? },
+        "session.thinking.append" => .SessionThinkingAppend { value: DecodeAdvancedJson<AdvLiveThinkingAppendEvent>(input.value.encode())? },
+        "session.commentary.append" => .SessionCommentaryAppend { value: DecodeAdvancedJson<AdvLiveCommentaryAppendEvent>(input.value.encode())? },
+        "decision.create" => .DecisionCreate { value: DecodeAdvancedJson<AdvLiveDecisionCreateEvent>(input.value.encode())? },
+        "decision.item.create" => .DecisionItemCreate { value: DecodeAdvancedJson<AdvLiveDecisionItemCreateEvent>(input.value.encode())? },
+        "decision.item.delete" => .DecisionItemDelete { value: DecodeAdvancedJson<AdvLiveDecisionItemDeleteEvent>(input.value.encode())? },
+        "response.item.create" => .ResponseItemCreate { value: DecodeAdvancedJson<AdvLiveResponseItemCreateEvent>(input.value.encode())? },
+        "response.create" => .ResponseCreate { value: DecodeAdvancedJson<AdvLiveResponseCreateEvent>(input.value.encode())? },
+        "session.close" => .SessionClose { value: DecodeAdvancedJson<AdvLiveSessionCloseEvent>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveConnectServerEventKind {
+    SessionStarted { value: AdvLiveSessionStartedEvent },
+    SessionUpdated { value: AdvLiveSessionUpdatedEvent },
+    SessionResumed { value: AdvLiveConnectServerEventSessionResumed },
+    SessionPaused { value: AdvLiveConnectServerEventSessionPaused },
+    SessionInputAudioMuted { value: AdvLiveInputAudioMutedEvent },
+    SessionInputAudioUnmuted { value: AdvLiveInputAudioUnmutedEvent },
+    SessionOutputAudioFixturePlaying { value: AdvLiveOutputAudioFixturePlayingEvent },
+    SessionOutputAudioFixturePlayed { value: AdvLiveOutputAudioFixturePlayedEvent },
+    SessionInstructionsAppended { value: AdvLiveInstructionsAppendedEvent },
+    SessionThinkingAppended { value: AdvLiveThinkingAppendedEvent },
+    SessionCommentaryAppended { value: AdvLiveCommentaryAppendedEvent },
+    SessionInputTranscriptDelta { value: AdvLiveInputTranscriptDeltaEvent },
+    SessionOutputTranscriptDelta { value: AdvLiveOutputTranscriptDeltaEvent },
+    SessionDelegationCreated { value: AdvLiveDelegationCreatedEvent },
+    DecisionEvent { value: AdvLiveDecisionEvent },
+    DecisionItemCreated { value: AdvLiveDecisionItemCreatedEvent },
+    DecisionItemDeleted { value: AdvLiveDecisionItemDeletedEvent },
+    ResponseEvent { value: AdvLiveResponseEvent },
+    SessionUsageUpdated { value: AdvLiveSessionUsageUpdatedEvent },
+    SessionClosed { value: AdvLiveSessionClosedEvent },
+    Error { value: AdvLiveErrorEvent },
+    Info { value: AdvLiveInfoEvent },
+    SessionInputAudioAppend { value: AdvLiveConnectServerEventSessionInputAudioAppend },
+    SessionOutputAudioDelta { value: AdvLiveOutputAudioDeltaEvent },
+    TransportDtmfReceived { value: AdvLiveConnectServerEventTransportDtmfReceived },
+    TransportDtmfSend { value: AdvLiveConnectServerEventTransportDtmfSend },
+    TransportDtmfSent { value: AdvLiveConnectServerEventTransportDtmfSent },
+    TransportRinging { value: AdvLiveConnectServerEventTransportRinging },
+    TransportAnswered { value: AdvLiveConnectServerEventTransportAnswered },
+    TransportFailed { value: AdvLiveConnectServerEventTransportFailed },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveConnectServerEvent.Kind(input: AdvLiveConnectServerEvent) -> AdvLiveConnectServerEventKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "session.started" => .SessionStarted { value: DecodeAdvancedJson<AdvLiveSessionStartedEvent>(input.value.encode())? },
+        "session.updated" => .SessionUpdated { value: DecodeAdvancedJson<AdvLiveSessionUpdatedEvent>(input.value.encode())? },
+        "session.resumed" => .SessionResumed { value: DecodeAdvancedJson<AdvLiveConnectServerEventSessionResumed>(input.value.encode())? },
+        "session.paused" => .SessionPaused { value: DecodeAdvancedJson<AdvLiveConnectServerEventSessionPaused>(input.value.encode())? },
+        "session.input_audio.muted" => .SessionInputAudioMuted { value: DecodeAdvancedJson<AdvLiveInputAudioMutedEvent>(input.value.encode())? },
+        "session.input_audio.unmuted" => .SessionInputAudioUnmuted { value: DecodeAdvancedJson<AdvLiveInputAudioUnmutedEvent>(input.value.encode())? },
+        "session.output_audio.fixture.playing" => .SessionOutputAudioFixturePlaying { value: DecodeAdvancedJson<AdvLiveOutputAudioFixturePlayingEvent>(input.value.encode())? },
+        "session.output_audio.fixture.played" => .SessionOutputAudioFixturePlayed { value: DecodeAdvancedJson<AdvLiveOutputAudioFixturePlayedEvent>(input.value.encode())? },
+        "session.instructions.appended" => .SessionInstructionsAppended { value: DecodeAdvancedJson<AdvLiveInstructionsAppendedEvent>(input.value.encode())? },
+        "session.thinking.appended" => .SessionThinkingAppended { value: DecodeAdvancedJson<AdvLiveThinkingAppendedEvent>(input.value.encode())? },
+        "session.commentary.appended" => .SessionCommentaryAppended { value: DecodeAdvancedJson<AdvLiveCommentaryAppendedEvent>(input.value.encode())? },
+        "session.input_transcript.delta" => .SessionInputTranscriptDelta { value: DecodeAdvancedJson<AdvLiveInputTranscriptDeltaEvent>(input.value.encode())? },
+        "session.output_transcript.delta" => .SessionOutputTranscriptDelta { value: DecodeAdvancedJson<AdvLiveOutputTranscriptDeltaEvent>(input.value.encode())? },
+        "session.delegation.created" => .SessionDelegationCreated { value: DecodeAdvancedJson<AdvLiveDelegationCreatedEvent>(input.value.encode())? },
+        "decision.event" => .DecisionEvent { value: DecodeAdvancedJson<AdvLiveDecisionEvent>(input.value.encode())? },
+        "decision.item.created" => .DecisionItemCreated { value: DecodeAdvancedJson<AdvLiveDecisionItemCreatedEvent>(input.value.encode())? },
+        "decision.item.deleted" => .DecisionItemDeleted { value: DecodeAdvancedJson<AdvLiveDecisionItemDeletedEvent>(input.value.encode())? },
+        "response.event" => .ResponseEvent { value: DecodeAdvancedJson<AdvLiveResponseEvent>(input.value.encode())? },
+        "session.usage.updated" => .SessionUsageUpdated { value: DecodeAdvancedJson<AdvLiveSessionUsageUpdatedEvent>(input.value.encode())? },
+        "session.closed" => .SessionClosed { value: DecodeAdvancedJson<AdvLiveSessionClosedEvent>(input.value.encode())? },
+        "error" => .Error { value: DecodeAdvancedJson<AdvLiveErrorEvent>(input.value.encode())? },
+        "info" => .Info { value: DecodeAdvancedJson<AdvLiveInfoEvent>(input.value.encode())? },
+        "session.input_audio.append" => .SessionInputAudioAppend { value: DecodeAdvancedJson<AdvLiveConnectServerEventSessionInputAudioAppend>(input.value.encode())? },
+        "session.output_audio.delta" => .SessionOutputAudioDelta { value: DecodeAdvancedJson<AdvLiveOutputAudioDeltaEvent>(input.value.encode())? },
+        "transport.dtmf.received" => .TransportDtmfReceived { value: DecodeAdvancedJson<AdvLiveConnectServerEventTransportDtmfReceived>(input.value.encode())? },
+        "transport.dtmf.send" => .TransportDtmfSend { value: DecodeAdvancedJson<AdvLiveConnectServerEventTransportDtmfSend>(input.value.encode())? },
+        "transport.dtmf.sent" => .TransportDtmfSent { value: DecodeAdvancedJson<AdvLiveConnectServerEventTransportDtmfSent>(input.value.encode())? },
+        "transport.ringing" => .TransportRinging { value: DecodeAdvancedJson<AdvLiveConnectServerEventTransportRinging>(input.value.encode())? },
+        "transport.answered" => .TransportAnswered { value: DecodeAdvancedJson<AdvLiveConnectServerEventTransportAnswered>(input.value.encode())? },
+        "transport.failed" => .TransportFailed { value: DecodeAdvancedJson<AdvLiveConnectServerEventTransportFailed>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionAssistantMessageContentPartKind {
+    OutputText { value: AdvLiveDecisionAssistantMessageContentPartOutputText },
+    Refusal { value: AdvLiveDecisionAssistantMessageContentPartRefusal },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionAssistantMessageContentPart.Kind(input: AdvLiveDecisionAssistantMessageContentPart) -> AdvLiveDecisionAssistantMessageContentPartKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "output_text" => .OutputText { value: DecodeAdvancedJson<AdvLiveDecisionAssistantMessageContentPartOutputText>(input.value.encode())? },
+        "refusal" => .Refusal { value: DecodeAdvancedJson<AdvLiveDecisionAssistantMessageContentPartRefusal>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionItemCreateEventItemCustomToolCallOutputOutputPartsKind {
+    InputText { value: AdvLiveDecisionInputText },
+    InputImage { value: AdvLiveDecisionItemCreateEventItemCustomToolCallOutputOutputPartsInputImage },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionItemCreateEventItemCustomToolCallOutputOutputParts.Kind(input: AdvLiveDecisionItemCreateEventItemCustomToolCallOutputOutputParts) -> AdvLiveDecisionItemCreateEventItemCustomToolCallOutputOutputPartsKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionItemCreateEventItemCustomToolCallOutputOutputPartsInputImage>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionItemCreateEventItemFunctionCallOutputOutputPartsKind {
+    InputText { value: AdvLiveDecisionInputText },
+    InputImage { value: AdvLiveDecisionItemCreateEventItemFunctionCallOutputOutputPartsInputImage },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionItemCreateEventItemFunctionCallOutputOutputParts.Kind(input: AdvLiveDecisionItemCreateEventItemFunctionCallOutputOutputParts) -> AdvLiveDecisionItemCreateEventItemFunctionCallOutputOutputPartsKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionItemCreateEventItemFunctionCallOutputOutputPartsInputImage>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionItemCreatedEventItemCustomToolCallOutputOutputPartsKind {
+    InputText { value: AdvLiveDecisionInputText },
+    InputImage { value: AdvLiveDecisionItemCreatedEventItemCustomToolCallOutputOutputPartsInputImage },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionItemCreatedEventItemCustomToolCallOutputOutputParts.Kind(input: AdvLiveDecisionItemCreatedEventItemCustomToolCallOutputOutputParts) -> AdvLiveDecisionItemCreatedEventItemCustomToolCallOutputOutputPartsKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionItemCreatedEventItemCustomToolCallOutputOutputPartsInputImage>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionItemCreatedEventItemFunctionCallOutputOutputPartsKind {
+    InputText { value: AdvLiveDecisionInputText },
+    InputImage { value: AdvLiveDecisionItemCreatedEventItemFunctionCallOutputOutputPartsInputImage },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionItemCreatedEventItemFunctionCallOutputOutputParts.Kind(input: AdvLiveDecisionItemCreatedEventItemFunctionCallOutputOutputParts) -> AdvLiveDecisionItemCreatedEventItemFunctionCallOutputOutputPartsKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionItemCreatedEventItemFunctionCallOutputOutputPartsInputImage>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionQuestionKind {
+    Choice { value: AdvLiveDecisionQuestionChoice },
+    Predicate { value: AdvLiveDecisionQuestionPredicate },
+    Score { value: AdvLiveDecisionQuestionScore },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionQuestion.Kind(input: AdvLiveDecisionQuestion) -> AdvLiveDecisionQuestionKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "choice" => .Choice { value: DecodeAdvancedJson<AdvLiveDecisionQuestionChoice>(input.value.encode())? },
+        "predicate" => .Predicate { value: DecodeAdvancedJson<AdvLiveDecisionQuestionPredicate>(input.value.encode())? },
+        "score" => .Score { value: DecodeAdvancedJson<AdvLiveDecisionQuestionScore>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionQuestionChoiceInstructionsPartsKind {
+    InputText { value: AdvLiveDecisionInputText },
+    InputImage { value: AdvLiveDecisionQuestionChoiceInstructionsPartsInputImage },
+    InputJson { value: AdvLiveDecisionQuestionChoiceInstructionsPartsInputJSON },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionQuestionChoiceInstructionsParts.Kind(input: AdvLiveDecisionQuestionChoiceInstructionsParts) -> AdvLiveDecisionQuestionChoiceInstructionsPartsKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionQuestionChoiceInstructionsPartsInputImage>(input.value.encode())? },
+        "input_json" => .InputJson { value: DecodeAdvancedJson<AdvLiveDecisionQuestionChoiceInstructionsPartsInputJSON>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionQuestionPredicateInstructionsPartsKind {
+    InputText { value: AdvLiveDecisionInputText },
+    InputImage { value: AdvLiveDecisionQuestionPredicateInstructionsPartsInputImage },
+    InputJson { value: AdvLiveDecisionQuestionPredicateInstructionsPartsInputJSON },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionQuestionPredicateInstructionsParts.Kind(input: AdvLiveDecisionQuestionPredicateInstructionsParts) -> AdvLiveDecisionQuestionPredicateInstructionsPartsKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionQuestionPredicateInstructionsPartsInputImage>(input.value.encode())? },
+        "input_json" => .InputJson { value: DecodeAdvancedJson<AdvLiveDecisionQuestionPredicateInstructionsPartsInputJSON>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionQuestionScoreInstructionsPartsKind {
+    InputText { value: AdvLiveDecisionInputText },
+    InputImage { value: AdvLiveDecisionQuestionScoreInstructionsPartsInputImage },
+    InputJson { value: AdvLiveDecisionQuestionScoreInstructionsPartsInputJSON },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionQuestionScoreInstructionsParts.Kind(input: AdvLiveDecisionQuestionScoreInstructionsParts) -> AdvLiveDecisionQuestionScoreInstructionsPartsKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionQuestionScoreInstructionsPartsInputImage>(input.value.encode())? },
+        "input_json" => .InputJson { value: DecodeAdvancedJson<AdvLiveDecisionQuestionScoreInstructionsPartsInputJSON>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionStoredAssistantMessageContentPartKind {
+    OutputText { value: AdvLiveDecisionStoredAssistantMessageContentPartOutputText },
+    Refusal { value: AdvLiveDecisionStoredAssistantMessageContentPartRefusal },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionStoredAssistantMessageContentPart.Kind(input: AdvLiveDecisionStoredAssistantMessageContentPart) -> AdvLiveDecisionStoredAssistantMessageContentPartKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "output_text" => .OutputText { value: DecodeAdvancedJson<AdvLiveDecisionStoredAssistantMessageContentPartOutputText>(input.value.encode())? },
+        "refusal" => .Refusal { value: DecodeAdvancedJson<AdvLiveDecisionStoredAssistantMessageContentPartRefusal>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionStoredUserMessageContentPartKind {
+    InputText { value: AdvLiveDecisionStoredUserMessageContentPartInputText },
+    InputImage { value: AdvLiveDecisionStoredUserMessageContentPartInputImage },
+    InputJson { value: AdvLiveDecisionStoredUserMessageContentPartInputJSON },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionStoredUserMessageContentPart.Kind(input: AdvLiveDecisionStoredUserMessageContentPart) -> AdvLiveDecisionStoredUserMessageContentPartKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionStoredUserMessageContentPartInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionStoredUserMessageContentPartInputImage>(input.value.encode())? },
+        "input_json" => .InputJson { value: DecodeAdvancedJson<AdvLiveDecisionStoredUserMessageContentPartInputJSON>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveDecisionUserMessageContentPartKind {
+    InputText { value: AdvLiveDecisionUserMessageContentPartInputText },
+    InputImage { value: AdvLiveDecisionUserMessageContentPartInputImage },
+    InputJson { value: AdvLiveDecisionUserMessageContentPartInputJSON },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveDecisionUserMessageContentPart.Kind(input: AdvLiveDecisionUserMessageContentPart) -> AdvLiveDecisionUserMessageContentPartKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "input_text" => .InputText { value: DecodeAdvancedJson<AdvLiveDecisionUserMessageContentPartInputText>(input.value.encode())? },
+        "input_image" => .InputImage { value: DecodeAdvancedJson<AdvLiveDecisionUserMessageContentPartInputImage>(input.value.encode())? },
+        "input_json" => .InputJson { value: DecodeAdvancedJson<AdvLiveDecisionUserMessageContentPartInputJSON>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveForkClientEventKind {
+    SessionStart { value: AdvLiveForkSessionStartEvent },
+    SessionUpdate { value: AdvLiveSessionUpdateEvent },
+    SessionInputAudioAppend { value: AdvLiveInputAudioAppendEvent },
+    SessionInputAudioMute { value: AdvLiveInputAudioMuteEvent },
+    SessionInputAudioUnmute { value: AdvLiveInputAudioUnmuteEvent },
+    SessionOutputAudioFixturePlay { value: AdvLiveOutputAudioFixturePlayEvent },
+    SessionInstructionsAppend { value: AdvLiveInstructionsAppendEvent },
+    SessionThinkingAppend { value: AdvLiveThinkingAppendEvent },
+    SessionCommentaryAppend { value: AdvLiveCommentaryAppendEvent },
+    DecisionCreate { value: AdvLiveDecisionCreateEvent },
+    DecisionItemCreate { value: AdvLiveDecisionItemCreateEvent },
+    DecisionItemDelete { value: AdvLiveDecisionItemDeleteEvent },
+    ResponseItemCreate { value: AdvLiveResponseItemCreateEvent },
+    ResponseCreate { value: AdvLiveResponseCreateEvent },
+    SessionClose { value: AdvLiveSessionCloseEvent },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveForkClientEvent.Kind(input: AdvLiveForkClientEvent) -> AdvLiveForkClientEventKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "session.start" => .SessionStart { value: DecodeAdvancedJson<AdvLiveForkSessionStartEvent>(input.value.encode())? },
+        "session.update" => .SessionUpdate { value: DecodeAdvancedJson<AdvLiveSessionUpdateEvent>(input.value.encode())? },
+        "session.input_audio.append" => .SessionInputAudioAppend { value: DecodeAdvancedJson<AdvLiveInputAudioAppendEvent>(input.value.encode())? },
+        "session.input_audio.mute" => .SessionInputAudioMute { value: DecodeAdvancedJson<AdvLiveInputAudioMuteEvent>(input.value.encode())? },
+        "session.input_audio.unmute" => .SessionInputAudioUnmute { value: DecodeAdvancedJson<AdvLiveInputAudioUnmuteEvent>(input.value.encode())? },
+        "session.output_audio.fixture.play" => .SessionOutputAudioFixturePlay { value: DecodeAdvancedJson<AdvLiveOutputAudioFixturePlayEvent>(input.value.encode())? },
+        "session.instructions.append" => .SessionInstructionsAppend { value: DecodeAdvancedJson<AdvLiveInstructionsAppendEvent>(input.value.encode())? },
+        "session.thinking.append" => .SessionThinkingAppend { value: DecodeAdvancedJson<AdvLiveThinkingAppendEvent>(input.value.encode())? },
+        "session.commentary.append" => .SessionCommentaryAppend { value: DecodeAdvancedJson<AdvLiveCommentaryAppendEvent>(input.value.encode())? },
+        "decision.create" => .DecisionCreate { value: DecodeAdvancedJson<AdvLiveDecisionCreateEvent>(input.value.encode())? },
+        "decision.item.create" => .DecisionItemCreate { value: DecodeAdvancedJson<AdvLiveDecisionItemCreateEvent>(input.value.encode())? },
+        "decision.item.delete" => .DecisionItemDelete { value: DecodeAdvancedJson<AdvLiveDecisionItemDeleteEvent>(input.value.encode())? },
+        "response.item.create" => .ResponseItemCreate { value: DecodeAdvancedJson<AdvLiveResponseItemCreateEvent>(input.value.encode())? },
+        "response.create" => .ResponseCreate { value: DecodeAdvancedJson<AdvLiveResponseCreateEvent>(input.value.encode())? },
+        "session.close" => .SessionClose { value: DecodeAdvancedJson<AdvLiveSessionCloseEvent>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveForkServerEventKind {
+    SessionStarted { value: AdvLiveSessionStartedEvent },
+    SessionUpdated { value: AdvLiveSessionUpdatedEvent },
+    SessionInputAudioMuted { value: AdvLiveInputAudioMutedEvent },
+    SessionInputAudioUnmuted { value: AdvLiveInputAudioUnmutedEvent },
+    SessionOutputAudioFixturePlaying { value: AdvLiveOutputAudioFixturePlayingEvent },
+    SessionOutputAudioFixturePlayed { value: AdvLiveOutputAudioFixturePlayedEvent },
+    SessionInstructionsAppended { value: AdvLiveInstructionsAppendedEvent },
+    SessionThinkingAppended { value: AdvLiveThinkingAppendedEvent },
+    SessionCommentaryAppended { value: AdvLiveCommentaryAppendedEvent },
+    SessionInputAudioAppend { value: AdvLiveForkServerEventSessionInputAudioAppend },
+    SessionOutputAudioDelta { value: AdvLiveOutputAudioDeltaEvent },
+    SessionInputTranscriptDelta { value: AdvLiveInputTranscriptDeltaEvent },
+    SessionOutputTranscriptDelta { value: AdvLiveOutputTranscriptDeltaEvent },
+    SessionDelegationCreated { value: AdvLiveDelegationCreatedEvent },
+    DecisionEvent { value: AdvLiveDecisionEvent },
+    DecisionItemCreated { value: AdvLiveDecisionItemCreatedEvent },
+    DecisionItemDeleted { value: AdvLiveDecisionItemDeletedEvent },
+    ResponseEvent { value: AdvLiveResponseEvent },
+    SessionUsageUpdated { value: AdvLiveSessionUsageUpdatedEvent },
+    SessionClosed { value: AdvLiveSessionClosedEvent },
+    Error { value: AdvLiveErrorEvent },
+    Info { value: AdvLiveInfoEvent },
+    TransportDtmfReceived { value: AdvLiveForkServerEventTransportDtmfReceived },
+    TransportDtmfSend { value: AdvLiveForkServerEventTransportDtmfSend },
+    TransportDtmfSent { value: AdvLiveForkServerEventTransportDtmfSent },
+    TransportRinging { value: AdvLiveForkServerEventTransportRinging },
+    TransportAnswered { value: AdvLiveForkServerEventTransportAnswered },
+    TransportFailed { value: AdvLiveForkServerEventTransportFailed },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveForkServerEvent.Kind(input: AdvLiveForkServerEvent) -> AdvLiveForkServerEventKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "session.started" => .SessionStarted { value: DecodeAdvancedJson<AdvLiveSessionStartedEvent>(input.value.encode())? },
+        "session.updated" => .SessionUpdated { value: DecodeAdvancedJson<AdvLiveSessionUpdatedEvent>(input.value.encode())? },
+        "session.input_audio.muted" => .SessionInputAudioMuted { value: DecodeAdvancedJson<AdvLiveInputAudioMutedEvent>(input.value.encode())? },
+        "session.input_audio.unmuted" => .SessionInputAudioUnmuted { value: DecodeAdvancedJson<AdvLiveInputAudioUnmutedEvent>(input.value.encode())? },
+        "session.output_audio.fixture.playing" => .SessionOutputAudioFixturePlaying { value: DecodeAdvancedJson<AdvLiveOutputAudioFixturePlayingEvent>(input.value.encode())? },
+        "session.output_audio.fixture.played" => .SessionOutputAudioFixturePlayed { value: DecodeAdvancedJson<AdvLiveOutputAudioFixturePlayedEvent>(input.value.encode())? },
+        "session.instructions.appended" => .SessionInstructionsAppended { value: DecodeAdvancedJson<AdvLiveInstructionsAppendedEvent>(input.value.encode())? },
+        "session.thinking.appended" => .SessionThinkingAppended { value: DecodeAdvancedJson<AdvLiveThinkingAppendedEvent>(input.value.encode())? },
+        "session.commentary.appended" => .SessionCommentaryAppended { value: DecodeAdvancedJson<AdvLiveCommentaryAppendedEvent>(input.value.encode())? },
+        "session.input_audio.append" => .SessionInputAudioAppend { value: DecodeAdvancedJson<AdvLiveForkServerEventSessionInputAudioAppend>(input.value.encode())? },
+        "session.output_audio.delta" => .SessionOutputAudioDelta { value: DecodeAdvancedJson<AdvLiveOutputAudioDeltaEvent>(input.value.encode())? },
+        "session.input_transcript.delta" => .SessionInputTranscriptDelta { value: DecodeAdvancedJson<AdvLiveInputTranscriptDeltaEvent>(input.value.encode())? },
+        "session.output_transcript.delta" => .SessionOutputTranscriptDelta { value: DecodeAdvancedJson<AdvLiveOutputTranscriptDeltaEvent>(input.value.encode())? },
+        "session.delegation.created" => .SessionDelegationCreated { value: DecodeAdvancedJson<AdvLiveDelegationCreatedEvent>(input.value.encode())? },
+        "decision.event" => .DecisionEvent { value: DecodeAdvancedJson<AdvLiveDecisionEvent>(input.value.encode())? },
+        "decision.item.created" => .DecisionItemCreated { value: DecodeAdvancedJson<AdvLiveDecisionItemCreatedEvent>(input.value.encode())? },
+        "decision.item.deleted" => .DecisionItemDeleted { value: DecodeAdvancedJson<AdvLiveDecisionItemDeletedEvent>(input.value.encode())? },
+        "response.event" => .ResponseEvent { value: DecodeAdvancedJson<AdvLiveResponseEvent>(input.value.encode())? },
+        "session.usage.updated" => .SessionUsageUpdated { value: DecodeAdvancedJson<AdvLiveSessionUsageUpdatedEvent>(input.value.encode())? },
+        "session.closed" => .SessionClosed { value: DecodeAdvancedJson<AdvLiveSessionClosedEvent>(input.value.encode())? },
+        "error" => .Error { value: DecodeAdvancedJson<AdvLiveErrorEvent>(input.value.encode())? },
+        "info" => .Info { value: DecodeAdvancedJson<AdvLiveInfoEvent>(input.value.encode())? },
+        "transport.dtmf.received" => .TransportDtmfReceived { value: DecodeAdvancedJson<AdvLiveForkServerEventTransportDtmfReceived>(input.value.encode())? },
+        "transport.dtmf.send" => .TransportDtmfSend { value: DecodeAdvancedJson<AdvLiveForkServerEventTransportDtmfSend>(input.value.encode())? },
+        "transport.dtmf.sent" => .TransportDtmfSent { value: DecodeAdvancedJson<AdvLiveForkServerEventTransportDtmfSent>(input.value.encode())? },
+        "transport.ringing" => .TransportRinging { value: DecodeAdvancedJson<AdvLiveForkServerEventTransportRinging>(input.value.encode())? },
+        "transport.answered" => .TransportAnswered { value: DecodeAdvancedJson<AdvLiveForkServerEventTransportAnswered>(input.value.encode())? },
+        "transport.failed" => .TransportFailed { value: DecodeAdvancedJson<AdvLiveForkServerEventTransportFailed>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveInitialItemKind {
+    Developer { value: AdvLiveInitialItemDeveloper },
+    User { value: AdvLiveInitialItemUser },
+    Assistant { value: AdvLiveInitialItemAssistant },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveInitialItem.Kind(input: AdvLiveInitialItem) -> AdvLiveInitialItemKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "role")?
+    match discriminator {
+        "developer" => .Developer { value: DecodeAdvancedJson<AdvLiveInitialItemDeveloper>(input.value.encode())? },
+        "user" => .User { value: DecodeAdvancedJson<AdvLiveInitialItemUser>(input.value.encode())? },
+        "assistant" => .Assistant { value: DecodeAdvancedJson<AdvLiveInitialItemAssistant>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveInitialItemAssistantContentKind {
+    Text { value: AdvLiveInitialItemAssistantContentText },
+    OutputText { value: AdvLiveInitialItemAssistantContentOutputText },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveInitialItemAssistantContent.Kind(input: AdvLiveInitialItemAssistantContent) -> AdvLiveInitialItemAssistantContentKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "text" => .Text { value: DecodeAdvancedJson<AdvLiveInitialItemAssistantContentText>(input.value.encode())? },
+        "output_text" => .OutputText { value: DecodeAdvancedJson<AdvLiveInitialItemAssistantContentOutputText>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveResponsesDelegationConfigToolKind {
+    Function { value: AdvLiveFunctionTool },
+    WebSearch { value: AdvLiveResponsesDelegationConfigToolWebSearch },
+    FileSearch { value: AdvLiveResponsesDelegationConfigToolFileSearch },
+    CodeInterpreter { value: AdvLiveResponsesDelegationConfigToolCodeInterpreter },
+    Shell { value: AdvLiveResponsesDelegationConfigToolShell },
+    ImageGeneration { value: AdvLiveResponsesDelegationConfigToolImageGeneration },
+    Mcp { value: AdvLiveResponsesDelegationConfigToolMcp },
+    Custom { value: AdvLiveResponsesDelegationConfigToolCustom },
+    Namespace { value: AdvLiveResponsesDelegationConfigToolNamespace },
+    ToolSearch { value: AdvLiveResponsesDelegationConfigToolSearch },
+    ProgrammaticToolCalling { value: AdvLiveResponsesDelegationConfigToolProgrammaticToolCalling },
+    Computer { value: AdvLiveResponsesDelegationConfigToolComputer },
+    ApplyPatch { value: AdvLiveResponsesDelegationConfigToolApplyPatch },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveResponsesDelegationConfigTool.Kind(input: AdvLiveResponsesDelegationConfigTool) -> AdvLiveResponsesDelegationConfigToolKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "function" => .Function { value: DecodeAdvancedJson<AdvLiveFunctionTool>(input.value.encode())? },
+        "web_search" => .WebSearch { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolWebSearch>(input.value.encode())? },
+        "file_search" => .FileSearch { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolFileSearch>(input.value.encode())? },
+        "code_interpreter" => .CodeInterpreter { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolCodeInterpreter>(input.value.encode())? },
+        "shell" => .Shell { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolShell>(input.value.encode())? },
+        "image_generation" => .ImageGeneration { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolImageGeneration>(input.value.encode())? },
+        "mcp" => .Mcp { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolMcp>(input.value.encode())? },
+        "custom" => .Custom { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolCustom>(input.value.encode())? },
+        "namespace" => .Namespace { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolNamespace>(input.value.encode())? },
+        "tool_search" => .ToolSearch { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolSearch>(input.value.encode())? },
+        "programmatic_tool_calling" => .ProgrammaticToolCalling { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolProgrammaticToolCalling>(input.value.encode())? },
+        "computer" => .Computer { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolComputer>(input.value.encode())? },
+        "apply_patch" => .ApplyPatch { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolApplyPatch>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolKind {
+    Function { value: AdvLiveResponsesDelegationConfigToolChoicelsChoiceParamToolLiveFunctionToolChoiceParam3B41E6EA },
+    Mcp { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolLiveMCPToolChoiceParam },
+    FileSearch { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolFileSearch },
+    WebSearch { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolWebSearch },
+    WebSearchPreview { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolWebSearchPreview },
+    ImageGeneration { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolImageGeneration },
+    Computer { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolComputer },
+    CodeInterpreter { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolCodeInterpreter },
+    ProgrammaticToolCalling { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolProgrammaticToolCalling },
+    Shell { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolShell },
+    Custom { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolCustom },
+    ApplyPatch { value: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolApplyPatch },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamTool.Kind(input: AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamTool) -> AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "function" => .Function { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoicelsChoiceParamToolLiveFunctionToolChoiceParam3B41E6EA>(input.value.encode())? },
+        "mcp" => .Mcp { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolLiveMCPToolChoiceParam>(input.value.encode())? },
+        "file_search" => .FileSearch { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolFileSearch>(input.value.encode())? },
+        "web_search" => .WebSearch { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolWebSearch>(input.value.encode())? },
+        "web_search_preview" => .WebSearchPreview { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolWebSearchPreview>(input.value.encode())? },
+        "image_generation" => .ImageGeneration { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolImageGeneration>(input.value.encode())? },
+        "computer" => .Computer { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolComputer>(input.value.encode())? },
+        "code_interpreter" => .CodeInterpreter { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolCodeInterpreter>(input.value.encode())? },
+        "programmatic_tool_calling" => .ProgrammaticToolCalling { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolProgrammaticToolCalling>(input.value.encode())? },
+        "shell" => .Shell { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolShell>(input.value.encode())? },
+        "custom" => .Custom { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolCustom>(input.value.encode())? },
+        "apply_patch" => .ApplyPatch { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolChoiceLiveAllowedToolsChoiceParamToolApplyPatch>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveResponsesDelegationConfigToolShellEnvironmentKind {
+    ContainerAuto { value: AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAuto },
+    ContainerReference { value: AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerReference },
+    Local { value: AdvLiveResponsesDelegationConfigToolShellEnvironmentLocal },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveResponsesDelegationConfigToolShellEnvironment.Kind(input: AdvLiveResponsesDelegationConfigToolShellEnvironment) -> AdvLiveResponsesDelegationConfigToolShellEnvironmentKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "container_auto" => .ContainerAuto { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAuto>(input.value.encode())? },
+        "container_reference" => .ContainerReference { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerReference>(input.value.encode())? },
+        "local" => .Local { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolShellEnvironmentLocal>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicyKind {
+    Disabled { value: AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicyDisabled },
+    Allowlist { value: AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicyAllowlist },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicy.Kind(input: AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicy) -> AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicyKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "disabled" => .Disabled { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicyDisabled>(input.value.encode())? },
+        "allowlist" => .Allowlist { value: DecodeAdvancedJson<AdvLiveResponsesDelegationConfigToolShellEnvironmentContainerAutoNetworkPolicyAllowlist>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}

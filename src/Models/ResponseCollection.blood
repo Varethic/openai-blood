@@ -1,0 +1,66 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum ResponseCollectedKind {
+    Text,
+    Refusal,
+    FunctionArguments,
+}
+
+pub struct ResponseCollectedPart {
+    pub kind: ResponseCollectedKind
+    pub outputIndex: u64
+    pub contentIndex: Option<u64> = .None
+    pub itemId: str
+    pub value: str
+    pub done: bool = false
+}
+
+@derive(Copy)
+pub struct ResponseCollectionLimits {
+    pub maxEvents: u64 = 100000
+    pub maxTextBytes: u64 = 16777216
+}
+
+pub struct ResponseStreamAccumulator {
+    priv parts: Vec<ResponseCollectedPart> = []
+    priv textBytes: u64 = 0
+    priv limits: ResponseCollectionLimits
+    pub eventCount: u64 = 0
+    pub lastSequence: Option<u64> = .None
+    pub terminal: Option<ResponseStreamResult> = .None
+    pub finalResponse: Option<std.json.Value> = .None
+    pub errorEvent: Option<std.json.Value> = .None
+}
+
+pub enum ResponseCollectionSource {
+    Create { body: str },
+    Retrieve { responseId: str, params: ResponseRetrieveParams },
+    BetaCreate { body: str },
+    BetaRetrieve { responseId: str, params: ResponseRetrieveParams },
+}
+
+pub struct CollectedResponseStream {
+    pub result: ResponseStreamResult
+    pub accumulator: ResponseStreamAccumulator
+}
+
+pub enum ResponseItemCollection {
+    Response { responseId: str },
+    BetaResponse { responseId: str },
+    Conversation { conversationId: str },
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponsePageStop {
+    Complete,
+    Callback,
+    Limit,
+}
+
+pub struct ResponsePageVisit {
+    pub pages: u64
+    pub items: u64
+    pub stop: ResponsePageStop
+    pub resumeAfter: Option<str> = .None
+}

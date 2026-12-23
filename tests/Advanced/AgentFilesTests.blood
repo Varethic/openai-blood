@@ -1,0 +1,65 @@
+namespace openai
+
+priv fn SelectedAgentFile() -> AgentFileSelection {
+    AgentFileSelection { destination: "/workspace/input/a.txt", file: MediaFile { filename: "a.txt", data: [97u8] } }
+}
+priv fn UploadedAgentFileFixture() -> str {
+    r#"{"id":"fileA","bytes":1,"created_at":1,"filename":"a.txt","object":"file","purpose":"user_data","status":"processed"}"#
+}
+
+test "Agent stage preserves the owned Files API ID if environment staging fails" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let upload = http.StubRoute.text(.Post, .Target { target: "/v1/files" }, 200, UploadedAgentFileFixture())
+    let stage = http.StubRoute.text(.Post, .Target { target: "/v1/agents/environments/env1/files" }, 409, "{}")
+    let stub = http.ClientStubConfig { routes: [move upload, move stage] }
+    provide { http.Client.Stub(move stub) } {
+        assert try { let _ = BetaAgentsEnvironmentsFilesUpload(cfg, "env1", SelectedAgentFile())?; false } catch {
+            AgentFileError.StagingFailed { uploadedFileId, error } => uploadedFileId == "fileA" && error is .HttpStatus { status: 409 },
+            other => fail other,
+        }
+    }
+}
+test "Agent file preparation takes explicit bytes and checks all destinations before uploading" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let upload = http.StubRoute.text(.Post, .Target { target: "/v1/files" }, 200, UploadedAgentFileFixture())
+    let stub = http.ClientStubConfig { routes: [move upload] }
+    provide { http.Client.Stub(move stub) } {
+        let one = SelectedAgentFile()
+        let prepared = BetaAgentsEnvironmentsFilesPrepare(cfg, [one.clone()])?
+        assert prepared.files[0].fileId == "fileA"
+        assert prepared.files[0].path == "/workspace/input/a.txt" && prepared.uploadedFileIds[0] == "fileA"
+        assert try { let _ = BetaAgentsEnvironmentsFilesPrepare(cfg, [one.clone(), one.clone()])?; false } catch { AgentFileError.InvalidSelection => true, other => fail other }
+        for p in ["/workspace/../x", "/workspace/.codex/a", "/workspace/outputs", "/workspace/b/", "relative"] {
+            assert try { ValidateAgentFileDestination(p)?; false } catch { AgentFileError.InvalidSelection => true, other => fail other }
+        }
+    }
+}
+
+priv fn ArtifactFixture(id: str, turn: str) -> str {
+    "{\"id\":${std.json.encode(id)},\"created_at\":1,\"environment_id\":\"e\",\"object\":\"session.artifact\",\"path\":\"out.txt\",\"session_id\":\"s\",\"size_bytes\":3,\"turn_id\":${std.json.encode(turn)}}"
+}
+test "Agent turn artifacts only download the exact turn and path across pages" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let a = ArtifactFixture("a", "other")
+    let b = ArtifactFixture("b", "turn2")
+    let first = http.StubRoute.text(.Get, .Target { target: "/v1/agents/sessions/s/artifacts" }, 200, "{\"data\":[${a}],\"has_more\":true}")
+    let last = http.StubRoute.text(.Get, .Target { target: "/v1/agents/sessions/s/artifacts?after=a" }, 200, "{\"data\":[${b}],\"has_more\":false}")
+    let content = http.StubRoute.text(.Get, .Target { target: "/v1/agents/sessions/s/artifacts/b/content" }, 200, "abc")
+    let stub = http.ClientStubConfig { routes: [move first, move last, move content] }
+    provide { http.Client.Stub(move stub) } {
+        let sel = BetaAgentsSessionsArtifactsForResult("s", "turn2")?
+        assert sel.Content(cfg, "out.txt")?.text()? == "abc"
+        assert try { let _ = sel.Find(cfg, "out.txt", 1)?; false } catch { AgentArtifactError.PageLimit => true, other => fail other }
+    }
+}
+test "Agent artifact access fails closed on duplicate matches" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let a = ArtifactFixture("a", "turn2")
+    let b = ArtifactFixture("b", "turn2")
+    let route = http.StubRoute.text(.Get, .Any, 200, "{\"data\":[${a},${b}],\"has_more\":false}")
+    let stub = http.ClientStubConfig { routes: [move route] }
+    provide { http.Client.Stub(move stub) } {
+        let sel = BetaAgentsSessionsArtifactsForResult("s", "turn2")?
+        assert try { let _ = sel.Find(cfg, "out.txt")?; false } catch { AgentArtifactError.Ambiguous => true, other => fail other }
+    }
+}

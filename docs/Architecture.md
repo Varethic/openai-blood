@@ -89,3 +89,7 @@ AdvancedCall captures prepared transport state, and explicit next-page functions
 ### Shared prepared behavior and clients (v0.8.0)
 
 `PreparedRequest<T>` contains no credential; inject config at send time. Its raw/open modes, typed errors, explicit retries and bounded structured-concurrent helpers use the same validated Core request builder. Chat/data facades reuse prepared paths; Azure has a separate explicit auth and routing boundary. `std.sys.Env` is injected only when the caller opts into environment configuration.
+
+### Source-mapped types, helpers and provider adapters (v0.9.0)
+
+The Advanced schema catalog models canonical Python source shapes using Blood records and open union/literal wrappers. Explicit typed constructors and discriminant validators are tested independently; some nested shapes remain dynamic to preserve data. Agent file snapshots and event helpers bound selection, polling, body ownership and cancellation. Azure handshake planning is separate from connecting to a live service.

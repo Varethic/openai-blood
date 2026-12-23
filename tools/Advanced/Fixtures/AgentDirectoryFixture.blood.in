@@ -1,0 +1,49 @@
+namespace fixture
+
+test "Agent directory selects explicit nested patterns, deduplicates, skips private names and uploads fixture bytes only" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.Libc } {
+        let temp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move temp)
+        let base = temp.path()
+        let root = "${base}/input"
+        std.sys.Fs.make_dir_all("${root}/src/deeper")?
+        std.sys.Fs.make_dir_all("${root}/.hidden")?
+        std.sys.Fs.write("${root}/README.md", [65u8])?
+        std.sys.Fs.write("${root}/src/a.md", [0u8,255u8])?
+        std.sys.Fs.write("${root}/src/deeper/b.txt", [66u8])?
+        std.sys.Fs.write("${root}/.hidden/a.md", [67u8])?
+        std.sys.Fs.write("${root}/.env", [68u8])?
+        std.sys.Fs.write("${root}/private.key", [69u8])?
+        let preview = openai.SelectAgentDirectory(root, "/workspace/in", ["**/*.md","README.md","src/deeper/?.txt"])?
+        assert preview.len() == 3
+        assert preview[0].destination == "/workspace/in/README.md" && preview[0].file.data == [65u8]
+        assert preview[1].destination == "/workspace/in/src/a.md" && preview[1].file.data == [0u8,255u8]
+        assert preview[2].destination == "/workspace/in/src/deeper/b.txt"
+        assert openai.SelectAgentDirectory(root, "/workspace/in", ["**/*"])?.len() == 3
+        let cfg = openai.SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+        let upload = http.StubRoute.text(.Post, .Target { target: "/v1/files" }, 200, r#"{"id":"fileA","bytes":1,"created_at":1,"filename":"README.md","object":"file","purpose":"user_data","status":"processed"}"#)
+        provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move upload)) } {
+            let result = openai.BetaAgentsEnvironmentsFilesPrepareDirectory(cfg, root, "/workspace/in", ["README.md"])?
+            assert result.files.len() == 1 && result.files[0].path == "/workspace/in/README.md" && result.uploadedFileIds == ["fileA"]
+        }
+    }
+}
+test "Agent directory rejects symlinks, escapes, empty selection and size overflow before upload" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.Libc } {
+        let temp = std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move temp)
+        let base = temp.path()
+        let root = "${base}/input"
+        std.sys.Fs.make_dir_all(root)?
+        std.sys.Fs.write("${root}/a.txt", [1u8,2u8])?
+        std.sys.Fs.write("${base}/outside.txt", [8u8])?
+        std.os.symlink("${base}/outside.txt", "${root}/link.txt")?
+        std.os.symlink(root, "${base}/linkdir")?
+        assert try { let _ = openai.SelectAgentDirectory(root, "/workspace/in", ["link.txt"])?; false } catch { openai.AgentDirectoryError.UnsafeEntry => true, other => fail other }
+        assert try { let _ = openai.SelectAgentDirectory("${base}/linkdir", "/workspace/in", ["*"])?; false } catch { openai.AgentDirectoryError.UnsafeEntry => true, other => fail other }
+        assert try { let _ = openai.SelectAgentDirectory(root, "/workspace/in", ["../*.txt"])?; false } catch { openai.AgentDirectoryError.InvalidSelection => true, other => fail other }
+        assert try { let _ = openai.SelectAgentDirectory(root, "/workspace/in", [".env"])?; false } catch { openai.AgentDirectoryError.InvalidSelection => true, other => fail other }
+        assert try { let _ = openai.SelectAgentDirectory(root, "/workspace/in", ["none"])?; false } catch { openai.AgentDirectoryError.NoMatches => true, other => fail other }
+        assert try { let _ = openai.SelectAgentDirectory(root, "/workspace/in", ["a.txt"], openai.AgentDirectoryLimits { maxFileBytes: 1 })?; false } catch { openai.AgentDirectoryError.LimitExceeded => true, other => fail other }
+    }
+}

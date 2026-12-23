@@ -2,11 +2,11 @@ namespace openai
 
 test "Advanced DecisionsCreate dispatches its pinned route" {
     let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/decisions" }, 200, "{\"answers\":[],\"model\":\"fixture\",\"usage\":null}")
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/decisions" }, 200, "{\"answers\":[],\"model\":\"fixture\",\"usage\":{\"input_tokens\":2,\"input_tokens_details\":{\"cache_write_tokens\":2,\"cached_tokens\":2},\"output_tokens\":2,\"output_tokens_details\":{\"reasoning_tokens\":2},\"total_tokens\":2}}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = DecisionsCreate(cfg, DecisionsCreateRequest { model: "fixture", input: std.json.Value.Null, questions: [] })?
-        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"answers\":[],\"model\":\"fixture\",\"usage\":null}")?
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"answers\":[],\"model\":\"fixture\",\"usage\":{\"input_tokens\":2,\"input_tokens_details\":{\"cache_write_tokens\":2,\"cached_tokens\":2},\"output_tokens\":2,\"output_tokens_details\":{\"reasoning_tokens\":2},\"total_tokens\":2}}")?
         let plan = PrepareDecisionsCreate(cfg, DecisionsCreateRequest { model: "fixture", input: std.json.Value.Null, questions: [] })?
         let raw = plan.Raw()?
         assert raw.status == 200

@@ -1,0 +1,77 @@
+namespace openai
+
+priv fn AgentFrame(value: str) -> str { "data: ${value}\n\n" }
+priv fn AgentTurnTestStub(status: str, stream: str, postStatus: u16 = 204) -> http.ClientStubConfig {
+    let rawStatus = std.json.encode(status)
+    let preflight = http.StubRoute.text(.Get, .Target { target: "/v1/agents/sessions/session1" }, 200, "{\"id\":\"session1\",\"status\":${rawStatus}}")
+    let headers = http.ClientHeaders.new()
+    headers.append("Content-Type", "text/event-stream;charset=utf-8") ?? ()
+    let feed = http.StubRoute.ok(.Get, .Target { target: "/v1/agents/sessions/session1/events" }, 200, move headers, std.bytes.of_str(stream))
+    let input = http.StubRoute.text(.Post, .Target { target: "/v1/agents/sessions/session1/events" }, postStatus, "")
+    http.ClientStubConfig { routes: [move preflight, move feed, move input], chunk_size: 2 }
+}
+test "Agent turn string and typed messages produce the same model and reject empty input" {
+    let event = EncodeAgentTurnInput(.Text { text: "hi" })?
+    let structured = std.json.decode<Vec<AdvBetaAgentSessionInputMessageParam>>(r#"[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]"#)?
+    let second = EncodeAgentTurnInput(.Messages { items: structured })?
+    for shape in [event.value.clone(), second.value.clone()] {
+        assert shape.get("type")? == std.json.Value.Str { value: "agent.session.input.message" }
+        let messages = std.json.decode<Vec<AdvBetaAgentSessionInputMessageParam>>(shape.get("input")?.encode())?
+        assert messages.len() == 1 && messages[0].role == "user" && messages[0].content.len() == 1
+        let part = messages[0].content[0].value
+        assert part.get("type")? == std.json.Value.Str { value: "input_text" }
+        assert part.get("text")? == std.json.Value.Str { value: "hi" }
+    }
+    assert try { let _ = EncodeAgentTurnInput(.Text { text: "" })?; false } catch { AgentTurnError.InvalidInput => true, other => fail other }
+    assert try { let _ = EncodeAgentTurnInput(.Messages { items: [] })?; false } catch { AgentTurnError.InvalidInput => true, other => fail other }
+}
+test "Agent session stream ignores initial idle duplicate deliveries and subagent completion" {
+    let stream = AgentFrame(r#"{"event_id":"e1","type":"agent.session.idle"}"#)
+    stream.push(AgentFrame(r#"{"event_id":"e2","type":"agent.session.turn.created","turn_id":"sub","turn":{"subagent_id":"worker"}}"#))
+    stream.push(AgentFrame(r#"{"event_id":"e3","type":"agent.session.turn.created","turn_id":"top","turn":{}}"#))
+    stream.push(AgentFrame(r#"{"event_id":"e4","type":"agent.session.turn.completed","turn_id":"sub"}"#))
+    stream.push(AgentFrame(r#"{"event_id":"e4","type":"agent.session.turn.completed","turn_id":"sub"}"#))
+    stream.push(AgentFrame(r#"{"event_id":"e5","type":"agent.session.idle"}"#))
+    stream.push(AgentFrame(r#"{"event_id":"e6","type":"agent.session.budget_reached","session":{"id":"session1"}}"#))
+    stream.push(AgentFrame(r#"{"event_id":"e7","type":"agent.session.turn.completed","turn_id":"top"}"#))
+    stream.push(AgentFrame(r#"{"event_id":"e8","type":"agent.session.idle"}"#))
+    stream.push("data: invalid\n\n")
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let stub = AgentTurnTestStub("idle", stream)
+    provide { http.Client.Stub(move stub) } {
+        let result = BetaAgentsSessionsStream(cfg, "session1", .Text { text: "hello" }, "fixture-key", |_| true)?
+        assert result.outcome is .Idle && result.turnId == .Some("top") && result.delivered == 8
+    }
+}
+test "Agent session stream reports exact failure state and premature disconnect" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let input = AgentTurnInput.Text { text: "hello" }
+    let busy = AgentTurnTestStub("running", "data: ignored\n\n")
+    provide { http.Client.Stub(move busy) } {
+        assert try { let _ = BetaAgentsSessionsStream(cfg, "session1", input, "k", |_| true)?; false } catch { AgentTurnError.NotIdle { status } => status == "running", other => fail other }
+    }
+    let badPost = AgentTurnTestStub("idle", "data: ignored\n\n", 409)
+    provide { http.Client.Stub(move badPost) } {
+        assert try { let _ = BetaAgentsSessionsStream(cfg, "session1", input, "k", |_| true)?; false } catch { AgentTurnError.Upstream { error: .HttpStatus { status: 409 } } => true, other => fail other }
+    }
+    let early = AgentTurnTestStub("idle", AgentFrame(r#"{"event_id":"a","type":"agent.session.idle"}"#))
+    provide { http.Client.Stub(move early) } {
+        assert try { let _ = BetaAgentsSessionsStream(cfg, "session1", input, "k", |_| true)?; false } catch { AgentTurnError.UnexpectedEnd => true, other => fail other }
+    }
+}
+test "Agent session stream honors callback stop and validates expiry session identity" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let first = AgentFrame(r#"{"event_id":"x","type":"agent.session.expired","session":{"id":"unrelated"}}"#)
+    let stream = first.clone()
+    stream.push(AgentFrame(r#"{"event_id":"y","type":"agent.session.expired","session":{"id":"session1"}}"#))
+    let stop = AgentTurnTestStub("idle", stream)
+    provide { http.Client.Stub(move stop) } {
+        let result = BetaAgentsSessionsStream(cfg, "session1", .Text { text: "x" }, "k", |_| false)?
+        assert result.outcome is .StoppedByCaller && result.delivered == 1
+    }
+    let expire = AgentTurnTestStub("idle", stream)
+    provide { http.Client.Stub(move expire) } {
+        let result = BetaAgentsSessionsStream(cfg, "session1", .Text { text: "x" }, "k", |_| true)?
+        assert result.outcome is .Expired && result.delivered == 2
+    }
+}

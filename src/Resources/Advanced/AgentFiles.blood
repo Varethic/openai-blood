@@ -1,0 +1,110 @@
+namespace openai
+
+/// The caller supplies bytes explicitly. No filesystem traversal, implicit uploads or cleanup.
+pub struct AgentFileSelection { pub destination: str, pub file: MediaFile }
+
+@derive(std.Json)
+pub struct PreparedAgentFile {
+    @std.Json(rename: "type")
+    pub typeValue: str = "file_id"
+    @std.Json(rename: "file_id")
+    pub fileId: str
+    pub path: str
+}
+pub struct PreparedAgentFiles {
+    pub files: Vec<PreparedAgentFile> = []
+    pub uploadedFileIds: Vec<str> = []
+}
+pub struct StagedAgentFile {
+    pub uploadedFileId: str
+    pub file: BetaAgentsEnvironmentsFilesCreateResult
+}
+pub enum AgentFileError {
+    InvalidSelection,
+    PreparationFailed { prepared: PreparedAgentFiles, error: SdkError },
+    StagingFailed { uploadedFileId: str, error: SdkError },
+}
+
+pub fn ValidateAgentFileDestination(path: str) fails { AgentFileError } {
+    if !path.starts_with("/workspace/") || path.contains("\\") || path == "/workspace/outputs" { fail .InvalidSelection }
+    let pieces = path.split("/")
+    if pieces.len() < 3 || pieces[2] == ".codex" || pieces[2] == ".managed-agents" || pieces[2].starts_with(".managed-agents-") { fail .InvalidSelection }
+    for i in 1..pieces.len() { if pieces[i].is_empty() || pieces[i] == "." || pieces[i] == ".." { fail .InvalidSelection } }
+    for i in 0..path.len() { if path.byte(i) < 32 || path.byte(i) == 127 { fail .InvalidSelection } }
+}
+
+pub fn BetaAgentsEnvironmentsFilesPrepare(config: SdkConfig, selections: Vec<AgentFileSelection>) -> PreparedAgentFiles
+    needs { http.Client } fails { AgentFileError } {
+    let seen: Map<str, bool> = Map.new()
+    for selected in selections {
+        ValidateAgentFileDestination(selected.destination)?
+        if seen.contains(selected.destination) { fail .InvalidSelection }
+        seen.insert(selected.destination.clone(), true)
+    }
+    let result = PreparedAgentFiles {}
+    for selected in selections {
+        let upload = try { CreateFile(config, selected.file.clone(), "user_data")? }
+            catch { err => fail AgentFileError.PreparationFailed { prepared: result.clone(), error: err } }
+        result.uploadedFileIds.push(upload.id.clone())
+        result.files.push(PreparedAgentFile { fileId: upload.id.clone(), path: selected.destination.clone() })
+    }
+    result
+}
+
+pub fn BetaAgentsEnvironmentsFilesUpload(config: SdkConfig, environmentId: str, selection: AgentFileSelection) -> StagedAgentFile
+    needs { http.Client } fails { AgentFileError } {
+    ValidateAgentFileDestination(selection.destination)?
+    let _ = try { EncodePathSegment(environmentId)? } catch { _ => fail AgentFileError.InvalidSelection }
+    let uploaded = try { CreateFile(config, selection.file.clone(), "user_data")? }
+        catch { err => fail AgentFileError.PreparationFailed { prepared: PreparedAgentFiles {}, error: err } }
+    let req = BetaAgentsEnvironmentsFilesCreateRequest { path: selection.destination.clone(), typeValue: "file_id", fileId: .Some(uploaded.id.clone()) }
+    let staged = try { BetaAgentsEnvironmentsFilesCreate(config, environmentId, req)? }
+        catch { err => fail AgentFileError.StagingFailed { uploadedFileId: uploaded.id.clone(), error: err } }
+    StagedAgentFile { uploadedFileId: uploaded.id.clone(), file: staged }
+}
+
+pub struct AgentTurnArtifacts { pub sessionId: str, pub turnId: str }
+pub enum AgentArtifactError {
+    InvalidSelection,
+    Missing,
+    Ambiguous,
+    PageLimit,
+    Sdk { error: SdkError },
+}
+
+pub fn BetaAgentsSessionsArtifactsForResult(sessionId: str, turnId: str) -> AgentTurnArtifacts fails { AgentArtifactError } {
+    if sessionId.is_empty() || turnId.is_empty() { fail .InvalidSelection }
+    AgentTurnArtifacts { sessionId: sessionId.clone(), turnId: turnId.clone() }
+}
+
+/// Exact-match a turn and path across pages. Duplicate matches, cycles and exhausted page
+/// budgets fail closed: a partial scan must never pick another turn's artifact.
+pub fn AgentTurnArtifacts.Find(sel: AgentTurnArtifacts, config: SdkConfig, path: str, maxPages: u32 = 100) -> BetaAgentsSessionsArtifactsListResult
+    needs { http.Client } fails { AgentArtifactError } {
+    if path.is_empty() || maxPages == 0 { fail .InvalidSelection }
+    let cursor: Vec<QueryParam> = []
+    let seen: Map<str, bool> = Map.new()
+    let found: Option<BetaAgentsSessionsArtifactsListResult> = .None
+    for attempt in 0..maxPages {
+        let page = try { BetaAgentsSessionsArtifactsList(config, sel.sessionId, cursor)? } catch { e => fail AgentArtifactError.Sdk { error: e } }
+        for item in page.data {
+            if item.sessionId == sel.sessionId && item.turnId == sel.turnId && item.path == path {
+                if found is .Some(_) { fail .Ambiguous }
+                found = .Some(item.clone())
+            }
+        }
+        let next = try { AdvancedNextQuery(page, .ItemId, cursor)? } catch { e => fail AgentArtifactError.Sdk { error: e } }
+        let .Some(q) = next else { return found ?? fail AgentArtifactError.Missing }
+        let token = q[q.len() - 1].value
+        if seen.contains(token) || attempt + 1 == maxPages { fail .PageLimit }
+        seen.insert(token.clone(), true)
+        cursor = q.clone()
+    }
+    fail .PageLimit
+}
+
+pub fn AgentTurnArtifacts.Content(sel: AgentTurnArtifacts, config: SdkConfig, path: str, maxPages: u32 = 100) -> http.ClientResponse
+    needs { http.Client } fails { AgentArtifactError } {
+    let selected = sel.Find(config, path, maxPages)?
+    try { BetaAgentsSessionsArtifactsContent(config, sel.sessionId, selected.id)? } catch { e => fail AgentArtifactError.Sdk { error: e } }
+}

@@ -1,0 +1,60 @@
+namespace openai
+
+priv fn AzureSocketSettings(deployment: Option<str> = .None) -> AzureSettings {
+    AzureSettings { location: .Resource { endpoint: "https://example.openai.azure.com", deployment: deployment.clone() }, apiVersion: "preview-1" }
+}
+
+test "Azure Realtime uses the resource root and protects configured version and deployment from extra query" {
+    let c = ResolveAzure(AzureSocketSettings(.Some("primary gpt")))?
+    let options = AzureRealtimeOptions { model: "alternative", query: [QueryParam { name: "mode", value: "a/b+" }, QueryParam { name: "api-version", value: "wrong" }, QueryParam { name: "DEPLOYMENT", value: "wrong" }] }
+    assert c.RealtimeUrl(options)? == "wss://example.openai.azure.com/openai/realtime?mode=a%2Fb%2B&api-version=preview-1&deployment=primary%20gpt"
+    let custom = ResolveAzure(AzureSettings { location: .BaseUrl { url: "https://proxy.example:1443/org/azure" }, apiVersion: "v+1", trustedCustomOrigin: .Some("https://proxy.example:1443") })?
+    let socket = custom.RealtimeUrl(AzureRealtimeOptions { model: "m/x", websocketBaseUrl: .Some("wss://proxy.example:1443/other/root/") })?
+    assert socket == "wss://proxy.example:1443/other/root/realtime?api-version=v%2B1&deployment=m%2Fx"
+    let defaultSocket = custom.RealtimeUrl(AzureRealtimeOptions { model: "m" })?
+    assert defaultSocket == "wss://proxy.example:1443/org/azure/realtime?api-version=v%2B1&deployment=m"
+}
+
+test "Azure Realtime rejects origin changes plaintext userinfo query secrets and ambiguous base URLs" {
+    let c = ResolveAzure(AzureSocketSettings())?
+    for url in ["ws://example.openai.azure.com","wss://elsewhere.openai.azure.com","wss://example.openai.azure.com:444","wss://example.openai.azure.com@other.example","wss://example.openai.azure.com/p?x=1","wss://example.openai.azure.com/a/%2E%2E/b"] {
+        let rejected = try { let _ = c.RealtimeUrl(AzureRealtimeOptions { model: "m", websocketBaseUrl: .Some(url.clone()) })?; false } catch { e => e is SdkError.InvalidConfig }
+        assert rejected
+    }
+    for name in ["api-key","Api_Key","AUTHORIZATION","access_token","token"] {
+        let rejected = try { let _ = c.RealtimeUrl(AzureRealtimeOptions { model: "m", query: [QueryParam { name: name.clone(), value: "fake" }] })?; false } catch { e => e is SdkError.InvalidRequest }
+        assert rejected
+    }
+    let noModel = try { let _ = c.RealtimeUrl(AzureRealtimeOptions { model: "" })?; false } catch { e => e is SdkError.InvalidRequest }
+    assert noModel
+}
+
+test "Azure Realtime emits exactly one auth header never a query credential; key and Entra plans are redacted" {
+    let key = NewAzureClient(AzureSocketSettings(), .ApiKey { value: "not-real-secret" })?
+    let token = key.WithCredential(.Entra { token: "not-real-token" })?
+    let args = AzureRealtimeOptions { model: "voice one" }
+    let kh = key.RealtimeHandshake(args)?
+    let th = token.RealtimeHandshake(args)?
+    assert kh.Url() == th.Url() && kh.Url().ends_with("deployment=voice%20one")
+    assert kh.headers.len() == 1 && kh.headers[0].0 == "api-key" && kh.headers[0].1 == "not-real-secret"
+    assert th.headers.len() == 1 && th.headers[0].0 == "Authorization" && th.headers[0].1 == "Bearer not-real-token"
+    assert !kh.Url().contains("not-real-secret") && !th.Url().contains("not-real-token")
+    assert !"${kh}".contains("not-real-secret") && !"${th}".contains("not-real-token")
+}
+
+priv layer AzureSocketFixtureProvider: AzureCredentialProvider {
+    fn resolve(origin: str) -> AzureCredential fails { SdkError } {
+        if origin != "https://example.openai.azure.com" { fail .InvalidConfig }
+        .Entra { token: "mock-rotating-token" }
+    }
+}
+
+test "Azure Realtime provider receives validated origin and its result is used only in the handshake header" {
+    let c = ResolveAzure(AzureSocketSettings())?
+    provide { AzureSocketFixtureProvider } {
+        let h = c.RealtimeHandshakeWithProvider(AzureRealtimeOptions { model: "fixture" })?
+        assert h.headers[0].1 == "Bearer mock-rotating-token" && !h.Url().contains("mock-rotating-token")
+        let bad = try { let _ = c.RealtimeHandshakeWithProvider(AzureRealtimeOptions { model: "fixture", query: [QueryParam { name: "token", value: "fake" }] })?; false } catch { e => e is SdkError.InvalidRequest }
+        assert bad
+    }
+}

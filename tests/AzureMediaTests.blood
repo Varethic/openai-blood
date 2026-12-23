@@ -1,0 +1,93 @@
+namespace openai
+
+priv fn AzureMediaSettings(deploy: Option<str> = .None) -> AzureSettings {
+    AzureSettings { location: .Resource { endpoint: "https://example.openai.azure.com", deployment: deploy.clone() }, apiVersion: "preview" }
+}
+priv fn AzureMediaFile() -> MediaFile { MediaFile { filename: "fixture.wav", contentType: "audio/wav", data: [0,255,13,10,33] } }
+priv layer AzureMediaProvider: AzureCredentialProvider {
+    fn resolve(origin: str) -> AzureCredential fails { SdkError } {
+        if origin != "https://example.openai.azure.com" { fail .InvalidConfig }
+        .Entra { token: "synthetic-issuer" }
+    }
+}
+
+test "Azure typed transcription uses multipart field deployment and preserves the original binary media body" {
+    let client = NewAzureClient(AzureMediaSettings(), .ApiKey { value: "test-azure" })?
+    let source = PrepareCreateTranscription(AzureMediaFile(), TranscriptionRequest { model: "audio one", language: .Some("en") })?
+    let opts = MediaCallOptions { timeout: .Some(http.ClientTimeout { total_ms: 999 }), maxResponseBytes: .Some(65536), extraHeaders: [QueryParam { name: "X-Client-Request-Id", value: "fixture" }] }
+    let original = BuildMediaCall(SdkConfig { apiKey: "not-sent" }, source, opts)?
+    let op = PrepareAzureMedia<AudioTranscription>(source, opts)?
+    let actual = op.Build(client)?
+    assert actual.url == "https://example.openai.azure.com/openai/deployments/audio%20one/audio/transcriptions?api-version=preview"
+    assert actual.timeout.total_ms == 999 && actual.max_response_bytes == 65536
+    assert actual.headers.get("api-key") == .Some("test-azure") && !actual.headers.contains("authorization")
+    assert actual.headers.get("X-Client-Request-Id") == .Some("fixture")
+    assert actual.headers.get("Content-Type") == original.headers.get("Content-Type")
+    let .Bytes { data: expected } = original.body else { fail SdkError.InvalidRequest }
+    let .Bytes { data: seen } = actual.body else { fail SdkError.InvalidRequest }
+    assert seen == expected
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Post, .Target { target: "/openai/deployments/audio%20one/audio/transcriptions?api-version=preview" }, 200, "{\"text\":\"fixture result\"}")
+        assert op.Send(client)?.text == "fixture result"
+    }
+}
+
+test "Azure media handles JSON model/body overrides and fixed deployments independently" {
+    let dynamic = NewAzureClient(AzureMediaSettings(), .ApiKey { value: "fixture" })?
+    let pinned = NewAzureClient(AzureMediaSettings(.Some("fixed")), .ApiKey { value: "fixture" })?
+    let plan = PrepareGenerateImages(ImageGenerationRequest { prompt: "fixture", model: .Some("old") })?
+    let options = MediaCallOptions { extraBody: .Some(std.json.decode<std.json.Value>("{\"model\":\"new model\",\"n\":2}")?) }
+    let img = PrepareAzureMedia<ImagesResponse>(plan, options)?
+    assert img.Build(dynamic)?.url.contains("/deployments/new%20model/images/generations?")
+    let fixed = img.Build(pinned)?
+    assert fixed.url.contains("/deployments/fixed/images/generations?")
+    let .Json { data } = fixed.body else { fail SdkError.InvalidRequest }
+    assert data.contains("new model")
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Post, .Target { target: "/openai/deployments/fixed/images/generations?api-version=preview" }, 200, "{\"created\":123,\"data\":[]}")
+        assert img.Send(pinned)?.created == 123
+    }
+}
+
+test "Azure media routes multipart overrides using the same effective model that is sent; invalid or ambiguous model is refused" {
+    let client = NewAzureClient(AzureMediaSettings(), .ApiKey { value: "test" })?
+    let plan = PrepareCreateTranscription(AzureMediaFile(), TranscriptionRequest { model: "old" })?
+    let extra = MediaCallOptions { extraBody: .Some(std.json.decode<std.json.Value>("{\"model\":\"new / name\"}")?) }
+    let op = PrepareAzureMedia<AudioTranscription>(plan, extra)?
+    assert op.Build(client)?.url.contains("/deployments/new%20%2F%20name/audio/transcriptions?")
+    let invalid = MediaCallOptions { extraBody: .Some(std.json.decode<std.json.Value>("{\"model\":123}")?) }
+    let bad = try { let _ = PrepareAzureMedia<AudioTranscription>(plan,invalid)?; false } catch { e => e is SdkError.InvalidRequest }
+    assert bad
+    let ambiguous = MediaPlan { method: .Post, path: "/audio/transcriptions", payload: .Form { parts: [.Field { name:"model",value:"first" },.Field { name:"model",value:"second" }] } }
+    let refused = try { let _ = PrepareAzureMedia<AudioTranscription>(ambiguous)?; false } catch { e => e is SdkError.InvalidRequest }
+    assert refused
+}
+
+test "Azure file content stays at resource root preserves Accept and binary bytes in raw and linear opened modes" {
+    let conn = ResolveAzure(AzureMediaSettings(.Some("ignore")))?
+    let op = PrepareAzureMedia<std.json.Value>(PrepareFileContent("a b")?, MediaCallOptions { extraQuery: [QueryParam {name:"download",value:"1"}] })?
+    let target = "/openai/files/a%20b/content?api-version=preview&download=1"
+    let route = http.StubRoute.ok(.Get, .Target { target }, 200, http.ClientHeaders.new(), [0,254,2])
+    provide { AzureMediaProvider, http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let req = op.BuildWithProvider(conn)?
+        assert req.headers.get("Authorization") == .Some("Bearer synthetic-issuer") && !req.headers.contains("api-key")
+        assert req.headers.get("Accept") == .Some("application/binary")
+        assert op.SendRawWithProvider(conn)?.body == [0,254,2]
+        {
+            let opened = op.OpenWithProvider(conn)?
+            let (_, _, h) = http.OpenedResponse.into_parts(move opened)
+            defer http.Client.close_body_quiet(move h)
+            assert http.Client.read_body(mut h, 3)?.data == [0,254,2]
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0 && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "Azure media rejects attempts to introduce auth or Host via ordinary media overrides before connecting" {
+    let p = PrepareFileContent("file")?
+    for name in ["authorization","api-key","Host"] {
+        let opts = MediaCallOptions {extraHeaders: [QueryParam {name:name.clone(),value:"ignored"}]}
+        let rejected = try { let _ = PrepareAzureMedia<std.json.Value>(p, opts)?; false } catch { e => e is SdkError.InvalidRequest }
+        assert rejected
+    }
+}

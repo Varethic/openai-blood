@@ -1,0 +1,59 @@
+namespace openai
+
+pub enum AdvDecisionAnswerKind {
+    Predicate { value: AdvDecisionAnswerAnswerResourcePredicate },
+    Choice { value: AdvDecisionAnswerAnswerResourceChoice },
+    Score { value: AdvDecisionAnswerAnswerResourceScore },
+    Refusal { value: AdvDecisionAnswerAnswerResourceRefusal },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvDecisionAnswer.Kind(input: AdvDecisionAnswer) -> AdvDecisionAnswerKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "predicate" => .Predicate { value: DecodeAdvancedJson<AdvDecisionAnswerAnswerResourcePredicate>(input.value.encode())? },
+        "choice" => .Choice { value: DecodeAdvancedJson<AdvDecisionAnswerAnswerResourceChoice>(input.value.encode())? },
+        "score" => .Score { value: DecodeAdvancedJson<AdvDecisionAnswerAnswerResourceScore>(input.value.encode())? },
+        "refusal" => .Refusal { value: DecodeAdvancedJson<AdvDecisionAnswerAnswerResourceRefusal>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvSharedCustomToolInputFormatKind {
+    Text { value: AdvSharedCustomToolInputFormatText },
+    Grammar { value: AdvSharedCustomToolInputFormatGrammar },
+    Unknown { value: std.json.Value },
+}
+
+pub fn AdvSharedCustomToolInputFormat.Kind(input: AdvSharedCustomToolInputFormat) -> AdvSharedCustomToolInputFormatKind fails { SdkError } {
+    let discriminator = AdvancedDiscriminator(input.value, "type")?
+    match discriminator {
+        "text" => .Text { value: DecodeAdvancedJson<AdvSharedCustomToolInputFormatText>(input.value.encode())? },
+        "grammar" => .Grammar { value: DecodeAdvancedJson<AdvSharedCustomToolInputFormatGrammar>(input.value.encode())? },
+        _ => .Unknown { value: input.value.clone() },
+    }
+}
+
+pub enum AdvSharedReasoningEffortKind {
+    None,
+    Minimal,
+    Low,
+    Medium,
+    High,
+    Xhigh,
+    Max,
+    Unknown { value: str },
+}
+
+pub fn AdvSharedReasoningEffort.Kind(value: AdvSharedReasoningEffort) -> AdvSharedReasoningEffortKind {
+    match value.value {
+        "none" => .None,
+        "minimal" => .Minimal,
+        "low" => .Low,
+        "medium" => .Medium,
+        "high" => .High,
+        "xhigh" => .Xhigh,
+        "max" => .Max,
+        _ => .Unknown { value: value.value.clone() },
+    }
+}

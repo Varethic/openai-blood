@@ -1,0 +1,188 @@
+namespace openai
+
+/// A snapshot is bounded before any Files API request is made.
+@derive(Copy)
+pub struct AgentDirectoryLimits {
+    pub maxFiles: u64 = 128
+    pub maxEntries: u64 = 4096
+    pub maxFileBytes: u64 = 1048576
+    pub maxTotalBytes: u64 = 8388608
+    pub maxDepth: u64 = 16
+}
+pub enum AgentDirectoryError { InvalidSelection, UnsafeEntry, ChangedDuringRead, LimitExceeded, NoMatches, LocalIo, Upload { error: AgentFileError } }
+priv struct AgentDirectoryState {
+    pub files: Vec<AgentFileSelection> = []
+    pub bytes: u64 = 0
+    pub entries: u64 = 0
+}
+priv fn AgentPrivateName(name: str) -> bool {
+    let v = std.text.ascii_lower_str(name)
+    v.starts_with(".") || v == "secrets" || v == "private" || v == "node_modules" || v == "credentials" || v == "credentials.json" ||
+    v == "secrets.json" || v == "secret.json" || v == "service-account.json" || v == "kubeconfig" || v == "id_rsa" ||
+    v == "id_ed25519" || v == "id_ecdsa" || v == "id_dsa" || v.ends_with(".env") || v.ends_with(".pem") ||
+    v.ends_with(".key") || v.ends_with(".p12") || v.ends_with(".pfx") || v.ends_with(".kdbx") || v.ends_with(".jks")
+}
+priv fn SafeAgentPart(part: str) -> bool {
+    if part.is_empty() || part == "." || part == ".." || part.len() > 255 { return false }
+    for i in 0..part.len() { if part.byte(i) < 32 || part.byte(i) == 127 || part.byte(i) == 92 { return false } }
+    true
+}
+priv fn AgentCharWidth(word: str, i: u64) -> u64 {
+    let b = word.byte(i)
+    if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
+}
+priv fn AgentSegmentMatches(pattern: str, name: str) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    let star: Option<u64> = .None
+    let cursor: u64 = 0
+    while n < name.len() {
+        if p < pattern.len() && pattern.byte(p) == 42 {
+            p += 1; star = .Some(p); cursor = n
+        } else if p < pattern.len() && pattern.byte(p) == 63 {
+            p += 1; n += AgentCharWidth(name, n)
+        } else if p < pattern.len() && pattern.byte(p) == name.byte(n) {
+            p += 1; n += 1
+        } else if star is .Some(retry) {
+            if cursor >= name.len() { return false }
+            cursor += AgentCharWidth(name, cursor); n = cursor; p = retry
+        } else { return false }
+    }
+    while p < pattern.len() && pattern.byte(p) == 42 { p += 1 }
+    p == pattern.len()
+}
+/// Returns (select this path, a deeper path might match). '**' may consume zero components.
+priv fn AgentGlobMatch(parts: Vec<str>, relative: str) -> (bool, bool) {
+    let state: [bool; 65] = [false; 65]
+    state[0] = true
+    for i in 0..parts.len() { if state[i] && parts[i] == "**" { state[i+1] = true } }
+    for piece in relative.split("/") {
+        let next: [bool; 65] = [false; 65]
+        for i in 0..parts.len() {
+            if !state[i] { continue }
+            if parts[i] == "**" { next[i] = true } else if AgentSegmentMatches(parts[i], piece) { next[i+1] = true }
+        }
+        for i in 0..parts.len() { if next[i] && parts[i] == "**" { next[i+1] = true } }
+        state = next
+    }
+    let deeper = for i in 0..parts.len() { if state[i] { break true } } else { false }
+    (state[parts.len()], deeper)
+}
+priv fn AgentValidateDirArgs(destination: str, include: Vec<str>, limits: AgentDirectoryLimits) -> Vec<Vec<str>> fails { AgentDirectoryError } {
+    if limits.maxFiles == 0 || limits.maxFiles > 4096 || limits.maxFileBytes == 0 || limits.maxTotalBytes == 0 ||
+       limits.maxTotalBytes > 67108864 || limits.maxFileBytes > limits.maxTotalBytes || limits.maxDepth == 0 ||
+       limits.maxDepth > 32 || limits.maxEntries == 0 || limits.maxEntries > 65536 { fail .InvalidSelection }
+    ValidateAgentFileDestination("${destination}/a") ?? fail AgentDirectoryError.InvalidSelection
+    if include.is_empty() || include.len() > 32 { fail .InvalidSelection }
+    let result: Vec<Vec<str>> = []
+    for pattern in include {
+        if pattern.starts_with("/") || pattern.len() > 512 || pattern.contains("[") || pattern.contains("]") { fail .InvalidSelection }
+        let parts = pattern.split("/")
+        if parts.len() > 64 { fail .InvalidSelection }
+        for part in parts {
+            if !SafeAgentPart(part) || AgentPrivateName(part) || (part.contains("**") && part != "**") { fail .InvalidSelection }
+        }
+        result.push(parts)
+    }
+    result
+}
+priv fn AgentReadPinned(dir: std.os.DirFd, name: str, captured: std.sys.CStat, maxBytes: u64) -> Vec<u8>
+    needs { std.os.Libc, std.sys.Fs } fails { AgentDirectoryError } {
+    let meta = std.sys.stat_meta(captured)
+    if meta.kind != .File || std.sys.stat_nlink(captured) != 1 { fail .UnsafeEntry }
+    if meta.len > maxBytes { fail .LimitExceeded }
+    let fd = dir.open_at_bytes(std.bytes.of_str(name), std.os.O_RDONLY | std.os.O_NONBLOCK | std.os.O_CLOEXEC | std.os.o_nofollow(), 0u32) ?? fail AgentDirectoryError.LocalIo
+    defer std.os.close_quiet(move fd)
+    let locked = std.sys.Fs.stat_fd(fd) ?? fail AgentDirectoryError.LocalIo
+    if locked.kind != .File || meta.file_id() is .None || locked.file_id() != meta.file_id() || locked.len != meta.len ||
+       locked.modified != meta.modified || locked.changed != meta.changed { fail .ChangedDuringRead }
+    let data: Vec<u8> = []
+    while data.len() <= meta.len {
+        let cap = std.num.min<u64>(16384, meta.len + 1 - data.len())
+        let got = data.read_from_borrowed_fd_upto(fd.borrow(), cap) ?? fail AgentDirectoryError.LocalIo
+        if got == 0 { break }
+    }
+    let end = std.sys.Fs.stat_fd(fd) ?? fail AgentDirectoryError.LocalIo
+    let current = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? fail AgentDirectoryError.ChangedDuringRead
+    let now = std.sys.stat_meta(current)
+    if data.len() != locked.len || end != locked || now.file_id() != locked.file_id() || now.kind != .File ||
+       now.changed != locked.changed || std.sys.stat_nlink(current) != 1 { fail .ChangedDuringRead }
+    data
+}
+priv fn AgentWalkDirectory(dir: std.os.DirFd, prefix: str, target: str, patterns: Vec<Vec<str>>, limits: AgentDirectoryLimits,
+    depth: u64, rootDev: u64, mut state: AgentDirectoryState)
+    needs { std.os.Libc, std.sys.Fs } fails { AgentDirectoryError } {
+    let cursor = std.os.DirCursor.new()
+    let buf = std.bytes.Bytes.new()
+    let names: Vec<str> = []
+    loop {
+        let next = cursor.next(dir, mut buf, 16384) ?? fail AgentDirectoryError.LocalIo
+        let .Some(entry) = next else { break }
+        state.entries += 1
+        if state.entries > limits.maxEntries { fail .LimitExceeded }
+        if entry.hidden { continue }
+        let raw = buf.view_of()
+        let name = try { std.text.from_utf8_slice(raw[entry.name_off..entry.name_off+entry.name_len])? } catch { std.Malformed {} => continue }
+        if !SafeAgentPart(name) || AgentPrivateName(name) { continue }
+        names.push(name.clone())
+    }
+    names.sort()
+    for name in names {
+        let rel = if prefix.is_empty() { name.clone() } else { "${prefix}/${name}" }
+        let matched = false
+        let descend = false
+        for pattern in patterns {
+            let (yes, deeper) = AgentGlobMatch(pattern, rel)
+            matched = matched || yes; descend = descend || deeper
+        }
+        if !matched && !descend { continue }
+        let stat = dir.fstatat(name, std.os.AT_SYMLINK_NOFOLLOW) ?? fail AgentDirectoryError.ChangedDuringRead
+        let m = std.sys.stat_meta(stat)
+        if m.kind == .Symlink { if matched { fail .UnsafeEntry }; continue }
+        if m.kind == .Dir {
+            if !descend { continue }
+            if depth >= limits.maxDepth { fail .LimitExceeded }
+            if m.dev != rootDev { fail .UnsafeEntry }
+            let child = dir.open_dir_at_nofollow(name) ?? fail AgentDirectoryError.ChangedDuringRead
+            defer std.os.DirFd.close_quiet(move child)
+            let actual = std.sys.stat_meta(child.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? fail AgentDirectoryError.ChangedDuringRead)
+            if actual.file_id() is .None || m.file_id() != actual.file_id() { fail .ChangedDuringRead }
+            AgentWalkDirectory(child, rel, target, patterns, limits, depth+1, rootDev, mut state)?
+        } else if matched {
+            if m.kind != .File || m.dev != rootDev { fail .UnsafeEntry }
+            if state.files.len() >= limits.maxFiles { fail .LimitExceeded }
+            let path = "${target}/${rel}"
+            ValidateAgentFileDestination(path) ?? fail AgentDirectoryError.InvalidSelection
+            let cap = std.num.min<u64>(limits.maxFileBytes, limits.maxTotalBytes-state.bytes)
+            let data = AgentReadPinned(dir, name, stat, cap)?
+            state.bytes += data.len()
+            state.files.push(AgentFileSelection { destination: path, file: MediaFile { filename: name.clone(), data: move data } })
+        }
+    }
+}
+/// Review-only stage. Enumerate explicitly selected files beneath an absolute POSIX root.
+/// Hidden entries, common credential names and linked/special files are never uploaded.
+pub fn SelectAgentDirectory(root: str, destination: str, include: Vec<str>, limits: AgentDirectoryLimits = AgentDirectoryLimits {}) -> Vec<AgentFileSelection>
+    needs { std.os.Libc, std.sys.Fs } fails { AgentDirectoryError } {
+    let pats = AgentValidateDirArgs(destination, include, limits)?
+    if !root.starts_with("/") || root == "/" || root.ends_with("/") || root.len() > 4096 { fail .InvalidSelection }
+    let relative = root[1..root.len()].clone()
+    let components = relative.split("/")
+    for part in components { if !SafeAgentPart(part) || part == ".ssh" || part == ".aws" || part == ".gnupg" || part == ".kube" || part == ".config" || part == ".git" { fail .InvalidSelection } }
+    if AgentPrivateName(components[components.len()-1]) { fail .InvalidSelection }
+    let rootInfo = std.sys.Fs.stat(root) ?? fail AgentDirectoryError.LocalIo
+    if rootInfo.kind != .Dir || rootInfo.file_id() is .None { fail .UnsafeEntry }
+    let dir = std.os.DirFd.open_dir_nofollow(root) ?? fail AgentDirectoryError.LocalIo
+    defer std.os.DirFd.close_quiet(move dir)
+    let base = std.sys.stat_meta(dir.fstatat(".", std.os.AT_SYMLINK_NOFOLLOW) ?? fail AgentDirectoryError.LocalIo)
+    if rootInfo.file_id() != base.file_id() { fail .ChangedDuringRead }
+    let state = AgentDirectoryState {}
+    AgentWalkDirectory(dir, "", destination, pats, limits, 1, base.dev, mut state)?
+    if state.files.is_empty() { fail .NoMatches }
+    state.files
+}
+pub fn BetaAgentsEnvironmentsFilesPrepareDirectory(config: SdkConfig, root: str, destination: str, include: Vec<str>, limits: AgentDirectoryLimits = AgentDirectoryLimits {}) -> PreparedAgentFiles
+    needs { std.os.Libc, std.sys.Fs, http.Client } fails { AgentDirectoryError } {
+    let selected = SelectAgentDirectory(root, destination, include, limits)?
+    try { BetaAgentsEnvironmentsFilesPrepare(config, selected)? } catch { e => fail AgentDirectoryError.Upload { error: e } }
+}

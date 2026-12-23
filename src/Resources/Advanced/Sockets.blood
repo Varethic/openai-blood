@@ -114,3 +114,15 @@ pub fn CloseSocket(move conn: http.WsConn, timeoutMs: u64 = 5000)
     needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
     http.WsConn.close(move conn, http.WsClose.normal(), timeoutMs)
 }
+
+/// A known event builder owns its discriminator; caller fields cannot replace it.
+priv fn EncodeSocketCommand(kind: str, jsonFields: str) -> std.json.Value fails { SdkError } {
+    let input = try { std.json.decode<Map<str, std.json.Value>>(jsonFields)? } catch { _ => fail SdkError.InvalidRequest }
+    let output: Map<str, std.json.Value> = Map.new()
+    output.insert("type", std.json.Value.Str { value: kind.clone() })
+    for (key, value) in input.entries() {
+        if key == "type" { fail .InvalidRequest }
+        output.insert(key.clone(), value.clone())
+    }
+    DecodeAdvancedJson<std.json.Value>(std.json.encode(output))?
+}

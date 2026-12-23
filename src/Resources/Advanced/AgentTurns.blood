@@ -1,0 +1,142 @@
+namespace openai
+
+/// Subscribe before submitting to an idle session. The caller must be its sole writer.
+/// The SDK only surfaces events: it never executes tools or commands, and does not cancel the remote turn.
+pub enum AgentTurnInput { Text { text: str }, Messages { items: Vec<AdvBetaAgentSessionInputMessageParam> } }
+pub enum AgentTurnError {
+    InvalidInput,
+    NotIdle { status: str },
+    Upstream { error: SdkError },
+    UnexpectedEnd,
+    MalformedEvent,
+}
+@derive(std.Eq, Copy)
+pub enum AgentTurnOutcome { Idle, SessionFailed, Expired, BudgetReached, StoppedByCaller }
+pub struct AgentTurnSummary { pub outcome: AgentTurnOutcome, pub turnId: Option<str>, pub delivered: u64 }
+@derive(std.Json)
+priv struct AgentTurnPreflight { pub id: str, pub status: str }
+@derive(std.Json)
+priv struct AgentTurnFrame {
+    @std.Json(rename: "type")
+    pub eventType: str
+    @std.Json(rename: "event_id")
+    pub eventId: str
+    @std.Json(rename: "turn_id")
+    pub turnId: Option<str> = .None
+    pub turn: Option<AgentTurnFrameTurn> = .None
+    pub session: Option<AgentTurnFrameSession> = .None
+}
+@derive(std.Json)
+priv struct AgentTurnFrameTurn {
+    @std.Json(rename: "subagent_id")
+    pub subagentId: Option<str> = .None
+}
+@derive(std.Json)
+priv struct AgentTurnFrameSession { pub id: str }
+priv struct AgentTurnState {
+    pub primary: Option<str> = .None
+    pub ended: bool = false
+    pub delivered: u64 = 0
+    pub remember: Vec<str> = []
+    pub replaceAt: u64 = 0
+}
+priv enum AgentFrameDecision { Duplicate, Deliver, Terminal { outcome: AgentTurnOutcome } }
+
+priv fn AgentTurnState.Accept(mut state: AgentTurnState, frame: AgentTurnFrame, sessionId: str) -> AgentFrameDecision fails { AgentTurnError } {
+    if frame.eventId.is_empty() || frame.eventType.is_empty() { fail .MalformedEvent }
+    if state.remember.contains(frame.eventId) { return .Duplicate }
+    if state.remember.len() < 1024 { state.remember.push(frame.eventId.clone()) } else {
+        state.remember[state.replaceAt] = frame.eventId.clone()
+        state.replaceAt = (state.replaceAt + 1) % 1024
+    }
+    state.delivered += 1
+    if frame.eventType == "agent.session.turn.created" && state.primary is .None {
+        let .Some(turn) = frame.turn else { fail .MalformedEvent }
+        if turn.subagentId is .None {
+            let .Some(id) = frame.turnId else { fail .MalformedEvent }
+            if id.is_empty() { fail .MalformedEvent }
+            state.primary = .Some(id.clone())
+        }
+    }
+    if frame.eventType == "agent.session.turn.completed" || frame.eventType == "agent.session.turn.failed" || frame.eventType == "agent.session.turn.cancelled" {
+        if state.primary is .Some(_) && state.primary == frame.turnId { state.ended = true }
+    }
+    if frame.eventType == "agent.session.failed" { return .Terminal { outcome: .SessionFailed } }
+    if frame.eventType == "agent.session.idle" && state.ended { return .Terminal { outcome: .Idle } }
+    if frame.eventType == "agent.session.expired" || frame.eventType == "agent.session.budget_reached" {
+        if frame.session is .Some(session) {
+            if session.id == sessionId {
+                if frame.eventType == "agent.session.expired" { return .Terminal { outcome: .Expired } }
+                if state.primary is .None || state.ended { return .Terminal { outcome: .BudgetReached } }
+            }
+        }
+    }
+    .Deliver
+}
+
+pub fn EncodeAgentTurnInput(input: AgentTurnInput) -> AdvBetaAgentSessionInputParam fails { AgentTurnError } {
+    let messages: Vec<AdvBetaAgentSessionInputMessageParam> = match input {
+        .Text { text } => {
+            if text.is_empty() { fail .InvalidInput }
+            let content: Map<str, std.json.Value> = Map.new()
+            content.insert("type", std.json.Value.Str { value: "input_text" })
+            content.insert("text", std.json.Value.Str { value: text.clone() })
+            let part = AdvBetaInputContentParam { value: std.json.Value.parse(std.json.encode(content)) ?? fail AgentTurnError.InvalidInput }
+            [AdvBetaAgentSessionInputMessageParam { role: "user", content: [part] }]
+        },
+        .Messages { items } => { if items.is_empty() { fail .InvalidInput }; items.clone() },
+    }
+    let doc: Map<str, std.json.Value> = Map.new()
+    doc.insert("type", std.json.Value.Str { value: "agent.session.input.message" })
+    doc.insert("input", std.json.Value.parse(std.json.encode(messages)) ?? fail AgentTurnError.InvalidInput)
+    AdvBetaAgentSessionInputParam { value: std.json.Value.parse(std.json.encode(doc)) ?? fail AgentTurnError.InvalidInput }
+}
+
+priv fn ReadAgentTurn(move opened: http.OpenedResponse, sessionId: str, onEvent: |std.json.Value| -> bool) -> AgentTurnSummary
+    needs { http.Client } fails { AgentTurnError } {
+    let (_, _, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let parser = http.SseParser.new()
+    let state = AgentTurnState {}
+    loop {
+        let chunk = try { http.Client.read_body(mut handle, 16384)? } catch { _ => fail AgentTurnError.Upstream { error: .Transport } }
+        let offset: u64 = 0
+        loop {
+            let next = try { parser.step(chunk.data.view_of(), mut offset)? } catch { _ => fail AgentTurnError.MalformedEvent }
+            let .Some(wire) = next else { break }
+            if wire.data == "[DONE]" { fail .UnexpectedEnd }
+            let raw = std.json.Value.parse(wire.data) ?? fail AgentTurnError.MalformedEvent
+            let frame = std.json.decode<AgentTurnFrame>(wire.data) ?? fail AgentTurnError.MalformedEvent
+            let action = state.Accept(frame, sessionId)?
+            if action is .Duplicate { continue }
+            let keepGoing = onEvent(raw)
+            if action is .Terminal { outcome } { return AgentTurnSummary { outcome: outcome, turnId: state.primary.clone(), delivered: state.delivered } }
+            if !keepGoing { return AgentTurnSummary { outcome: .StoppedByCaller, turnId: state.primary.clone(), delivered: state.delivered } }
+        }
+        if chunk.done { fail .UnexpectedEnd }
+        if chunk.data.is_empty() { fail .Upstream { error: .Transport } }
+    }
+}
+
+pub fn BetaAgentsSessionsStream(config: SdkConfig, sessionId: str, input: AgentTurnInput, idempotencyKey: str, onEvent: |std.json.Value| -> bool) -> AgentTurnSummary
+    needs { http.Client } fails { AgentTurnError } {
+    if idempotencyKey.is_empty() || idempotencyKey.len() > 255 { fail .InvalidInput }
+    for i in 0..idempotencyKey.len() { if idempotencyKey.byte(i) < 33 || idempotencyKey.byte(i) > 126 { fail .InvalidInput } }
+    let event = EncodeAgentTurnInput(input)?
+    let request = BetaAgentsSessionsEventsCreateRequest { events: [event] }
+    let plan = try { PrepareBetaAgentsSessionsEventsCreate(config, sessionId, request)? } catch { e => fail AgentTurnError.Upstream { error: e } }
+    let post = AdvancedCall.WithHeaders(move plan, [QueryParam { name: "Idempotency-Key", value: idempotencyKey.clone() }])
+    let preflight = try { PrepareBetaAgentsSessionsRetrieve(config, sessionId)?.Decode<AgentTurnPreflight>()? } catch { e => fail AgentTurnError.Upstream { error: e } }
+    if preflight.id != sessionId { fail .MalformedEvent }
+    if preflight.status != "idle" { fail .NotIdle { status: preflight.status.clone() } }
+    let opened = try { BetaAgentsSessionsEventsStream(config, sessionId, [])? } catch { e => fail AgentTurnError.Upstream { error: e } }
+    let ct = std.text.ascii_lower_str(opened.headers.get("Content-Type") ?? "")
+    let media = ct.split(";")
+    if media.is_empty() || media[0].trim() != "text/event-stream" {
+        http.OpenedResponse.close(move opened) ?? ()
+        fail .Upstream { error: .InvalidResponse }
+    }
+    let error: Option<SdkError> = try { let _ = post.Raw()?; .None } catch { e => .Some(e) }
+    if error is .Some(e) { http.OpenedResponse.close(move opened) ?? (); fail .Upstream { error: e } }
+    ReadAgentTurn(move opened, sessionId, onEvent)?
+}

@@ -1,0 +1,233 @@
+namespace openai
+
+pub fn NewResponseStreamAccumulator(limits: ResponseCollectionLimits) -> ResponseStreamAccumulator fails { SdkError } {
+    if limits.maxEvents == 0 || limits.maxTextBytes == 0 { fail .InvalidRequest }
+    ResponseStreamAccumulator { limits }
+}
+
+priv fn StoreResponsePart(mut parts: Vec<ResponseCollectedPart>, mut totalBytes: u64, limit: u64, next: ResponseCollectedPart) fails { SdkError } {
+    for part in mut parts {
+        if part.kind == next.kind && part.outputIndex == next.outputIndex && part.contentIndex == next.contentIndex {
+            if part.itemId != next.itemId || part.done { fail .InvalidResponse }
+            let previous = part.value.len()
+            let baseBytes = if next.done { totalBytes - previous } else { totalBytes }
+            if baseBytes > limit || next.value.len() > limit - baseBytes { fail .InvalidResponse }
+            totalBytes = baseBytes + next.value.len()
+            if next.done { part.value = next.value.clone(); part.done = true }
+            else { part.value.push(next.value) }
+            return
+        }
+    }
+    if totalBytes > limit || next.value.len() > limit - totalBytes { fail .InvalidResponse }
+    totalBytes += next.value.len()
+    parts.push(next.clone())
+}
+
+pub fn ApplyResponseStreamEvent(mut state: ResponseStreamAccumulator, event: ResponseStreamEvent) fails { SdkError } {
+    if state.terminal.is_some() || state.eventCount >= state.limits.maxEvents { fail .InvalidResponse }
+    if event.sequenceNumber is .Some(sequence) {
+        if state.lastSequence is .Some(previous) && sequence <= previous { fail .InvalidResponse }
+    }
+    let next: Option<ResponseCollectedPart> = match event.kind {
+        .TextDelta => {
+            let typed = DecodeResponseTextDeltaEvent(event)?
+            .Some(ResponseCollectedPart { kind: .Text, itemId: typed.itemId.clone(), outputIndex: typed.outputIndex, contentIndex: .Some(typed.contentIndex), value: typed.delta.clone() })
+        },
+        .TextDone => {
+            let typed = DecodeResponseTextDoneEvent(event)?
+            .Some(ResponseCollectedPart { kind: .Text, itemId: typed.itemId.clone(), outputIndex: typed.outputIndex, contentIndex: .Some(typed.contentIndex), value: typed.text.clone(), done: true })
+        },
+        .RefusalDelta => {
+            let typed = DecodeResponseRefusalDeltaEvent(event)?
+            .Some(ResponseCollectedPart { kind: .Refusal, itemId: typed.itemId.clone(), outputIndex: typed.outputIndex, contentIndex: .Some(typed.contentIndex), value: typed.delta.clone() })
+        },
+        .RefusalDone => {
+            let typed = DecodeResponseRefusalDoneEvent(event)?
+            .Some(ResponseCollectedPart { kind: .Refusal, itemId: typed.itemId.clone(), outputIndex: typed.outputIndex, contentIndex: .Some(typed.contentIndex), value: typed.refusal.clone(), done: true })
+        },
+        .FunctionArgumentsDelta => {
+            let typed = DecodeResponseFunctionCallArgumentsDeltaEvent(event)?
+            .Some(ResponseCollectedPart { kind: .FunctionArguments, itemId: typed.itemId.clone(), outputIndex: typed.outputIndex, value: typed.delta.clone() })
+        },
+        .FunctionArgumentsDone => {
+            let typed = DecodeResponseFunctionCallArgumentsDoneEvent(event)?
+            .Some(ResponseCollectedPart { kind: .FunctionArguments, itemId: typed.itemId.clone(), outputIndex: typed.outputIndex, value: typed.arguments.clone(), done: true })
+        },
+        _ => .None,
+    }
+    if next is .Some(part) {
+        StoreResponsePart(mut state.parts, mut state.textBytes, state.limits.maxTextBytes, part)?
+    }
+    if event.kind is .Completed || event.kind is .Failed || event.kind is .Incomplete {
+        let response = try { event.payload.get("response")? } catch { NotFound {} => fail SdkError.InvalidResponse }
+        state.finalResponse = .Some(DecodeMarkedJson(std.json.encode(response), "response")?)
+        state.terminal = .Some(if event.kind is .Completed { ResponseStreamResult.Completed } else if event.kind is .Failed { ResponseStreamResult.Failed } else { ResponseStreamResult.Incomplete })
+    }
+    if event.kind is .Error {
+        state.errorEvent = .Some(event.payload.clone())
+        state.terminal = .Some(ResponseStreamResult.Error)
+    }
+    if event.sequenceNumber.is_some() { state.lastSequence = event.sequenceNumber }
+    state.eventCount += 1
+}
+
+priv fn CompareResponseParts(left: ResponseCollectedPart, right: ResponseCollectedPart) -> Ordering {
+    if left.outputIndex < right.outputIndex { return .Less }
+    if left.outputIndex > right.outputIndex { return .Greater }
+    let l = left.contentIndex ?? 0
+    let r = right.contentIndex ?? 0
+    if l < r { return .Less }
+    if l > r { return .Greater }
+    .Equal
+}
+
+pub fn ResponseStreamAccumulator.GetParts(state: ResponseStreamAccumulator) -> Vec<ResponseCollectedPart> {
+    let parts = state.parts.clone()
+    parts.sort_by(CompareResponseParts)
+    parts
+}
+
+pub fn ResponseStreamAccumulator.GetCollectedText(state: ResponseStreamAccumulator) -> str {
+    let output: str = ""
+    for part in state.GetParts() {
+        if part.kind is .Text { output.push(part.value) }
+    }
+    output
+}
+
+pub fn ResponseStreamAccumulator.GetCollectedRefusals(state: ResponseStreamAccumulator) -> str {
+    let output: str = ""
+    for part in state.GetParts() {
+        if part.kind is .Refusal { output.push(part.value) }
+    }
+    output
+}
+
+priv fn OpenCollectionSource(config: SdkConfig, source: ResponseCollectionSource) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let headers: Vec<QueryParam> = [QueryParam { name: "Accept", value: "text/event-stream" }]
+    match source {
+        .Create { body } => {
+            ValidateResponseStreamFlag(body, true)?
+            OpenRawWithHeaders(config, http.Method.Post, "/responses", [], .Json { data: body.clone() }, .None, headers)?
+        },
+        .Retrieve { responseId, params } => OpenRawWithHeaders(config, http.Method.Get, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, true, false), .Empty, .None, headers)?,
+        .BetaCreate { body } => {
+            ValidateResponseStreamFlag(body, true)?
+            OpenRawWithHeaders(config, http.Method.Post, "/responses", ResponsesQuery([], true), .Json { data: body.clone() }, .None, headers)?
+        },
+        .BetaRetrieve { responseId, params } => OpenRawWithHeaders(config, http.Method.Get, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, true, true), .Empty, .None, headers)?,
+    }
+}
+
+pub fn CollectResponseEvents(config: SdkConfig, source: ResponseCollectionSource, limits: ResponseCollectionLimits) -> CollectedResponseStream needs { http.Client } fails { SdkError } {
+    let accumulator = NewResponseStreamAccumulator(limits)?
+    let issue: Option<SdkError> = .None
+    let opened = OpenCollectionSource(config, source)?
+    let result = ConsumeResponseEvents(move opened, |event: ResponseStreamEvent| -> bool {
+        let applied = try ApplyResponseStreamEvent(mut accumulator, event)
+        if applied is .Err(error) {
+            issue = .Some(error)
+            false
+        } else { true }
+    })?
+    if issue is .Some(error) { fail error }
+    CollectedResponseStream { result, accumulator }
+}
+
+pub fn CollectResponseStream(config: SdkConfig, params: ResponseCreateParams, limits: ResponseCollectionLimits) -> CollectedResponseStream needs { http.Client } fails { SdkError } {
+    let request = params.clone()
+    request.stream = .Some(true)
+    let body = EncodeResponseCreateParams(request)?
+    CollectResponseEvents(config, .Create { body }, limits)?
+}
+
+priv fn FetchResponseItemPage(config: SdkConfig, collection: ResponseItemCollection, params: ResponseItemListParams) -> ResponseItemList needs { http.Client } fails { SdkError } {
+    match collection {
+        .Response { responseId } => ListResponseInputItems(config, responseId, params)?,
+        .BetaResponse { responseId } => ListBetaResponseInputItems(config, responseId, params)?,
+        .Conversation { conversationId } => ListConversationItems(config, conversationId, params)?,
+    }
+}
+
+priv fn ReadResponseItemCursor(item: std.json.Value) -> Option<str> {
+    let field: Option<std.json.Value> = try { .Some(item.get("id")?) } catch { NotFound {} => .None }
+    if field is .Some(value) {
+        if value is .Str { value: id } && !id.is_empty() { return .Some(id.clone()) }
+    }
+    .None
+}
+
+pub fn VisitResponseItems(config: SdkConfig, collection: ResponseItemCollection, params: ResponseItemListParams, maxPages: u64, onItem: |std.json.Value| -> bool) -> ResponsePageVisit needs { http.Client } fails { SdkError } {
+    if maxPages == 0 { fail .InvalidRequest }
+    let query = params.clone()
+    let seen: Vec<str> = []
+    if query.after is .Some(cursor) { seen.push(cursor.clone()) }
+    let pages: u64 = 0
+    let count: u64 = 0
+    loop {
+        let page = FetchResponseItemPage(config, collection, query)?
+        pages += 1
+        let continuation: Option<str> = if page.hasMore {
+            let cursor = page.lastId ?? fail SdkError.InvalidResponse
+            if page.data.is_empty() || cursor.is_empty() || seen.contains(cursor) { fail .InvalidResponse }
+            .Some(cursor.clone())
+        } else { .None }
+        for item in page.data {
+            count += 1
+            if !onItem(item) {
+                return ResponsePageVisit { pages, items: count, stop: .Callback, resumeAfter: ReadResponseItemCursor(item) }
+            }
+        }
+        let .Some(cursor) = continuation else {
+            return ResponsePageVisit { pages, items: count, stop: .Complete }
+        }
+        if pages >= maxPages {
+            return ResponsePageVisit { pages, items: count, stop: .Limit, resumeAfter: .Some(cursor.clone()) }
+        }
+        seen.push(cursor.clone())
+        query.after = .Some(cursor.clone())
+    }
+}
+
+pub fn ResponseStreamAccumulator.GetFinalTypedResponse(state: ResponseStreamAccumulator) -> Option<DetailedResponseEnvelope> fails { SdkError } {
+    match state.finalResponse {
+        .None => .None,
+        .Some(response) => .Some(DecodeDetailedResponse(std.json.encode(response))?),
+    }
+}
+
+priv fn ResponseJsonText(value: std.json.Value, field: str) -> str fails { SdkError } {
+    let entry = try { value.get(field)? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    match entry {
+        .Str { value: text } => text.clone(),
+        _ => fail SdkError.InvalidResponse,
+    }
+}
+
+// Read final output directly from the preserved response, even when some
+// unrelated output variants are not representable by the lightweight model.
+pub fn ResponseStreamAccumulator.GetFinalOutputText(state: ResponseStreamAccumulator) -> str fails { SdkError } {
+    let response = state.finalResponse ?? fail SdkError.InvalidResponse
+    let value = try { response.get("output")? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    let .List { items } = value else { fail SdkError.InvalidResponse }
+    let result: str = ""
+    for i in 0..items.len() {
+        let item = items.get(i)
+        if ResponseJsonText(item, "type")? == "message" {
+            let content = try { item.get("content")? } catch { NotFound {} => fail SdkError.InvalidResponse }
+            let .List { items: parts } = content else { fail SdkError.InvalidResponse }
+            for j in 0..parts.len() {
+                let part = parts.get(j)
+                if ResponseJsonText(part, "type")? == "output_text" {
+                    result.push(ResponseJsonText(part, "text")?)
+                }
+            }
+        }
+    }
+    result
+}
+
+pub fn ResponseStreamAccumulator.ParseFinalOutput<T: std.Json>(state: ResponseStreamAccumulator) -> T fails { SdkError } {
+    let output = state.GetFinalOutputText()?
+    try { std.json.decode<T>(output)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+}

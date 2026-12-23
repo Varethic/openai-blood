@@ -2,12 +2,12 @@ namespace openai
 
 test "Advanced LiveCreate dispatches its pinned route" {
     let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions" }, 200, "{\"session\":null,\"transport\":null}")
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions" }, 200, "{\"session\":{\"id\":\"fixture\"},\"transport\":{\"sdp\":\"fixture\",\"type\":\"fixture\"}}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
-        let value = LiveCreate(cfg, LiveCreateRequest { session: std.json.Value.Null, transport: std.json.Value.Null })?
-        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"session\":null,\"transport\":null}")?
-        let plan = PrepareLiveCreate(cfg, LiveCreateRequest { session: std.json.Value.Null, transport: std.json.Value.Null })?
+        let value = LiveCreate(cfg, LiveCreateRequest { session: AdvLiveMediaSessionConfigParam { model: "fixture" }, transport: AdvLiveLiveCreateParamsTransport { sdp: "fixture", typeValue: "fixture" } })?
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"session\":{\"id\":\"fixture\"},\"transport\":{\"sdp\":\"fixture\",\"type\":\"fixture\"}}")?
+        let plan = PrepareLiveCreate(cfg, LiveCreateRequest { session: AdvLiveMediaSessionConfigParam { model: "fixture" }, transport: AdvLiveLiveCreateParamsTransport { sdp: "fixture", typeValue: "fixture" } })?
         let raw = plan.Raw()?
         assert raw.status == 200
         let opened = plan.Open()?
@@ -20,8 +20,8 @@ test "Advanced LiveSessionsAccept dispatches its pinned route" {
     let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/accept" }, 204, "")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
-        LiveSessionsAccept(cfg, "x", LiveSessionsAcceptRequest { session: std.json.Value.Null })?
-        let plan = PrepareLiveSessionsAccept(cfg, "x", LiveSessionsAcceptRequest { session: std.json.Value.Null })?
+        LiveSessionsAccept(cfg, "x", LiveSessionsAcceptRequest { session: AdvLiveSessionAcceptParamsSession { model: "fixture", typeValue: "fixture" } })?
+        let plan = PrepareLiveSessionsAccept(cfg, "x", LiveSessionsAcceptRequest { session: AdvLiveSessionAcceptParamsSession { model: "fixture", typeValue: "fixture" } })?
         let raw = plan.Raw()?
         assert raw.status == 204
         let opened = plan.Open()?
@@ -46,12 +46,12 @@ test "Advanced LiveSessionsDownloadRecording dispatches its pinned route" {
 
 test "Advanced LiveSessionsFork dispatches its pinned route" {
     let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/fork" }, 200, "{\"session\":null,\"transport\":null}")
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/fork" }, 200, "{\"session\":{\"id\":\"fixture\"},\"transport\":{\"sdp\":\"fixture\",\"type\":\"fixture\"}}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
-        let value = LiveSessionsFork(cfg, "x", LiveSessionsForkRequest { transport: std.json.Value.Null })?
-        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"session\":null,\"transport\":null}")?
-        let plan = PrepareLiveSessionsFork(cfg, "x", LiveSessionsForkRequest { transport: std.json.Value.Null })?
+        let value = LiveSessionsFork(cfg, "x", LiveSessionsForkRequest { transport: AdvLiveSessionForkParamsTransport { sdp: "fixture", typeValue: "fixture" } })?
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"session\":{\"id\":\"fixture\"},\"transport\":{\"sdp\":\"fixture\",\"type\":\"fixture\"}}")?
+        let plan = PrepareLiveSessionsFork(cfg, "x", LiveSessionsForkRequest { transport: AdvLiveSessionForkParamsTransport { sdp: "fixture", typeValue: "fixture" } })?
         let raw = plan.Raw()?
         assert raw.status == 200
         let opened = plan.Open()?

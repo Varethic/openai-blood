@@ -1,0 +1,67 @@
+namespace openai
+
+/// A credential-free media request reusable with any explicitly chosen Azure client.
+/// Multipart deployment metadata is captured before serialization, never inferred from file bytes.
+pub struct AzureMediaRequest<T> {
+    priv operation: PreparedRequest<T>
+    priv modelHint: Option<str>
+}
+
+priv fn AzureFormModel(plan: MediaPlan, options: MediaCallOptions) -> Option<str> fails { SdkError } {
+    let .Form { parts } = plan.payload else { return .None }
+    if !IsAzureDeploymentEndpoint(plan.path) { return .None }
+    if options.extraBody is .Some(extra) && extra.get_view("model") is .Some(value) {
+        if value.is_null() { return .None }
+        let .Some(text) = value.as_str() else { fail .InvalidRequest }
+        return .Some(text.clone())
+    }
+    let result: Option<str> = .None
+    for part in parts {
+        if part is .Field { name, value } && name == "model" {
+            if result is .Some(_) { fail SdkError.InvalidRequest }
+            result = .Some(value.clone())
+        } else if part is .File { name, .. } && name == "model" { fail SdkError.InvalidRequest }
+    }
+    result
+}
+
+/// Preserve the SDK's multipart encoder, body overrides, query conventions, media Accept header,
+/// per-call timeouts and byte limits. Rendering is local: the placeholder is never transmitted,
+/// its origin is not copied to the result, and neither it nor an API key is stored in this plan.
+pub fn PrepareAzureMedia<T>(plan: MediaPlan, options: MediaCallOptions = MediaCallOptions {}) -> AzureMediaRequest<T> fails { SdkError } {
+    let modelHint = AzureFormModel(plan, options)?
+    let rendered = BuildMediaCall(SdkConfig { baseUrl: "https://media-plan.invalid", apiKey: "local-render-only" }, plan, options)?
+    let headers: Vec<QueryParam> = [QueryParam { name: "Accept", value: plan.accept.clone() }]
+    for h in options.extraHeaders { headers.push(h.clone()) }
+    let operation = PreparedRequest<T> {
+        method: plan.method, path: plan.path.clone(), query: ExtraMediaQuery(plan.query, options.extraQuery),
+        body: move rendered.body, contentType: rendered.headers.get("Content-Type"), headers: move headers,
+        timeout: options.timeout, maxResponseBytes: options.maxResponseBytes,
+    }
+    AzureMediaRequest<T> { operation: move operation, modelHint }
+}
+
+pub fn AzureMediaRequest.Build<T>(call: AzureMediaRequest<T>, client: AzureClient) -> http.ClientRequest fails { SdkError } {
+    client.Build(call.operation, RequestOptions {}, call.modelHint)?
+}
+pub fn AzureMediaRequest.Send<T: std.Json>(call: AzureMediaRequest<T>, client: AzureClient) -> T needs { http.Client } fails { SdkError } {
+    client.Send(call.operation, RequestOptions {}, call.modelHint)?
+}
+pub fn AzureMediaRequest.SendRaw<T>(call: AzureMediaRequest<T>, client: AzureClient) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    client.SendRaw(call.operation, RequestOptions {}, call.modelHint)?
+}
+pub fn AzureMediaRequest.Open<T>(call: AzureMediaRequest<T>, client: AzureClient) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    client.Open(call.operation, RequestOptions {}, call.modelHint)?
+}
+pub fn AzureMediaRequest.BuildWithProvider<T>(call: AzureMediaRequest<T>, connection: AzureConnection) -> http.ClientRequest needs { AzureCredentialProvider } fails { SdkError } {
+    connection.BuildWithProvider(call.operation, RequestOptions {}, call.modelHint)?
+}
+pub fn AzureMediaRequest.SendWithProvider<T: std.Json>(call: AzureMediaRequest<T>, connection: AzureConnection) -> T needs { http.Client, AzureCredentialProvider } fails { SdkError } {
+    connection.SendWithProvider(call.operation, RequestOptions {}, call.modelHint)?
+}
+pub fn AzureMediaRequest.SendRawWithProvider<T>(call: AzureMediaRequest<T>, connection: AzureConnection) -> http.ClientResponse needs { http.Client, AzureCredentialProvider } fails { SdkError } {
+    connection.SendRawWithProvider(call.operation, RequestOptions {}, call.modelHint)?
+}
+pub fn AzureMediaRequest.OpenWithProvider<T>(call: AzureMediaRequest<T>, connection: AzureConnection) -> http.OpenedResponse needs { http.Client, AzureCredentialProvider } fails { SdkError } {
+    connection.OpenWithProvider(call.operation, RequestOptions {}, call.modelHint)?
+}

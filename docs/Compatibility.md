@@ -17,12 +17,12 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 1. Review the official release notes, UPGRADE.md and api-diff.txt where provided, and reread the release's Blood skill. Compare compiler/stdlib, each public symbol above, package API changes, test discovery, and wire-format behavior.
 2. In a separate development branch, install the checksum-verified toolchain and run `blood toolchain use <version>` and `blood pkg lock`. Inspect the diff for changed package revisions and capability grants before accepting it. Do not copy a newer lock into an older SDK without running the checks.
-3. Run `blood test --list`, `blood test`, `blood check`, `blood lint`, and a separate consumer smoke test. Track the number discovered as well as passes; do not waive regressions or approve a new upstream advisory without review.
-4. Update implementation and regression tests for changed APIs. Record the exact tested version, OS/toolchain, outstanding limits and outcome before claiming support. Keep local changes reviewable. Do not auto-push, publish, deploy or advance the production branch.
+3. Run `blood test --list --all-reaching`, `blood test --all-reaching`, `blood check`, `blood lint`, and a separate consumer smoke test. Track the number discovered as well as passes; do not waive regressions or approve a new upstream advisory without review.
+4. Update implementation and regression tests for changed APIs. Record the exact tested version, OS/toolchain, outstanding limits and outcome before claiming support. Keep local changes reviewable. Do not publish, deploy or advance the production branch. Follow explicitly authorized verified development-branch release rules; never push unverified changes.
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 1356/1356 SDK tests, 9/9 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 1946/1946 SDK tests, 10/10 independent consumer tests, and type checking passed. Lint exited 0 with 116 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -49,3 +49,7 @@ Audit JSON codecs, Option and open discriminant semantics, HTTP body ownership, 
 ### v0.8.0 shared Core and Azure
 
 Re-audit std.sys.Env, std.sys.Clock, task service/cancellation, http.ClientTimeout, HTTP body ownership, status classification, and JSON codecs after Blood upgrades. Run retry, concurrency, detailed error, defaults, paging, stream accumulation, Azure routing/auth boundary tests and external consumer suite. Lint exit 0 does not imply advice-free: integrated v0.8 has 93 SDK and 28 dependency advisories.
+
+### v0.9.0 source mapping and composite helpers
+
+Re-audit generated canonical models and discriminator cases from the pinned API index and AST generator, WebSocket event and handshake contracts, webhook signatures, filesystem descriptor/snapshot helpers, and pagination/stream accumulation. A committed method/helper declaration count is not behavior or exact type equivalence.

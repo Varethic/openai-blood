@@ -20,3 +20,8 @@ pub struct AdvancedPage<T> {
 priv fn DecodeAdvancedJson<T: std.Json>(text: str) -> T fails { SdkError } {
     try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
 }
+
+priv fn AdvancedDiscriminator(item: std.json.Value, name: str) -> str fails { SdkError } {
+    let tag = try { item.get(name)? } catch { NotFound {} => fail SdkError.InvalidResponse }
+    match tag { .Str { value } => value.clone(), _ => fail SdkError.InvalidResponse }
+}

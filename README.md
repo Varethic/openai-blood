@@ -30,6 +30,8 @@ not a port of its source or an official OpenAI distribution.
 
 - [Configuration](docs/Configuration.md), [prepared requests and detailed errors](docs/PreparedRequests.md), [retry](docs/Retry.md), [concurrency](docs/ConcurrentRequests.md), [advanced Chat](docs/ChatAdvanced.md), [Chat stream events](docs/ChatStreamEvents.md), [common preparations](docs/CommonPrepared.md), [data variants](docs/DataVariants.md) and [Azure REST](docs/Azure.md).
 
+- [Advanced source-mapped models and helpers](docs/Advanced.md), [common AI type crosswalk](docs/CommonAITypeCoverage.md), [Responses collection](docs/ResponseCollection.md), [prepared Responses](docs/ResponsePreparedOperations.md), [Azure Realtime](docs/AzureRealtime.md) and [Azure media](docs/AzureMedia.md).
+
 These resources are implemented for development with isolated mock validation.
 The SDK does not claim full parity with the Python SDK or production readiness.
 
@@ -53,7 +55,7 @@ From this repository's root:
 
 ```sh
 blood pkg lock
-blood test
+blood test --all-reaching
 blood check
 blood lint
 ```
@@ -68,13 +70,14 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification: Blood 0.0.20 on Linux with Clang 19 has passed 1356/1356 isolated
-SDK tests, `blood check` and two independent consumer tests.
-`blood lint` exited zero with no SDK warnings (upstream dependency advisories
-only). A one-off Responses smoke used an external certificate-validating HTTPS
-test adapter; this is not a shipped transport and does not verify native Blood
-TLS or other live API operations. Native Windows execution remains unverified.
-See [Compatibility.md](docs/Compatibility.md) for dependency notes.
+Verification (v0.9.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
+1,946/1,946 native offline SDK tests and 10/10 independent external consumer
+tests. Check and lint exited 0; lint reports 116 SDK and 28 dependency advice
+items, no warnings/errors. Type-specific fixtures and committed-source coverage
+are not live service compatibility tests. A one-off Responses smoke used an
+external certificate-validating HTTPS test adapter; this is not a shipped
+transport and does not verify native Blood TLS or other live API operations.
+Native Windows execution remains unverified. See [Compatibility.md](docs/Compatibility.md).
 
 ## Security and limitations
 
@@ -89,19 +92,24 @@ provided, direct requests send their selected input to the configured API;
 review what you send and its data-retention settings. Set `store` explicitly
 when needed. This SDK does not imply that API usage is free.
 
-## Planned phases
+## Compatibility status and remaining work
 
-1. Verify the core and non-streaming Responses using isolated tests and the
-   pinned compiler; refine errors and validation.
-2. Expand typed Responses operations and support streaming only after the
-   underlying transport behavior can be tested reliably.
-3. Add API resources incrementally (for example, models, embeddings, files, and
-   other OpenAI endpoints), then pagination, retries, and advanced tool support
-   where supported by Blood.
-4. Consider Realtime and production use only after the language, transport and
-   security constraints have been addressed.
+- Pinned operation declarations: **429/429** named REST methods (427 unique
+  method/path pairs; two extra deprecated compatibility bindings).
+- Pinned generated helper declarations: **30/30** names (29 unique bindings).
+- Exact source inventories: [HTTP methods](docs/OperationCoverage.json) and
+  [composite helpers](docs/HelperCoverage.json). Check a committed revision
+  with `pwsh ./tools/CheckOperationCoverage.ps1 -Ref HEAD` and
+  `pwsh ./tools/CheckHelperCoverage.ps1 -Ref HEAD` from the repository root.
+- Model mapping: [advanced canonical models](docs/AdvancedModels.json),
+  [Responses shapes](docs/ResponseShapeCatalog.md), and
+  [common AI public type crosswalk](docs/CommonAITypeCoverage.md).
+  Counts measure mapped names/definitions, not field-level equivalence.
 
-Do not assume features are implemented until corresponding code and tests exist.
+Remaining: exhaustive nested field/union presence and omission behavior, all
+Python-specific async/context-manager/reflection/stream lifecycle semantics,
+production-safe native TLS/WebSocket and cross-platform/live provider testing.
+Use the pinned [parity checklist](docs/Parity.md) for per-operation detail.
 
 ## Project documentation
 

@@ -137,11 +137,11 @@ test "Advanced OrgGroupsUsersDelete dispatches its pinned route" {
 
 test "Advanced OrgGroupsRolesCreate dispatches its pinned route" {
     let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/organization/groups/x/roles" }, 200, "{\"group\":null,\"object\":\"fixture\",\"role\":null}")
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/organization/groups/x/roles" }, 200, "{\"group\":{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"scim_managed\":true},\"object\":\"fixture\",\"role\":{\"id\":\"fixture\",\"name\":\"fixture\",\"object\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = OrgGroupsRolesCreate(cfg, "x", OrgGroupsRolesCreateRequest { roleId: "fixture" })?
-        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"group\":null,\"object\":\"fixture\",\"role\":null}")?
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"group\":{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"scim_managed\":true},\"object\":\"fixture\",\"role\":{\"id\":\"fixture\",\"name\":\"fixture\",\"object\":\"fixture\",\"permissions\":[],\"predefined_role\":true,\"resource_type\":\"fixture\"}}")?
         let plan = PrepareOrgGroupsRolesCreate(cfg, "x", OrgGroupsRolesCreateRequest { roleId: "fixture" })?
         let raw = plan.Raw()?
         assert raw.status == 200

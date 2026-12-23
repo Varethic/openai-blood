@@ -1,0 +1,21 @@
+namespace openai
+
+test "Discriminated AdvDecisionAnswer parses a known variant and keeps unknown input" {
+    let a = AdvDecisionAnswer { value: std.json.Value.parse("{\"probability\":2.5,\"type\":\"predicate\"}")? }
+    assert a.Kind()? is .Predicate { .. }
+    let unknown = AdvDecisionAnswer { value: std.json.Value.parse("{\"type\":\"future.test\",\"x\":7}")? }
+    assert unknown.Kind()? is .Unknown { .. }
+}
+
+test "Discriminated AdvSharedCustomToolInputFormat parses a known variant and keeps unknown input" {
+    let a = AdvSharedCustomToolInputFormat { value: std.json.Value.parse("{\"type\":\"text\"}")? }
+    assert a.Kind()? is .Text { .. }
+    let unknown = AdvSharedCustomToolInputFormat { value: std.json.Value.parse("{\"type\":\"future.test\",\"x\":7}")? }
+    assert unknown.Kind()? is .Unknown { .. }
+}
+
+test "Literal AdvSharedReasoningEffort classifies wire spelling" {
+    let a = AdvSharedReasoningEffort { value: "none" }
+    assert a.Kind() is .None
+    assert std.json.Value.parse(std.json.encode(a))? == std.json.Value.Str { value: "none" }
+}

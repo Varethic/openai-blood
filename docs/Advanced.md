@@ -87,3 +87,87 @@ Raw streaming alternatives remain available even for unrecognized future events.
 For WebSockets, `.Responses` uses `/responses` without a beta header, while the
 deprecated `.BetaRealtime` route supplies `OpenAI-Beta: realtime=v1` automatically.
 `ConnectSocketWithHeaders` accepts Core's validated header subset.
+
+## Typed models and events
+
+The [canonical model map](AdvancedModels.json) maps a Python type's full module
+name to its Blood counterpart. In addition to the method-specific DTO, you can
+use a canonical model directly with `Prepare<Operation>(...).Decode<T>()`.
+For example, a retrieved admin API key's `owner` is a typed record rather than
+an unstructured JSON value. Top-level DTOs reflect Python's distinction between
+omitted, required-nullable and optional-nullable inputs.
+
+The [variant map](AdvancedVariants.json) lists the discriminator and number of
+known cases for each supported union or named string enum. `.Kind()` returns
+a typed case or an unknown future case with the original string/JSON value.
+A malformed *known* case fails rather than being presented as a valid typed
+object. Non-discriminated heterogeneous unions retain their JSON value to avoid
+guessing. Some wire discriminators and inline string literals remain strings,
+not distinct Blood enums.
+
+`WebhooksUnwrapTyped` verifies first and then returns one of 33 pinned webhook
+event types (or an unknown future case). The [socket method map](AdvancedSocketMethods.json)
+covers the 70 pinned named client-command helpers. Use `Build…Event` to construct
+a command without I/O or `Send…Event` for the linear socket transport. Six
+`Receive…SocketEvent` helpers decode the appropriate server-event union.
+
+The deprecated Assistants API includes bounded polling helpers for create,
+thread-create-and-run, and submit-tool-outputs. They stop on `requires_action`
+without running any tool and report exhaustion distinctly. The server's
+`openai-poll-after-ms` hint is honored up to the caller's maximum interval.
+
+Agents file helpers only upload bytes the caller explicitly supplies. A
+preparation or staging failure retains IDs of any already-created remote files
+for caller-managed cleanup. Turn artifact selection is scoped to session,
+turn, and exact path; duplicate matches and an incomplete bounded scan fail
+rather than selecting the wrong file.
+
+## Updating the upstream mapping
+
+With Python 3.10+ and the pinned GitHub source archive (or a clean checkout),
+the following read-only check renders generated files in a temporary folder and
+compares all bytes with this checkout. It does not install upstream Python,
+contact any service, or modify the working SDK:
+
+```console
+python tools/Advanced/Regenerate.py --source /path/to/openai-python.tar.gz --check .
+```
+
+Use `--output /new/empty/directory` instead to inspect generated output.
+The pin and archive SHA-256 are explicit in the script. A new upstream pin
+requires deliberate review of the new archive digest, route changes, type
+unions and behavioral fixtures before integration. Handwritten secure transport,
+webhook verification and lifecycle helpers are outside regeneration.
+
+## Agent file snapshots and event subscriptions
+
+`SelectAgentDirectory(root, destination, include, limits)` previews an explicit
+absolute POSIX directory as bounded byte snapshots without sending a request.
+`BetaAgentsEnvironmentsFilesPrepareDirectory` performs that same selection,
+then calls the Files API; all selection finishes before any upload. Keep the
+returned file IDs for cleanup. On partial upload failure the error contains
+already prepared IDs. The caller must wire filesystem and native OS services;
+ordinary SDK consumers do not need them.
+
+Patterns support literal components, `*`, `?` (one Unicode scalar) and `**`
+(recursive components). No absolute includes, dot/traversal components,
+bracket classes, hidden entries, or common credential files. Selection
+never crosses filesystem devices or reads symlinks, hardlinks or special files.
+Directory/file/total-byte, recursion and entry limits fail closed. Matches are
+deduplicated in lexical traversal order, independent of include order. Common
+secret names are filtered, not a guarantee that arbitrary files contain no
+secrets. Preview and review the selection before authorizing any upload.
+The Linux descriptor tests can run outside the SDK, without API credentials:
+
+```console
+python tools/Advanced/VerifyDirectory.py --blood /absolute/path/to/blood
+```
+
+`BetaAgentsSessionsStream` accepts text or typed messages and an explicit
+idempotency key. It requires an idle session and one writer, opens the SSE
+subscription **before** posting input, ignores recent duplicate deliveries,
+turns from subagents do not terminate the primary turn, and closes the local
+body when the caller stops. All events, including tool calls, are delivered
+to the callback; no tool code runs automatically. A dry stream or disconnection
+before a terminal event returns an explicit error. Stopping locally does not
+cancel the remote turn.

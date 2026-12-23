@@ -1,0 +1,189 @@
+namespace openai
+
+priv fn CollectorEvent(data: str) -> ResponseStreamEvent fails { SdkError } {
+    DecodeResponseStreamEvent(http.SseEvent { data: data.clone() })?
+}
+
+priv fn CollectorStreamBody() -> str {
+    let result: str = ""
+    let events = [
+        r#"{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg_second","output_index":1,"content_index":0,"delta":"B"}"#,
+        r#"{"type":"response.output_text.delta","sequence_number":2,"item_id":"msg_first","output_index":0,"content_index":0,"delta":"A"}"#,
+        r#"{"type":"response.output_text.done","sequence_number":3,"item_id":"msg_second","output_index":1,"content_index":0,"text":"B!","logprobs":[]}"#,
+        r#"{"type":"response.refusal.delta","sequence_number":4,"item_id":"msg_second","output_index":1,"content_index":1,"delta":"no"}"#,
+        r#"{"type":"response.function_call_arguments.delta","sequence_number":5,"item_id":"fc_fixture","output_index":2,"delta":"{\"id\":"}"#,
+        r#"{"type":"response.function_call_arguments.done","sequence_number":6,"item_id":"fc_fixture","output_index":2,"arguments":"{\"id\":42}"}"#,
+        r#"{"type":"response.completed","sequence_number":7,"response":{"object":"response","id":"resp_fixture","model":"example","output":[],"future":true}}"#
+    ]
+    for event in events {
+        result.push("data: ")
+        result.push(event)
+        result.push("\n\n")
+    }
+    result
+}
+
+priv fn CollectorRoute(method: http.Method, target: str, body: str) -> http.StubRoute {
+    let headers = http.ClientHeaders.new()
+    headers.set("Content-Type", "text/event-stream") ?? ()
+    http.StubRoute.ok(method, .Target { target: target.clone() }, 200, move headers, std.bytes.of_str(body))
+}
+
+test "ResponseCollectionAssemblesOrderedTextRefusalArgumentsAndTerminal" {
+    let route = CollectorRoute(http.Method.Post, "/v1/responses", CollectorStreamBody())
+    let stub = http.ClientStubConfig.empty().with_route(move route).with_chunk_size(3)
+    provide { http.Client.Stub(move stub) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let result = CollectResponseStream(config, ResponseCreateParams { model: .Some("example") }, ResponseCollectionLimits {})?
+        assert result.result is .Completed
+        assert result.accumulator.terminal == .Some(ResponseStreamResult.Completed)
+        assert result.accumulator.eventCount == 7
+        assert result.accumulator.lastSequence == .Some(7)
+        assert result.accumulator.GetCollectedText() == "AB!"
+        assert result.accumulator.GetCollectedRefusals() == "no"
+        let parts = result.accumulator.GetParts()
+        assert parts.len() == 4
+        assert parts[0].itemId == "msg_first"
+        assert parts[1].done && parts[1].value == "B!"
+        assert parts[3].kind is .FunctionArguments
+        assert parts[3].value == r#"{"id":42}"#
+        let .Some(response) = result.accumulator.finalResponse else { assert false; fail SdkError.InvalidResponse }
+        assert std.json.encode(response.get("future")?) == "true"
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ResponseCollectionResumesAndSupportsBetaRoutes" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let body = CollectorStreamBody()
+        http.ClientStubCtrl.add_route(CollectorRoute(http.Method.Get, "/v1/responses/resp_fixture?starting_after=0&stream=true", body))
+        http.ClientStubCtrl.add_route(CollectorRoute(http.Method.Post, "/v1/responses?beta=true", body))
+        http.ClientStubCtrl.add_route(CollectorRoute(http.Method.Get, "/v1/responses/resp_fixture?beta=true&stream=true", body))
+        let limits = ResponseCollectionLimits {}
+        let stable = CollectResponseEvents(config, .Retrieve { responseId: "resp_fixture", params: ResponseRetrieveParams { startingAfter: .Some(0) } }, limits)?
+        assert stable.accumulator.GetCollectedText() == "AB!"
+        let beta = CollectResponseEvents(config, .BetaCreate { body: r#"{"stream":true}"# }, limits)?
+        assert beta.accumulator.eventCount == 7
+        let resumed = CollectResponseEvents(config, .BetaRetrieve { responseId: "resp_fixture", params: ResponseRetrieveParams {} }, limits)?
+        assert resumed.result is .Completed
+        assert http.ClientStubCtrl.request_count() == 3
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ResponseCollectionRejectsDuplicateOrderAndCapsWithoutPartialMutation" {
+    let acc = NewResponseStreamAccumulator(ResponseCollectionLimits { maxEvents: 3, maxTextBytes: 2 })?
+    let first = CollectorEvent(r#"{"type":"response.output_text.delta","sequence_number":1,"item_id":"msg","output_index":0,"content_index":0,"delta":"A"}"#)?
+    ApplyResponseStreamEvent(mut acc, first)?
+    let repeat = try ApplyResponseStreamEvent(mut acc, first)
+    assert repeat is .Err(SdkError.InvalidResponse)
+    let overflow = CollectorEvent(r#"{"type":"response.output_text.done","sequence_number":2,"item_id":"msg","output_index":0,"content_index":0,"text":"ABC","logprobs":[]}"#)?
+    let capped = try ApplyResponseStreamEvent(mut acc, overflow)
+    assert capped is .Err(SdkError.InvalidResponse)
+    assert acc.eventCount == 1 && acc.GetCollectedText() == "A"
+    let done = CollectorEvent(r#"{"type":"response.output_text.done","sequence_number":2,"item_id":"msg","output_index":0,"content_index":0,"text":"AB","logprobs":[]}"#)?
+    ApplyResponseStreamEvent(mut acc, done)?
+    let afterDone = CollectorEvent(r#"{"type":"response.output_text.delta","sequence_number":3,"item_id":"msg","output_index":0,"content_index":0,"delta":"C"}"#)?
+    let late = try ApplyResponseStreamEvent(mut acc, afterDone)
+    assert late is .Err(SdkError.InvalidResponse)
+    assert acc.GetCollectedText() == "AB"
+}
+
+test "ResponseCollectionClosesHandleOnAccumulatorFailure" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        http.ClientStubCtrl.add_route(CollectorRoute(http.Method.Post, "/v1/responses", CollectorStreamBody()))
+        let failure = try CollectResponseStream(config, ResponseCreateParams {}, ResponseCollectionLimits { maxEvents: 1 })
+        assert failure is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+priv fn PageOne() -> str {
+    r#"{"object":"list","data":[{"id":"item_first","type":"message"},{"id":"item_second","type":"message"}],"first_id":"item_first","last_id":"item_second","has_more":true}"#
+}
+
+priv fn PageTwo() -> str {
+    r#"{"object":"list","data":[{"id":"item_third","type":"message"}],"first_id":"item_third","last_id":"item_third","has_more":false}"#
+}
+
+test "ResponseCollectionAutoPagesAndResumesAfterLastVisitedItem" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture/input_items?limit=2" }, 200, PageOne())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture/input_items?after=item_second&limit=2" }, 200, PageTwo())
+        let source = ResponseItemCollection.Response { responseId: "resp_fixture" }
+        let params = ResponseItemListParams { limit: .Some(2) }
+        let visited = VisitResponseItems(config, source, params, 2, |item: std.json.Value| -> bool { let _ = item; true })?
+        assert visited.stop is .Complete
+        assert visited.pages == 2 && visited.items == 3
+        assert visited.resumeAfter.is_none()
+        let cancelled = VisitResponseItems(config, source, params, 3, |item: std.json.Value| -> bool { let _ = item; false })?
+        assert cancelled.stop is .Callback
+        assert cancelled.pages == 1 && cancelled.items == 1
+        assert cancelled.resumeAfter == .Some("item_first")
+        let limited = VisitResponseItems(config, source, params, 1, |item: std.json.Value| -> bool { let _ = item; true })?
+        assert limited.stop is .Limit && limited.items == 2
+        assert limited.resumeAfter == .Some("item_second")
+        assert http.ClientStubCtrl.request_count() == 4
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ResponseCollectionAutoPagesBetaAndConversation" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture/input_items?beta=true" }, 200, PageOne())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture/input_items?beta=true&after=item_second" }, 200, PageTwo())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/conversations/conv_fixture/items" }, 200, PageOne())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/conversations/conv_fixture/items?after=item_second" }, 200, PageTwo())
+        let beta = VisitResponseItems(config, .BetaResponse { responseId: "resp_fixture" }, ResponseItemListParams {}, 2, |item: std.json.Value| -> bool { let _ = item; true })?
+        let conv = VisitResponseItems(config, .Conversation { conversationId: "conv_fixture" }, ResponseItemListParams {}, 2, |item: std.json.Value| -> bool { let _ = item; true })?
+        assert beta.items == 3 && conv.items == 3
+        assert beta.stop is .Complete && conv.stop is .Complete
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}
+
+test "ResponseCollectionRejectsRepeatedCursorAndEmptyProgress" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let source = ResponseItemCollection.Response { responseId: "resp_fixture" }
+        http.ClientStubCtrl.on_get("/v1/responses/resp_fixture/input_items", 200, PageOne())
+        let repeated = try VisitResponseItems(config, source, ResponseItemListParams {}, 3, |item: std.json.Value| -> bool { let _ = item; true })
+        assert repeated is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.request_count() == 2
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/v1/responses/resp_fixture/input_items", 200, r#"{"object":"list","data":[],"last_id":"unexpected","has_more":true}"#)
+        let emptyProgress = try VisitResponseItems(config, source, ResponseItemListParams {}, 3, |item: std.json.Value| -> bool { let _ = item; true })
+        assert emptyProgress is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+@derive(std.Json, Copy)
+priv struct CollectorParsedOutput {
+    priv count: u64
+}
+
+test "ResponseCollectionFinalOutputUsesAuthoritativePayload" {
+    let state = NewResponseStreamAccumulator(ResponseCollectionLimits {})?
+    let completed = CollectorEvent(r#"{"type":"response.completed","sequence_number":12,"response":{"id":"resp_fixture","object":"response","model":"example","output":[{"type":"future","content":{"opaque":true}},{"type":"message","content":[{"type":"output_text","text":"{\"count\":"},{"type":"refusal","refusal":"not output"},{"type":"output_text","text":"9}"}]}]}}"#)?
+    ApplyResponseStreamEvent(mut state, completed)?
+    assert state.GetCollectedText() == ""
+    assert state.GetFinalOutputText()? == r#"{"count":9}"#
+    let parsed = state.ParseFinalOutput<CollectorParsedOutput>()?
+    assert parsed.count == 9
+}
+
+test "ResponseCollectionDoesNotDeliverRepeatedPageItems" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        http.ClientStubCtrl.on_get("/v1/responses/resp_fixture/input_items", 200, PageOne())
+        let visits: u64 = 0
+        let result = try VisitResponseItems(config, .Response { responseId: "resp_fixture" }, ResponseItemListParams {}, 5, |item: std.json.Value| -> bool { let _ = item; visits += 1; true })
+        assert result is .Err(SdkError.InvalidResponse)
+        assert visits == 2
+    }
+}

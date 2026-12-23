@@ -73,5 +73,4 @@ blood test -k ExternalPackageCallsOpenai
 
 For the mocked HTTP effect and a typed request to the Responses endpoint, see
 [Responses.md](Responses.md). This prototype is not suitable for production or
-real credentials while Blood's TLS implementation remains unaudited. There is
-no published or tagged package release yet; the example uses a local checkout.
+real credentials while Blood's TLS implementation remains unaudited. This example uses a local checkout; use a verified development tag for a pinned version. No registry package is published.

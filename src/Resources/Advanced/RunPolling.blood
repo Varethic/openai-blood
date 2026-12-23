@@ -1,0 +1,67 @@
+namespace openai
+
+pub struct AssistantPollOptions {
+    pub maxAttempts: u32 = 60
+    pub intervalMs: Option<u64> = .None
+    pub maxIntervalMs: u64 = 30_000
+}
+pub enum AssistantPollError {
+    InvalidOptions,
+    AttemptsExceeded { attempts: u32 },
+    Sdk { error: SdkError },
+}
+priv fn ValidateAssistantPollOptions(options: AssistantPollOptions) fails { AssistantPollError } {
+    if options.maxAttempts == 0 || options.maxIntervalMs > 86_400_000 { fail .InvalidOptions }
+    if options.intervalMs is .Some(n) && n > options.maxIntervalMs { fail .InvalidOptions }
+}
+pub fn IsTerminalRunStatus(status: AdvBetaThreadsRunStatus) -> bool {
+    match status.Kind() {
+        .Cancelled | .Completed | .Expired | .Failed | .Incomplete | .RequiresAction => true,
+        _ => false,
+    }
+}
+/// Bounded variant of the upstream polling helper. No background work, no unbounded waits.
+pub fn BetaThreadsRunsPoll(config: SdkConfig, threadId: str, runId: str, options: AssistantPollOptions) -> AdvBetaThreadsRun
+    needs { http.Client, std.sys.Clock } fails { AssistantPollError } {
+    ValidateAssistantPollOptions(options)?
+    for attempt in 0..options.maxAttempts {
+        let raw = try { PrepareBetaThreadsRunsRetrieve(config, threadId, runId)?.Raw()? } catch { err => fail AssistantPollError.Sdk { error: err } }
+        let run = try {
+            let data = try { raw.text()? } catch { _ => fail SdkError.InvalidResponse }
+            DecodeAdvancedJson<AdvBetaThreadsRun>(data)?
+        } catch { err => fail AssistantPollError.Sdk { error: err } }
+        if IsTerminalRunStatus(run.status) { return run }
+        if attempt + 1 == options.maxAttempts { break }
+        let interval = match options.intervalMs {
+            .Some(n) => n,
+            .None => {
+                let suggested = raw.headers.get("openai-poll-after-ms")
+                if suggested is .Some(txt) { std.num.parse_u64(txt) ?? 1000 } else { 1000 }
+            },
+        }
+        let capped = std.num.min<u64>(interval, options.maxIntervalMs)
+        std.sys.Clock.sleep(std.time.Duration { ns: capped.to_i64() * 1_000_000i64 })
+    }
+    fail .AttemptsExceeded { attempts: options.maxAttempts }
+}
+
+pub fn BetaThreadsRunsCreateAndPoll(config: SdkConfig, threadId: str, request: BetaThreadsRunsCreateRequest, query: Vec<QueryParam>, options: AssistantPollOptions) -> AdvBetaThreadsRun
+    needs { http.Client, std.sys.Clock } fails { AssistantPollError } {
+    ValidateAssistantPollOptions(options)?
+    let run = try { BetaThreadsRunsCreate(config, threadId, request, query)? } catch { err => fail AssistantPollError.Sdk { error: err } }
+    BetaThreadsRunsPoll(config, threadId, run.id, options)?
+}
+
+pub fn BetaThreadsCreateAndRunPoll(config: SdkConfig, request: BetaThreadsCreateAndRunRequest, options: AssistantPollOptions) -> AdvBetaThreadsRun
+    needs { http.Client, std.sys.Clock } fails { AssistantPollError } {
+    ValidateAssistantPollOptions(options)?
+    let run = try { BetaThreadsCreateAndRun(config, request)? } catch { err => fail AssistantPollError.Sdk { error: err } }
+    BetaThreadsRunsPoll(config, run.threadId, run.id, options)?
+}
+
+pub fn BetaThreadsRunsSubmitToolOutputsAndPoll(config: SdkConfig, threadId: str, runId: str, request: BetaThreadsRunsSubmitToolOutputsRequest, options: AssistantPollOptions) -> AdvBetaThreadsRun
+    needs { http.Client, std.sys.Clock } fails { AssistantPollError } {
+    ValidateAssistantPollOptions(options)?
+    let _ = try { BetaThreadsRunsSubmitToolOutputs(config, threadId, runId, request)? } catch { err => fail AssistantPollError.Sdk { error: err } }
+    BetaThreadsRunsPoll(config, threadId, runId, options)?
+}

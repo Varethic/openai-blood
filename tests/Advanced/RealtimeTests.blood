@@ -88,12 +88,12 @@ test "Advanced RealtimeCallsReject dispatches its pinned route" {
 
 test "Advanced RealtimeTranslationsClientSecretsCreate dispatches its pinned route" {
     let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/realtime/translations/client_secrets" }, 200, "{\"expires_at\":2,\"session\":null,\"value\":\"fixture\"}")
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/realtime/translations/client_secrets" }, 200, "{\"expires_at\":2,\"session\":{\"id\":\"fixture\",\"audio\":{},\"expires_at\":2,\"model\":\"fixture\",\"type\":\"fixture\"},\"value\":\"fixture\"}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
-        let value = RealtimeTranslationsClientSecretsCreate(cfg, RealtimeTranslationsClientSecretsCreateRequest { session: std.json.Value.Null })?
-        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"expires_at\":2,\"session\":null,\"value\":\"fixture\"}")?
-        let plan = PrepareRealtimeTranslationsClientSecretsCreate(cfg, RealtimeTranslationsClientSecretsCreateRequest { session: std.json.Value.Null })?
+        let value = RealtimeTranslationsClientSecretsCreate(cfg, RealtimeTranslationsClientSecretsCreateRequest { session: AdvRealtimeRealtimeTranslationSessionCreateRequestParam { model: "fixture" } })?
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"expires_at\":2,\"session\":{\"id\":\"fixture\",\"audio\":{},\"expires_at\":2,\"model\":\"fixture\",\"type\":\"fixture\"},\"value\":\"fixture\"}")?
+        let plan = PrepareRealtimeTranslationsClientSecretsCreate(cfg, RealtimeTranslationsClientSecretsCreateRequest { session: AdvRealtimeRealtimeTranslationSessionCreateRequestParam { model: "fixture" } })?
         let raw = plan.Raw()?
         assert raw.status == 200
         let opened = plan.Open()?

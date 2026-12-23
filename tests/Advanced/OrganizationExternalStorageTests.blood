@@ -5,9 +5,9 @@ test "Advanced OrgExternalStorageCreate dispatches its pinned route" {
     let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/organization/external_storage" }, 200, "{\"id\":\"fixture\",\"created_at\":2,\"geography\":\"fixture\",\"object\":\"fixture\",\"project_id\":\"fixture\",\"provider\":null,\"status\":\"fixture\"}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
-        let value = OrgExternalStorageCreate(cfg, OrgExternalStorageCreateRequest { projectId: "fixture", provider: std.json.Value.Null })?
+        let value = OrgExternalStorageCreate(cfg, OrgExternalStorageCreateRequest { projectId: "fixture", provider: AdvAdminOrganizationExternalStorageCreateParamsProvider { value: std.json.Value.Null } })?
         assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"created_at\":2,\"geography\":\"fixture\",\"object\":\"fixture\",\"project_id\":\"fixture\",\"provider\":null,\"status\":\"fixture\"}")?
-        let plan = PrepareOrgExternalStorageCreate(cfg, OrgExternalStorageCreateRequest { projectId: "fixture", provider: std.json.Value.Null })?
+        let plan = PrepareOrgExternalStorageCreate(cfg, OrgExternalStorageCreateRequest { projectId: "fixture", provider: AdvAdminOrganizationExternalStorageCreateParamsProvider { value: std.json.Value.Null } })?
         let raw = plan.Raw()?
         assert raw.status == 200
         let opened = plan.Open()?

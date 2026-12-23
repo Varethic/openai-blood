@@ -1,0 +1,151 @@
+namespace openai
+
+priv fn ResponsePreparedHeaders(options: ResponsePreparedOptions) -> Vec<QueryParam> fails { SdkError } {
+    let result: Vec<QueryParam> = []
+    if options.betas.is_empty() { return result }
+    if !(options.dialect is .Beta) { fail .InvalidRequest }
+    for feature in options.betas {
+        if feature != "responses_multi_agent=v1" { fail .InvalidRequest }
+    }
+    result.push(QueryParam { name: "OpenAI-Beta", value: std.text.join(options.betas, ",") })
+    result
+}
+
+priv fn MakePreparedResponseCall(config: SdkConfig, verb: http.Method, path: str, query: Vec<QueryParam>, payload: http.ClientBody, headers: Vec<QueryParam>) -> AdvancedCall {
+    AdvancedCall { config: config.clone(), verb, relativePath: path.clone(), query: query.clone(), payload: payload.clone(), mediaType: .None, headers: headers.clone() }
+}
+
+pub fn PrepareResponseOperation(config: SdkConfig, operation: ResponsePreparedOperation, options: ResponsePreparedOptions) -> AdvancedCall fails { SdkError } {
+    let beta = options.dialect is .Beta
+    let headers = ResponsePreparedHeaders(options)?
+    match operation {
+        .Create { body } => {
+            ValidateResponseStreamFlag(body, false)?
+            MakePreparedResponseCall(config, .Post, "/responses", ResponsesQuery([], beta), .Json { data: body.clone() }, headers)
+        },
+        .CreateStream { body } => {
+            ValidateResponseStreamFlag(body, true)?
+            headers.push(QueryParam { name: "Accept", value: "text/event-stream" })
+            MakePreparedResponseCall(config, .Post, "/responses", ResponsesQuery([], beta), .Json { data: body.clone() }, headers)
+        },
+        .Retrieve { responseId, params } => MakePreparedResponseCall(config, .Get, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, false, beta), .Empty, headers),
+        .RetrieveStream { responseId, params } => {
+            headers.push(QueryParam { name: "Accept", value: "text/event-stream" })
+            MakePreparedResponseCall(config, .Get, ResponsesPath(responseId)?, EncodeResponseRetrieveQuery(params, true, beta), .Empty, headers)
+        },
+        .Delete { responseId } => {
+            headers.push(QueryParam { name: "Accept", value: "*/*" })
+            MakePreparedResponseCall(config, .Delete, ResponsesPath(responseId)?, ResponsesQuery([], beta), .Empty, headers)
+        },
+        .Cancel { responseId } => {
+            let path = ResponsesPath(responseId)?
+            MakePreparedResponseCall(config, .Post, "$path/cancel", ResponsesQuery([], beta), .Empty, headers)
+        },
+        .Compact { body } => {
+            ValidateApiObject(body)?
+            MakePreparedResponseCall(config, .Post, "/responses/compact", ResponsesQuery([], beta), .Json { data: body.clone() }, headers)
+        },
+        .ListInputItems { responseId, params } => {
+            let path = ResponsesPath(responseId)?
+            MakePreparedResponseCall(config, .Get, "$path/input_items", EncodeResponseItemListQuery(params, beta)?, .Empty, headers)
+        },
+        .CountInputTokens { body } => {
+            ValidateApiObject(body)?
+            MakePreparedResponseCall(config, .Post, "/responses/input_tokens", ResponsesQuery([], beta), .Json { data: body.clone() }, headers)
+        },
+    }
+}
+
+pub fn StreamPreparedResponses(call: AdvancedCall, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    let opened = call.Open()?
+    ConsumeResponseEvents(move opened, onEvent)?
+}
+
+pub fn PrepareConversationOperation(config: SdkConfig, operation: ConversationPreparedOperation) -> AdvancedCall fails { SdkError } {
+    match operation {
+        .Create { body } => {
+            ValidateApiObject(body)?
+            MakePreparedResponseCall(config, .Post, "/conversations", [], .Json { data: body.clone() }, [])
+        },
+        .Retrieve { conversationId } => MakePreparedResponseCall(config, .Get, ConversationsPath(conversationId)?, [], .Empty, []),
+        .Update { conversationId, body } => {
+            ValidateApiObject(body)?
+            MakePreparedResponseCall(config, .Post, ConversationsPath(conversationId)?, [], .Json { data: body.clone() }, [])
+        },
+        .Delete { conversationId } => MakePreparedResponseCall(config, .Delete, ConversationsPath(conversationId)?, [], .Empty, []),
+        .CreateItems { conversationId, body, include } => {
+            ValidateApiObject(body)?
+            MakePreparedResponseCall(config, .Post, ConversationItemsPath(conversationId)?, ResponsesQuery(include, false), .Json { data: body.clone() }, [])
+        },
+        .RetrieveItem { conversationId, itemId, include } => MakePreparedResponseCall(config, .Get, ConversationItemPath(conversationId, itemId)?, ResponsesQuery(include, false), .Empty, []),
+        .ListItems { conversationId, params } => MakePreparedResponseCall(config, .Get, ConversationItemsPath(conversationId)?, EncodeResponseItemListQuery(params, false)?, .Empty, []),
+        .DeleteItem { conversationId, itemId } => MakePreparedResponseCall(config, .Delete, ConversationItemPath(conversationId, itemId)?, [], .Empty, []),
+    }
+}
+
+pub fn EncodeBetaResponseCreateParams(params: BetaResponseCreateParams) -> str fails { SdkError } {
+    let _ = EncodeResponseCreateParams(params.request)?
+    if params.multiAgent is .Some(multiAgent) {
+        if multiAgent.maxConcurrentSubagents is .Some(count) && count == 0 { fail .InvalidRequest }
+    }
+    std.json.encode(params)
+}
+
+priv fn PrepareBetaResponse(config: SdkConfig, operation: ResponsePreparedOperation, betas: Vec<str>) -> AdvancedCall fails { SdkError } {
+    PrepareResponseOperation(config, operation, ResponsePreparedOptions { dialect: .Beta, betas: betas.clone() })?
+}
+
+priv fn PreparedBetaResponseJson(call: AdvancedCall) -> std.json.Value needs { http.Client } fails { SdkError } {
+    let response = call.Raw()?
+    let body = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeMarkedJson(body, "response")?
+}
+
+pub fn CreateBetaResponseWithParams(config: SdkConfig, params: BetaResponseCreateParams, betas: Vec<str>) -> std.json.Value needs { http.Client } fails { SdkError } {
+    let body = EncodeBetaResponseCreateParams(params)?
+    PreparedBetaResponseJson(PrepareBetaResponse(config, .Create { body }, betas)?)?
+}
+
+pub fn RetrieveBetaResponseWithFeatures(config: SdkConfig, responseId: str, params: ResponseRetrieveParams, betas: Vec<str>) -> std.json.Value needs { http.Client } fails { SdkError } {
+    PreparedBetaResponseJson(PrepareBetaResponse(config, .Retrieve { responseId: responseId.clone(), params: params.clone() }, betas)?)?
+}
+
+pub fn CancelBetaResponseWithFeatures(config: SdkConfig, responseId: str, betas: Vec<str>) -> std.json.Value needs { http.Client } fails { SdkError } {
+    PreparedBetaResponseJson(PrepareBetaResponse(config, .Cancel { responseId: responseId.clone() }, betas)?)?
+}
+
+pub fn DeleteBetaResponseWithFeatures(config: SdkConfig, responseId: str, betas: Vec<str>) -> () needs { http.Client } fails { SdkError } {
+    let call = PrepareBetaResponse(config, .Delete { responseId: responseId.clone() }, betas)?
+    let _ = call.Raw()?
+}
+
+pub fn CompactBetaResponseWithFeatures(config: SdkConfig, params: ResponseCompactParams, betas: Vec<str>) -> CompactedResponse needs { http.Client } fails { SdkError } {
+    let body = EncodeResponseCompactParams(params)?
+    let response = PrepareBetaResponse(config, .Compact { body }, betas)?.Raw()?
+    let text = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeCompactedResponse(text)?
+}
+
+pub fn CountBetaResponseTokensWithFeatures(config: SdkConfig, params: ResponseInputTokenCountParams, betas: Vec<str>) -> ResponseInputTokenCount needs { http.Client } fails { SdkError } {
+    let body = EncodeResponseInputTokenCountParams(params)?
+    let response = PrepareBetaResponse(config, .CountInputTokens { body }, betas)?.Raw()?
+    let text = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeResponseInputTokenCount(text)?
+}
+
+pub fn ListBetaResponseInputItemsWithFeatures(config: SdkConfig, responseId: str, params: ResponseItemListParams, betas: Vec<str>) -> ResponseItemList needs { http.Client } fails { SdkError } {
+    let response = PrepareBetaResponse(config, .ListInputItems { responseId: responseId.clone(), params: params.clone() }, betas)?.Raw()?
+    let text = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeResponseItemList(text)?
+}
+
+pub fn StreamBetaResponseWithParams(config: SdkConfig, params: BetaResponseCreateParams, betas: Vec<str>, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    let streaming = params.clone()
+    streaming.request.stream = .Some(true)
+    let body = EncodeBetaResponseCreateParams(streaming)?
+    StreamPreparedResponses(PrepareBetaResponse(config, .CreateStream { body }, betas)?, onEvent)?
+}
+
+pub fn RetrieveBetaResponseStreamWithFeatures(config: SdkConfig, responseId: str, params: ResponseRetrieveParams, betas: Vec<str>, onEvent: |ResponseStreamEvent| -> bool) -> ResponseStreamResult needs { http.Client } fails { SdkError } {
+    StreamPreparedResponses(PrepareBetaResponse(config, .RetrieveStream { responseId: responseId.clone(), params: params.clone() }, betas)?, onEvent)?
+}

@@ -1,0 +1,70 @@
+namespace openai
+
+/// Request-scoped Realtime parameters. If websocketBaseUrl is supplied it must be a WSS
+/// URL on the Azure connection's exact host and port; use query for additional parameters.
+pub struct AzureRealtimeOptions {
+    pub model: str
+    pub query: Vec<QueryParam> = []
+    pub websocketBaseUrl: Option<str> = .None
+}
+
+/// Contains a credential. Its printable representation is redacted; only its URL is public.
+pub struct AzureRealtimeHandshake {
+    priv url: str
+    priv headers: Vec<(str, str)>
+}
+impl std.Show for AzureRealtimeHandshake {
+    fn show(_plan: Self, mut out: str) { out.push("AzureRealtimeHandshake([redacted])") }
+}
+
+pub fn AzureRealtimeHandshake.Url(plan: AzureRealtimeHandshake) -> str { plan.url.clone() }
+
+/// Return a credential-free URL, validating all caller input before consulting any provider.
+pub fn AzureConnection.RealtimeUrl(connection: AzureConnection, options: AzureRealtimeOptions) -> str fails { SdkError } {
+    let root = connection.root.clone()
+    if options.websocketBaseUrl is .Some(custom) {
+        if !custom.starts_with("wss://") { fail .InvalidConfig }
+        let httpBase = "https://${custom[6..custom.len()]}"
+        if AzureOrigin(httpBase, false)? != connection.origin { fail .InvalidConfig }
+        root = AzureTrimSlash(httpBase)
+    }
+    let deployment = connection.configuredDeployment ?? options.model
+    if deployment.trim().is_empty() { fail .InvalidRequest }
+    let query: Vec<QueryParam> = []
+    for item in options.query {
+        let name = std.text.ascii_lower_str(item.name)
+        if name == "authorization" || name == "api-key" || name == "api_key" || name == "access_token" || name == "token" { fail SdkError.InvalidRequest }
+        if name != "api-version" && name != "deployment" { query.push(item.clone()) }
+    }
+    query.push(QueryParam { name: "api-version", value: connection.version.clone() })
+    query.push(QueryParam { name: "deployment", value: deployment.clone() })
+    let https = BuildUrl(SdkConfig { baseUrl: root, apiKey: "" }, "/realtime", query)?
+    "wss://${https[8..https.len()]}"
+}
+
+priv fn AzureUpgrade(url: str, credential: AzureCredential) -> AzureRealtimeHandshake fails { SdkError } {
+    CheckAzureCredential(credential)?
+    let headers: Vec<(str, str)> = match credential {
+        .ApiKey { value } => [("api-key", value.clone())],
+        .Entra { token } => [("Authorization", "Bearer $token")],
+    }
+    AzureRealtimeHandshake { url: url.clone(), headers: move headers }
+}
+
+pub fn AzureClient.RealtimeHandshake(client: AzureClient, options: AzureRealtimeOptions) -> AzureRealtimeHandshake fails { SdkError } {
+    AzureUpgrade(client.connection.RealtimeUrl(options)?, client.credential)?
+}
+pub fn AzureConnection.RealtimeHandshakeWithProvider(connection: AzureConnection, options: AzureRealtimeOptions) -> AzureRealtimeHandshake needs { AzureCredentialProvider } fails { SdkError } {
+    let url = connection.RealtimeUrl(options)?
+    let credential = AzureCredentialProvider.resolve(connection.origin)?
+    AzureUpgrade(url, credential)?
+}
+
+/// Native Blood WSS with system roots and default dial policy. The returned socket is linear:
+/// close/abort it after use. Do not dial with secrets unless you trust the installed TLS stack.
+pub fn AzureRealtimeHandshake.Connect(plan: AzureRealtimeHandshake) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { SdkError } {
+    try { http.WsConn.connect(plan.url, plan.headers, .None, http.WsDialConfig {})? }
+    catch { _ => fail SdkError.Transport }
+}

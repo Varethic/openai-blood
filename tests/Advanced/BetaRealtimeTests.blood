@@ -2,11 +2,11 @@ namespace openai
 
 test "Advanced BetaRealtimeSessionsCreate dispatches its pinned route" {
     let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
-    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/realtime/sessions" }, 200, "{\"client_secret\":null}")
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/realtime/sessions" }, 200, "{\"client_secret\":{\"expires_at\":2,\"value\":\"fixture\"}}")
     let stub = http.ClientStubConfig.empty().with_route(move route)
     provide { http.Client.Stub(move stub) } {
         let value = BetaRealtimeSessionsCreate(cfg, BetaRealtimeSessionsCreateRequest {  })?
-        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"client_secret\":null}")?
+        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"client_secret\":{\"expires_at\":2,\"value\":\"fixture\"}}")?
         let plan = PrepareBetaRealtimeSessionsCreate(cfg, BetaRealtimeSessionsCreateRequest {  })?
         let raw = plan.Raw()?
         assert raw.status == 200

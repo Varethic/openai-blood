@@ -1,0 +1,18 @@
+namespace openai
+
+test "Authenticated webhook routes to canonical typed response data" {
+    let kind = WebhooksUnwrapTypedAt(WebhookFixtureBody(), WebhookFixtureHeaders(), "fixture-secret", 1712345678)?
+    let .ResponseCompleted { value } = kind else { assert false; return }
+    assert value.id == "evt_1" && value.data.id == "resp_1"
+}
+test "Unknown typed SSE and socket variants keep the complete original payload" {
+    let obj = std.json.Value.parse(r#"{"type":"future.answer","value":77}"#)?
+    let result = DecodeRealtimeSocketEvent(obj)?
+    let .Unknown { value } = result else { assert false; return }
+    assert value == obj
+    let frame = AdvancedStreamEvent { eventType: "thread.future", data: obj.clone() }
+    let a = DecodeAssistantStreamEvent(frame)?
+    let .Unknown { value: msg } = a else { assert false; return }
+    assert msg.get("event")?.encode() == "\"thread.future\""
+    assert msg.get("data")? == obj
+}

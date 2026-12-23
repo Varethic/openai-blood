@@ -1,0 +1,25 @@
+namespace openai
+
+priv fn RunFixture(status: str) -> str {
+    let s = std.json.encode(status)
+    "{\"id\":\"run1\",\"assistant_id\":\"a\",\"created_at\":2,\"instructions\":\"\",\"model\":\"fixture\",\"object\":\"thread.run\",\"parallel_tool_calls\":true,\"status\":${s},\"thread_id\":\"t1\",\"tools\":[]}"
+}
+
+test "Assistant poll returns requires_action without executing customer tools" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/threads/t1/runs/run1" }, 200, RunFixture("requires_action"))
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub), std.sys.Clock.Fixed } {
+        let result = BetaThreadsRunsPoll(cfg, "t1", "run1", AssistantPollOptions { maxAttempts: 1 })?
+        assert result.status.Kind() is .RequiresAction
+    }
+}
+test "Assistant poll is bounded and invalid options fail before any request" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/threads/t1/runs/run1" }, 200, RunFixture("in_progress"))
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub), std.sys.Clock.Fixed } {
+        assert try { let _ = BetaThreadsRunsPoll(cfg, "t1", "run1", AssistantPollOptions { maxAttempts: 2, intervalMs: .Some(0) })?; false } catch { AssistantPollError.AttemptsExceeded { attempts } => attempts == 2, other => fail other }
+        assert try { let _ = BetaThreadsRunsPoll(cfg, "t1", "run1", AssistantPollOptions { maxAttempts: 0 })?; false } catch { AssistantPollError.InvalidOptions => true, other => fail other }
+    }
+}

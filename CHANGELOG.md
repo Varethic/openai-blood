@@ -4,6 +4,23 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.9.0] - 2026-12-24
+
+### Added
+- 3,641 canonical model definitions mapped to pinned Python sources (3,143 records, 479 open union wrappers and 19 open literal enums), 171 discriminator/literal groups across 1,051 cases, 70 named Realtime/Live command builders/senders, and 33 authenticated webhook event variants.
+- Bounded Assistants lifecycle polling, explicit recoverable Agent file preparation/upload/artifact retrieval, privacy-filtered POSIX directory snapshot selection and idle-session event subscription with explicit idempotency.
+- Complete pinned generated helper declaration inventory: 30/30 names (29 binding symbols), with limitations and independent committed-source checker.
+- Responses and Conversations collection and bounded cursor visitation; ordered text/refusal/function arguments, terminal raw+typed response, prepared REST/streaming calls and typed beta multi-agent/feature headers.
+- Azure same-origin Realtime handshake plans and Azure media bridge preserving SDK JSON/multipart/binary semantics.
+- Source mapping and reproducible optional AST generator, plus common AI type/export crosswalk.
+
+### Changed
+- Pre-1.0 advanced nested typed DTO fields can differ from earlier dynamic representations. Unknown and open unions remain explicit dynamic JSON where necessary.
+
+### Verification
+- Blood 0.0.20: 1,946/1,946 all-reaching native offline SDK tests; 10/10 independent external consumer tests. Check and lint exited 0 (116 SDK and 28 dependency advice, no warnings/errors).
+- 429/429 named pinned HTTP methods (427 distinct verb/path pairs), 30/30 generated helper names (29 bindings), two deprecated extras. These are declaration inventories; no full nested model, exact Python event manager/async, automatic retry-default, live provider, production TLS or native WebSocket parity claim.
+
 ## [0.8.0] - 2026-12-24
 
 ### Added

@@ -1,0 +1,50 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum ResponseApiDialect {
+    Stable,
+    Beta,
+}
+
+pub struct ResponsePreparedOptions {
+    pub dialect: ResponseApiDialect = .Stable
+    pub betas: Vec<str> = []
+}
+
+pub enum ResponsePreparedOperation {
+    Create { body: str },
+    CreateStream { body: str },
+    Retrieve { responseId: str, params: ResponseRetrieveParams },
+    RetrieveStream { responseId: str, params: ResponseRetrieveParams },
+    Delete { responseId: str },
+    Cancel { responseId: str },
+    Compact { body: str },
+    ListInputItems { responseId: str, params: ResponseItemListParams },
+    CountInputTokens { body: str },
+}
+
+pub enum ConversationPreparedOperation {
+    Create { body: str },
+    Retrieve { conversationId: str },
+    Update { conversationId: str, body: str },
+    Delete { conversationId: str },
+    CreateItems { conversationId: str, body: str, include: Vec<str> },
+    RetrieveItem { conversationId: str, itemId: str, include: Vec<str> },
+    ListItems { conversationId: str, params: ResponseItemListParams },
+    DeleteItem { conversationId: str, itemId: str },
+}
+
+@derive(std.Json, Copy)
+pub struct BetaResponseMultiAgent {
+    pub enabled: bool
+    @std.Json(rename: "max_concurrent_subagents", omit_empty)
+    pub maxConcurrentSubagents: Option<u64> = .None
+}
+
+@derive(std.Json)
+pub struct BetaResponseCreateParams {
+    @std.Json(flatten: true)
+    pub request: ResponseCreateParams
+    @std.Json(rename: "multi_agent", omit_empty)
+    pub multiAgent: Option<BetaResponseMultiAgent> = .None
+}

@@ -1,0 +1,99 @@
+namespace openai
+
+/// Return the exact source-declared webhook variant, after verifying the raw body.
+pub fn WebhooksUnwrapTypedAt(payload: str, headers: WebhookHeaders, secret: str, now: u64, tolerance: u64 = 300) -> AdvWebhooksUnwrapWebhookEventKind fails { WebhookError } {
+    WebhooksVerifySignatureAt(payload, headers, secret, now, tolerance)?
+    let event = try { std.json.decode<AdvWebhooksUnwrapWebhookEvent>(payload)? } catch { _ => fail WebhookError.InvalidPayload }
+    try { event.Kind()? } catch { _ => fail WebhookError.InvalidPayload }
+}
+
+pub fn WebhooksUnwrapTyped(payload: str, headers: WebhookHeaders, secret: str) -> AdvWebhooksUnwrapWebhookEventKind needs { std.sys.Clock } fails { WebhookError } {
+    let sec = std.sys.Clock.wall().ns / 1_000_000_000i64
+    if sec < 0 { fail .InvalidTimestamp }
+    WebhooksUnwrapTypedAt(payload, headers, secret, sec.to_u64())?
+}
+
+pub fn DecodeAssistantStreamEvent(event: AdvancedStreamEvent) -> AdvBetaAssistantStreamEventKind fails { SdkError } {
+    let envelope: Map<str, std.json.Value> = Map.new()
+    envelope.insert("event", std.json.Value.Str { value: event.eventType.clone() })
+    envelope.insert("data", event.data.clone())
+    let value = DecodeAdvancedJson<AdvBetaAssistantStreamEvent>(std.json.encode(envelope))?
+    value.Kind()?
+}
+
+pub fn DecodeAgentSessionStreamEvent(event: AdvancedStreamEvent) -> AdvBetaAgentSessionEventKind fails { SdkError } {
+    let e = AdvBetaAgentSessionEvent { value: event.data.clone() }
+    e.Kind()?
+}
+
+pub fn DecodeRealtimeSocketEvent(event: std.json.Value) -> AdvRealtimeRealtimeServerEventKind fails { SdkError } {
+    let typed = AdvRealtimeRealtimeServerEvent { value: event.clone() }
+    typed.Kind()?
+}
+
+pub fn ReceiveRealtimeSocketEvent(mut socket: http.WsConn, deadline: u64) -> Option<AdvRealtimeRealtimeServerEventKind>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let next = ReceiveSocketEvent(mut socket, deadline)?
+    let .Some(event) = next else { return .None }
+    .Some(DecodeRealtimeSocketEvent(event)?)
+}
+
+pub fn DecodeBetaRealtimeSocketEvent(event: std.json.Value) -> AdvBetaRealtimeRealtimeServerEventKind fails { SdkError } {
+    let typed = AdvBetaRealtimeRealtimeServerEvent { value: event.clone() }
+    typed.Kind()?
+}
+
+pub fn ReceiveBetaRealtimeSocketEvent(mut socket: http.WsConn, deadline: u64) -> Option<AdvBetaRealtimeRealtimeServerEventKind>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let next = ReceiveSocketEvent(mut socket, deadline)?
+    let .Some(event) = next else { return .None }
+    .Some(DecodeBetaRealtimeSocketEvent(event)?)
+}
+
+pub fn DecodeTranslationSocketEvent(event: std.json.Value) -> AdvRealtimeRealtimeTranslationServerEventKind fails { SdkError } {
+    let typed = AdvRealtimeRealtimeTranslationServerEvent { value: event.clone() }
+    typed.Kind()?
+}
+
+pub fn ReceiveTranslationSocketEvent(mut socket: http.WsConn, deadline: u64) -> Option<AdvRealtimeRealtimeTranslationServerEventKind>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let next = ReceiveSocketEvent(mut socket, deadline)?
+    let .Some(event) = next else { return .None }
+    .Some(DecodeTranslationSocketEvent(event)?)
+}
+
+pub fn DecodeLiveSocketEvent(event: std.json.Value) -> AdvLiveServerEventKind fails { SdkError } {
+    let typed = AdvLiveServerEvent { value: event.clone() }
+    typed.Kind()?
+}
+
+pub fn ReceiveLiveSocketEvent(mut socket: http.WsConn, deadline: u64) -> Option<AdvLiveServerEventKind>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let next = ReceiveSocketEvent(mut socket, deadline)?
+    let .Some(event) = next else { return .None }
+    .Some(DecodeLiveSocketEvent(event)?)
+}
+
+pub fn DecodeSidebandSocketEvent(event: std.json.Value) -> AdvLiveConnectServerEventKind fails { SdkError } {
+    let typed = AdvLiveConnectServerEvent { value: event.clone() }
+    typed.Kind()?
+}
+
+pub fn ReceiveSidebandSocketEvent(mut socket: http.WsConn, deadline: u64) -> Option<AdvLiveConnectServerEventKind>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let next = ReceiveSocketEvent(mut socket, deadline)?
+    let .Some(event) = next else { return .None }
+    .Some(DecodeSidebandSocketEvent(event)?)
+}
+
+pub fn DecodeForkSocketEvent(event: std.json.Value) -> AdvLiveForkServerEventKind fails { SdkError } {
+    let typed = AdvLiveForkServerEvent { value: event.clone() }
+    typed.Kind()?
+}
+
+pub fn ReceiveForkSocketEvent(mut socket: http.WsConn, deadline: u64) -> Option<AdvLiveForkServerEventKind>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let next = ReceiveSocketEvent(mut socket, deadline)?
+    let .Some(event) = next else { return .None }
+    .Some(DecodeForkSocketEvent(event)?)
+}

@@ -1,0 +1,172 @@
+namespace openai
+
+priv fn PreparedResponseFixture() -> str {
+    r#"{"object":"response","id":"resp_fixture","model":"example","output":[]}"#
+}
+
+priv fn PreparedConversationFixture() -> str {
+    r#"{"object":"conversation","id":"conv_fixture","created_at":12,"metadata":{}}"#
+}
+
+priv fn PreparedItemFixture() -> str {
+    r#"{"object":"list","data":[],"has_more":false}"#
+}
+
+priv fn PreparedCompactFixture() -> str {
+    r#"{"object":"response.compaction","id":"compact_fixture","created_at":15,"output":[],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}"#
+}
+
+priv fn PreparedSseRoute(method: http.Method, target: str) -> http.StubRoute {
+    let headers = http.ClientHeaders.new()
+    headers.set("Content-Type", "text/event-stream") ?? ()
+    let body = "data: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"object\":\"response\",\"id\":\"resp_fixture\",\"model\":\"example\",\"output\":[]}}\n\n"
+    http.StubRoute.ok(method, .Target { target: target.clone() }, 200, move headers, std.bytes.of_str(body))
+}
+
+test "PreparedResponsesRawOpenOverridesAndCompleteRoutes" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let opts = ResponsePreparedOptions {}
+        let headers = http.ClientHeaders.new()
+        headers.set("x-request-id", "req_fixture")?
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(http.Method.Post, .Target { target: "/v1/responses?trace=fixture%2Fextra" }, 201, move headers, std.bytes.of_str(PreparedResponseFixture())))
+        let body = r#"{"model":"example","input":"hello"}"#
+        let call = PrepareResponseOperation(config, .Create { body: body.clone() }, opts)?
+        let more = Map.new<str,std.json.Value>()
+        more.insert("input", std.json.Value.Str { value: "override" })
+        let call = AdvancedCall.WithBodyFields(call, more)?.WithQuery([QueryParam { name: "trace", value: "fixture/extra" }]).WithHeaders([QueryParam { name: "x-client-request-id", value: "client_fixture" }])
+        let raw = call.Raw()?
+        assert raw.status == 201
+        assert raw.header("x-request-id") == .Some("req_fixture")
+        http.ClientStubCtrl.on_get("/v1/responses/resp_fixture", 200, PreparedResponseFixture())
+        let opened = PrepareResponseOperation(config, .Retrieve { responseId: "resp_fixture", params: ResponseRetrieveParams {} }, opts)?.Open()?
+        {
+            let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+            defer http.Client.close_body_quiet(move handle)
+            let chunk = http.Client.read_body(mut handle, 4096)?
+            assert status == 200 && chunk.done
+            assert std.text.from_utf8_slice(chunk.data.view_of())? == PreparedResponseFixture()
+        }
+        http.ClientStubCtrl.on_delete("/v1/responses/resp_fixture", 204, "")
+        assert PrepareResponseOperation(config, .Delete { responseId: "resp_fixture" }, opts)?.Raw()?.status == 204
+        http.ClientStubCtrl.on_post("/v1/responses/resp_fixture/cancel", 200, PreparedResponseFixture())
+        assert PrepareResponseOperation(config, .Cancel { responseId: "resp_fixture" }, opts)?.Decode<Response>()?.id == "resp_fixture"
+        http.ClientStubCtrl.on_post("/v1/responses/compact", 200, PreparedCompactFixture())
+        assert PrepareResponseOperation(config, .Compact { body: body.clone() }, opts)?.Decode<CompactedResponse>()?.id == "compact_fixture"
+        http.ClientStubCtrl.on_get("/v1/responses/resp_fixture/input_items", 200, PreparedItemFixture())
+        assert !PrepareResponseOperation(config, .ListInputItems { responseId: "resp_fixture", params: ResponseItemListParams {} }, opts)?.Decode<ResponseItemList>()?.hasMore
+        http.ClientStubCtrl.on_post("/v1/responses/input_tokens", 200, r#"{"object":"response.input_tokens","input_tokens":22}"#)
+        assert PrepareResponseOperation(config, .CountInputTokens { body }, opts)?.Decode<ResponseInputTokenCount>()?.inputTokens == 22
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 7
+        assert reqs[0].headers.get("X-Client-Request-Id") == .Some("client_fixture")
+        if reqs[0].body is .Json { data } { assert data.contains(r#""input":"override""#) } else { assert false }
+        assert reqs[2].headers.get("Accept") == .Some("*/*")
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PreparedConversationsRawEntryPoints" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        http.ClientStubCtrl.on_post("/v1/conversations", 200, PreparedConversationFixture())
+        http.ClientStubCtrl.on_get("/v1/conversations/conv_fixture", 200, PreparedConversationFixture())
+        http.ClientStubCtrl.on_post("/v1/conversations/conv_fixture", 200, PreparedConversationFixture())
+        http.ClientStubCtrl.on_delete("/v1/conversations/conv_fixture", 200, r#"{"object":"conversation.deleted","id":"conv_fixture","deleted":true}"#)
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/conversations/conv_fixture/items?include%5B%5D=reasoning.encrypted_content" }, 200, PreparedItemFixture())
+        http.ClientStubCtrl.on_get("/v1/conversations/conv_fixture/items/item_fixture", 200, r#"{"id":"item_fixture","type":"message"}"#)
+        http.ClientStubCtrl.on_get("/v1/conversations/conv_fixture/items", 200, PreparedItemFixture())
+        http.ClientStubCtrl.on_delete("/v1/conversations/conv_fixture/items/item_fixture", 200, PreparedConversationFixture())
+        assert PrepareConversationOperation(config, .Create { body: r#"{}"# })?.Decode<Conversation>()?.id == "conv_fixture"
+        assert PrepareConversationOperation(config, .Retrieve { conversationId: "conv_fixture" })?.Decode<Conversation>()?.createdAt == 12
+        assert PrepareConversationOperation(config, .Update { conversationId: "conv_fixture", body: r#"{"metadata":null}"# })?.Decode<Conversation>()?.id == "conv_fixture"
+        assert PrepareConversationOperation(config, .Delete { conversationId: "conv_fixture" })?.Decode<ConversationDeleted>()?.deleted
+        assert !PrepareConversationOperation(config, .CreateItems { conversationId: "conv_fixture", body: r#"{"items":[{"type":"message","role":"user","content":"hello"}]}"#, include: ["reasoning.encrypted_content"] })?.Decode<ResponseItemList>()?.hasMore
+        let item = PrepareConversationOperation(config, .RetrieveItem { conversationId: "conv_fixture", itemId: "item_fixture", include: [] })?.Decode<std.json.Value>()?
+        assert std.json.encode(item.get("id")?) == r#""item_fixture""#
+        assert PrepareConversationOperation(config, .ListItems { conversationId: "conv_fixture", params: ResponseItemListParams {} })?.Decode<ResponseItemList>()?.data.is_empty()
+        assert PrepareConversationOperation(config, .DeleteItem { conversationId: "conv_fixture", itemId: "item_fixture" })?.Decode<Conversation>()?.id == "conv_fixture"
+        assert http.ClientStubCtrl.request_count() == 8
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PreparedBetaResponseFeaturesAllRoutesAndTypedBody" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let features: Vec<str> = ["responses_multi_agent=v1"]
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses?beta=true" }, 200, PreparedResponseFixture())
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture?beta=true" }, 200, PreparedResponseFixture())
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/resp_fixture/cancel?beta=true" }, 200, PreparedResponseFixture())
+        http.ClientStubCtrl.on(http.Method.Delete, .Target { target: "/v1/responses/resp_fixture?beta=true" }, 204, "")
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/compact?beta=true" }, 200, PreparedCompactFixture())
+        http.ClientStubCtrl.on(http.Method.Post, .Target { target: "/v1/responses/input_tokens?beta=true" }, 200, r#"{"object":"response.input_tokens","input_tokens":22}"#)
+        http.ClientStubCtrl.on(http.Method.Get, .Target { target: "/v1/responses/resp_fixture/input_items?beta=true" }, 200, PreparedItemFixture())
+        let params = BetaResponseCreateParams { request: ResponseCreateParams { model: .Some("example") }, multiAgent: .Some(BetaResponseMultiAgent { enabled: true, maxConcurrentSubagents: .Some(2) }) }
+        let created = CreateBetaResponseWithParams(config, params, features)?
+        assert std.json.encode(created.get("id")?) == r#""resp_fixture""#
+        let fetched = RetrieveBetaResponseWithFeatures(config, "resp_fixture", ResponseRetrieveParams {}, features)?
+        assert std.json.encode(fetched.get("id")?) == r#""resp_fixture""#
+        let cancelled = CancelBetaResponseWithFeatures(config, "resp_fixture", features)?
+        assert std.json.encode(cancelled.get("id")?) == r#""resp_fixture""#
+        DeleteBetaResponseWithFeatures(config, "resp_fixture", features)?
+        assert CompactBetaResponseWithFeatures(config, ResponseCompactParams { model: "example" }, features)?.id == "compact_fixture"
+        assert CountBetaResponseTokensWithFeatures(config, ResponseInputTokenCountParams {}, features)?.inputTokens == 22
+        assert !ListBetaResponseInputItemsWithFeatures(config, "resp_fixture", ResponseItemListParams {}, features)?.hasMore
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 7
+        for request in reqs {
+            assert request.headers.get("OpenAI-Beta") == .Some("responses_multi_agent=v1")
+        }
+        if reqs[0].body is .Json { data } {
+            assert data.contains(r#""multi_agent":{"enabled":true,"max_concurrent_subagents":2}"#)
+            assert data.contains(r#""model":"example""#)
+            assert !data.contains(r#""request""#)
+            assert !data.contains(r#""betas""#)
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PreparedResponsesStreamingStableAndBetaFeatureHeaders" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        http.ClientStubCtrl.add_route(PreparedSseRoute(http.Method.Post, "/v1/responses"))
+        http.ClientStubCtrl.add_route(PreparedSseRoute(http.Method.Get, "/v1/responses/resp_fixture?stream=true"))
+        http.ClientStubCtrl.add_route(PreparedSseRoute(http.Method.Post, "/v1/responses?beta=true"))
+        http.ClientStubCtrl.add_route(PreparedSseRoute(http.Method.Get, "/v1/responses/resp_fixture?beta=true&stream=true"))
+        let call = PrepareResponseOperation(config, .CreateStream { body: r#"{"stream":true}"# }, ResponsePreparedOptions {})?
+        assert StreamPreparedResponses(call, |event: ResponseStreamEvent| -> bool { let _ = event; true })? is .Completed
+        let retrieved = PrepareResponseOperation(config, .RetrieveStream { responseId: "resp_fixture", params: ResponseRetrieveParams {} }, ResponsePreparedOptions {})?
+        assert StreamPreparedResponses(retrieved, |event: ResponseStreamEvent| -> bool { let _ = event; true })? is .Completed
+        let features: Vec<str> = ["responses_multi_agent=v1"]
+        let betaParams = BetaResponseCreateParams { request: ResponseCreateParams {} }
+        assert StreamBetaResponseWithParams(config, betaParams, features, |event: ResponseStreamEvent| -> bool { let _ = event; true })? is .Completed
+        assert RetrieveBetaResponseStreamWithFeatures(config, "resp_fixture", ResponseRetrieveParams {}, features, |event: ResponseStreamEvent| -> bool { let _ = event; true })? is .Completed
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 4
+        assert reqs[2].headers.get("Accept") == .Some("text/event-stream")
+        assert reqs[2].headers.get("OpenAI-Beta") == .Some("responses_multi_agent=v1")
+        assert reqs[3].headers.get("OpenAI-Beta") == .Some("responses_multi_agent=v1")
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "PreparedResponseOptionsValidateFeatureScopeFlagsAndHeaders" {
+    let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+    let options = ResponsePreparedOptions { dialect: .Stable, betas: ["responses_multi_agent=v1"] }
+    let invalid = try PrepareResponseOperation(config, .Create { body: "{}" }, options)
+    assert invalid is .Err(SdkError.InvalidRequest)
+    let unknown = try PrepareResponseOperation(config, .Create { body: "{}" }, ResponsePreparedOptions { dialect: .Beta, betas: ["not-pinned"] })
+    assert unknown is .Err(SdkError.InvalidRequest)
+    let wrongFlag = try PrepareResponseOperation(config, .CreateStream { body: r#"{"stream":false}"# }, ResponsePreparedOptions {})
+    assert wrongFlag is .Err(SdkError.InvalidRequest)
+    let badCount = try EncodeBetaResponseCreateParams(BetaResponseCreateParams { request: ResponseCreateParams {}, multiAgent: .Some(BetaResponseMultiAgent { enabled: true, maxConcurrentSubagents: .Some(0) }) })
+    assert badCount is .Err(SdkError.InvalidRequest)
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let call = PrepareConversationOperation(config, .Retrieve { conversationId: "conv_fixture" })?.WithHeaders([QueryParam { name: "Authorization", value: "invalid override" }])
+        let result = try call.Raw()
+        assert result is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
