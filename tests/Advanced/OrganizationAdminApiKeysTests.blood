@@ -1,0 +1,41 @@
+namespace openai
+
+test "Advanced OrgAdminApiKeysCreate dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/organization/admin_api_keys" }, 200, "{\"value\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgAdminApiKeysCreate(cfg, OrgAdminApiKeysCreateRequest { name: "fixture" })?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgAdminApiKeysRetrieve dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/admin_api_keys/x" }, 200, "{\"id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"owner\":null,\"redacted_value\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgAdminApiKeysRetrieve(cfg, "x")?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgAdminApiKeysList dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/admin_api_keys" }, 200, "{\"data\":[{\"id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"owner\":null,\"redacted_value\":\"fixture\"}],\"has_more\":false}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgAdminApiKeysList(cfg, [])?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgAdminApiKeysDelete dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Delete, .Url { url: "https://example.test/v1/organization/admin_api_keys/x" }, 200, "{\"id\":\"fixture\",\"deleted\":true,\"object\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgAdminApiKeysDelete(cfg, "x")?
+        assert std.json.encode(value).len() > 0
+    }
+}

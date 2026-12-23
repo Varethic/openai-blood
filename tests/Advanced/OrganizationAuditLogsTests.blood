@@ -1,0 +1,11 @@
+namespace openai
+
+test "Advanced OrgAuditLogsList dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/audit_logs" }, 200, "{\"data\":[{}],\"has_more\":false}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgAuditLogsList(cfg, [])?
+        assert std.json.encode(value).len() > 0
+    }
+}

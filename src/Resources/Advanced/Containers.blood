@@ -1,0 +1,67 @@
+namespace openai
+
+pub fn ContainersCreate(config: SdkConfig, request: ContainersCreateRequest) -> ContainersCreateResult needs { http.Client } fails { SdkError } {
+    let jsonText = RequestJsonWithHeaders(config, .Post, "/containers", [], .Some(std.json.encode(request)), [])?
+    DecodeAdvancedJson<ContainersCreateResult>(jsonText)?
+}
+
+pub fn ContainersRetrieve(config: SdkConfig, containerId: str) -> ContainersRetrieveResult needs { http.Client } fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers/${containerIdPath}", [], .None, [])?
+    DecodeAdvancedJson<ContainersRetrieveResult>(jsonText)?
+}
+
+pub fn ContainersList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<ContainersListResult> needs { http.Client } fails { SdkError } {
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers", query, .None, [])?
+    DecodeAdvancedJson<AdvancedPage<ContainersListResult>>(jsonText)?
+}
+
+pub fn ContainersDelete(config: SdkConfig, containerId: str) needs { http.Client } fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let _ = RequestJsonWithHeaders(config, .Delete, "/containers/${containerIdPath}", [], .None, [QueryParam { name: "Accept", value: "*/*" }])?
+}
+
+pub fn ContainersFilesCreate(config: SdkConfig, containerId: str, source: ContainerFileSource) -> ContainersFilesCreateResult needs { http.Client } fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let wireBody: http.ClientBody = .Empty
+    let mediaType: Option<str> = .None
+    match source {
+        .Existing { id } => {
+            if id.is_empty() { fail .InvalidRequest }
+            wireBody = .Json { data: std.json.encode(ContainerFileReference { fileId: id.clone() }) }
+        }
+        .Upload { file } => {
+            let form = EncodeMediaMultipart([MediaPart.File { name: "file", file: file.clone() }])?
+            wireBody = .Bytes { data: form.data }
+            mediaType = .Some(form.contentType)
+        }
+    }
+    let response = RequestRawWithHeaders(config, .Post, "/containers/${containerIdPath}/files", [], wireBody, mediaType, [])?
+    let jsonText = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeAdvancedJson<ContainersFilesCreateResult>(jsonText)?
+}
+
+pub fn ContainersFilesRetrieve(config: SdkConfig, containerId: str, fileId: str) -> ContainersFilesRetrieveResult needs { http.Client } fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let fileIdPath = EncodePathSegment(fileId)?
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers/${containerIdPath}/files/${fileIdPath}", [], .None, [])?
+    DecodeAdvancedJson<ContainersFilesRetrieveResult>(jsonText)?
+}
+
+pub fn ContainersFilesList(config: SdkConfig, containerId: str, query: Vec<QueryParam>) -> AdvancedPage<ContainersFilesListResult> needs { http.Client } fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/containers/${containerIdPath}/files", query, .None, [])?
+    DecodeAdvancedJson<AdvancedPage<ContainersFilesListResult>>(jsonText)?
+}
+
+pub fn ContainersFilesDelete(config: SdkConfig, containerId: str, fileId: str) needs { http.Client } fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let fileIdPath = EncodePathSegment(fileId)?
+    let _ = RequestJsonWithHeaders(config, .Delete, "/containers/${containerIdPath}/files/${fileIdPath}", [], .None, [QueryParam { name: "Accept", value: "*/*" }])?
+}
+
+pub fn ContainersFilesContentRetrieve(config: SdkConfig, containerId: str, fileId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let containerIdPath = EncodePathSegment(containerId)?
+    let fileIdPath = EncodePathSegment(fileId)?
+    RequestRawWithHeaders(config, .Get, "/containers/${containerIdPath}/files/${fileIdPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+}

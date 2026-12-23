@@ -1,0 +1,35 @@
+namespace openai
+
+priv fn WebhookFixtureBody() -> str {
+    r#"{"id":"evt_1","object":"event","type":"response.completed","created_at":1712345678,"data":{"id":"resp_1"}}"#
+}
+priv fn WebhookFixtureHeaders() -> WebhookHeaders {
+    WebhookHeaders { id: "evt_1", timestamp: "1712345678", signature: "v1,bad v1,yN1XTfgFM1BBtAW7k9sxo/gOWEc00xr7n0PYRg5Arwo=" }
+}
+test "Webhook verifies independently computed signature with either secret format at tolerance boundaries" {
+    let payload = WebhookFixtureBody()
+    let headers = WebhookFixtureHeaders()
+    WebhooksVerifySignatureAt(payload, headers, "fixture-secret", 1712345378, 300)?
+    let event = WebhooksUnwrapAt(payload, headers, "whsec_Zml4dHVyZS1zZWNyZXQ=", 1712345978)?
+    assert event.id == "evt_1"
+    assert event.eventType == "response.completed"
+    assert event.data.get("id")?.encode() == "\"resp_1\""
+}
+test "Webhook rejects a changed body expired future malformed timestamp and bad secret" {
+    let payload = WebhookFixtureBody()
+    let h = WebhookFixtureHeaders()
+    assert try { WebhooksVerifySignatureAt("{}", h, "fixture-secret", 1712345678, 300)?; false } catch { WebhookError.SignatureMismatch => true, other => fail other }
+    assert try { WebhooksVerifySignatureAt(payload, h, "fixture-secret", 1712345979, 300)?; false } catch { WebhookError.OutsideTolerance => true, other => fail other }
+    assert try { WebhooksVerifySignatureAt(payload, h, "fixture-secret", 1712345377, 300)?; false } catch { WebhookError.OutsideTolerance => true, other => fail other }
+    assert try { WebhooksVerifySignatureAt(payload, h, "whsec_", 1712345678, 300)?; false } catch { WebhookError.InvalidSecret => true, other => fail other }
+    let malformed = WebhookHeaders { id: h.id, timestamp: "oops", signature: h.signature }
+    assert try { WebhooksVerifySignatureAt(payload, malformed, "fixture-secret", 1712345678, 300)?; false } catch { WebhookError.InvalidTimestamp => true, other => fail other }
+}
+test "Webhook extracts HTTP headers case insensitively and fails closed when absent" {
+    let headers = http.ClientHeaders.new()
+    assert try { let _ = WebhookHeaders.FromHttp(headers)?; false } catch { WebhookError.MissingHeader => true, other => fail other }
+    headers.append("Webhook-Id", "evt_1")?
+    headers.append("Webhook-Timestamp", "1712345678")?
+    headers.append("WEBHOOK-SIGNATURE", "x")?
+    assert WebhookHeaders.FromHttp(headers)?.id == "evt_1"
+}

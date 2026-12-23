@@ -1,0 +1,11 @@
+namespace openai
+
+test "Advanced DecisionsCreate dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/decisions" }, 200, "{\"answers\":[],\"model\":\"fixture\",\"usage\":null}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = DecisionsCreate(cfg, DecisionsCreateRequest { model: "fixture", input: std.json.Value.Null, questions: [] })?
+        assert std.json.encode(value).len() > 0
+    }
+}

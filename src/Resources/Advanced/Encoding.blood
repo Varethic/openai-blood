@@ -1,0 +1,88 @@
+namespace openai
+
+/// Organization administration uses a distinct credential by construction.
+pub struct AdminConfig {
+    pub baseUrl: str = "https://api.openai.com/v1"
+    pub adminApiKey: str
+}
+pub fn AdminConfig.AsSdkConfig(config: AdminConfig) -> SdkConfig {
+    SdkConfig { baseUrl: config.baseUrl.clone(), apiKey: config.adminApiKey.clone() }
+}
+
+pub enum ContainerFileSource {
+    Existing { id: str },
+    Upload { file: MediaFile },
+}
+@derive(std.Json)
+priv struct ContainerFileReference {
+    @std.Json(rename: "file_id")
+    pub fileId: str
+}
+
+pub enum SkillUpload {
+    Omitted,
+    File { file: MediaFile },
+    Files { files: Vec<MediaFile> },
+}
+
+priv struct AdvancedPayload {
+    pub wireBody: http.ClientBody
+    pub mediaType: Option<str>
+}
+
+priv fn EncodeSkillUpload(source: SkillUpload) -> AdvancedPayload fails { SdkError } {
+    let parts: Vec<MediaPart> = []
+    match source {
+        .Omitted => (),
+        .File { file } => parts.push(.File { name: "files", file: file.clone() }),
+        .Files { files } => {
+            for f in files { parts.push(.File { name: "files[]", file: f.clone() }) }
+        },
+    }
+    if parts.is_empty() { return AdvancedPayload { wireBody: .Json { data: "{}" }, mediaType: .None } }
+    let form = EncodeMediaMultipart(parts)?
+    AdvancedPayload { wireBody: .Bytes { data: form.data }, mediaType: .Some(form.contentType) }
+}
+
+/// An offer alone is the raw SDP alternative; adding a session requires typed text parts.
+priv fn EncodeRealtimeOffer(sdp: str, session: Option<std.json.Value>) -> AdvancedPayload fails { SdkError } {
+    if session is .None { return AdvancedPayload { wireBody: .Text { data: sdp.clone() }, mediaType: .Some("application/sdp") } }
+    let configJson = std.json.encode(session)
+    for n in 0..32 {
+        let boundary = "BloodSdkRealtime${n}"
+        if sdp.contains(boundary) || configJson.contains(boundary) { continue }
+        let data = std.bytes.Bytes.new()
+        data.push_str("--$boundary\r\nContent-Disposition: form-data; name=\"sdp\"\r\nContent-Type: application/sdp\r\n\r\n")
+        data.push_str(sdp)
+        data.push_str("\r\n--$boundary\r\nContent-Disposition: form-data; name=\"session\"\r\nContent-Type: application/json\r\n\r\n")
+        data.push_str(configJson)
+        data.push_str("\r\n--$boundary--\r\n")
+        return AdvancedPayload { wireBody: .Bytes { data: std.bytes.Bytes.into_vec(move data) }, mediaType: .Some("multipart/form-data; boundary=$boundary") }
+    }
+    fail .InvalidRequest
+}
+
+priv fn FlattenAdvancedQuery(key: str, node: std.json.Value, mut output: Vec<QueryParam>) {
+    match node {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let child = keys.get(i)
+                let nested = if key.is_empty() { child.clone() } else { "${key}[${child}]" }
+                FlattenAdvancedQuery(nested, values.get(i), mut output)
+            }
+        },
+        .List { items } => {
+            for i in 0..items.len() { FlattenAdvancedQuery("${key}[]", items.get(i), mut output) }
+        },
+        .Null => (),
+        .Str { value } => output.push(QueryParam { name: key.clone(), value: value.clone() }),
+        .Bool { .. } | .Number { .. } => output.push(QueryParam { name: key.clone(), value: node.encode() }),
+    }
+}
+
+priv fn EncodeAdvancedQuery(jsonText: str) -> Vec<QueryParam> fails { SdkError } {
+    let node = try { std.json.Value.parse(jsonText)? } catch { _ => fail SdkError.InvalidRequest }
+    let output: Vec<QueryParam> = []
+    FlattenAdvancedQuery("", node, mut output)
+    output
+}

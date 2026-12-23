@@ -1,0 +1,94 @@
+namespace openai
+
+/// The same authenticated WebSocket transport is shared by Realtime and Live.
+pub enum SocketEndpoint {
+    Realtime,
+    Translations,
+    Live,
+    LiveSideband { sessionId: str },
+    LiveFork { sessionId: str },
+}
+
+pub struct SocketHandshake {
+    pub url: str
+    priv authorization: str
+}
+
+pub fn BuildSocketHandshake(config: SdkConfig, endpoint: SocketEndpoint, query: Vec<QueryParam>) -> SocketHandshake fails { SdkError } {
+    let path = match endpoint {
+        .Realtime => "/realtime",
+        .Translations => "/realtime/translations",
+        .Live => "/live/sessions",
+        .LiveSideband { sessionId } => {
+            let encoded = EncodePathSegment(sessionId)?
+            "/live/sessions/${encoded}/attach"
+        },
+        .LiveFork { sessionId } => {
+            let encoded = EncodePathSegment(sessionId)?
+            "/live/sessions/${encoded}/fork"
+        },
+    }
+    let request = BuildHttpRequest(config, .Get, path, query, .Empty, .None)?
+    let url = request.url
+    let auth = request.headers.get("Authorization") ?? fail SdkError.InvalidConfig
+    SocketHandshake { url: "wss://${url[8..url.len()]}", authorization: auth }
+}
+
+/// Experimental native Blood transport. Requires standard system roots and refuses plaintext.
+/// The returned connection is linear: always close or abort it, including on failure.
+pub fn ConnectSocket(config: SdkConfig, endpoint: SocketEndpoint, query: Vec<QueryParam>) -> http.WsConn
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, http.HostLookup }
+    fails { SdkError } {
+    let handshake = BuildSocketHandshake(config, endpoint, query)?
+    try {
+        http.WsConn.connect(handshake.url, [("Authorization", handshake.authorization)], .None, http.WsDialConfig {})?
+    } catch { _ => fail SdkError.Transport }
+}
+
+/// Preserve unknown server event variants and all data members. A type discriminator is mandatory.
+pub fn SocketEventType(event: std.json.Value) -> str fails { SdkError } {
+    let kind = try { event.get("type")? } catch { _ => fail SdkError.InvalidResponse }
+    match kind {
+        .Str { value } => { if value.is_empty() { fail SdkError.InvalidResponse }; value },
+        _ => fail SdkError.InvalidResponse,
+    }
+}
+
+pub fn DecodeSocketEvent(data: str) -> std.json.Value fails { SdkError } {
+    let event = DecodeAdvancedJson<std.json.Value>(data)?
+    let _ = SocketEventType(event)?
+    event
+}
+
+/// Read the next JSON event. Pings/pongs/open notifications are transport details, not API events.
+pub fn ReceiveSocketEvent(mut conn: http.WsConn, deadline: u64) -> Option<std.json.Value>
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    loop {
+        let next = try { conn.next_event(deadline)? } catch { _ => fail SdkError.Transport }
+        match next {
+            .None => return .None,
+            .Some(event) => match event {
+                .Opened { .. } | .Ping(_) | .Pong(_) => (),
+                .Closed(_) => return .None,
+                .Message(message) => match message {
+                    .Text(data) => return .Some(DecodeSocketEvent(data)?),
+                    .Binary(data) => {
+                        let text = try { std.text.from_utf8_slice(data)? } catch { _ => fail SdkError.InvalidResponse }
+                        return .Some(DecodeSocketEvent(text)?)
+                    },
+                },
+            },
+        }
+    }
+}
+
+pub fn SendSocketEvent(mut conn: http.WsConn, event: std.json.Value, deadline: u64)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { SdkError } {
+    let _ = try { SocketEventType(event)? } catch { _ => fail SdkError.InvalidRequest }
+    try { conn.send_text(event.encode(), deadline)? } catch { _ => fail SdkError.Transport }
+}
+
+pub fn CloseSocket(move conn: http.WsConn, timeoutMs: u64 = 5000)
+    needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } {
+    http.WsConn.close(move conn, http.WsClose.normal(), timeoutMs)
+}

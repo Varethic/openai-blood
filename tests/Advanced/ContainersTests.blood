@@ -1,0 +1,89 @@
+namespace openai
+
+test "Advanced ContainersCreate dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/containers" }, 200, "{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"status\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = ContainersCreate(cfg, ContainersCreateRequest { name: "fixture" })?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced ContainersRetrieve dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/containers/x" }, 200, "{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"status\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = ContainersRetrieve(cfg, "x")?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced ContainersList dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/containers" }, 200, "{\"data\":[{\"id\":\"fixture\",\"created_at\":2,\"name\":\"fixture\",\"object\":\"fixture\",\"status\":\"fixture\"}],\"has_more\":false}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = ContainersList(cfg, [])?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced ContainersDelete dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Delete, .Url { url: "https://example.test/v1/containers/x" }, 204, "")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        ContainersDelete(cfg, "x")?
+    }
+}
+
+test "Advanced ContainersFilesCreate dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/containers/x/files" }, 200, "{\"id\":\"fixture\",\"bytes\":2,\"container_id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"path\":\"fixture\",\"source\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = ContainersFilesCreate(cfg, "x", ContainerFileSource.Existing { id: "file123" })?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced ContainersFilesRetrieve dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/containers/x/files/x" }, 200, "{\"id\":\"fixture\",\"bytes\":2,\"container_id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"path\":\"fixture\",\"source\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = ContainersFilesRetrieve(cfg, "x", "x")?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced ContainersFilesList dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/containers/x/files" }, 200, "{\"data\":[{\"id\":\"fixture\",\"bytes\":2,\"container_id\":\"fixture\",\"created_at\":2,\"object\":\"fixture\",\"path\":\"fixture\",\"source\":\"fixture\"}],\"has_more\":false}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = ContainersFilesList(cfg, "x", [])?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced ContainersFilesDelete dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Delete, .Url { url: "https://example.test/v1/containers/x/files/x" }, 204, "")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        ContainersFilesDelete(cfg, "x", "x")?
+    }
+}
+
+test "Advanced ContainersFilesContentRetrieve dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/containers/x/files/x/content" }, 200, "data")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let response = ContainersFilesContentRetrieve(cfg, "x", "x")?
+        assert response.text()? == "data"
+    }
+}

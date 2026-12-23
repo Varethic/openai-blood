@@ -1,0 +1,78 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum WebhookError {
+    InvalidSecret,
+    MissingHeader,
+    InvalidTimestamp,
+    OutsideTolerance,
+    SignatureMismatch,
+    InvalidPayload,
+}
+
+pub struct WebhookHeaders {
+    pub id: str
+    pub timestamp: str
+    pub signature: str
+}
+
+pub fn WebhookHeaders.FromHttp(headers: http.ClientHeaders) -> WebhookHeaders fails { WebhookError } {
+    let id = headers.get("webhook-id") ?? fail WebhookError.MissingHeader
+    let timestamp = headers.get("webhook-timestamp") ?? fail WebhookError.MissingHeader
+    let signature = headers.get("webhook-signature") ?? fail WebhookError.MissingHeader
+    WebhookHeaders { id: id, timestamp: timestamp, signature: signature }
+}
+
+@derive(std.Json)
+pub struct VerifiedWebhookEvent {
+    pub id: str
+    @std.Json(rename: "type")
+    pub eventType: str
+    @std.Json(rename: "created_at")
+    pub createdAt: i64
+    pub data: std.json.Value
+    @std.Json(rename: "object", omit_empty)
+    pub objectType: Option<str> = .None
+}
+
+/// Verify the exact, unmodified UTF-8 body. Explicit time makes replay-window tests deterministic.
+pub fn WebhooksVerifySignatureAt(payload: str, headers: WebhookHeaders, secret: str, now: u64, tolerance: u64) fails { WebhookError } {
+    if headers.id.is_empty() || headers.timestamp.is_empty() || headers.signature.is_empty() { fail .MissingHeader }
+    let issued = try { std.num.parse_u64(headers.timestamp)? } catch { _ => fail WebhookError.InvalidTimestamp }
+    let difference = if now >= issued { now - issued } else { issued - now }
+    if difference > tolerance { fail .OutsideTolerance }
+    let key: Vec<u8> = if secret.starts_with("whsec_") {
+        try { std.enc.base64_decode_vec(secret[6..secret.len()], .Standard)? } catch { _ => fail WebhookError.InvalidSecret }
+    } else { std.bytes.of_str(secret) }
+    if key.is_empty() { fail .InvalidSecret }
+    let mac = std.crypto.HmacSha256.new(key)
+    std.mem.volatile_zero_slice(mut key)
+    mac.update(headers.id)
+    mac.update(".")
+    mac.update(headers.timestamp)
+    mac.update(".")
+    mac.update(payload)
+    let expected = std.enc.base64_str(mac.finish(), .Standard)
+    for token in std.text.split_whitespace(headers.signature) {
+        let candidate = if token.starts_with("v1,") { token[3..token.len()] } else { token }
+        if std.crypto.ct_eq(expected, candidate) { return }
+    }
+    fail .SignatureMismatch
+}
+
+pub fn WebhooksVerifySignature(payload: str, headers: WebhookHeaders, secret: str, tolerance: u64 = 300) needs { std.sys.Clock } fails { WebhookError } {
+    let seconds: i64 = std.sys.Clock.wall().ns / 1_000_000_000i64
+    if seconds < 0 { fail .InvalidTimestamp }
+    WebhooksVerifySignatureAt(payload, headers, secret, seconds.to_u64(), tolerance)?
+}
+
+/// Decoding is only reached after verification; never trust an unsigned event.
+pub fn WebhooksUnwrapAt(payload: str, headers: WebhookHeaders, secret: str, now: u64, tolerance: u64 = 300) -> VerifiedWebhookEvent fails { WebhookError } {
+    WebhooksVerifySignatureAt(payload, headers, secret, now, tolerance)?
+    try { std.json.decode<VerifiedWebhookEvent>(payload)? } catch { _ => fail WebhookError.InvalidPayload }
+}
+
+pub fn WebhooksUnwrap(payload: str, headers: WebhookHeaders, secret: str) -> VerifiedWebhookEvent needs { std.sys.Clock } fails { WebhookError } {
+    WebhooksVerifySignature(payload, headers, secret)?
+    try { std.json.decode<VerifiedWebhookEvent>(payload)? } catch { _ => fail WebhookError.InvalidPayload }
+}

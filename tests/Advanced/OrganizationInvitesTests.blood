@@ -1,0 +1,41 @@
+namespace openai
+
+test "Advanced OrgInvitesCreate dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/organization/invites" }, 200, "{\"id\":\"fixture\",\"created_at\":2,\"email\":\"fixture\",\"object\":\"fixture\",\"projects\":[],\"role\":\"fixture\",\"status\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgInvitesCreate(cfg, OrgInvitesCreateRequest { email: "fixture", role: "fixture" })?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgInvitesRetrieve dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/invites/x" }, 200, "{\"id\":\"fixture\",\"created_at\":2,\"email\":\"fixture\",\"object\":\"fixture\",\"projects\":[],\"role\":\"fixture\",\"status\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgInvitesRetrieve(cfg, "x")?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgInvitesList dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/invites" }, 200, "{\"data\":[{}],\"has_more\":false}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgInvitesList(cfg, [])?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgInvitesDelete dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Delete, .Url { url: "https://example.test/v1/organization/invites/x" }, 200, "{\"id\":\"fixture\",\"deleted\":true,\"object\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgInvitesDelete(cfg, "x")?
+        assert std.json.encode(value).len() > 0
+    }
+}

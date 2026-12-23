@@ -1,0 +1,18 @@
+namespace openai
+
+@derive(std.Json)
+pub struct AdvancedPage<T> {
+    pub data: Vec<T>
+    @std.Json(rename: "has_more", omit_empty)
+    pub hasMore: Option<bool> = .None
+    @std.Json(rename: "first_id", omit_empty)
+    pub firstId: Option<str> = .None
+    @std.Json(rename: "last_id", omit_empty)
+    pub lastId: Option<str> = .None
+    @std.Json(rename: "next_page", omit_empty)
+    pub nextPage: Option<str> = .None
+}
+
+priv fn DecodeAdvancedJson<T: std.Json>(text: str) -> T fails { SdkError } {
+    try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail SdkError.InvalidResponse }
+}

@@ -4,6 +4,17 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.5.0] - 2026-12-24
+
+### Added
+- 318 advanced REST bindings, including 316 pinned upstream operations and two deprecated beta Realtime compatibility operations, across administration, Agents, Assistants/Threads, ChatKit, containers and skills, webhooks, Realtime/Live, Safety, Decisions and legacy Completions.
+- Typed query, request, and top-level response records; explicit administration credentials and family-specific headers.
+- Webhook signature and timestamp verification; fail-closed socket adapter with offline handshake and event fixtures.
+
+### Verification
+- Blood 0.0.20: 476/476 native offline SDK tests and 6/6 separate-package consumer tests; check and lint passed (28 upstream dependency advisories only).
+- Route fixtures establish transport dispatch and decoding for the documented subset, not full Python semantics. No live network, native TLS/WebSocket, or async parity claim.
+
 ## [0.4.1] - 2026-12-24
 
 ### Fixed

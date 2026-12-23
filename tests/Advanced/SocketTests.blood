@@ -1,0 +1,30 @@
+namespace openai
+
+test "Socket handshake uses WSS and puts credentials only in the Authorization header" {
+    let config = SdkConfig { apiKey: "offline-fixture", baseUrl: "https://example.test/v1/" }
+    let handshake = BuildSocketHandshake(config, .Realtime, [QueryParam { name: "model", value: "a/b" }])?
+    assert handshake.url == "wss://example.test/v1/realtime?model=a%2Fb"
+    assert handshake.authorization == "Bearer offline-fixture"
+    let nonce: [u8; 16] = [65u8; 16]
+    let client = http.WsClient.connect("example.test", "/v1/realtime?model=a%2Fb", nonce, [("Authorization", handshake.authorization)], .None, http.WsClientConfig {})?
+    let request = std.text.from_utf8_slice(client.tx_view())?
+    assert request.contains("GET /v1/realtime?model=a%2Fb HTTP/1.1")
+    assert request.contains("Authorization: Bearer offline-fixture\r\n")
+    assert request.contains("Upgrade: websocket\r\n")
+}
+test "Socket routes for Live sideband fork and translations use the configured host" {
+    let conf = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    assert BuildSocketHandshake(conf, .Translations, [])?.url == "wss://example.test/v1/realtime/translations"
+    assert BuildSocketHandshake(conf, .Live, [])?.url == "wss://example.test/v1/live/sessions"
+    assert BuildSocketHandshake(conf, .LiveFork { sessionId: "s/x" }, [])?.url == "wss://example.test/v1/live/sessions/s%2Fx/fork"
+    assert BuildSocketHandshake(conf, .LiveSideband { sessionId: "s2" }, [])?.url == "wss://example.test/v1/live/sessions/s2/attach"
+    let insecure = SdkConfig { apiKey: "fixture", baseUrl: "http://example.test/v1" }
+    assert try { let _ = BuildSocketHandshake(insecure, .Live, [])?; false } catch { SdkError.InvalidConfig => true, other => fail other }
+}
+test "Socket event discriminator preserves unrecognized event data and rejects invalid envelopes" {
+    let event = DecodeSocketEvent(r#"{"type":"future.event","opaque":{"x":[1,2]}}"#)?
+    assert SocketEventType(event)? == "future.event"
+    assert event.get("opaque")?.encode() == r#"{"x":[1,2]}"#
+    assert try { let _ = DecodeSocketEvent("{}")?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+    assert try { let _ = DecodeSocketEvent("bad-json")?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+}

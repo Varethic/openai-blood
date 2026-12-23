@@ -1,0 +1,21 @@
+namespace openai
+
+test "Advanced OrgProjectsRateLimitsListRateLimits dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/projects/x/rate_limits" }, 200, "{\"data\":[{}],\"has_more\":false}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgProjectsRateLimitsListRateLimits(cfg, "x", [])?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgProjectsRateLimitsUpdateRateLimit dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/organization/projects/x/rate_limits/x" }, 200, "{\"id\":\"fixture\",\"max_requests_per_1_minute\":2,\"max_tokens_per_1_minute\":2,\"model\":\"fixture\",\"object\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgProjectsRateLimitsUpdateRateLimit(cfg, "x", "x", OrgProjectsRateLimitsUpdateRateLimitRequest {  })?
+        assert std.json.encode(value).len() > 0
+    }
+}

@@ -1,0 +1,11 @@
+namespace openai
+
+test "Advanced CompletionsCreate dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/completions" }, 200, "{\"id\":\"fixture\",\"choices\":[],\"created\":2,\"model\":\"fixture\",\"object\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = CompletionsCreate(cfg, CompletionsCreateRequest { model: "fixture" })?
+        assert std.json.encode(value).len() > 0
+    }
+}

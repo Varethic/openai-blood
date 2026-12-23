@@ -22,6 +22,8 @@ not a port of its source or an official OpenAI distribution.
 
 - [Batches, Fine-tuning, Evals and Vector Stores](docs/DataResources.md), [vector ingestion workflows](docs/VectorWorkflows.md) and [lazy data pagers](docs/DataPagination.md).
 
+- [Advanced API resources](docs/Advanced.md): 318 REST bindings, webhook verification and injectable socket adapters; see the operation catalog and limitations.
+
 These resources are implemented for development with isolated mock validation.
 The SDK does not claim full parity with the Python SDK or production readiness.
 
@@ -60,7 +62,7 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification: Blood 0.0.20 on Linux with Clang 19 has passed 151/151 isolated
+Verification: Blood 0.0.20 on Linux with Clang 19 has passed 476/476 isolated
 SDK tests, `blood check` and two independent consumer tests.
 `blood lint` exited zero with no SDK warnings (upstream dependency advisories
 only). A one-off Responses smoke used an external certificate-validating HTTPS

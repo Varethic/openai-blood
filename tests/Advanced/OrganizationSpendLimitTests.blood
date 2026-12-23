@@ -1,0 +1,31 @@
+namespace openai
+
+test "Advanced OrgSpendLimitRetrieve dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/organization/spend_limit" }, 200, "{\"currency\":\"fixture\",\"enforcement\":null,\"interval\":\"fixture\",\"object\":\"fixture\",\"threshold_amount\":2}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgSpendLimitRetrieve(cfg)?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgSpendLimitUpdate dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/organization/spend_limit" }, 200, "{\"currency\":\"fixture\",\"enforcement\":null,\"interval\":\"fixture\",\"object\":\"fixture\",\"threshold_amount\":2}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgSpendLimitUpdate(cfg, OrgSpendLimitUpdateRequest { currency: "fixture", interval: "fixture", thresholdAmount: 2 })?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced OrgSpendLimitDelete dispatches its pinned route" {
+    let cfg = AdminConfig { adminApiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Delete, .Url { url: "https://example.test/v1/organization/spend_limit" }, 200, "{\"deleted\":true,\"object\":\"fixture\"}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = OrgSpendLimitDelete(cfg)?
+        assert std.json.encode(value).len() > 0
+    }
+}

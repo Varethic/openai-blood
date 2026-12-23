@@ -1,0 +1,67 @@
+namespace openai
+
+test "Advanced LiveCreate dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions" }, 200, "{\"session\":null,\"transport\":null}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = LiveCreate(cfg, LiveCreateRequest { session: std.json.Value.Null, transport: std.json.Value.Null })?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced LiveSessionsAccept dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/accept" }, 204, "")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        LiveSessionsAccept(cfg, "x", LiveSessionsAcceptRequest { session: std.json.Value.Null })?
+    }
+}
+
+test "Advanced LiveSessionsDownloadRecording dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Get, .Url { url: "https://example.test/v1/live/sessions/x/content" }, 200, "data")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let response = LiveSessionsDownloadRecording(cfg, "x")?
+        assert response.text()? == "data"
+    }
+}
+
+test "Advanced LiveSessionsFork dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/fork" }, 200, "{\"session\":null,\"transport\":null}")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let value = LiveSessionsFork(cfg, "x", LiveSessionsForkRequest { transport: std.json.Value.Null })?
+        assert std.json.encode(value).len() > 0
+    }
+}
+
+test "Advanced LiveSessionsHangup dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/hangup" }, 204, "")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        LiveSessionsHangup(cfg, "x")?
+    }
+}
+
+test "Advanced LiveSessionsRefer dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/refer" }, 204, "")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        LiveSessionsRefer(cfg, "x", LiveSessionsReferRequest { targetUri: "fixture" })?
+    }
+}
+
+test "Advanced LiveSessionsReject dispatches its pinned route" {
+    let cfg = SdkConfig { apiKey: "fixture", baseUrl: "https://example.test/v1" }
+    let route = http.StubRoute.text(.Post, .Url { url: "https://example.test/v1/live/sessions/x/reject" }, 204, "")
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        LiveSessionsReject(cfg, "x", LiveSessionsRejectRequest { statusCode: 2 })?
+    }
+}

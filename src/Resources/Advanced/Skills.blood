@@ -1,0 +1,74 @@
+namespace openai
+
+pub fn SkillsCreate(config: SdkConfig, files: SkillUpload) -> SkillsCreateResult needs { http.Client } fails { SdkError } {
+    let encoded = EncodeSkillUpload(files)?
+    let wireBody = encoded.wireBody
+    let mediaType = encoded.mediaType
+    let response = RequestRawWithHeaders(config, .Post, "/skills", [], wireBody, mediaType, [])?
+    let jsonText = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeAdvancedJson<SkillsCreateResult>(jsonText)?
+}
+
+pub fn SkillsRetrieve(config: SdkConfig, skillId: str) -> SkillsRetrieveResult needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills/${skillIdPath}", [], .None, [])?
+    DecodeAdvancedJson<SkillsRetrieveResult>(jsonText)?
+}
+
+pub fn SkillsUpdate(config: SdkConfig, skillId: str, request: SkillsUpdateRequest) -> SkillsUpdateResult needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let jsonText = RequestJsonWithHeaders(config, .Post, "/skills/${skillIdPath}", [], .Some(std.json.encode(request)), [])?
+    DecodeAdvancedJson<SkillsUpdateResult>(jsonText)?
+}
+
+pub fn SkillsList(config: SdkConfig, query: Vec<QueryParam>) -> AdvancedPage<SkillsListResult> needs { http.Client } fails { SdkError } {
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills", query, .None, [])?
+    DecodeAdvancedJson<AdvancedPage<SkillsListResult>>(jsonText)?
+}
+
+pub fn SkillsDelete(config: SdkConfig, skillId: str) -> SkillsDeleteResult needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let jsonText = RequestJsonWithHeaders(config, .Delete, "/skills/${skillIdPath}", [], .None, [])?
+    DecodeAdvancedJson<SkillsDeleteResult>(jsonText)?
+}
+
+pub fn SkillsContentRetrieve(config: SdkConfig, skillId: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    RequestRawWithHeaders(config, .Get, "/skills/${skillIdPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+}
+
+pub fn SkillsVersionsCreate(config: SdkConfig, skillId: str, files: SkillUpload) -> SkillsVersionsCreateResult needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let encoded = EncodeSkillUpload(files)?
+    let wireBody = encoded.wireBody
+    let mediaType = encoded.mediaType
+    let response = RequestRawWithHeaders(config, .Post, "/skills/${skillIdPath}/versions", [], wireBody, mediaType, [])?
+    let jsonText = try { response.text()? } catch { _ => fail SdkError.InvalidResponse }
+    DecodeAdvancedJson<SkillsVersionsCreateResult>(jsonText)?
+}
+
+pub fn SkillsVersionsRetrieve(config: SdkConfig, skillId: str, version: str) -> SkillsVersionsRetrieveResult needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let versionPath = EncodePathSegment(version)?
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills/${skillIdPath}/versions/${versionPath}", [], .None, [])?
+    DecodeAdvancedJson<SkillsVersionsRetrieveResult>(jsonText)?
+}
+
+pub fn SkillsVersionsList(config: SdkConfig, skillId: str, query: Vec<QueryParam>) -> AdvancedPage<SkillsVersionsListResult> needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let jsonText = RequestJsonWithHeaders(config, .Get, "/skills/${skillIdPath}/versions", query, .None, [])?
+    DecodeAdvancedJson<AdvancedPage<SkillsVersionsListResult>>(jsonText)?
+}
+
+pub fn SkillsVersionsDelete(config: SdkConfig, skillId: str, version: str) -> SkillsVersionsDeleteResult needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let versionPath = EncodePathSegment(version)?
+    let jsonText = RequestJsonWithHeaders(config, .Delete, "/skills/${skillIdPath}/versions/${versionPath}", [], .None, [])?
+    DecodeAdvancedJson<SkillsVersionsDeleteResult>(jsonText)?
+}
+
+pub fn SkillsVersionsContentRetrieve(config: SdkConfig, skillId: str, version: str) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let skillIdPath = EncodePathSegment(skillId)?
+    let versionPath = EncodePathSegment(version)?
+    RequestRawWithHeaders(config, .Get, "/skills/${skillIdPath}/versions/${versionPath}/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+}

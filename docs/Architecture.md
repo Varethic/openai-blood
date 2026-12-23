@@ -73,3 +73,7 @@ Response and Chat streaming use the injected client's opened body handle, readin
 ## Data and job APIs
 
 [Data resources](DataResources.md) use typed request and response records, shared transport, explicit filters and pages. [Vector workflows](VectorWorkflows.md) combine file upload, polling and bounded task concurrency. [Data pagination](DataPagination.md) gives lazy typed cursor states and guards repeated cursors.
+
+### Advanced resources (v0.5.0)
+
+Advanced resources and records are grouped under `src/Resources/Advanced` and `src/Models/Advanced`. `docs/AdvancedOperations.json` maps exact upstream operations to public bindings. Socket services are injectable and fail closed without a trusted adapter.
