@@ -1,0 +1,82 @@
+namespace openai
+
+priv fn TestImageFixture() -> str { "{\"created\":12,\"quality\":\"medium\",\"data\":[{\"url\":\"https://images.example/image.png\"}],\"usage\":{\"input_tokens\":1,\"input_tokens_details\":{\"image_tokens\":1,\"text_tokens\":0},\"output_tokens\":2,\"total_tokens\":3}}" }
+
+priv fn ImageSseFixture(path: str, content: str, body: str) -> http.StubRoute {
+    let h = http.ClientHeaders.new()
+    h.set("Content-Type", content) ?? ()
+    http.StubRoute.ok(.Post, .Exact { path: path.clone() }, 200, move h, std.bytes.of_str(body))
+}
+
+priv fn ImageTestFile(name: str) -> MediaFile { MediaFile { filename: name.clone(), data: [65,66], contentType: "image/png" } }
+
+test "Images generate and text-only edit send typed JSON with explicit wire names" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let cfg = SdkConfig { apiKey: "dummy" }
+        http.ClientStubCtrl.on_post("/v1/images/generations", 200, TestImageFixture())
+        http.ClientStubCtrl.on_post("/v1/images/edits", 200, TestImageFixture())
+        let r = GenerateImages(cfg, ImageGenerationRequest { prompt: "draw", outputFormat: .Some("png"), n: .Some(1), svg: .Some(ImageSvgOptions { model: "svg" }) })?
+        assert r.created == 12 && (r.data ?? [])[0].url == .Some("https://images.example/image.png")
+        let edited = EditImages(cfg, ImageEditRequest { prompt: "edit", images: .Some([ImageReference { fileId: .Some("f1") }]), store: .Some(false) })?
+        assert edited.quality == .Some("medium")
+        let reqs = http.ClientStubCtrl.requests()
+        assert reqs.len() == 2
+        let .Json { data } = reqs[0].body else { assert false; return }
+        assert data.contains("\"output_format\":\"png\"") && !data.contains("stream") && !data.contains("null")
+        let .Json { data: e } = reqs[1].body else { assert false; return }
+        assert e.contains("\"file_id\":\"f1\"") && e.contains("\"store\":false")
+    }
+}
+
+test "Images edits and variations send protected multipart attachments, nested arrays and options" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let cfg = SdkConfig { apiKey: "dummy" }
+        http.ClientStubCtrl.on_post("/v1/images/variations", 200, TestImageFixture())
+        http.ClientStubCtrl.on_post("/v1/images/edits", 200, TestImageFixture())
+        let opts = ImageEditRequest { prompt: "draw", images: .Some([ImageReference { imageUrl: .Some("data:image/png,stub") }]), svg: .Some(ImageEditSvg { reasoning: .Some(ImageSvgReasoning { effort: .Some("low") }) }) }
+        let files = ImageEditFiles { images: [ImageTestFile("a.png"), ImageTestFile("b.png")], mask: .Some(ImageTestFile("mask.png")), markup: .Some(ImageTestFile("markup.png")) }
+        assert EditImages(cfg, opts, files)?.created == 12
+        assert CreateImageVariation(cfg, ImageTestFile("a.png"), ImageVariationOptions { responseFormat: .Some("url") })?.created == 12
+        let req = http.ClientStubCtrl.requests()
+        let .Bytes { data } = req[0].body else { assert false; return }
+        let form = std.text.from_utf8_slice(data.view_of())?
+        assert form.contains("name=\"image[]\"; filename=\"a.png\"") && form.contains("name=\"image[]\"; filename=\"b.png\"")
+        assert form.contains("name=\"mask\"; filename=\"mask.png\"") && form.contains("name=\"markup\"; filename=\"markup.png\"")
+        assert form.contains("images[][image_url]") && form.contains("svg[reasoning][effort]")
+        let .Bytes { data: bytes } = req[1].body else { assert false; return }
+        let variation = std.text.from_utf8_slice(bytes.view_of())?
+        assert variation.contains("response_format") && variation.contains("name=\"image\"; filename=\"a.png\"")
+    }
+}
+
+test "Image generation and edits consume split SSE, set streaming and release each body" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_chunk_size(5)) } {
+        let partial = "data: {\"type\":\"image_generation.partial_image\",\"b64_json\":\"AQ==\",\"background\":\"opaque\",\"created_at\":100,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"usage\":{\"input_tokens\":1,\"input_tokens_details\":{\"image_tokens\":1,\"text_tokens\":0},\"output_tokens\":2,\"total_tokens\":3},\"partial_image_index\":0}\r\n\r\n"
+        let final = "event: image_generation.completed\ndata: {\"type\":\"image_generation.completed\",\"b64_json\":\"AQ==\",\"background\":\"opaque\",\"created_at\":100,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"usage\":{\"input_tokens\":1,\"input_tokens_details\":{\"image_tokens\":1,\"text_tokens\":0},\"output_tokens\":2,\"total_tokens\":3}}\n\n"
+        http.ClientStubCtrl.add_route(ImageSseFixture("/v1/images/generations", "text/event-stream; charset=utf-8", "$partial$final"))
+        let done = StreamGeneratedImages(cfg, ImageGenerationRequest { prompt: "draw" }, |e: ImageStreamEvent| -> bool { assert e.b64Json == "AQ=="; true })?
+        assert done is .Completed && http.ClientStubCtrl.open_body_count() == 0
+        let editEvent = "data: {\"type\":\"image_edit.completed\",\"b64_json\":\"AQ==\",\"background\":\"opaque\",\"created_at\":100,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"usage\":{\"input_tokens\":1,\"input_tokens_details\":{\"image_tokens\":1,\"text_tokens\":0},\"output_tokens\":2,\"total_tokens\":3}}\n\n"
+        http.ClientStubCtrl.add_route(ImageSseFixture("/v1/images/edits", "text/event-stream", editEvent))
+        let cancelled = StreamEditedImages(cfg, ImageEditRequest { prompt: "edit" }, ImageEditFiles {}, |e: ImageStreamEvent| -> bool { assert e.kind == "image_edit.completed"; false })?
+        assert cancelled is .Cancelled && http.ClientStubCtrl.open_body_count() == 0
+        let requests = http.ClientStubCtrl.requests()
+        assert requests[0].headers.get("Accept") == .Some("text/event-stream")
+        let .Json { data } = requests[0].body else { assert false; return }
+        assert data.contains("\"stream\":true")
+    }
+}
+
+test "Image streams reject wrong content type, premature EOF, and malformed JSON without leaking response handles" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for ct in ["application/json","text/event-stream","text/event-stream"] {
+            http.ClientStubCtrl.clear_routes()
+            let wire = if http.ClientStubCtrl.request_count() == 2 { "data: invalid-json\n\n" } else { "" }
+            http.ClientStubCtrl.add_route(ImageSseFixture("/v1/images/generations", ct, wire))
+            let bad = try { let _ = StreamGeneratedImages(cfg, ImageGenerationRequest { prompt: "draw" }, |e: ImageStreamEvent| -> bool { let _ = e; true })?; false } catch { e => e is SdkError.InvalidResponse }
+            assert bad && http.ClientStubCtrl.open_body_count() == 0
+        }
+    }
+}

@@ -4,6 +4,20 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.6.0] - 2026-12-24
+
+### Added
+- Typed Images generation, edits and variations; Audio transcription, translation, speech, voices and consent operations; Videos create, edit, extend, remix, list, retrieve, delete, download and character operations.
+- Multipart and binary transport, incremental SSE variants, bounded file upload/download, native cursor page walkers, raw sender and owned streaming response modes across 34 media operations.
+- Exact pinned operation inventory and committed-source coverage checker: 429 named HTTP methods / 427 distinct verb-and-route pairs, plus two deprecated compatibility bindings outside the denominator.
+
+### Fixed
+- Allow zero-byte chunked upload completion and preserve explicit binary content negotiation.
+
+### Verification
+- Blood 0.0.20: 550/550 native offline SDK tests, 7/7 independent external consumer tests; check/lint passed (28 upstream-only advisories).
+- Every pinned method has a concrete binding, not a claim of full Python behavior/schema, live provider, native TLS/WebSocket or async parity.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added

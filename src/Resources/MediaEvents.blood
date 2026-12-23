@@ -1,0 +1,38 @@
+namespace openai
+
+pub enum MediaEventFinish { Completed, Cancelled }
+
+@derive(std.Json)
+priv struct MediaEventTag {
+    @std.Json(rename: "type")
+    pub kind: str
+}
+
+priv fn ReadMediaEvents<T: std.Json>(move opened: http.OpenedResponse, doneType: str, onEvent: |T| -> bool) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    let (status, headers, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    if status < 200 || status >= 300 { fail .HttpStatus { status } }
+    let content = std.text.ascii_lower_str(headers.get("Content-Type") ?? "").split(";")
+    if content.is_empty() || content[0].trim() != "text/event-stream" { fail .InvalidResponse }
+    let parser = http.SseParser.new()
+    loop {
+        let chunk = try { http.Client.read_body(mut handle, 16384)? } catch { e => { let _ = e; fail SdkError.Transport } }
+        let offset: u64 = 0
+        loop {
+            let next = try { parser.step(chunk.data.view_of(), mut offset)? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+            let .Some(event) = next else { break }
+            let tag = DecodeMediaJson<MediaEventTag>(event.data)?
+            if tag.kind.is_empty() || tag.kind == "error" || (event.event != "message" && event.event != tag.kind) { fail .InvalidResponse }
+            let typed = DecodeMediaJson<T>(event.data)?
+            if !onEvent(typed) { return .Cancelled }
+            if tag.kind == doneType { return .Completed }
+        }
+        if chunk.done { fail .InvalidResponse }
+        if chunk.data.is_empty() { fail .Transport }
+    }
+}
+
+priv fn PostMediaEvents<T: std.Json>(config: SdkConfig, path: str, body: http.ClientBody, contentType: Option<str>, doneType: str, onEvent: |T| -> bool) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    let opened = OpenRawWithHeaders(config, .Post, path, [], body, contentType, [QueryParam { name: "Accept", value: "text/event-stream" }])?
+    ReadMediaEvents<T>(move opened, doneType, onEvent)?
+}

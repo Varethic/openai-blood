@@ -1,0 +1,9 @@
+# File transfer and automatic pagination
+
+`UploadPathChunked(config, path, contentType, purpose, PathUploadOptions { partSize: 1048576 })` injects `std.sys.Fs` as well as the HTTP client. It opens one regular file, reads a bounded part at a time (64 MiB maximum), preserves part order, and completes the upload only after the source size/mtime and every part have been checked. It never reads the entire file into memory. An optional explicit filename, expected byte count and caller-supplied MD5 value are supported. The digest is forwarded, not computed. On interruption, a previously created server upload may remain pending. One-request multipart helpers still buffer their input; use the chunked upload protocol for large files.
+
+`OpenFileContent` negotiates binary data and returns an owned streaming handle. Hand that to `SaveMediaBody(move response, destination, maxBytes)` to save bytes without buffering the entire response. The destination must be a *new* path in a directory you control. Existing files are never overwritten. The byte cap is checked before each write. A failure closes both handles and attempts to remove incomplete output. `SaveMediaBody` also works with `OpenSpeech` and `OpenVideoContent`.
+
+`WalkFiles`, `WalkVideos` and `WalkVoiceConsents` iterate items page by page. Return `false` from the callback to stop immediately. Filters survive each request. A full walk stops at an empty page or explicit `has_more: false`; otherwise it uses the final item's ID as the next cursor, matching the pinned Python cursor page. Repeating a cursor raises `InvalidResponse`. By default a walk takes at most 10,000 pages. At the page limit the result includes `nextCursor` so callers can resume.
+
+Offline integration tests use real Blood filesystem/HTTP capability mocks: `blood test tests/MediaTransferTests.blood tests/MediaPagingTests.blood`. No API keys, network access or file writes outside the injected in-memory filesystem are required.

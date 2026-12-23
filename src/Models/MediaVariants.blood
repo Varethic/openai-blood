@@ -1,0 +1,140 @@
+namespace openai
+
+@derive(std.Json)
+pub struct MediaTokenUsage {
+    @std.Json(rename: "input_tokens")
+    pub inputTokens: u64
+    @std.Json(rename: "output_tokens")
+    pub outputTokens: u64
+    @std.Json(rename: "total_tokens")
+    pub totalTokens: u64
+    @std.Json(rename: "type")
+    pub kind: str
+    @std.Json(rename: "input_token_details", omit_empty)
+    pub inputTokenDetails: Option<AudioTokenDetails> = .None
+}
+
+@derive(std.Json)
+pub struct MediaStrictProvenanceCheck {
+    @std.Json(rename: "created_at")
+    pub createdAt: u64
+    @std.Json(rename: "object")
+    pub objectType: str
+    pub results: Vec<MediaProvenanceDetection>
+}
+
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum MediaGeneratedImageEvent {
+    @std.Json(rename: "image_generation.partial_image")
+    Partial {
+        @std.Json(rename: "b64_json") b64Json: str,
+        background: str,
+        @std.Json(rename: "created_at") createdAt: u64,
+        @std.Json(rename: "output_format") outputFormat: str,
+        quality: str,
+        size: str,
+        @std.Json(rename: "partial_image_index") partialImageIndex: u64,
+    },
+    @std.Json(rename: "image_generation.completed")
+    Completed {
+        @std.Json(rename: "b64_json") b64Json: str,
+        background: str,
+        @std.Json(rename: "created_at") createdAt: u64,
+        @std.Json(rename: "output_format") outputFormat: str,
+        quality: str,
+        size: str,
+        usage: ImageTokenUsage,
+        @std.Json(omit_empty) model: Option<str> = .None,
+        @std.Json(rename: "safety_identifier", omit_empty) safetyIdentifier: Option<str> = .None,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum MediaEditedImageEvent {
+    @std.Json(rename: "image_edit.partial_image")
+    Partial {
+        @std.Json(rename: "b64_json") b64Json: str,
+        background: str,
+        @std.Json(rename: "created_at") createdAt: u64,
+        @std.Json(rename: "output_format") outputFormat: str,
+        quality: str,
+        size: str,
+        @std.Json(rename: "partial_image_index") partialImageIndex: u64,
+    },
+    @std.Json(rename: "image_edit.completed")
+    Completed {
+        @std.Json(rename: "b64_json") b64Json: str,
+        background: str,
+        @std.Json(rename: "created_at") createdAt: u64,
+        @std.Json(rename: "output_format") outputFormat: str,
+        quality: str,
+        size: str,
+        usage: ImageTokenUsage,
+        @std.Json(omit_empty) model: Option<str> = .None,
+        @std.Json(rename: "safety_identifier", omit_empty) safetyIdentifier: Option<str> = .None,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum MediaTranscriptionEvent {
+    @std.Json(rename: "transcript.text.delta")
+    Delta {
+        delta: str,
+        @std.Json(omit_empty) logprobs: Option<Vec<MediaAudioStreamLogprob>> = .None,
+        @std.Json(rename: "segment_id", omit_empty) segmentId: Option<str> = .None,
+    },
+    @std.Json(rename: "transcript.text.segment")
+    Segment {
+        id: str,
+        start: f64,
+        end: f64,
+        speaker: str,
+        text: str,
+    },
+    @std.Json(rename: "transcript.text.done")
+    Done {
+        text: str,
+        @std.Json(omit_empty) languages: Option<Vec<MediaAudioLanguage>> = .None,
+        @std.Json(omit_empty) logprobs: Option<Vec<MediaAudioStreamLogprob>> = .None,
+        @std.Json(omit_empty) usage: Option<MediaTokenUsage> = .None,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum MediaProvenanceDetection {
+    @std.Json(rename: "c2pa")
+    C2pa {
+        @std.Json(rename: "generated_at", omit_empty) generatedAt: Option<str> = .None,
+        @std.Json(omit_empty) issuer: Option<str> = .None,
+        @std.Json(omit_empty) model: Option<str> = .None,
+        outcome: str,
+        @std.Json(rename: "validation_state") validationState: str,
+    },
+    @std.Json(rename: "synthid")
+    SynthId {
+        @std.Json(rename: "generated_at", omit_empty) generatedAt: Option<str> = .None,
+        @std.Json(omit_empty) model: Option<str> = .None,
+        outcome: str,
+    },
+}
+
+@derive(std.Json)
+@std.Json(tag: "type")
+pub enum MediaAudioUsage {
+    @std.Json(rename: "duration")
+    Duration {
+        seconds: f64,
+    },
+    @std.Json(rename: "tokens")
+    Tokens {
+        @std.Json(rename: "input_tokens") inputTokens: u64,
+        @std.Json(rename: "output_tokens") outputTokens: u64,
+        @std.Json(rename: "total_tokens") totalTokens: u64,
+        @std.Json(rename: "input_token_details", omit_empty) inputTokenDetails: Option<AudioTokenDetails> = .None,
+    },
+}

@@ -1,0 +1,92 @@
+namespace openai
+
+priv fn VideoTestFixture() -> str { "{\"id\":\"vid1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}" }
+priv fn VideoTestFile() -> MediaFile { MediaFile { filename: "clip.mp4", data: [0,128,255], contentType: "video/mp4" } }
+
+test "Videos create handles file, id and URL input references; retrieve list delete decode metadata" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/videos", 200, VideoTestFixture())
+        http.ClientStubCtrl.on_get("/v1/videos/vid1", 200, VideoTestFixture())
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos?after=v%2F0&limit=2&order=asc" }, 200, "{\"data\":[{\"id\":\"vid1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}],\"has_more\":false}")
+        http.ClientStubCtrl.on_delete("/v1/videos/vid1", 200, "{\"id\":\"vid1\",\"deleted\":true,\"object\":\"video.deleted\"}")
+        let opt = VideoCreateOptions { prompt: "an oak tree", model: .Some("sora-2"), size: .Some("720x1280"), seconds: .Some("4") }
+        assert CreateVideo(cfg, opt, .Some(.FileId { id: "f123" }))?.id == "vid1"
+        assert CreateVideo(cfg, opt, .Some(.File { file: VideoTestFile() }))?.progress == 100
+        assert CreateVideo(cfg, opt, .Some(.ImageUrl { url: "https://example.invalid/image.png" }))?.size == "720x1280"
+        assert RetrieveVideo(cfg, "vid1")?.status == "completed"
+        assert ListVideos(cfg, .Some("v/0"), .Some(2), .Some("asc"))?.data[0].id == "vid1"
+        assert DeleteVideo(cfg, "vid1")?.deleted
+        let reqs = http.ClientStubCtrl.requests()
+        let .Bytes { data } = reqs[0].body else { assert false; return }
+        assert std.text.from_utf8_slice(data.view_of())?.contains("name=\"input_reference[file_id]\"\r\n\r\nf123")
+        let .Bytes { data: upload } = reqs[1].body else { assert false; return }
+        assert MediaContainsBytes(upload, "name=\"input_reference\"; filename=\"clip.mp4\"")
+        let .Bytes { data: url } = reqs[2].body else { assert false; return }
+        assert std.text.from_utf8_slice(url.view_of())?.contains("input_reference[image_url]")
+    }
+}
+
+test "Videos edit and extend encode file or existing ID using documented paths; remix sends JSON" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/videos/edits", 200, VideoTestFixture())
+        http.ClientStubCtrl.on_post("/v1/videos/extensions", 200, VideoTestFixture())
+        http.ClientStubCtrl.on_post("/v1/videos/vid1/remix", 200, VideoTestFixture())
+        assert EditVideo(cfg, "change color", .Id { id: "vid1" })?.id == "vid1"
+        assert ExtendVideo(cfg, "next scene", "4", .File { file: VideoTestFile() })?.id == "vid1"
+        assert RemixVideo(cfg, "vid1", VideoRemixRequest { prompt: "change sky" })?.id == "vid1"
+        let reqs = http.ClientStubCtrl.requests()
+        let .Bytes { data } = reqs[0].body else { assert false; return }
+        assert std.text.from_utf8_slice(data.view_of())?.contains("name=\"video[id]\"\r\n\r\nvid1")
+        let .Bytes { data: extend } = reqs[1].body else { assert false; return }
+        assert MediaContainsBytes(extend, "name=\"video\"; filename=\"clip.mp4\"") && MediaContainsBytes(extend, "name=\"seconds\"\r\n\r\n4")
+        let .Json { data: remix } = reqs[2].body else { assert false; return }
+        assert remix == "{\"prompt\":\"change sky\"}"
+    }
+}
+
+test "Videos character subresource posts multipart and fetches by escaped id; binary content preserves bytes and closes streams" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/videos/characters", 200, "{\"id\":\"ch1\",\"created_at\":1,\"name\":\"example\"}")
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos/characters/ch%201" }, 200, "{\"id\":\"ch1\",\"created_at\":1,\"name\":\"example\"}")
+        let route = http.StubRoute.ok(.Get, .Target { target: "/v1/videos/vid1/content?variant=thumbnail" }, 200, http.ClientHeaders.new(), [255,0,128])
+        http.ClientStubCtrl.add_route(route)
+        assert CreateVideoCharacter(cfg, "example", VideoTestFile())?.id == .Some("ch1")
+        assert GetVideoCharacter(cfg, "ch 1")?.name == .Some("example")
+        assert DownloadVideoContent(cfg, "vid1", .Some("thumbnail"))?.body == [255,0,128]
+        {
+            let opened = OpenVideoContent(cfg, "vid1", .Some("thumbnail"))?
+            let (_, _, handle) = http.OpenedResponse.into_parts(move opened)
+            defer http.Client.close_body_quiet(move handle)
+            assert http.Client.read_body(mut handle, 3)?.data == [255,0,128]
+        }
+        assert http.ClientStubCtrl.open_body_count() == 0
+        let req = http.ClientStubCtrl.requests()[2]
+        assert req.headers.get("Accept") == .Some("application/binary")
+    }
+}
+
+test "Video polling returns terminal outcomes, checks a bounded wait, rejects unknown states and decodes nested error" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.Clock.Live } {
+        let path = "/v1/videos/vid1"
+        http.ClientStubCtrl.on_post("/v1/videos", 200, "{\"id\":\"vid1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"queued\"}")
+        http.ClientStubCtrl.on_get(path, 200, VideoTestFixture())
+        assert CreateVideoAndPoll(cfg, VideoCreateOptions { prompt: "an oak" })?.status == "completed"
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(path, 200, "{\"id\":\"vid1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"failed\",\"error\":{\"code\":\"invalid\",\"message\":\"bad prompt\",\"headers\":{\"Retry-After\":\"2\"},\"misalignment\":{\"error_type\":null,\"steer\":{\"message\":\"revise\"}}}}")
+        let failed = PollVideo(cfg, "vid1")?
+        let .Some(error) = failed.error else { assert false; return }
+        assert failed.status == "failed" && error.code == "invalid"
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(path, 200, "{\"id\":\"vid1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"queued\"}")
+        let timeout = try { let _ = PollVideo(cfg, "vid1", VideoPollOptions { maxWaitMs: 0 })?; false } catch { MediaPollError.Timeout => true, other => fail other }
+        assert timeout
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get(path, 200, "{\"id\":\"vid1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"unknown\"}")
+        let unknown = try { let _ = PollVideo(cfg, "vid1")?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+        assert unknown && ParsePollMs("100") == .Some(100) && ParsePollMs("0") is .None && ParsePollMs("abc") is .None
+    }
+}

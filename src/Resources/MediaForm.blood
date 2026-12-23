@@ -1,0 +1,27 @@
+namespace openai
+
+priv fn FlattenMediaFields(value: std.json.Value, name: str, depth: u64, mut parts: Vec<MediaPart>) fails { SdkError } {
+    if depth > 32 { fail .InvalidRequest }
+    match value {
+        .Object { keys, values } => {
+            for i in 0..keys.len() {
+                let child = if name.is_empty() { keys[i].clone() } else { "${name}[${keys[i]}]" }
+                FlattenMediaFields(values[i], child, depth + 1, mut parts)?
+            }
+        }
+        .List { items } => {
+            for i in 0..items.len() { FlattenMediaFields(items[i], "${name}[]", depth + 1, mut parts)? }
+        }
+        .Null => { parts.push(.Field { name: name.clone(), value: "" }) }
+        .Str { value: s } => { parts.push(.Field { name: name.clone(), value: s.clone() }) }
+        _ => { parts.push(.Field { name: name.clone(), value: std.json.encode(value) }) }
+    }
+}
+
+pub fn MediaFormFields<T: std.Json>(request: T) -> Vec<MediaPart> fails { SdkError } {
+    let value = DecodeMediaJson<std.json.Value>(std.json.encode(request))?
+    if !(value is .Object { .. }) { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = []
+    FlattenMediaFields(value, "", 0, mut parts)?
+    parts
+}

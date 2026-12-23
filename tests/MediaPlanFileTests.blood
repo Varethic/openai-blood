@@ -1,0 +1,100 @@
+namespace openai
+
+test "Prepared CreateFile matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/files" }, 200, "{\"id\":\"f\",\"bytes\":1,\"created_at\":1,\"filename\":\"a\",\"purpose\":\"assistants\",\"status\":\"processed\",\"object\":\"file\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateFile(cfg, PlanTestFile(), "assistants", .Some(UploadExpiry { anchor: "created_at", seconds: 5 }))?
+        VerifyMediaModes(cfg, PrepareCreateFile(PlanTestFile(), "assistants", .Some(UploadExpiry { anchor: "created_at", seconds: 5 }))?)?
+    }
+}
+
+test "Prepared RetrieveFile matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/files/f" }, 200, "{\"id\":\"f\",\"bytes\":1,\"created_at\":1,\"filename\":\"a\",\"purpose\":\"assistants\",\"status\":\"processed\",\"object\":\"file\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = RetrieveFile(cfg, "f")?
+        VerifyMediaModes(cfg, PrepareRetrieveFile("f")?)?
+    }
+}
+
+test "Prepared ListFiles matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/files?limit=2&purpose=assistants" }, 200, "{\"data\":[{\"id\":\"f\",\"bytes\":1,\"created_at\":1,\"filename\":\"a\",\"purpose\":\"assistants\",\"status\":\"processed\",\"object\":\"file\"}]}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = ListFiles(cfg, FileListOptions { limit: .Some(2), purpose: .Some("assistants") })?
+        VerifyMediaModes(cfg, PrepareListFiles(FileListOptions { limit: .Some(2), purpose: .Some("assistants") })?)?
+    }
+}
+
+test "Prepared DeleteFile matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Delete, .Target { target: "/v1/files/f" }, 200, "{\"deleted\":true,\"object\":\"deleted\",\"id\":\"id\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = DeleteFile(cfg, "f")?
+        VerifyMediaModes(cfg, PrepareDeleteFile("f")?)?
+    }
+}
+
+test "Prepared FileContent matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/files/f/content" }, 200, "hello")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = FileContent(cfg, "f")?
+        VerifyMediaModes(cfg, PrepareFileContent("f")?)?
+    }
+}
+
+test "Prepared RetrieveFileContent matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/files/f/content" }, 200, "hello")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = RetrieveFileContent(cfg, "f")?
+        VerifyMediaModes(cfg, PrepareRetrieveFileContent("f")?)?
+    }
+}
+
+test "Prepared CreateUpload matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/uploads" }, 200, "{\"id\":\"up\",\"bytes\":1,\"created_at\":1,\"expires_at\":2,\"filename\":\"a\",\"object\":\"upload\",\"purpose\":\"assistants\",\"status\":\"pending\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateUpload(cfg, UploadCreateRequest { filename: "a", byteCount: 1, mimeType: "text/plain", purpose: "assistants" })?
+        VerifyMediaModes(cfg, PrepareCreateUpload(UploadCreateRequest { filename: "a", byteCount: 1, mimeType: "text/plain", purpose: "assistants" })?)?
+    }
+}
+
+test "Prepared CancelUpload matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/uploads/up/cancel" }, 200, "{\"id\":\"up\",\"bytes\":1,\"created_at\":1,\"expires_at\":2,\"filename\":\"a\",\"object\":\"upload\",\"purpose\":\"assistants\",\"status\":\"pending\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CancelUpload(cfg, "up")?
+        VerifyMediaModes(cfg, PrepareCancelUpload("up")?)?
+    }
+}
+
+test "Prepared CompleteUpload matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/uploads/up/complete" }, 200, "{\"id\":\"up\",\"bytes\":1,\"created_at\":1,\"expires_at\":2,\"filename\":\"a\",\"object\":\"upload\",\"purpose\":\"assistants\",\"status\":\"pending\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CompleteUpload(cfg, "up", UploadCompleteRequest { partIds: ["p"] })?
+        VerifyMediaModes(cfg, PrepareCompleteUpload("up", UploadCompleteRequest { partIds: ["p"] })?)?
+    }
+}
+
+test "Prepared CreateUploadPart matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/uploads/up/parts" }, 200, "{\"id\":\"p\",\"created_at\":1,\"object\":\"upload.part\",\"upload_id\":\"up\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateUploadPart(cfg, "up", PlanTestFile())?
+        VerifyMediaModes(cfg, PrepareCreateUploadPart("up", PlanTestFile())?)?
+    }
+}
+
+test "Prepared CreateContentProvenanceCheck matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/content_provenance_checks" }, 200, "{\"created_at\":1,\"object\":\"content_provenance_check\",\"results\":[]}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateContentProvenanceCheck(cfg, PlanTestFile())?
+        VerifyMediaModes(cfg, PrepareCreateContentProvenanceCheck(PlanTestFile())?)?
+    }
+}

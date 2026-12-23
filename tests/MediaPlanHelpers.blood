@@ -1,0 +1,33 @@
+namespace openai
+
+priv fn PlanTestFile() -> MediaFile { MediaFile { filename: "a.bin", data: [0,255,65] } }
+
+priv fn EqualMediaBody(a: http.ClientBody, b: http.ClientBody) -> bool {
+    match a {
+        .Empty => b is .Empty,
+        .Text { data } => if b is .Text { data: right } { data == right } else { false },
+        .Json { data } => if b is .Json { data: right } { data == right } else { false },
+        .Bytes { data } => if b is .Bytes { data: right } { data == right } else { false },
+    }
+}
+
+priv fn VerifyMediaModes(config: SdkConfig, plan: MediaPlan) needs { http.Client, http.ClientStubCtrl } fails { SdkError } {
+    let actual = http.ClientStubCtrl.requests()
+    assert actual.len() == 1
+    let buffered = SendMediaCall(config, plan)?
+    assert buffered.status == 200
+    {
+        let opened = OpenMediaCall(config, plan)?
+        let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        assert status == 200
+    }
+    let requests = http.ClientStubCtrl.requests()
+    assert requests.len() == 3 && http.ClientStubCtrl.open_body_count() == 0
+    for i in 1..3 {
+        assert requests[0].method == requests[i].method && requests[0].url == requests[i].url
+        assert requests[0].headers.get("Accept") == requests[i].headers.get("Accept")
+        assert requests[0].headers.get("Content-Type") == requests[i].headers.get("Content-Type")
+        assert EqualMediaBody(requests[0].body, requests[i].body)
+    }
+}

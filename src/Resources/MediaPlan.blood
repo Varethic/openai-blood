@@ -1,0 +1,110 @@
+namespace openai
+
+/// A prepared operation contains no API key and performs no I/O.
+pub enum MediaPayload {
+    Empty
+    Json { value: std.json.Value }
+    Form { parts: Vec<MediaPart> }
+}
+pub struct MediaPlan {
+    pub method: http.Method
+    pub path: str
+    pub payload: MediaPayload = .Empty
+    pub query: Vec<QueryParam> = []
+    pub accept: str = "application/json"
+}
+
+pub struct MediaCallOptions {
+    pub extraHeaders: Vec<QueryParam> = []
+    pub extraQuery: Vec<QueryParam> = []
+    pub extraBody: Option<std.json.Value> = .None
+    pub timeout: Option<http.ClientTimeout> = .None
+    pub maxResponseBytes: Option<u64> = .None
+}
+
+priv fn MediaJsonValue<T: std.Json>(value: T) -> std.json.Value fails { SdkError } {
+    DecodeMediaJson<std.json.Value>(std.json.encode(value))?
+}
+
+priv fn MediaJsonPlan<T: std.Json>(path: str, value: T, accept: str = "application/json") -> MediaPlan fails { SdkError } {
+    MediaPlan { method: .Post, path: path.clone(), payload: .Json { value: MediaJsonValue(value)? }, accept: accept.clone() }
+}
+
+priv fn MediaPartRoot(part: MediaPart) -> str {
+    let name = match part { .Field { name, .. } => name.clone(), .File { name, .. } => name.clone() }
+    name.split("[")[0].clone()
+}
+
+priv fn MergeMediaJson(base: std.json.Value, extra: std.json.Value) -> std.json.Value fails { SdkError } {
+    let .Object { keys, values } = base else { fail .InvalidRequest }
+    let .Object { keys: addKeys, values: addValues } = extra else { fail .InvalidRequest }
+    let out = std.json.object()
+    for i in 0..keys.len() { if extra.get_view(keys[i]) is .None { out.push(keys[i], values[i]) } }
+    for i in 0..addKeys.len() { out.push(addKeys[i], addValues[i]) }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn ExtraMediaQuery(base: Vec<QueryParam>, extra: Vec<QueryParam>) -> Vec<QueryParam> {
+    let names: Set<str> = Set.new()
+    for item in extra { let _ = names.insert_str_view(item.name) }
+    let out: Vec<QueryParam> = []
+    for item in base { if !names.contains_str(item.name) { out.push(item.clone()) } }
+    for item in extra { out.push(item.clone()) }
+    out
+}
+
+pub fn BuildMediaCall(config: SdkConfig, plan: MediaPlan, options: MediaCallOptions = MediaCallOptions {}) -> http.ClientRequest fails { SdkError } {
+    let headers: Vec<QueryParam> = [QueryParam { name: "Accept", value: plan.accept.clone() }]
+    for h in options.extraHeaders { headers.push(h.clone()) }
+    let query = ExtraMediaQuery(plan.query, options.extraQuery)
+    let contentType: Option<str> = .None
+    let body: http.ClientBody = match plan.payload {
+        .Empty => {
+            if options.extraBody is .Some(extra) {
+                if !extra.is_object() || plan.method is .Get || plan.method is .Delete { fail SdkError.InvalidRequest }
+                http.ClientBody.Json { data: std.json.encode(extra) }
+            } else { http.ClientBody.Empty }
+        }
+        .Json { value } => {
+            let merged = if options.extraBody is .Some(extra) { MergeMediaJson(value, extra)? } else { value.clone() }
+            http.ClientBody.Json { data: std.json.encode(merged) }
+        }
+        .Form { parts } => {
+            let merged: Vec<MediaPart> = []
+            if options.extraBody is .Some(extra) {
+                if !extra.is_object() { fail SdkError.InvalidRequest }
+                for part in parts { if extra.get_view(MediaPartRoot(part)) is .None { merged.push(part.clone()) } }
+                FlattenMediaFields(extra, "", 0, mut merged)?
+            } else { for part in parts { merged.push(part.clone()) } }
+            let form = EncodeMediaMultipart(merged)?
+            contentType = .Some(form.contentType)
+            http.ClientBody.Bytes { data: form.data }
+        }
+    }
+    let req = BuildHttpRequestWithHeaders(config, plan.method, plan.path, query, body, contentType, headers)?
+    if options.timeout is .Some(timeout) { req.timeout = timeout }
+    if options.maxResponseBytes is .Some(max) { req.max_response_bytes = max }
+    req
+}
+
+pub fn SendMediaCall(config: SdkConfig, plan: MediaPlan, options: MediaCallOptions = MediaCallOptions {}) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let req = BuildMediaCall(config, plan, options)?
+    let response = try { http.Client.execute(req)? } catch { e => { let _ = e; fail SdkError.Transport } }
+    if !response.is_ok() { fail .HttpStatus { status: response.status } }
+    response
+}
+
+pub fn OpenMediaCall(config: SdkConfig, plan: MediaPlan, options: MediaCallOptions = MediaCallOptions {}) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let req = BuildMediaCall(config, plan, options)?
+    let opened = try { http.Client.open(req)? } catch { e => { let _ = e; fail SdkError.Transport } }
+    if !opened.is_ok() {
+        let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        fail .HttpStatus { status }
+    }
+    move opened
+}
+
+pub fn ReadMediaCall<T: std.Json>(config: SdkConfig, plan: MediaPlan, options: MediaCallOptions = MediaCallOptions {}) -> T needs { http.Client } fails { SdkError } {
+    DecodeMediaJson<T>(MediaText(SendMediaCall(config, plan, options)?)?)?
+}

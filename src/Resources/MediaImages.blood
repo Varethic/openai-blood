@@ -1,0 +1,57 @@
+namespace openai
+
+pub struct ImageEditFiles {
+    pub images: Vec<MediaFile> = []
+    pub mask: Option<MediaFile> = .None
+    pub markup: Option<MediaFile> = .None
+}
+
+priv struct MediaEncoded {
+    pub body: http.ClientBody
+    pub contentType: Option<str>
+}
+
+priv fn EncodeImageEdit(request: ImageEditRequest, files: ImageEditFiles, stream: bool) -> MediaEncoded fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let params = request.clone()
+    if stream { params.stream = .Some(true) } else if params.stream == .Some(true) { fail .InvalidRequest }
+    if files.images.is_empty() && files.mask is .None && files.markup is .None {
+        return MediaEncoded { body: .Json { data: std.json.encode(params) }, contentType: .None }
+    }
+    let parts = MediaFormFields(params)?
+    let key = if files.images.len() == 1 { "image" } else { "image[]" }
+    for image in files.images { parts.push(.File { name: key.clone(), file: image.clone() }) }
+    if files.mask is .Some(mask) { parts.push(.File { name: "mask", file: mask.clone() }) }
+    if files.markup is .Some(markup) { parts.push(.File { name: "markup", file: markup.clone() }) }
+    let form = EncodeMediaMultipart(parts)?
+    MediaEncoded { body: .Bytes { data: form.data }, contentType: .Some(form.contentType) }
+}
+
+pub fn GenerateImages(config: SdkConfig, request: ImageGenerationRequest) -> ImagesResponse needs { http.Client } fails { SdkError } {
+    if request.prompt.is_empty() || request.stream == .Some(true) { fail .InvalidRequest }
+    DecodeMediaJson<ImagesResponse>(PostJson(config, "/images/generations", std.json.encode(request))?)?
+}
+
+pub fn StreamGeneratedImages(config: SdkConfig, request: ImageGenerationRequest, onEvent: |ImageStreamEvent| -> bool) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let params = request.clone()
+    params.stream = .Some(true)
+    PostMediaEvents<ImageStreamEvent>(config, "/images/generations", .Json { data: std.json.encode(params) }, .None, "image_generation.completed", onEvent)?
+}
+
+pub fn EditImages(config: SdkConfig, request: ImageEditRequest, files: ImageEditFiles = ImageEditFiles {}) -> ImagesResponse needs { http.Client } fails { SdkError } {
+    let encoded = EncodeImageEdit(request, files, false)?
+    let response = RequestRaw(config, .Post, "/images/edits", [], encoded.body, encoded.contentType)?
+    DecodeMediaJson<ImagesResponse>(MediaText(response)?)?
+}
+
+pub fn StreamEditedImages(config: SdkConfig, request: ImageEditRequest, files: ImageEditFiles, onEvent: |ImageStreamEvent| -> bool) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    let encoded = EncodeImageEdit(request, files, true)?
+    PostMediaEvents<ImageStreamEvent>(config, "/images/edits", encoded.body, encoded.contentType, "image_edit.completed", onEvent)?
+}
+
+pub fn CreateImageVariation(config: SdkConfig, move file: MediaFile, options: ImageVariationOptions = ImageVariationOptions {}) -> ImagesResponse needs { http.Client } fails { SdkError } {
+    let parts = MediaFormFields(options)?
+    parts.push(.File { name: "image", file: move file })
+    DecodeMediaJson<ImagesResponse>(MediaText(PostMediaForm(config, "/images/variations", parts)?)?)?
+}

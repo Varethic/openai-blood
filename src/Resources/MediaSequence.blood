@@ -1,0 +1,38 @@
+namespace openai
+
+/// Explicitly selects Python's sequence form for image files, even for a one-element array.
+pub fn PrepareEditImageSequence(request: ImageEditRequest, files: ImageEditFiles) -> MediaPlan fails { SdkError } {
+    let plan = PrepareEditImages(request, files)?
+    if files.images.len() != 1 { return plan }
+    let .Form { parts } = plan.payload else { fail .InvalidRequest }
+    let updated: Vec<MediaPart> = []
+    for p in parts {
+        match p {
+            .File { name, file } => {
+                let field = if name == "image" { "image[]" } else { name.clone() }
+                updated.push(.File { name: field, file: file.clone() })
+            }
+            .Field { .. } => updated.push(p.clone()),
+        }
+    }
+    plan.payload = .Form { parts: updated }
+    plan
+}
+
+pub fn EditImageSequence(config: SdkConfig, request: ImageEditRequest, files: ImageEditFiles, options: MediaCallOptions = MediaCallOptions {}) -> ImagesResponse needs { http.Client } fails { SdkError } {
+    if request.stream == .Some(true) { fail .InvalidRequest }
+    ReadMediaCall<ImagesResponse>(config, PrepareEditImageSequence(request, files)?, options)?
+}
+
+pub fn StreamEditedImageSequence(config: SdkConfig, request: ImageEditRequest, files: ImageEditFiles, onEvent: |MediaEditedImageEvent| -> bool, options: MediaCallOptions = MediaCallOptions {}) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    let params = request.clone()
+    params.stream = .Some(true)
+    ValidateDetailedStreamOptions(options)?
+    let opened = OpenMediaCall(config, PrepareEditImageSequence(params, files)?, options)?
+    ReadMediaEvents<MediaEditedImageEvent>(move opened, "image_edit.completed", onEvent)?
+}
+
+pub fn MediaVideoError.HeaderMap(error: MediaVideoError) -> Option<Map<str, str>> fails { SdkError } {
+    let .Some(value) = error.headers else { return .None }
+    .Some(DecodeMediaJson<Map<str, str>>(std.json.encode(value))?)
+}

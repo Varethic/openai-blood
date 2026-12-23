@@ -77,3 +77,7 @@ Response and Chat streaming use the injected client's opened body handle, readin
 ### Advanced resources (v0.5.0)
 
 Advanced resources and records are grouped under `src/Resources/Advanced` and `src/Models/Advanced`. `docs/AdvancedOperations.json` maps exact upstream operations to public bindings. Socket services are injectable and fail closed without a trusted adapter.
+
+### Media expansion (v0.6.0)
+
+Media DTOs and explicit tagged variants are under Models; Resources handles multipart, incremental event streams, file transfer and bounded pagination. Prepared media plans offer typed, buffered raw and owned response streams. The exact pinned operation inventory and checker validate method-name coverage without making runtime semantics claims.

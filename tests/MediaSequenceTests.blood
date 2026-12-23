@@ -1,0 +1,35 @@
+namespace openai
+
+test "Scalar and one-item image sequence requests preserve distinct multipart keys for edit and streaming" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let request = ImageEditRequest { prompt: "edit" }
+        let files = ImageEditFiles { images: [PlanTestFile()], mask: .Some(PlanTestFile()) }
+        http.ClientStubCtrl.on_post("/v1/images/edits", 200, "{\"created\":1}")
+        let _ = EditImages(cfg, request, files)?
+        let result = EditImageSequence(cfg, request, files)?
+        assert result.created == 1
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(MediaVariantRoute("/v1/images/edits", "data: {\"type\":\"image_edit.completed\",\"b64_json\":\"AA==\",\"background\":\"opaque\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"usage\":{\"input_tokens\":1,\"input_tokens_details\":{\"text_tokens\":1,\"image_tokens\":0},\"output_tokens\":1,\"total_tokens\":2}}\n\n"))
+        let done = StreamEditedImageSequence(cfg, request, files, |e: MediaEditedImageEvent| -> bool { assert e is .Completed { .. }; true })?
+        assert done is .Completed
+        let reqs = http.ClientStubCtrl.requests()
+        let .Bytes { data: plain } = reqs[0].body else { assert false; return }
+        assert MediaContainsBytes(plain, "name=\"image\"; filename=\"a.bin\"") && !MediaContainsBytes(plain, "name=\"image[]\";")
+        for i in 1..3 {
+            let .Bytes { data } = reqs[i].body else { assert false; return }
+            assert MediaContainsBytes(data, "name=\"image[]\"; filename=\"a.bin\"") && MediaContainsBytes(data, "name=\"mask\"; filename=\"a.bin\"")
+        }
+    }
+}
+
+test "Video error header map distinguishes missing and rejects non-string response headers" {
+    let empty = MediaVideoError { code: "c", message: "m" }
+    assert empty.HeaderMap()? is .None
+    let error = MediaVideoError { code: "c", message: "m", headers: .Some(DecodeMediaJson<std.json.Value>("{\"Retry-After\":\"2\"}")?) }
+    let .Some(headers) = error.HeaderMap()? else { assert false; return }
+    assert headers.get_str("Retry-After")? == "2"
+    let malformed = MediaVideoError { code: "c", message: "m", headers: .Some(DecodeMediaJson<std.json.Value>("{\"Retry-After\":2}")?) }
+    let bad = try { let _ = malformed.HeaderMap()?; false } catch { e => e is SdkError.InvalidResponse }
+    assert bad
+}

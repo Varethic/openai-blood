@@ -1,0 +1,91 @@
+namespace openai
+
+test "Prepared CreateTranscription matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/audio/transcriptions" }, 200, "{\"text\":\"text\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateTranscription(cfg, PlanTestFile(), TranscriptionRequest { model: "demo", keywords: .Some(["one","two"]) })?
+        VerifyMediaModes(cfg, PrepareCreateTranscription(PlanTestFile(), TranscriptionRequest { model: "demo", keywords: .Some(["one","two"]) })?)?
+    }
+}
+
+test "Prepared CreateTranslation matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/audio/translations" }, 200, "text")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateTranslation(cfg, PlanTestFile(), TranslationRequest { model: "demo", responseFormat: .Some("text") })?
+        VerifyMediaModes(cfg, PrepareCreateTranslation(PlanTestFile(), TranslationRequest { model: "demo", responseFormat: .Some("text") })?)?
+    }
+}
+
+test "Prepared CreateSpeech matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/audio/speech" }, 200, "audio")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateSpeech(cfg, SpeechRequest { input: "hello", model: "demo", voice: BuiltinSpeechVoice("alloy") })?
+        VerifyMediaModes(cfg, PrepareCreateSpeech(SpeechRequest { input: "hello", model: "demo", voice: BuiltinSpeechVoice("alloy") })?)?
+    }
+}
+
+test "Prepared CreateVoice matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/audio/voices" }, 200, "{\"id\":\"v1\",\"created_at\":1,\"name\":\"example\",\"object\":\"audio.voice\",\"type\":\"prompt\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateVoice(cfg, "example", .Prompt { prompt: "Read", model: .Some("auto"), scriptHint: .Some("Hello") })?
+        VerifyMediaModes(cfg, PrepareCreateVoice("example", .Prompt { prompt: "Read", model: .Some("auto"), scriptHint: .Some("Hello") })?)?
+    }
+}
+
+test "Prepared DeleteVoice matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Delete, .Target { target: "/v1/audio/voices/v1" }, 200, "{\"deleted\":true,\"object\":\"deleted\",\"id\":\"id\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = DeleteVoice(cfg, "v1")?
+        VerifyMediaModes(cfg, PrepareDeleteVoice("v1")?)?
+    }
+}
+
+test "Prepared CreateVoiceConsent matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/audio/voice_consents" }, 200, "{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"example\",\"object\":\"audio.voice_consent\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateVoiceConsent(cfg, "en", "example", PlanTestFile())?
+        VerifyMediaModes(cfg, PrepareCreateVoiceConsent("en", "example", PlanTestFile())?)?
+    }
+}
+
+test "Prepared UpdateVoiceConsent matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/audio/voice_consents/c1" }, 200, "{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"example\",\"object\":\"audio.voice_consent\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = UpdateVoiceConsent(cfg, "c1", VoiceConsentUpdateRequest { name: "new" })?
+        VerifyMediaModes(cfg, PrepareUpdateVoiceConsent("c1", VoiceConsentUpdateRequest { name: "new" })?)?
+    }
+}
+
+test "Prepared RetrieveVoiceConsent matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/audio/voice_consents/c1" }, 200, "{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"example\",\"object\":\"audio.voice_consent\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = RetrieveVoiceConsent(cfg, "c1")?
+        VerifyMediaModes(cfg, PrepareRetrieveVoiceConsent("c1")?)?
+    }
+}
+
+test "Prepared ListVoiceConsents matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/audio/voice_consents?after=prev&limit=2" }, 200, "{\"data\":[{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"example\",\"object\":\"audio.voice_consent\"}]}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = ListVoiceConsents(cfg, .Some("prev"), .Some(2))?
+        VerifyMediaModes(cfg, PrepareListVoiceConsents(.Some("prev"), .Some(2))?)?
+    }
+}
+
+test "Prepared DeleteVoiceConsent matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Delete, .Target { target: "/v1/audio/voice_consents/c1" }, 200, "{\"deleted\":true,\"object\":\"deleted\",\"id\":\"id\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = DeleteVoiceConsent(cfg, "c1")?
+        VerifyMediaModes(cfg, PrepareDeleteVoiceConsent("c1")?)?
+    }
+}

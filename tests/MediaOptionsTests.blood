@@ -1,0 +1,57 @@
+namespace openai
+
+test "Media request options override typed JSON fields while preserving explicit null and other keys" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let plan = PrepareGenerateImages(ImageGenerationRequest { prompt: "draw", model: .Some("old"), n: .Some(1) })?
+    let extra = DecodeMediaJson<std.json.Value>("{\"model\":\"new\",\"user\":null,\"provider_setting\":[2]}")?
+    let opts = MediaCallOptions { extraBody: .Some(extra), extraHeaders: [QueryParam { name: "X-Client-Request-Id", value: "test-id" },QueryParam { name: "Accept", value: "application/custom+json" }], timeout: .Some(http.ClientTimeout { total_ms: 456 }), maxResponseBytes: .Some(987) }
+    let req = BuildMediaCall(cfg, plan, opts)?
+    assert req.timeout.total_ms == 456 && req.max_response_bytes == 987
+    assert req.headers.get("X-Client-Request-Id") == .Some("test-id") && req.headers.get("Accept") == .Some("application/custom+json")
+    let .Json { data } = req.body else { assert false; return }
+    let doc = DecodeMediaJson<std.json.Value>(data)?
+    assert doc.get("model")?.as_str() == .Some("new") && doc.get("user")?.is_null() && doc.get("n")?.as_u64() == .Some(1)
+    assert doc.get("provider_setting")?.at(0)?.as_u64() == .Some(2)
+    assert !data.contains("old")
+}
+
+test "Media options override complete top-level form fields, keep binary attachments and repeat extra query values" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let plan = PrepareCreateTranscription(PlanTestFile(), TranscriptionRequest { model: "old", keywords: .Some(["old-keyword"]) })?
+    let extras = DecodeMediaJson<std.json.Value>("{\"model\":\"new-model\",\"keywords\":[\"alpha\",\"beta\"]}")?
+    let req = BuildMediaCall(cfg, plan, MediaCallOptions { extraBody: .Some(extras) })?
+    let .Bytes { data } = req.body else { assert false; return }
+    assert !MediaContainsBytes(data, "old-keyword") && MediaContainsBytes(data, "new-model") && MediaContainsBytes(data, "name=\"keywords[]\"\r\n\r\nalpha") && MediaContainsBytes(data, "name=\"file\"; filename=\"a.bin\"")
+    let list = PrepareListFiles(FileListOptions { purpose: .Some("assistants"), limit: .Some(2) })?
+    let paging = BuildMediaCall(cfg, list, MediaCallOptions { extraQuery: [QueryParam { name: "limit", value: "5" }, QueryParam { name: "filter", value: "a" }, QueryParam { name: "filter", value: "b" }] })?
+    assert paging.url == "https://api.openai.com/v1/files?purpose=assistants&limit=5&filter=a&filter=b"
+}
+
+test "Media wrappers reject credentials override, illegal body shape and path traversal before HTTP" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let call = PrepareRetrieveFile("f")?
+        let unsafeHeader = try { let _ = SendMediaCall(cfg, call, MediaCallOptions { extraHeaders: [QueryParam { name: "Authorization", value: "never-send" }] })?; false } catch { e => e is SdkError.InvalidRequest }
+        let badBody = try { let _ = SendMediaCall(cfg, call, MediaCallOptions { extraBody: .Some(.Null) })?; false } catch { e => e is SdkError.InvalidRequest }
+        let badPath = try { let _ = SendMediaCall(cfg, PrepareRetrieveFile("..")?)?; false } catch { e => e is SdkError.InvalidRequest }
+        assert unsafeHeader && badBody && badPath && http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "Media wrappers preserve status and request IDs, propagate errors, and close error bodies" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let h = http.ClientHeaders.new()
+        h.set("x-request-id", "req-one") ?? ()
+        let route = http.StubRoute.ok(.Post, .Exact { path: "/v1/images/generations" }, 201, move h, std.bytes.of_str("{\"created\":1}"))
+        http.ClientStubCtrl.add_route(route)
+        let plan = PrepareGenerateImages(ImageGenerationRequest { prompt: "draw" })?
+        let raw = SendMediaCall(cfg, plan)?
+        assert raw.status == 201 && raw.headers.get("x-request-id") == .Some("req-one")
+        assert ReadMediaCall<ImagesResponse>(cfg, plan)?.created == 1
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/v1/images/generations", 403, "forbidden")
+        let failed = try { let opened = OpenMediaCall(cfg, plan)?; let (_, _, handle) = http.OpenedResponse.into_parts(move opened); http.Client.close_body_quiet(move handle); false } catch { e => e is SdkError.HttpStatus { status: 403 } }
+        assert failed && http.ClientStubCtrl.open_body_count() == 0
+    }
+}

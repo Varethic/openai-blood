@@ -1,0 +1,83 @@
+namespace openai
+
+priv fn MediaVariantRoute(path: str, text: str) -> http.StubRoute {
+    let h = http.ClientHeaders.new()
+    h.set("Content-Type", "text/event-stream") ?? ()
+    http.StubRoute.ok(.Post, .Exact { path: path.clone() }, 200, move h, std.bytes.of_str(text))
+}
+
+test "Strict image unions decode partial index and required completion usage with distinct edit/generation tags" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_chunk_size(4)) } {
+        http.ClientStubCtrl.add_route(MediaVariantRoute("/v1/images/generations", "data: {\"b64_json\":\"QUJD\",\"background\":\"opaque\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"type\":\"image_generation.partial_image\",\"partial_image_index\":2}\r\n\r\ndata: {\"b64_json\":\"QUJD\",\"background\":\"opaque\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"type\":\"image_generation.completed\",\"usage\":{\"input_tokens\":2,\"input_tokens_details\":{\"image_tokens\":2,\"text_tokens\":0},\"output_tokens\":3,\"total_tokens\":5}}\r\n\r\n"))
+        let generated = StreamGeneratedImageEvents(cfg, ImageGenerationRequest { prompt: "draw" }, |event: MediaGeneratedImageEvent| -> bool {
+            match event {
+                .Partial { partialImageIndex, .. } => { assert partialImageIndex == 2 },
+                .Completed { usage, .. } => { assert usage.totalTokens == 5 },
+            }
+            true
+        })?
+        assert generated is .Completed
+        http.ClientStubCtrl.add_route(MediaVariantRoute("/v1/images/edits", "data: {\"b64_json\":\"QUJD\",\"background\":\"opaque\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"type\":\"image_edit.completed\",\"usage\":{\"input_tokens\":2,\"input_tokens_details\":{\"image_tokens\":2,\"text_tokens\":0},\"output_tokens\":3,\"total_tokens\":5}}\r\n\r\n"))
+        let edited = StreamEditedImageEvents(cfg, ImageEditRequest { prompt: "edit" }, ImageEditFiles {}, |event: MediaEditedImageEvent| -> bool {
+            assert event is .Completed { .. }
+            true
+        })?
+        assert edited is .Completed && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "Strict media events reject wrong-family event and missing branch fields and close every stream" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        for wire in ["data: {\"b64_json\":\"QUJD\",\"background\":\"opaque\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"type\":\"image_generation.completed\"}\r\n\r\n","data: {\"b64_json\":\"QUJD\",\"background\":\"opaque\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"type\":\"image_edit.completed\",\"usage\":{\"input_tokens\":2,\"input_tokens_details\":{\"image_tokens\":2,\"text_tokens\":0},\"output_tokens\":3,\"total_tokens\":5}}\r\n\r\n","data: {\"b64_json\":\"QUJD\",\"background\":\"opaque\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"medium\",\"size\":\"auto\",\"type\":\"image_generation.partial_image\"}\r\n\r\n"] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.add_route(MediaVariantRoute("/v1/images/generations", wire))
+            let invalid = try { let _ = StreamGeneratedImageEvents(cfg, ImageGenerationRequest { prompt: "draw" }, |event: MediaGeneratedImageEvent| -> bool { let _ = event; true })?; false } catch { e => e is SdkError.InvalidResponse }
+            assert invalid && http.ClientStubCtrl.open_body_count() == 0
+        }
+        let opts = MediaCallOptions { extraBody: .Some(DecodeMediaJson<std.json.Value>("{\"stream\":false}")?) }
+        let requestBefore = http.ClientStubCtrl.request_count()
+        let rejected = try { let _ = StreamGeneratedImageEvents(cfg, ImageGenerationRequest { prompt: "draw" }, |event: MediaGeneratedImageEvent| -> bool { let _ = event; true }, opts)?; false } catch { e => e is SdkError.InvalidRequest }
+        assert rejected && http.ClientStubCtrl.request_count() == requestBefore
+    }
+}
+
+test "Strict transcription returns typed delta segment done; tag and member validation protect the callback" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_chunk_size(3)) } {
+        http.ClientStubCtrl.add_route(MediaVariantRoute("/v1/audio/transcriptions", "data: {\"type\":\"transcript.text.delta\",\"delta\":\"one\"}\r\n\r\ndata: {\"type\":\"transcript.text.segment\",\"speaker\":\"A\",\"text\":\"one\",\"id\":\"s\",\"start\":0,\"end\":1}\r\n\r\ndata: {\"type\":\"transcript.text.done\",\"text\":\"one\",\"usage\":{\"type\":\"tokens\",\"input_tokens\":1,\"output_tokens\":1,\"total_tokens\":2}}\r\n\r\n"))
+        let result = StreamTranscriptionEvents(cfg, PlanTestFile(), TranscriptionRequest { model: "speech" }, |event: MediaTranscriptionEvent| -> bool {
+            match event {
+                .Delta { delta, .. } => { assert delta == "one" },
+                .Segment { speaker, .. } => { assert speaker == "A" },
+                .Done { text, usage, .. } => { assert text == "one"; if usage is .Some(u) { assert u.totalTokens == 2 } },
+            }
+            true
+        })?
+        assert result is .Completed
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(MediaVariantRoute("/v1/audio/transcriptions", "data: {\"type\":\"transcript.text.segment\",\"text\":\"one\"}\r\n\r\n"))
+        let invalid = try { let _ = StreamTranscriptionEvents(cfg, PlanTestFile(), TranscriptionRequest { model: "speech" }, |event: MediaTranscriptionEvent| -> bool { let _ = event; true })?; false } catch { e => e is SdkError.InvalidResponse }
+        assert invalid && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "Provenance variants keep separate required fields; chunking voice and audio usage unions retain wire variants" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/content_provenance_checks", 200, "{\"created_at\":1,\"object\":\"content_provenance_check\",\"results\":[{\"type\":\"c2pa\",\"outcome\":\"detected\",\"validation_state\":\"trusted\"},{\"type\":\"synthid\",\"outcome\":\"not_detected\"}]}")
+        let response = CreateDetailedProvenanceCheck(cfg, PlanTestFile())?
+        assert response.results[0] is .C2pa { validationState, .. } && validationState == "trusted"
+        assert response.results[1] is .SynthId { outcome, .. } && outcome == "not_detected"
+    }
+    assert EncodeSpeechVoiceChoice(.Builtin { name: "alloy" })?.as_str() == .Some("alloy")
+    assert EncodeSpeechVoiceChoice(.Custom { id: "v1" })?.get("id")?.as_str() == .Some("v1")
+    assert EncodeAudioChunkingChoice(.Automatic)?.as_str() == .Some("auto")
+    let vad = EncodeAudioChunkingChoice(.ServerVad { prefixPaddingMs: .Some(40), threshold: .None, silenceDurationMs: .None })?
+    assert vad.get("type")?.as_str() == .Some("server_vad") && vad.get("prefix_padding_ms")?.as_u64() == .Some(40)
+    let d = DecodeAudioUsage(AudioUsage { kind: "duration", seconds: .Some(2.5) })?
+    assert d is .Duration { seconds } && seconds == 2.5
+    let bad = try { let _ = DecodeAudioUsage(AudioUsage { kind: "tokens", totalTokens: .Some(3) })?; false } catch { e => e is SdkError.InvalidResponse }
+    assert bad
+}

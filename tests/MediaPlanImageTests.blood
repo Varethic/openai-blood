@@ -1,0 +1,28 @@
+namespace openai
+
+test "Prepared CreateImageVariation matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/images/variations" }, 200, "{\"created\":1}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateImageVariation(cfg, PlanTestFile(), ImageVariationOptions { n: .Some(1) })?
+        VerifyMediaModes(cfg, PrepareCreateImageVariation(PlanTestFile(), ImageVariationOptions { n: .Some(1) })?)?
+    }
+}
+
+test "Prepared EditImages matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/images/edits" }, 200, "{\"created\":1}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = EditImages(cfg, ImageEditRequest { prompt: "edit", store: .Some(false) }, ImageEditFiles { images: [PlanTestFile()] })?
+        VerifyMediaModes(cfg, PrepareEditImages(ImageEditRequest { prompt: "edit", store: .Some(false) }, ImageEditFiles { images: [PlanTestFile()] })?)?
+    }
+}
+
+test "Prepared GenerateImages matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/images/generations" }, 200, "{\"created\":1}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = GenerateImages(cfg, ImageGenerationRequest { prompt: "draw", outputFormat: .Some("png") })?
+        VerifyMediaModes(cfg, PrepareGenerateImages(ImageGenerationRequest { prompt: "draw", outputFormat: .Some("png") })?)?
+    }
+}

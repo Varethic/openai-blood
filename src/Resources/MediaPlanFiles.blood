@@ -1,0 +1,69 @@
+namespace openai
+
+priv fn MediaCursorQuery(after: Option<str>, limit: Option<u64>, order: Option<str>) -> Vec<QueryParam> {
+    let query: Vec<QueryParam> = []
+    if after is .Some(v) { query.push(QueryParam { name: "after", value: v.clone() }) }
+    if limit is .Some(v) { query.push(QueryParam { name: "limit", value: "$v" }) }
+    if order is .Some(v) { query.push(QueryParam { name: "order", value: v.clone() }) }
+    query
+}
+
+pub fn PrepareCreateFile(move file: MediaFile, purpose: str, expiresAfter: Option<UploadExpiry> = .None) -> MediaPlan fails { SdkError } {
+    if purpose.trim().is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "purpose", value: purpose.clone() }, .File { name: "file", file: move file }]
+    if expiresAfter is .Some(e) {
+        parts.push(.Field { name: "expires_after[anchor]", value: e.anchor.clone() })
+        parts.push(.Field { name: "expires_after[seconds]", value: "${e.seconds}" })
+    }
+    MediaPlan { method: .Post, path: "/files", payload: .Form { parts } }
+}
+
+pub fn PrepareRetrieveFile(fileId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    MediaPlan { method: .Get, path: "/files/$id" }
+}
+
+pub fn PrepareDeleteFile(fileId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    MediaPlan { method: .Delete, path: "/files/$id" }
+}
+
+pub fn PrepareFileContent(fileId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    MediaPlan { method: .Get, path: "/files/$id/content", accept: "application/binary" }
+}
+
+pub fn PrepareRetrieveFileContent(fileId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    MediaPlan { method: .Get, path: "/files/$id/content" }
+}
+
+pub fn PrepareListFiles(options: FileListOptions = FileListOptions {}) -> MediaPlan fails { SdkError } {
+    let query = MediaCursorQuery(options.after, options.limit, options.order)
+    if options.purpose is .Some(purpose) { query.push(QueryParam { name: "purpose", value: purpose.clone() }) }
+    MediaPlan { method: .Get, path: "/files", query }
+}
+
+pub fn PrepareCreateUpload(request: UploadCreateRequest) -> MediaPlan fails { SdkError } {
+    if request.filename.is_empty() || request.mimeType.is_empty() || request.purpose.is_empty() { fail .InvalidRequest }
+    MediaJsonPlan("/uploads", request)?
+}
+
+pub fn PrepareCancelUpload(uploadId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(uploadId)?
+    MediaPlan { method: .Post, path: "/uploads/$id/cancel" }
+}
+
+pub fn PrepareCompleteUpload(uploadId: str, request: UploadCompleteRequest) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(uploadId)?
+    MediaJsonPlan("/uploads/$id/complete", request)?
+}
+
+pub fn PrepareCreateUploadPart(uploadId: str, move file: MediaFile) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(uploadId)?
+    MediaPlan { method: .Post, path: "/uploads/$id/parts", payload: .Form { parts: [.File { name: "data", file: move file }] } }
+}
+
+pub fn PrepareCreateContentProvenanceCheck(move file: MediaFile) -> MediaPlan fails { SdkError } {
+    MediaPlan { method: .Post, path: "/content_provenance_checks", payload: .Form { parts: [.File { name: "file", file: move file }] } }
+}

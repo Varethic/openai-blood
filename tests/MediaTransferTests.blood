@@ -1,0 +1,53 @@
+namespace openai
+
+test "Path uploads read bounded ordered disk slices, use basename and send ordered part ids and digest" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.MemFs } {
+        std.sys.Fs.write("/sample.bin", [0,128,255,65,66])?
+        http.ClientStubCtrl.on_post("/v1/uploads", 200, "{\"id\":\"up\",\"bytes\":5,\"created_at\":1,\"expires_at\":2,\"filename\":\"sample.bin\",\"object\":\"upload\",\"purpose\":\"assistants\",\"status\":\"pending\"}")
+        http.ClientStubCtrl.on_post("/v1/uploads/up/parts", 200, "{\"id\":\"p1\",\"created_at\":1,\"object\":\"upload.part\",\"upload_id\":\"up\"}")
+        http.ClientStubCtrl.on_post("/v1/uploads/up/complete", 200, "{\"id\":\"up\",\"bytes\":5,\"created_at\":1,\"expires_at\":2,\"filename\":\"sample.bin\",\"object\":\"upload\",\"purpose\":\"assistants\",\"status\":\"completed\"}")
+        let r = UploadPathChunked(cfg, "/sample.bin", "application/octet-stream", "assistants", PathUploadOptions { expectedBytes: .Some(5), partSize: 2, md5: .Some("opaque-digest") })?
+        assert r.status == "completed"
+        let req = http.ClientStubCtrl.requests()
+        assert req.len() == 5
+        let .Json { data } = req[0].body else { assert false; return }
+        assert data.contains("\"filename\":\"sample.bin\"") && data.contains("\"bytes\":5")
+        for i in 1..4 {
+            let .Bytes { data: bytes } = req[i].body else { assert false; return }
+            let expected: Vec<u8> = match i { 1 => [0,128], 2 => [255,65], _ => [66] }
+            let form = EncodeMediaMultipart([MediaPart.File { name: "data", file: MediaFile { filename: "sample.bin", data: expected } }])?
+            assert bytes == form.data
+        }
+        let .Json { data: completed } = req[4].body else { assert false; return }
+        assert completed.contains("\"part_ids\":[\"p1\",\"p1\",\"p1\"]") && completed.contains("\"md5\":\"opaque-digest\"")
+    }
+}
+
+test "Path uploads reject inconsistent size, unsafe filename and directory before any HTTP request" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sys.MemFs } {
+        std.sys.Fs.write("/sample.bin", [1])?
+        let wrongSize = try { let _ = UploadPathChunked(cfg, "/sample.bin", "application/octet-stream", "assistants", PathUploadOptions { expectedBytes: .Some(2) })?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+        let badName = try { let _ = UploadPathChunked(cfg, "/sample.bin", "application/octet-stream", "assistants", PathUploadOptions { filename: .Some("../bad") })?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+        let wrongType = try { let _ = UploadPathChunked(cfg, "/", "application/octet-stream", "assistants", PathUploadOptions { filename: .Some("dir") })?; false } catch { SdkError.InvalidRequest => true, std.sys.IoError { kind: .IsDir, .. } => true, other => fail other }
+        assert wrongSize && badName && wrongType && http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "Stream to new file preserves bytes across reads without overwriting or leaving partial output" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.ok(.Get, .Exact { path: "/v1/files/f/content" }, 200, http.ClientHeaders.new(), [0,255,128,65,66])
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route).with_chunk_size(2)), std.sys.MemFs } {
+        let opened = OpenFileContent(cfg, "f")?
+        let n = SaveMediaBody(move opened, "/new.bin", 5, 2)?
+        assert n == 5 && std.sys.Fs.read("/new.bin")? == [0,255,128,65,66]
+        let again = OpenFileContent(cfg, "f")?
+        let noClobber = try { let _ = SaveMediaBody(move again, "/new.bin", 10)?; false } catch { std.sys.IoError { kind: .Exists, .. } => true, other => fail other }
+        assert noClobber && std.sys.Fs.read("/new.bin")?.len() == 5
+        let over = OpenFileContent(cfg, "f")?
+        let tooLarge = try { let _ = SaveMediaBody(move over, "/partial.bin", 3, 2)?; false } catch { SdkError.InvalidResponse => true, other => fail other }
+        assert tooLarge && !std.sys.Fs.exists("/partial.bin")? && http.ClientStubCtrl.open_body_count() == 0
+        assert http.ClientStubCtrl.requests()[0].headers.get("Accept") == .Some("application/binary")
+    }
+}

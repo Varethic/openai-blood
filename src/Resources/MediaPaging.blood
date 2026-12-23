@@ -1,0 +1,73 @@
+namespace openai
+
+pub struct MediaWalkResult {
+    pub items: u64 = 0
+    pub pages: u64 = 0
+    pub stopped: bool = false
+    pub nextCursor: Option<str> = .None
+}
+
+pub fn WalkFiles(config: SdkConfig, options: FileListOptions, onItem: |FileObject| -> bool, maxPages: u64 = 10000) -> MediaWalkResult needs { http.Client } fails { SdkError } {
+    if maxPages == 0 { fail .InvalidRequest }
+    let cursor: Option<str> = options.after.clone()
+    let seen: Set<str> = Set.new()
+    if cursor is .Some(id) { let _ = seen.insert_str_view(id) }
+    let result = MediaWalkResult {}
+    loop {
+        let next = options.clone()
+        next.after = cursor.clone()
+        let page = ListFiles(config, next)?
+        result.pages += 1
+        for item in page.data {
+            result.items += 1
+            if !onItem(item) { result.stopped = true; return result }
+        }
+        if page.data.is_empty() || page.hasMore == .Some(false) { return result }
+        let id = page.data[page.data.len()-1].id
+        if id.is_empty() || !seen.insert_str_view(id) { fail .InvalidResponse }
+        if result.pages >= maxPages { result.nextCursor = .Some(id.clone()); return result }
+        cursor = .Some(id.clone())
+    }
+}
+
+pub fn WalkVideos(config: SdkConfig, after: Option<str>, limit: Option<u64>, order: Option<str>, onItem: |VideoObject| -> bool, maxPages: u64 = 10000) -> MediaWalkResult needs { http.Client } fails { SdkError } {
+    if maxPages == 0 { fail .InvalidRequest }
+    let cursor: Option<str> = after.clone()
+    let seen: Set<str> = Set.new()
+    if cursor is .Some(id) { let _ = seen.insert_str_view(id) }
+    let result = MediaWalkResult {}
+    loop {
+        let page = ListVideos(config, cursor, limit, order)?
+        result.pages += 1
+        for item in page.data {
+            result.items += 1
+            if !onItem(item) { result.stopped = true; return result }
+        }
+        if page.data.is_empty() || page.hasMore == .Some(false) { return result }
+        let id = page.data[page.data.len()-1].id
+        if id.is_empty() || !seen.insert_str_view(id) { fail .InvalidResponse }
+        if result.pages >= maxPages { result.nextCursor = .Some(id.clone()); return result }
+        cursor = .Some(id.clone())
+    }
+}
+
+pub fn WalkVoiceConsents(config: SdkConfig, after: Option<str>, limit: Option<u64>, onItem: |MediaVoiceConsent| -> bool, maxPages: u64 = 10000) -> MediaWalkResult needs { http.Client } fails { SdkError } {
+    if maxPages == 0 { fail .InvalidRequest }
+    let cursor: Option<str> = after.clone()
+    let seen: Set<str> = Set.new()
+    if cursor is .Some(id) { let _ = seen.insert_str_view(id) }
+    let result = MediaWalkResult {}
+    loop {
+        let page = ListVoiceConsents(config, cursor, limit)?
+        result.pages += 1
+        for item in page.data {
+            result.items += 1
+            if !onItem(item) { result.stopped = true; return result }
+        }
+        if page.data.is_empty() || page.hasMore == .Some(false) { return result }
+        let id = page.data[page.data.len()-1].id
+        if id.is_empty() || !seen.insert_str_view(id) { fail .InvalidResponse }
+        if result.pages >= maxPages { result.nextCursor = .Some(id.clone()); return result }
+        cursor = .Some(id.clone())
+    }
+}

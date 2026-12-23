@@ -1,0 +1,65 @@
+namespace openai
+
+pub struct PathUploadOptions {
+    pub filename: Option<str> = .None
+    pub expectedBytes: Option<u64> = .None
+    pub partSize: u64 = 67108864
+    pub md5: Option<str> = .None
+}
+
+/// Uploads a regular file sequentially; a single part (not the whole file) is buffered.
+/// Read errors or changing file sizes never complete a partial upload.
+pub fn UploadPathChunked(config: SdkConfig, path: str, contentType: str, purpose: str, options: PathUploadOptions = PathUploadOptions {}) -> Upload needs { http.Client, std.sys.Fs } fails { SdkError, std.sys.IoError } {
+    if options.partSize == 0 || options.partSize > 67108864 || !MediaMime(contentType) || purpose.is_empty() { fail SdkError.InvalidRequest }
+    let filename = match options.filename {
+        .Some(value) => value.clone(),
+        .None => try { std.path.file_name(path)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } },
+    }
+    if !MediaFilename(filename) { fail SdkError.InvalidRequest }
+    let descriptor = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move descriptor)
+    let meta = std.sys.Fs.stat_fd(descriptor)?
+    if !(meta.kind is .File) || (options.expectedBytes is .Some(n) && n != meta.len) { fail SdkError.InvalidRequest }
+    let upload = CreateUpload(config, UploadCreateRequest { filename: filename.clone(), byteCount: meta.len, mimeType: contentType.clone(), purpose: purpose.clone() })?
+    let ids: Vec<str> = []
+    let at: u64 = 0
+    while at < meta.len {
+        let count = std.num.min<u64>(options.partSize, meta.len - at)
+        let data = std.sys.Fs.read_exact_at(descriptor, at, count)?
+        let part = CreateUploadPart(config, upload.id, MediaFile { filename: filename.clone(), contentType: contentType.clone(), data: move data })?
+        ids.push(part.id.clone())
+        at += count
+    }
+    let after = std.sys.Fs.stat_fd(descriptor)?
+    if after.len != meta.len || after.modified.ns != meta.modified.ns { fail SdkError.InvalidRequest }
+    CompleteUpload(config, upload.id, UploadCompleteRequest { partIds: ids, md5: options.md5.clone() })?
+}
+
+/// The caller owns the returned stream, including closing its linear body handle.
+pub fn OpenFileContent(config: SdkConfig, fileId: str) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(fileId)?
+    OpenRawWithHeaders(config, .Get, "/files/$id/content", [], .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+}
+
+/// Writes a streaming response to a new path; refuses to overwrite an existing file.
+/// A partial destination is removed on errors. Ownership of the response body is consumed.
+pub fn SaveMediaBody(move opened: http.OpenedResponse, path: str, maxBytes: u64, chunkSize: u64 = 65536) -> u64 needs { http.Client, std.sys.Fs } fails { SdkError, std.sys.IoError } {
+    let (status, _, handle) = http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    if status < 200 || status >= 300 { fail SdkError.HttpStatus { status } }
+    if path.is_empty() || chunkSize == 0 || chunkSize > 16777216 { fail SdkError.InvalidRequest }
+    let file = std.sys.Fs.open(path, .CreateNew)?
+    errdefer { let _ = (try std.sys.Fs.remove(path)).ok() }
+    defer std.sys.Fs.close_quiet(move file)
+    let bytes: u64 = 0
+    loop {
+        let chunk = try { http.Client.read_body(mut handle, chunkSize)? } catch { e => { let _ = e; fail SdkError.Transport } }
+        if chunk.data.len() > maxBytes - bytes { fail SdkError.InvalidResponse }
+        if !chunk.data.is_empty() {
+            std.sys.Fs.write_all(file, chunk.data.view_of())?
+            bytes += chunk.data.len()
+        }
+        if chunk.done { return bytes }
+        if chunk.data.is_empty() { fail SdkError.Transport }
+    }
+}

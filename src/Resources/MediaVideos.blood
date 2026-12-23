@@ -1,0 +1,131 @@
+namespace openai
+
+pub enum VideoInputReference {
+    File { file: MediaFile }
+    FileId { id: str }
+    ImageUrl { url: str }
+}
+
+pub enum VideoSource {
+    File { file: MediaFile }
+    Id { id: str }
+}
+
+pub fn CreateVideo(config: SdkConfig, request: VideoCreateOptions, reference: Option<VideoInputReference> = .None) -> VideoObject needs { http.Client } fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let parts = MediaFormFields(request)?
+    if reference is .Some(ref) {
+        match ref {
+            .File { file } => parts.push(.File { name: "input_reference", file: file.clone() }),
+            .FileId { id } => parts.push(.Field { name: "input_reference[file_id]", value: id.clone() }),
+            .ImageUrl { url } => parts.push(.Field { name: "input_reference[image_url]", value: url.clone() }),
+        }
+    }
+    DecodeMediaJson<VideoObject>(MediaText(PostMediaForm(config, "/videos", parts)?)?)?
+}
+
+pub fn RetrieveVideo(config: SdkConfig, videoId: str) -> VideoObject needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(videoId)?
+    DecodeMediaJson<VideoObject>(GetJson(config, "/videos/$id")?)?
+}
+
+pub fn ListVideos(config: SdkConfig, after: Option<str> = .None, limit: Option<u64> = .None, order: Option<str> = .None) -> VideoPage needs { http.Client } fails { SdkError } {
+    let query: Vec<QueryParam> = []
+    if after is .Some(v) { query.push(QueryParam { name: "after", value: v.clone() }) }
+    if limit is .Some(v) { query.push(QueryParam { name: "limit", value: "$v" }) }
+    if order is .Some(v) { query.push(QueryParam { name: "order", value: v.clone() }) }
+    DecodeMediaJson<VideoPage>(GetJsonWithQuery(config, "/videos", query)?)?
+}
+
+pub fn DeleteVideo(config: SdkConfig, videoId: str) -> VideoDeleted needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(videoId)?
+    DecodeMediaJson<VideoDeleted>(DeleteJson(config, "/videos/$id")?)?
+}
+
+pub fn CreateVideoCharacter(config: SdkConfig, name: str, move file: MediaFile) -> VideoCharacter needs { http.Client } fails { SdkError } {
+    if name.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "name", value: name.clone() }, .File { name: "video", file: move file }]
+    DecodeMediaJson<VideoCharacter>(MediaText(PostMediaForm(config, "/videos/characters", parts)?)?)?
+}
+
+pub fn GetVideoCharacter(config: SdkConfig, characterId: str) -> VideoCharacter needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(characterId)?
+    DecodeMediaJson<VideoCharacter>(GetJson(config, "/videos/characters/$id")?)?
+}
+
+priv fn VideoVariantQuery(variant: Option<str>) -> Vec<QueryParam> {
+    let query: Vec<QueryParam> = []
+    if variant is .Some(v) { query.push(QueryParam { name: "variant", value: v.clone() }) }
+    query
+}
+
+pub fn DownloadVideoContent(config: SdkConfig, videoId: str, variant: Option<str> = .None) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(videoId)?
+    RequestRawWithHeaders(config, .Get, "/videos/$id/content", VideoVariantQuery(variant), .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+}
+
+pub fn OpenVideoContent(config: SdkConfig, videoId: str, variant: Option<str> = .None) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(videoId)?
+    OpenRawWithHeaders(config, .Get, "/videos/$id/content", VideoVariantQuery(variant), .Empty, .None, [QueryParam { name: "Accept", value: "application/binary" }])?
+}
+
+priv fn ModifyVideo(config: SdkConfig, path: str, prompt: str, seconds: Option<str>, source: VideoSource) -> VideoObject needs { http.Client } fails { SdkError } {
+    if prompt.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "prompt", value: prompt.clone() }]
+    if seconds is .Some(v) { parts.push(.Field { name: "seconds", value: v.clone() }) }
+    match source {
+        .File { file } => parts.push(.File { name: "video", file: file.clone() }),
+        .Id { id } => parts.push(.Field { name: "video[id]", value: id.clone() }),
+    }
+    DecodeMediaJson<VideoObject>(MediaText(PostMediaForm(config, path, parts)?)?)?
+}
+
+pub fn EditVideo(config: SdkConfig, prompt: str, source: VideoSource) -> VideoObject needs { http.Client } fails { SdkError } {
+    ModifyVideo(config, "/videos/edits", prompt, .None, source)?
+}
+
+pub fn ExtendVideo(config: SdkConfig, prompt: str, seconds: str, source: VideoSource) -> VideoObject needs { http.Client } fails { SdkError } {
+    ModifyVideo(config, "/videos/extensions", prompt, .Some(seconds.clone()), source)?
+}
+
+pub fn RemixVideo(config: SdkConfig, videoId: str, request: VideoRemixRequest) -> VideoObject needs { http.Client } fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let id = EncodePathSegment(videoId)?
+    DecodeMediaJson<VideoObject>(PostJson(config, "/videos/$id/remix", std.json.encode(request))?)?
+}
+
+pub struct VideoPollOptions {
+    pub intervalMs: Option<u64> = .None
+    pub maxWaitMs: u64 = 1800000
+}
+
+priv fn ParsePollMs(header: str) -> Option<u64> {
+    if header.is_empty() || header.len() > 9 { return .None }
+    let n: u64 = 0
+    for i in 0..header.len() {
+        let b = header.byte(i)
+        if b < 48 || b > 57 { return .None }
+        n = n * 10 + (b - 48).to_u64()
+    }
+    if n == 0 { return .None }
+    .Some(n)
+}
+
+pub fn PollVideo(config: SdkConfig, videoId: str, options: VideoPollOptions = VideoPollOptions {}) -> VideoObject needs { http.Client, std.sys.Clock } fails { SdkError, MediaPollError } {
+    let id = EncodePathSegment(videoId)?
+    let start = std.sys.Clock.now()
+    loop {
+        let raw = RequestRaw(config, .Get, "/videos/$id", [], .Empty, .None)?
+        let video = DecodeMediaJson<VideoObject>(MediaText(raw)?)?
+        if video.status == "completed" || video.status == "failed" { return video }
+        if video.status != "in_progress" && video.status != "queued" { fail SdkError.InvalidResponse }
+        let serverMs = ParsePollMs(raw.headers.get("openai-poll-after-ms") ?? "")
+        let interval = options.intervalMs ?? (serverMs ?? 1000)
+        WaitMediaPoll(start, MediaPollOptions { intervalMs: interval, maxWaitMs: options.maxWaitMs })?
+    }
+}
+
+pub fn CreateVideoAndPoll(config: SdkConfig, request: VideoCreateOptions, reference: Option<VideoInputReference> = .None, options: VideoPollOptions = VideoPollOptions {}) -> VideoObject needs { http.Client, std.sys.Clock } fails { SdkError, MediaPollError } {
+    let video = CreateVideo(config, request, reference)?
+    PollVideo(config, video.id, options)?
+}

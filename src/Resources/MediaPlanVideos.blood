@@ -1,0 +1,69 @@
+namespace openai
+
+priv fn PrepareVideoModification(path: str, prompt: str, seconds: Option<str>, source: VideoSource) -> MediaPlan fails { SdkError } {
+    if prompt.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "prompt", value: prompt.clone() }]
+    if seconds is .Some(s) { parts.push(.Field { name: "seconds", value: s.clone() }) }
+    match source {
+        .File { file } => parts.push(.File { name: "video", file: file.clone() }),
+        .Id { id } => parts.push(.Field { name: "video[id]", value: id.clone() }),
+    }
+    MediaPlan { method: .Post, path: path.clone(), payload: .Form { parts } }
+}
+
+pub fn PrepareCreateVideo(request: VideoCreateOptions, reference: Option<VideoInputReference> = .None) -> MediaPlan fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let parts = MediaFormFields(request)?
+    if reference is .Some(ref) {
+        match ref {
+            .File { file } => parts.push(.File { name: "input_reference", file: file.clone() }),
+            .FileId { id } => parts.push(.Field { name: "input_reference[file_id]", value: id.clone() }),
+            .ImageUrl { url } => parts.push(.Field { name: "input_reference[image_url]", value: url.clone() }),
+        }
+    }
+    MediaPlan { method: .Post, path: "/videos", payload: .Form { parts } }
+}
+
+pub fn PrepareRetrieveVideo(videoId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(videoId)?
+    MediaPlan { method: .Get, path: "/videos/$id" }
+}
+
+pub fn PrepareListVideos(after: Option<str> = .None, limit: Option<u64> = .None, order: Option<str> = .None) -> MediaPlan fails { SdkError } {
+    MediaPlan { method: .Get, path: "/videos", query: MediaCursorQuery(after, limit, order) }
+}
+
+pub fn PrepareDeleteVideo(videoId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(videoId)?
+    MediaPlan { method: .Delete, path: "/videos/$id" }
+}
+
+pub fn PrepareCreateVideoCharacter(name: str, move file: MediaFile) -> MediaPlan fails { SdkError } {
+    if name.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "name", value: name.clone() }, .File { name: "video", file: move file }]
+    MediaPlan { method: .Post, path: "/videos/characters", payload: .Form { parts } }
+}
+
+pub fn PrepareGetVideoCharacter(characterId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(characterId)?
+    MediaPlan { method: .Get, path: "/videos/characters/$id" }
+}
+
+pub fn PrepareDownloadVideoContent(videoId: str, variant: Option<str> = .None) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(videoId)?
+    MediaPlan { method: .Get, path: "/videos/$id/content", query: VideoVariantQuery(variant), accept: "application/binary" }
+}
+
+pub fn PrepareEditVideo(prompt: str, source: VideoSource) -> MediaPlan fails { SdkError } {
+    PrepareVideoModification("/videos/edits", prompt, .None, source)?
+}
+
+pub fn PrepareExtendVideo(prompt: str, seconds: str, source: VideoSource) -> MediaPlan fails { SdkError } {
+    PrepareVideoModification("/videos/extensions", prompt, .Some(seconds.clone()), source)?
+}
+
+pub fn PrepareRemixVideo(videoId: str, request: VideoRemixRequest) -> MediaPlan fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let id = EncodePathSegment(videoId)?
+    MediaJsonPlan("/videos/$id/remix", request)?
+}

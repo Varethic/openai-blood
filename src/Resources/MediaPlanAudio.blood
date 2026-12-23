@@ -1,0 +1,74 @@
+namespace openai
+
+pub fn PrepareCreateTranscription(move file: MediaFile, request: TranscriptionRequest) -> MediaPlan fails { SdkError } {
+    if request.model.is_empty() { fail .InvalidRequest }
+    let accept = if request.stream == .Some(true) { "text/event-stream" } else { "application/json" }
+    let parts = MediaFormFields(request)?
+    parts.push(.File { name: "file", file: move file })
+    MediaPlan { method: .Post, path: "/audio/transcriptions", payload: .Form { parts }, accept: accept.clone() }
+}
+
+pub fn PrepareCreateTranslation(move file: MediaFile, request: TranslationRequest) -> MediaPlan fails { SdkError } {
+    if request.model.is_empty() { fail .InvalidRequest }
+    let parts = MediaFormFields(request)?
+    parts.push(.File { name: "file", file: move file })
+    MediaPlan { method: .Post, path: "/audio/translations", payload: .Form { parts } }
+}
+
+pub fn PrepareCreateSpeech(request: SpeechRequest) -> MediaPlan fails { SdkError } {
+    let _ = SpeechBody(request)?
+    let accept = if request.streamFormat == .Some("sse") { "text/event-stream" } else { "application/octet-stream" }
+    MediaJsonPlan("/audio/speech", request, accept)?
+}
+
+pub fn PrepareCreateVoice(name: str, source: MediaVoiceSource) -> MediaPlan fails { SdkError } {
+    if name.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "name", value: name.clone() }]
+    match source {
+        .AudioSample { sample, consent } => {
+            if consent.is_empty() { fail SdkError.InvalidRequest }
+            parts.push(.Field { name: "type", value: "audio_sample" })
+            parts.push(.Field { name: "consent", value: consent.clone() })
+            parts.push(.File { name: "audio_sample", file: sample.clone() })
+        }
+        .Prompt { prompt, model, scriptHint } => {
+            if prompt.is_empty() { fail SdkError.InvalidRequest }
+            parts.push(.Field { name: "type", value: "prompt" })
+            parts.push(.Field { name: "prompt", value: prompt.clone() })
+            if model is .Some(m) { parts.push(.Field { name: "model", value: m.clone() }) }
+            if scriptHint is .Some(hint) { parts.push(.Field { name: "script_hint", value: hint.clone() }) }
+        }
+    }
+    MediaPlan { method: .Post, path: "/audio/voices", payload: .Form { parts } }
+}
+
+pub fn PrepareDeleteVoice(voiceId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(voiceId)?
+    MediaPlan { method: .Delete, path: "/audio/voices/$id" }
+}
+
+pub fn PrepareCreateVoiceConsent(language: str, name: str, move recording: MediaFile) -> MediaPlan fails { SdkError } {
+    if language.is_empty() || name.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "name", value: name.clone() }, .Field { name: "language", value: language.clone() }, .File { name: "recording", file: move recording }]
+    MediaPlan { method: .Post, path: "/audio/voice_consents", payload: .Form { parts } }
+}
+
+pub fn PrepareRetrieveVoiceConsent(consentId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(consentId)?
+    MediaPlan { method: .Get, path: "/audio/voice_consents/$id" }
+}
+
+pub fn PrepareUpdateVoiceConsent(consentId: str, request: VoiceConsentUpdateRequest) -> MediaPlan fails { SdkError } {
+    if request.name.is_empty() { fail .InvalidRequest }
+    let id = EncodePathSegment(consentId)?
+    MediaJsonPlan("/audio/voice_consents/$id", request)?
+}
+
+pub fn PrepareListVoiceConsents(after: Option<str> = .None, limit: Option<u64> = .None) -> MediaPlan fails { SdkError } {
+    MediaPlan { method: .Get, path: "/audio/voice_consents", query: MediaCursorQuery(after, limit, .None) }
+}
+
+pub fn PrepareDeleteVoiceConsent(consentId: str) -> MediaPlan fails { SdkError } {
+    let id = EncodePathSegment(consentId)?
+    MediaPlan { method: .Delete, path: "/audio/voice_consents/$id" }
+}

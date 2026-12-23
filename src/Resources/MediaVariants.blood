@@ -1,0 +1,61 @@
+namespace openai
+
+pub enum SpeechVoiceChoice { Builtin { name: str }, Custom { id: str } }
+pub enum AudioChunkingChoice { Automatic, ServerVad { prefixPaddingMs: Option<u64>, silenceDurationMs: Option<u64>, threshold: Option<f64> } }
+
+pub fn EncodeSpeechVoiceChoice(voice: SpeechVoiceChoice) -> std.json.Value fails { SdkError } {
+    match voice {
+        .Builtin { name } => {
+            if name.is_empty() { fail SdkError.InvalidRequest }
+            BuiltinSpeechVoice(name)
+        }
+        .Custom { id } => CustomSpeechVoice(id)?,
+    }
+}
+
+pub fn EncodeAudioChunkingChoice(choice: AudioChunkingChoice) -> std.json.Value fails { SdkError } {
+    match choice {
+        .Automatic => std.json.Value.Str { value: "auto" },
+        .ServerVad { prefixPaddingMs, silenceDurationMs, threshold } => {
+            MediaJsonValue(AudioVadOptions { kind: "server_vad", prefixPaddingMs, silenceDurationMs, threshold })?
+        }
+    }
+}
+
+pub fn DecodeAudioUsage(usage: AudioUsage) -> MediaAudioUsage fails { SdkError } {
+    DecodeMediaJson<MediaAudioUsage>(std.json.encode(usage))?
+}
+
+pub fn CreateDetailedProvenanceCheck(config: SdkConfig, move file: MediaFile, options: MediaCallOptions = MediaCallOptions {}) -> MediaStrictProvenanceCheck needs { http.Client } fails { SdkError } {
+    ReadMediaCall<MediaStrictProvenanceCheck>(config, PrepareCreateContentProvenanceCheck(move file)?, options)?
+}
+
+pub fn StreamGeneratedImageEvents(config: SdkConfig, request: ImageGenerationRequest, onEvent: |MediaGeneratedImageEvent| -> bool, options: MediaCallOptions = MediaCallOptions {}) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    let params = request.clone()
+    params.stream = .Some(true)
+    ValidateDetailedStreamOptions(options)?
+    let opened = OpenMediaCall(config, PrepareGenerateImages(params)?, options)?
+    ReadMediaEvents<MediaGeneratedImageEvent>(move opened, "image_generation.completed", onEvent)?
+}
+
+pub fn StreamEditedImageEvents(config: SdkConfig, request: ImageEditRequest, attachments: ImageEditFiles, onEvent: |MediaEditedImageEvent| -> bool, options: MediaCallOptions = MediaCallOptions {}) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    let params = request.clone()
+    params.stream = .Some(true)
+    ValidateDetailedStreamOptions(options)?
+    let opened = OpenMediaCall(config, PrepareEditImages(params, attachments)?, options)?
+    ReadMediaEvents<MediaEditedImageEvent>(move opened, "image_edit.completed", onEvent)?
+}
+
+pub fn StreamTranscriptionEvents(config: SdkConfig, move file: MediaFile, request: TranscriptionRequest, onEvent: |MediaTranscriptionEvent| -> bool, options: MediaCallOptions = MediaCallOptions {}) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    let params = request.clone()
+    params.stream = .Some(true)
+    ValidateDetailedStreamOptions(options)?
+    let opened = OpenMediaCall(config, PrepareCreateTranscription(move file, params)?, options)?
+    ReadMediaEvents<MediaTranscriptionEvent>(move opened, "transcript.text.done", onEvent)?
+}
+
+priv fn ValidateDetailedStreamOptions(options: MediaCallOptions) fails { SdkError } {
+    if options.extraBody is .Some(extra) {
+        if extra.get_view("stream") is .Some(flag) && flag.as_bool() != .Some(true) { fail SdkError.InvalidRequest }
+    }
+}

@@ -1,0 +1,25 @@
+namespace openai
+
+pub fn PrepareGenerateImages(request: ImageGenerationRequest) -> MediaPlan fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let accept = if request.stream == .Some(true) { "text/event-stream" } else { "application/json" }
+    MediaJsonPlan("/images/generations", request, accept)?
+}
+
+pub fn PrepareEditImages(request: ImageEditRequest, files: ImageEditFiles = ImageEditFiles {}) -> MediaPlan fails { SdkError } {
+    if request.prompt.is_empty() { fail .InvalidRequest }
+    let accept = if request.stream == .Some(true) { "text/event-stream" } else { "application/json" }
+    if files.images.is_empty() && files.markup is .None && files.mask is .None { return MediaJsonPlan("/images/edits", request, accept)? }
+    let parts = MediaFormFields(request)?
+    let field = if files.images.len() == 1 { "image" } else { "image[]" }
+    for image in files.images { parts.push(.File { name: field.clone(), file: image.clone() }) }
+    if files.mask is .Some(mask) { parts.push(.File { name: "mask", file: mask.clone() }) }
+    if files.markup is .Some(markup) { parts.push(.File { name: "markup", file: markup.clone() }) }
+    MediaPlan { method: .Post, path: "/images/edits", payload: .Form { parts }, accept: accept.clone() }
+}
+
+pub fn PrepareCreateImageVariation(move file: MediaFile, options: ImageVariationOptions = ImageVariationOptions {}) -> MediaPlan fails { SdkError } {
+    let parts = MediaFormFields(options)?
+    parts.push(.File { name: "image", file: move file })
+    MediaPlan { method: .Post, path: "/images/variations", payload: .Form { parts } }
+}

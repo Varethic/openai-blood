@@ -1,0 +1,144 @@
+namespace openai
+
+pub enum TranscriptionResult {
+    Json { value: AudioTranscription }
+    Verbose { value: AudioTranscriptionVerbose }
+    Diarized { value: AudioTranscriptionDiarized }
+    Text { value: str }
+}
+
+pub enum TranslationResult {
+    Json { value: AudioTranslation }
+    Verbose { value: AudioTranslationVerbose }
+    Text { value: str }
+}
+
+pub fn CreateTranscription(config: SdkConfig, move file: MediaFile, request: TranscriptionRequest) -> TranscriptionResult needs { http.Client } fails { SdkError } {
+    if request.model.is_empty() || request.stream == .Some(true) { fail .InvalidRequest }
+    let format = request.responseFormat ?? "json"
+    if format != "json" && format != "verbose_json" && format != "diarized_json" && format != "text" && format != "srt" && format != "vtt" { fail .InvalidRequest }
+    let parts = MediaFormFields(request)?
+    parts.push(.File { name: "file", file: move file })
+    let body = MediaText(PostMediaForm(config, "/audio/transcriptions", parts)?)?
+    match format {
+        "json" => .Json { value: DecodeMediaJson<AudioTranscription>(body)? },
+        "verbose_json" => .Verbose { value: DecodeMediaJson<AudioTranscriptionVerbose>(body)? },
+        "diarized_json" => .Diarized { value: DecodeMediaJson<AudioTranscriptionDiarized>(body)? },
+        _ => .Text { value: body },
+    }
+}
+
+pub fn StreamTranscription(config: SdkConfig, move file: MediaFile, request: TranscriptionRequest, onEvent: |TranscriptionStreamEvent| -> bool) -> MediaEventFinish needs { http.Client } fails { SdkError } {
+    if request.model.is_empty() { fail .InvalidRequest }
+    let params = request.clone()
+    params.stream = .Some(true)
+    let parts = MediaFormFields(params)?
+    parts.push(.File { name: "file", file: move file })
+    let form = EncodeMediaMultipart(parts)?
+    PostMediaEvents<TranscriptionStreamEvent>(config, "/audio/transcriptions", .Bytes { data: form.data }, .Some(form.contentType), "transcript.text.done", onEvent)?
+}
+
+pub fn CreateTranslation(config: SdkConfig, move file: MediaFile, request: TranslationRequest) -> TranslationResult needs { http.Client } fails { SdkError } {
+    if request.model.is_empty() { fail .InvalidRequest }
+    let format = request.responseFormat ?? "json"
+    if format != "json" && format != "verbose_json" && format != "text" && format != "srt" && format != "vtt" { fail .InvalidRequest }
+    let parts = MediaFormFields(request)?
+    parts.push(.File { name: "file", file: move file })
+    let body = MediaText(PostMediaForm(config, "/audio/translations", parts)?)?
+    match format {
+        "json" => .Json { value: DecodeMediaJson<AudioTranslation>(body)? },
+        "verbose_json" => .Verbose { value: DecodeMediaJson<AudioTranslationVerbose>(body)? },
+        _ => .Text { value: body },
+    }
+}
+
+pub fn BuiltinSpeechVoice(name: str) -> std.json.Value { .Str { value: name.clone() } }
+
+@derive(std.Json)
+priv struct VoiceId { pub id: str }
+
+pub fn CustomSpeechVoice(id: str) -> std.json.Value fails { SdkError } {
+    if id.is_empty() { fail .InvalidRequest }
+    DecodeMediaJson<std.json.Value>(std.json.encode(VoiceId { id: id.clone() }))?
+}
+
+priv fn SpeechBody(request: SpeechRequest) -> http.ClientBody fails { SdkError } {
+    if request.input.is_empty() || request.model.is_empty() { fail .InvalidRequest }
+    if request.voice is .Str { value } {
+        if value.is_empty() { fail .InvalidRequest }
+    } else {
+        let custom = try { std.json.decode<VoiceId>(std.json.encode(request.voice))? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+        if custom.id.is_empty() { fail .InvalidRequest }
+    }
+    .Json { data: std.json.encode(request) }
+}
+
+pub fn CreateSpeech(config: SdkConfig, request: SpeechRequest) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    RequestRawWithHeaders(config, .Post, "/audio/speech", [], SpeechBody(request)?, .None, [QueryParam { name: "Accept", value: "application/octet-stream" }])?
+}
+
+/// Opens a byte stream without buffering. The caller owns and must close the body handle.
+pub fn OpenSpeech(config: SdkConfig, request: SpeechRequest) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
+    let accept = if request.streamFormat == .Some("sse") { "text/event-stream" } else { "application/octet-stream" }
+    OpenRawWithHeaders(config, .Post, "/audio/speech", [], SpeechBody(request)?, .None, [QueryParam { name: "Accept", value: accept.clone() }])?
+}
+
+pub enum MediaVoiceSource {
+    AudioSample { sample: MediaFile, consent: str }
+    Prompt { prompt: str, model: Option<str>, scriptHint: Option<str> }
+}
+
+pub fn CreateVoice(config: SdkConfig, name: str, source: MediaVoiceSource) -> MediaVoice needs { http.Client } fails { SdkError } {
+    if name.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "name", value: name.clone() }]
+    match source {
+        .AudioSample { sample, consent } => {
+            if consent.is_empty() { fail SdkError.InvalidRequest }
+            parts.push(.Field { name: "type", value: "audio_sample" })
+            parts.push(.Field { name: "consent", value: consent.clone() })
+            parts.push(.File { name: "audio_sample", file: sample.clone() })
+        }
+        .Prompt { prompt, model, scriptHint } => {
+            if prompt.is_empty() { fail SdkError.InvalidRequest }
+            parts.push(.Field { name: "type", value: "prompt" })
+            parts.push(.Field { name: "prompt", value: prompt.clone() })
+            if model is .Some(m) { parts.push(.Field { name: "model", value: m.clone() }) }
+            if scriptHint is .Some(s) { parts.push(.Field { name: "script_hint", value: s.clone() }) }
+        }
+    }
+    DecodeMediaJson<MediaVoice>(MediaText(PostMediaForm(config, "/audio/voices", parts)?)?)?
+}
+
+pub fn DeleteVoice(config: SdkConfig, voiceId: str) -> MediaDeleted needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(voiceId)?
+    DecodeMediaJson<MediaDeleted>(DeleteJson(config, "/audio/voices/$id")?)?
+}
+
+pub fn CreateVoiceConsent(config: SdkConfig, language: str, name: str, move recording: MediaFile) -> MediaVoiceConsent needs { http.Client } fails { SdkError } {
+    if language.is_empty() || name.is_empty() { fail .InvalidRequest }
+    let parts: Vec<MediaPart> = [.Field { name: "name", value: name.clone() }, .Field { name: "language", value: language.clone() }, .File { name: "recording", file: move recording }]
+    DecodeMediaJson<MediaVoiceConsent>(MediaText(PostMediaForm(config, "/audio/voice_consents", parts)?)?)?
+}
+
+pub fn RetrieveVoiceConsent(config: SdkConfig, consentId: str) -> MediaVoiceConsent needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(consentId)?
+    DecodeMediaJson<MediaVoiceConsent>(GetJson(config, "/audio/voice_consents/$id")?)?
+}
+
+pub fn UpdateVoiceConsent(config: SdkConfig, consentId: str, request: VoiceConsentUpdateRequest) -> MediaVoiceConsent needs { http.Client } fails { SdkError } {
+    if request.name.is_empty() { fail .InvalidRequest }
+    let id = EncodePathSegment(consentId)?
+    DecodeMediaJson<MediaVoiceConsent>(PostJson(config, "/audio/voice_consents/$id", std.json.encode(request))?)?
+}
+
+pub fn ListVoiceConsents(config: SdkConfig, after: Option<str> = .None, limit: Option<u64> = .None) -> MediaVoiceConsentPage needs { http.Client } fails { SdkError } {
+    let query: Vec<QueryParam> = []
+    if after is .Some(a) { query.push(QueryParam { name: "after", value: a.clone() }) }
+    if limit is .Some(n) { query.push(QueryParam { name: "limit", value: "$n" }) }
+    DecodeMediaJson<MediaVoiceConsentPage>(GetJsonWithQuery(config, "/audio/voice_consents", query)?)?
+}
+
+pub fn DeleteVoiceConsent(config: SdkConfig, consentId: str) -> MediaDeleted needs { http.Client } fails { SdkError } {
+    let id = EncodePathSegment(consentId)?
+    DecodeMediaJson<MediaDeleted>(DeleteJson(config, "/audio/voice_consents/$id")?)?
+}

@@ -1,0 +1,39 @@
+namespace openai
+
+test "File cursor walk preserves filters, follows last item ID and stops on explicit has_more false" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/files?limit=2&order=desc&purpose=assistants" }, 200, "{\"data\":[{\"id\":\"f1\",\"bytes\":1,\"created_at\":1,\"filename\":\"f\",\"purpose\":\"assistants\",\"status\":\"processed\",\"object\":\"file\"}],\"has_more\":true,\"last_id\":\"not-the-cursor\"}")
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/files?after=f1&limit=2&order=desc&purpose=assistants" }, 200, "{\"data\":[{\"id\":\"f2\",\"bytes\":1,\"created_at\":1,\"filename\":\"f\",\"purpose\":\"assistants\",\"status\":\"processed\",\"object\":\"file\"}],\"has_more\":false}")
+        let options = FileListOptions { limit: .Some(2), order: .Some("desc"), purpose: .Some("assistants") }
+        let walk = WalkFiles(cfg, options, |item: FileObject| -> bool { assert item.purpose == "assistants"; true })?
+        assert !walk.stopped && walk.pages == 2 && walk.items == 2 && walk.nextCursor is .None
+        assert options.after is .None
+    }
+}
+
+test "Voice paging supports resume cursors and callback cancellation without issuing an additional request" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/audio/voice_consents?limit=1" }, 200, "{\"data\":[{\"id\":\"c1\",\"language\":\"en\",\"name\":\"voice consent\",\"object\":\"audio.voice_consent\",\"created_at\":1}]}")
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/audio/voice_consents?after=c1&limit=1" }, 200, "{\"data\":[{\"id\":\"c2\",\"language\":\"en\",\"name\":\"voice consent\",\"object\":\"audio.voice_consent\",\"created_at\":1}],\"has_more\":true}")
+        let first = WalkVoiceConsents(cfg, .None, .Some(1), |v: MediaVoiceConsent| -> bool { assert v.id == "c1"; true }, 1)?
+        assert first.pages == 1 && first.nextCursor == .Some("c1")
+        let rest = WalkVoiceConsents(cfg, first.nextCursor, .Some(1), |v: MediaVoiceConsent| -> bool { assert v.id == "c2"; false })?
+        assert rest.stopped && rest.items == 1 && rest.pages == 1 && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "Video cursor walk terminates on empty page and rejects repeated cursor cycles" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos" }, 200, "{\"data\":[{\"id\":\"v1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}]}")
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos?after=v1" }, 200, "{\"data\":[]}")
+        let done = WalkVideos(cfg, .None, .None, .None, |v: VideoObject| -> bool { assert v.model == "sora-2"; true })?
+        assert done.items == 1 && done.pages == 2
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos?after=v1" }, 200, "{\"data\":[{\"id\":\"v1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}],\"has_more\":true}")
+        let cycle = try { let _ = WalkVideos(cfg, .Some("v1"), .None, .None, |v: VideoObject| -> bool { assert v.model == "sora-2"; true })?; false } catch { e => e is SdkError.InvalidResponse }
+        assert cycle
+    }
+}

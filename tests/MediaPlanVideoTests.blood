@@ -1,0 +1,91 @@
+namespace openai
+
+test "Prepared CreateVideo matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/videos" }, 200, "{\"id\":\"v\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateVideo(cfg, VideoCreateOptions { prompt: "oak", seconds: .Some("4") }, .Some(.FileId { id: "f" }))?
+        VerifyMediaModes(cfg, PrepareCreateVideo(VideoCreateOptions { prompt: "oak", seconds: .Some("4") }, .Some(.FileId { id: "f" }))?)?
+    }
+}
+
+test "Prepared RetrieveVideo matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/videos/v" }, 200, "{\"id\":\"v\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = RetrieveVideo(cfg, "v")?
+        VerifyMediaModes(cfg, PrepareRetrieveVideo("v")?)?
+    }
+}
+
+test "Prepared ListVideos matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/videos?after=before&limit=1&order=desc" }, 200, "{\"data\":[{\"id\":\"v\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}]}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = ListVideos(cfg, .Some("before"), .Some(1), .Some("desc"))?
+        VerifyMediaModes(cfg, PrepareListVideos(.Some("before"), .Some(1), .Some("desc"))?)?
+    }
+}
+
+test "Prepared DeleteVideo matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Delete, .Target { target: "/v1/videos/v" }, 200, "{\"deleted\":true,\"object\":\"deleted\",\"id\":\"id\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = DeleteVideo(cfg, "v")?
+        VerifyMediaModes(cfg, PrepareDeleteVideo("v")?)?
+    }
+}
+
+test "Prepared CreateVideoCharacter matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/videos/characters" }, 200, "{\"created_at\":1,\"id\":\"ch\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = CreateVideoCharacter(cfg, "name", PlanTestFile())?
+        VerifyMediaModes(cfg, PrepareCreateVideoCharacter("name", PlanTestFile())?)?
+    }
+}
+
+test "Prepared GetVideoCharacter matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/videos/characters/ch" }, 200, "{\"created_at\":1,\"id\":\"ch\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = GetVideoCharacter(cfg, "ch")?
+        VerifyMediaModes(cfg, PrepareGetVideoCharacter("ch")?)?
+    }
+}
+
+test "Prepared DownloadVideoContent matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Get, .Target { target: "/v1/videos/v/content?variant=thumbnail" }, 200, "bytes")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = DownloadVideoContent(cfg, "v", .Some("thumbnail"))?
+        VerifyMediaModes(cfg, PrepareDownloadVideoContent("v", .Some("thumbnail"))?)?
+    }
+}
+
+test "Prepared EditVideo matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/videos/edits" }, 200, "{\"id\":\"v\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = EditVideo(cfg, "edit", .Id { id: "v" })?
+        VerifyMediaModes(cfg, PrepareEditVideo("edit", .Id { id: "v" })?)?
+    }
+}
+
+test "Prepared ExtendVideo matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/videos/extensions" }, 200, "{\"id\":\"v\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = ExtendVideo(cfg, "extend", "4", .File { file: PlanTestFile() })?
+        VerifyMediaModes(cfg, PrepareExtendVideo("extend", "4", .File { file: PlanTestFile() })?)?
+    }
+}
+
+test "Prepared RemixVideo matches typed buffered and opened raw HTTP requests" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.text(.Post, .Target { target: "/v1/videos/v/remix" }, 200, "{\"id\":\"v\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}")
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let _ = RemixVideo(cfg, "v", VideoRemixRequest { prompt: "rain" })?
+        VerifyMediaModes(cfg, PrepareRemixVideo("v", VideoRemixRequest { prompt: "rain" })?)?
+    }
+}

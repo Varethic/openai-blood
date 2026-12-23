@@ -1,0 +1,128 @@
+namespace openai
+
+priv fn AudioTestFile() -> MediaFile { MediaFile { filename: "sample.wav", data: [82,73,70,70], contentType: "audio/wav" } }
+
+test "Transcription encodes every nested field and dispatches JSON, verbose, diarized and text formats" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let cfg = SdkConfig { apiKey: "dummy" }
+        let path = "/v1/audio/transcriptions"
+        let vad = DecodeMediaJson<std.json.Value>("{\"type\":\"server_vad\",\"threshold\":0.5}")?
+        let opts = TranscriptionRequest { model: "transcribe", language: .Some("en"), keywords: .Some(["SDK", "example"]), chunkingStrategy: .Some(vad), knownSpeakerNames: .Some(["Speaker A"]), timestampGranularities: .Some(["segment"]) }
+        http.ClientStubCtrl.on_post(path, 200, "{\"text\":\"hello\",\"logprobs\":[{\"bytes\":[65.25]}],\"languages\":[{\"code\":\"en\"}],\"usage\":{\"type\":\"duration\",\"seconds\":1.2}}")
+        let .Json { value } = CreateTranscription(cfg, AudioTestFile(), opts)? else { assert false; return }
+        assert value.text == "hello" && (value.languages ?? [])[0].code == "en"
+        let request = http.ClientStubCtrl.requests()[0]
+        let .Bytes { data } = request.body else { assert false; return }
+        let body = std.text.from_utf8_slice(data.view_of())?
+        assert body.contains("name=\"file\"; filename=\"sample.wav\"") && body.contains("keywords[]") && body.contains("known_speaker_names[]") && body.contains("chunking_strategy[threshold]") && body.contains("timestamp_granularities[]")
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path, 200, "{\"duration\":1.25,\"language\":\"en\",\"text\":\"hi\",\"words\":[{\"start\":0,\"end\":1,\"word\":\"hi\"}]}")
+        let .Verbose { value: verbose } = CreateTranscription(cfg, AudioTestFile(), TranscriptionRequest { model: "transcribe", responseFormat: .Some("verbose_json") })? else { assert false; return }
+        assert (verbose.words ?? [])[0].word == "hi"
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path, 200, "{\"duration\":1.25,\"task\":\"transcribe\",\"text\":\"hi\",\"segments\":[{\"id\":\"s\",\"type\":\"transcript.text.segment\",\"start\":0,\"end\":1,\"text\":\"hi\",\"speaker\":\"A\"}]}")
+        let .Diarized { value: diarized } = CreateTranscription(cfg, AudioTestFile(), TranscriptionRequest { model: "transcribe", responseFormat: .Some("diarized_json") })? else { assert false; return }
+        assert diarized.segments[0].speaker == "A"
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path, 200, "WEBVTT")
+        let .Text { value: text } = CreateTranscription(cfg, AudioTestFile(), TranscriptionRequest { model: "transcribe", responseFormat: .Some("vtt") })? else { assert false; return }
+        assert text == "WEBVTT"
+    }
+}
+
+test "Translation is multipart and distinguishes JSON, verbose and raw text" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let cfg = SdkConfig { apiKey: "dummy" }
+        let path = "/v1/audio/translations"
+        http.ClientStubCtrl.on_post(path, 200, "{\"text\":\"hi\"}")
+        let .Json { value } = CreateTranslation(cfg, AudioTestFile(), TranslationRequest { model: "whisper-1", prompt: .Some("English") })? else { assert false; return }
+        assert value.text == "hi"
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path, 200, "{\"duration\":1.5,\"language\":\"en\",\"text\":\"hi\"}")
+        let .Verbose { value: verbose } = CreateTranslation(cfg, AudioTestFile(), TranslationRequest { model: "whisper-1", responseFormat: .Some("verbose_json") })? else { assert false; return }
+        assert verbose.language == "en"
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post(path, 200, "1\n00:00:00,000 --> 00:00:01,000\nhi")
+        let .Text { value: text } = CreateTranslation(cfg, AudioTestFile(), TranslationRequest { model: "whisper-1", responseFormat: .Some("srt") })? else { assert false; return }
+        assert text.contains("-->")
+    }
+}
+
+test "Transcription SSE delivers deltas, speaker segments and terminal event in split chunks" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let h = http.ClientHeaders.new()
+    h.set("Content-Type", "text/event-stream") ?? ()
+    let wire = "data: {\"type\":\"transcript.text.delta\",\"delta\":\"h\",\"segment_id\":\"s\"}\r\n\r\ndata: {\"type\":\"transcript.text.segment\",\"id\":\"s\",\"end\":1,\"start\":0,\"speaker\":\"A\",\"text\":\"hi\"}\r\n\r\ndata: {\"type\":\"transcript.text.done\",\"text\":\"hi\"}\r\n\r\n"
+    let route = http.StubRoute.ok(.Post, .Exact { path: "/v1/audio/transcriptions" }, 200, move h, std.bytes.of_str(wire))
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route).with_chunk_size(2)) } {
+        let done = StreamTranscription(cfg, AudioTestFile(), TranscriptionRequest { model: "transcribe" }, |e: TranscriptionStreamEvent| -> bool {
+            if e.kind == "transcript.text.delta" { assert e.delta == .Some("h") }
+            if e.kind == "transcript.text.segment" { assert e.speaker == .Some("A") }
+            if e.kind == "transcript.text.done" { assert e.text == .Some("hi") }
+            true
+        })?
+        assert done is .Completed && http.ClientStubCtrl.open_body_count() == 0
+        let req = http.ClientStubCtrl.requests()[0]
+        let .Bytes { data } = req.body else { assert false; return }
+        assert std.text.from_utf8_slice(data.view_of())?.contains("name=\"stream\"\r\n\r\ntrue")
+    }
+}
+
+test "Speech preserves bytes and supplies named or custom voices; caller can stream and close" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    let route = http.StubRoute.ok(.Post, .Exact { path: "/v1/audio/speech" }, 200, http.ClientHeaders.new(), [0,255,128])
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)) } {
+        let r = CreateSpeech(cfg, SpeechRequest { input: "hi", model: "tts", voice: BuiltinSpeechVoice("alloy"), responseFormat: .Some("wav") })?
+        assert r.body == [0,255,128]
+        let opened = OpenSpeech(cfg, SpeechRequest { input: "hi", model: "tts", voice: CustomSpeechVoice("v1")? })?
+        {
+            let (_, _, handle) = http.OpenedResponse.into_parts(move opened)
+            defer http.Client.close_body_quiet(move handle)
+            let chunk = http.Client.read_body(mut handle, 8)?
+            assert chunk.data == [0,255,128]
+        }
+        let requests = http.ClientStubCtrl.requests()
+        assert requests[0].headers.get("Accept") == .Some("application/octet-stream")
+        let .Json { data } = requests[1].body else { assert false; return }
+        assert data.contains("\"voice\":{\"id\":\"v1\"}") && http.ClientStubCtrl.open_body_count() == 0
+        let bad = try { let _ = CreateSpeech(cfg, SpeechRequest { input: "hi", model: "tts", voice: .Null })?; false } catch { e => e is SdkError.InvalidRequest }
+        assert bad && http.ClientStubCtrl.request_count() == 2
+    }
+}
+
+test "Voices encode audio with consent or prompt-only form; deletion returns typed result" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/audio/voices", 200, "{\"id\":\"v1\",\"created_at\":1,\"name\":\"voice\",\"object\":\"audio.voice\",\"type\":\"audio_sample\"}")
+        http.ClientStubCtrl.on_delete("/v1/audio/voices/v1", 200, "{\"id\":\"v1\",\"deleted\":true,\"object\":\"audio.voice.deleted\"}")
+        assert CreateVoice(cfg, "example", .AudioSample { sample: AudioTestFile(), consent: "c1" })?.id == "v1"
+        assert CreateVoice(cfg, "example", .Prompt { prompt: "A clear narrative voice", model: .Some("auto"), scriptHint: .None })?.id == "v1"
+        assert DeleteVoice(cfg, "v1")?.deleted
+        let reqs = http.ClientStubCtrl.requests()
+        let .Bytes { data } = reqs[0].body else { assert false; return }
+        let field = std.text.from_utf8_slice(data.view_of())?
+        assert field.contains("consent") && field.contains("name=\"audio_sample\"; filename=\"sample.wav\"")
+        let bad = try { let _ = CreateVoice(cfg, "example", .AudioSample { sample: AudioTestFile(), consent: "" })?; false } catch { e => e is SdkError.InvalidRequest }
+        assert bad && http.ClientStubCtrl.request_count() == 3
+    }
+}
+
+test "Voice consent create retrieve update list delete follow exact HTTP verbs, paths, fields and cursor" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let path = "/v1/audio/voice_consents"
+        http.ClientStubCtrl.on_post(path, 200, "{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"example\",\"object\":\"audio.voice_consent\"}")
+        http.ClientStubCtrl.on_get("$path/c1", 200, "{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"example\",\"object\":\"audio.voice_consent\"}")
+        http.ClientStubCtrl.on_post("$path/c1", 200, "{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"new\",\"object\":\"audio.voice_consent\"}")
+        http.ClientStubCtrl.on(.Get, .Target { target: "$path?after=c%2F0&limit=2" }, 200, "{\"data\":[{\"id\":\"c1\",\"created_at\":1,\"language\":\"en\",\"name\":\"example\",\"object\":\"audio.voice_consent\"}],\"has_more\":false}")
+        http.ClientStubCtrl.on_delete("$path/c1", 200, "{\"id\":\"c1\",\"deleted\":true,\"object\":\"audio.voice_consent\"}")
+        assert CreateVoiceConsent(cfg, "en", "example", AudioTestFile())?.id == "c1"
+        assert RetrieveVoiceConsent(cfg, "c1")?.language == "en"
+        assert UpdateVoiceConsent(cfg, "c1", VoiceConsentUpdateRequest { name: "new" })?.name == "new"
+        assert ListVoiceConsents(cfg, .Some("c/0"), .Some(2))?.data[0].id == "c1"
+        assert DeleteVoiceConsent(cfg, "c1")?.deleted
+        let reqs = http.ClientStubCtrl.requests()
+        let .Json { data } = reqs[2].body else { assert false; return }
+        assert data == "{\"name\":\"new\"}"
+    }
+}

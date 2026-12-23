@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 476/476 SDK tests, 6/6 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 550/550 SDK tests, 7/7 independent consumer tests, and type checking passed. Lint exited 0 with 28 advisories confined to the fetched upstream packages. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -37,3 +37,7 @@ Recheck std.Json nested options and wire field attributes, std.json.Value, std.t
 ### v0.5.0 advanced surface
 
 Track the pinned upstream operation catalog in `docs/AdvancedOperations.json` and the corresponding typed records, headers and fixture tests. Re-audit std.json, http.Client, HTTP response handles, socket adapter service, and crypto/HMAC interfaces with a Blood upgrade. Native TLS/WebSocket and full nested Python typing/async semantics remain unverified.
+
+### v0.6.0 media surface
+
+Track std.bytes, std.text UTF-8, std.fs file handles, http.ClientBody, response body ownership/close, stream callbacks, JSON and safe media headers. Re-run media multipart, byte framing, cursor, transfer and SSE lifecycle tests after compiler/library upgrades. Native file operations and TLS adapters remain platform-sensitive.

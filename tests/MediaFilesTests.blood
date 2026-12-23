@@ -79,3 +79,19 @@ test "Invalid JSON from a successful file route fails as invalid response" {
     }
     assert rejected
 }
+
+test "Empty buffered chunked upload creates zero bytes and completes an empty part list without posting parts" {
+    let cfg = SdkConfig { apiKey: "dummy" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        http.ClientStubCtrl.on_post("/v1/uploads", 200, MediaUploadFixture())
+        http.ClientStubCtrl.on_post("/v1/uploads/up1/complete", 200, MediaUploadFixture().replace("pending", "completed"))
+        let result = UploadFileChunked(cfg, MediaFile { filename: "empty.bin", data: [] }, "assistants", 2)?
+        assert result.status == "completed"
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2
+        let .Json { data: init } = requests[0].body else { assert false; return }
+        assert init.contains("\"bytes\":0")
+        let .Json { data: done } = requests[1].body else { assert false; return }
+        assert done.contains("\"part_ids\":[]")
+    }
+}
