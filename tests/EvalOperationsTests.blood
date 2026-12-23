@@ -1,0 +1,172 @@
+namespace openai
+
+test "CreateEvalUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/evals" }, 200, r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateEvalRequest>(r#"{"data_source_config":{"type":"test"},"testing_criteria":[]}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: Eval = CreateEval(config, input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetEvalUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/evals/demo-id" }, 200, r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: Eval = GetEval(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "UpdateEvalUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/evals/demo-id" }, 200, r#"{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<UpdateEvalRequest>(r#"{}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: Eval = UpdateEval(config, "demo-id", input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "ListEvalsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/evals?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"data_source_config":{"type":"test"},"name":"fixture","object":"eval","testing_criteria":[]}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<Eval> = ListEvals(config, ListEvalsQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "DeleteEvalUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Delete, .Url { url: "https://sdk.test/v1/evals/demo-id" }, 200, r#"{"deleted":true,"eval_id":"fixture","object":"test.object"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DeletedEval = DeleteEval(config, "demo-id")?
+        assert got.deleted == true
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "CreateEvalRunUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/evals/demo-id/runs" }, 200, r#"{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateEvalRunRequest>(r#"{"data_source":{"type":"test"}}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: EvalRun = CreateEvalRun(config, "demo-id", input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetEvalRunUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/evals/demo-id/runs/run%201" }, 200, r#"{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: EvalRun = GetEvalRun(config, "demo-id", "run 1")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListEvalRunsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/evals/demo-id/runs?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<EvalRun> = ListEvalRuns(config, "demo-id", ListEvalRunsQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "DeleteEvalRunUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Delete, .Url { url: "https://sdk.test/v1/evals/demo-id/runs/run%201" }, 200, r#"{}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DeletedEvalRun = DeleteEvalRun(config, "demo-id", "run 1")?
+        assert got.deleted.is_none()
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "CancelEvalRunUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/evals/demo-id/runs/run%201/cancel" }, 200, r#"{"id":"sample-id","created_at":5,"data_source":{"type":"test"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","model":"test-model","name":"fixture","object":"eval.run","per_model_usage":[],"per_testing_criteria_results":[],"report_url":"fixture","result_counts":{"errored":5,"failed":5,"passed":5,"total":5},"status":"completed"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: EvalRun = CancelEvalRun(config, "demo-id", "run 1")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "GetEvalOutputItemUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/evals/demo-id/runs/run%201/output_items/demo-id" }, 200, r#"{"id":"sample-id","created_at":5,"datasource_item":{},"datasource_item_id":5,"eval_id":"fixture","object":"test.object","results":[],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[],"max_completion_tokens":5,"model":"test-model","output":[],"seed":5,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":5,"completion_tokens":5,"prompt_tokens":5,"total_tokens":5}},"status":"completed"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: EvalOutputItem = GetEvalOutputItem(config, "demo-id", "run 1", "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListEvalOutputItemsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/evals/demo-id/runs/run%201/output_items?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"datasource_item":{},"datasource_item_id":5,"eval_id":"fixture","object":"test.object","results":[],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[],"max_completion_tokens":5,"model":"test-model","output":[],"seed":5,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":5,"completion_tokens":5,"prompt_tokens":5,"total_tokens":5}},"status":"completed"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<EvalOutputItem> = ListEvalOutputItems(config, "demo-id", "run 1", ListEvalOutputItemsQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}

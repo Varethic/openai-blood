@@ -1,0 +1,34 @@
+namespace openai
+
+pub fn CreateBatch(config: SdkConfig, request: CreateBatchRequest) -> Batch needs { http.Client } fails { SdkError } {
+    let path: str = "/batches"
+    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .Some(std.json.encode(request)))?
+    DecodeDataResource<Batch>(result)?
+}
+
+pub fn GetBatch(config: SdkConfig, batchId: str) -> Batch needs { http.Client } fails { SdkError } {
+    let batchIdSegment = EncodePathSegment(batchId)?
+    let path: str = "/batches/$batchIdSegment"
+    let result = RequestJsonWithQuery(config, http.Method.Get, path, [], .None)?
+    DecodeDataResource<Batch>(result)?
+}
+
+pub fn ListBatches(config: SdkConfig, options: ListBatchesQuery) -> DataPage<Batch> needs { http.Client } fails { SdkError } {
+    let path: str = "/batches"
+    let query: Vec<QueryParam> = []
+    if options.after is .Some(value) {
+        query.push(QueryParam { name: "after", value: value.clone() })
+    }
+    if options.limit is .Some(value) {
+        query.push(QueryParam { name: "limit", value: std.json.encode(value) })
+    }
+    let result = RequestJsonWithQuery(config, http.Method.Get, path, query, .None)?
+    DecodeDataResource<DataPage<Batch>>(result)?
+}
+
+pub fn CancelBatch(config: SdkConfig, batchId: str) -> Batch needs { http.Client } fails { SdkError } {
+    let batchIdSegment = EncodePathSegment(batchId)?
+    let path: str = "/batches/$batchIdSegment/cancel"
+    let result = RequestJsonWithQuery(config, http.Method.Post, path, [], .None)?
+    DecodeDataResource<Batch>(result)?
+}

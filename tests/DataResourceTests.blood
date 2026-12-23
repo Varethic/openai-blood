@@ -1,0 +1,66 @@
+namespace openai
+
+test "DataResourcesRejectInvalidResponseAndRetainStatus" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let malformed = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/batches/malformed" }, 200, "{")
+    let missing = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/batches/missing" }, 200, r#"{"status":"completed"}"#)
+    let denied = http.StubRoute.text(http.Method.Delete, .Url { url: "https://sdk.test/v1/vector_stores/denied" }, 403, "denied")
+    let stub = http.ClientStubConfig.empty().with_route(move malformed).with_route(move missing).with_route(move denied)
+    provide { http.Client.Stub(move stub) } {
+        let a = try GetBatch(cfg, "malformed")
+        let b = try GetBatch(cfg, "missing")
+        let c = try DeleteVectorStore(cfg, "denied")
+        let d = try GetEvalOutputItem(cfg, "eval", "run", "../invalid")
+        assert a is .Err(SdkError.InvalidResponse)
+        assert b is .Err(SdkError.InvalidResponse)
+        assert c is .Err(SdkError.HttpStatus { status: 403 })
+        assert d is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count() == 3
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "FineTuningMetadataQueryPreservesEscaping" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/fine_tuning/jobs?after=cursor%2B1&limit=7&metadata%5Bteam%20name%5D=a%26b" }, 200, r#"{"object":"list","data":[],"has_more":false}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let labels: Map<str, str> = Map.new()
+    labels.insert("team name", "a&b")
+    provide { http.Client.Stub(move stub) } {
+        let page = ListFineTuningJobs(cfg, ListFineTuningJobsQuery { after: .Some("cursor+1"), limit: .Some(7), metadata: .Some(move labels) })?
+        assert page.data.len() == 0
+        assert page.hasMore == .Some(false)
+    }
+}
+
+test "BatchRequiredAndOptionalFieldsMapToWireNames" {
+    let request = CreateBatchRequest { completionWindow: "24h", endpoint: "/v1/responses", inputFileId: "file-1", outputExpiresAfter: .Some(CreateBatchRequestOutputExpiresAfter { anchor: "created_at", seconds: 86400 }) }
+    let json = std.json.encode(request)
+    assert json.contains(r#""input_file_id":"file-1""#)
+    assert json.contains(r#""completion_window":"24h""#)
+    assert json.contains(r#""output_expires_after":{"anchor":"created_at","seconds":86400}"#)
+    assert !json.contains("metadata")
+}
+
+test "VectorSearchPreservesMultipleQueryFormsAndFilters" {
+    let list = std.json.Value.parse(r#"["cat","dog"]"#)?
+    let spec = std.json.Value.parse(r#"{"type":"eq","key":"topic","value":"pets"}"#)?
+    let request = SearchVectorStoreRequest { query: move list, filters: .Some(move spec), maxNumResults: .Some(4) }
+    let encoded = std.json.encode(request)
+    assert encoded.contains(r#""query":["cat","dog"]"#)
+    assert encoded.contains(r#""filters":{"type":"eq","key":"topic","value":"pets"}"#)
+    assert encoded.contains(r#""max_num_results":4"#)
+}
+
+test "DataRequestsDistinguishOmittedNullAndEmpty" {
+    let omitted = UpdateVectorStoreRequest {}
+    let clear = UpdateVectorStoreRequest { name: .Some(.None), metadata: .Some(.None) }
+    let set = UpdateVectorStoreRequest { name: .Some(.Some("")), metadata: .Some(.Some(Map.new())) }
+    assert std.json.encode(omitted) == "{}"
+    assert std.json.encode(clear).contains(r#""name":null"#)
+    assert std.json.encode(clear).contains(r#""metadata":null"#)
+    assert std.json.encode(set).contains(r#""name":"""#)
+    assert std.json.encode(set).contains(r#""metadata":{}"#)
+    let attrs = UpdateVectorStoreFileRequest { attributes: .None }
+    assert std.json.encode(attrs) == r#"{"attributes":null}"#
+}

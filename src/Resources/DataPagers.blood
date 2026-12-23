@@ -1,0 +1,225 @@
+namespace openai
+
+// A typed, lazy, credential-free cursor. Constructing a pager never sends a request.
+// A failed HTTP request may be retried; a repeated cursor seals the traversal.
+priv struct DataCursorState {
+    pub seen: Map<str, bool>
+    pub done: bool = false
+}
+
+priv fn DataCursorStart(after: Option<str>) -> DataCursorState {
+    let seen: Map<str, bool> = Map.new()
+    if after is .Some(initial) { seen.insert(initial.clone(), true) }
+    DataCursorState { seen: move seen }
+}
+
+priv fn DataCursorAdvance(mut state: DataCursorState, hasMore: Option<bool>, cursor: Option<str>, hasItems: bool) -> Option<str> fails { SdkError } {
+    if !hasItems || hasMore == .Some(false) {
+        state.done = true
+        return .None
+    }
+    if cursor is .Some(next) {
+        if next.is_empty() { state.done = true; return .None }
+        if state.seen.contains(next) { state.done = true; fail .InvalidResponse }
+        state.seen.insert(next.clone(), true)
+        return .Some(next.clone())
+    }
+    state.done = true
+    .None
+}
+
+pub struct BatchesPager {
+    priv query: ListBatchesQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateBatches(options: ListBatchesQuery = ListBatchesQuery {}) -> BatchesPager {
+    BatchesPager { query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn BatchesPager.NextPage(mut pager: BatchesPager, config: SdkConfig) -> Option<DataPage<Batch>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListBatches(config, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct FineTuningJobsPager {
+    priv query: ListFineTuningJobsQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateFineTuningJobs(options: ListFineTuningJobsQuery = ListFineTuningJobsQuery {}) -> FineTuningJobsPager {
+    FineTuningJobsPager { query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn FineTuningJobsPager.NextPage(mut pager: FineTuningJobsPager, config: SdkConfig) -> Option<DataPage<FineTuningJob>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListFineTuningJobs(config, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct FineTuningJobEventsPager {
+    priv fineTuningJobId: str
+    priv query: ListFineTuningJobEventsQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateFineTuningJobEvents(fineTuningJobId: str, options: ListFineTuningJobEventsQuery = ListFineTuningJobEventsQuery {}) -> FineTuningJobEventsPager {
+    FineTuningJobEventsPager { fineTuningJobId: fineTuningJobId.clone(), query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn FineTuningJobEventsPager.NextPage(mut pager: FineTuningJobEventsPager, config: SdkConfig) -> Option<DataPage<FineTuningJobEvent>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListFineTuningJobEvents(config, pager.fineTuningJobId, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct FineTuningJobCheckpointsPager {
+    priv fineTuningJobId: str
+    priv query: ListFineTuningJobCheckpointsQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateFineTuningJobCheckpoints(fineTuningJobId: str, options: ListFineTuningJobCheckpointsQuery = ListFineTuningJobCheckpointsQuery {}) -> FineTuningJobCheckpointsPager {
+    FineTuningJobCheckpointsPager { fineTuningJobId: fineTuningJobId.clone(), query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn FineTuningJobCheckpointsPager.NextPage(mut pager: FineTuningJobCheckpointsPager, config: SdkConfig) -> Option<DataPage<FineTuningJobCheckpoint>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListFineTuningJobCheckpoints(config, pager.fineTuningJobId, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct CheckpointPermissionsPager {
+    priv fineTunedModelCheckpoint: str
+    priv query: ListCheckpointPermissionsQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateCheckpointPermissions(fineTunedModelCheckpoint: str, options: ListCheckpointPermissionsQuery = ListCheckpointPermissionsQuery {}) -> CheckpointPermissionsPager {
+    CheckpointPermissionsPager { fineTunedModelCheckpoint: fineTunedModelCheckpoint.clone(), query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn CheckpointPermissionsPager.NextPage(mut pager: CheckpointPermissionsPager, config: SdkConfig) -> Option<DataPage<CheckpointPermission>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListCheckpointPermissions(config, pager.fineTunedModelCheckpoint, pager.query)?
+    let candidate: Option<str> = page.lastId.clone()
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct EvalsPager {
+    priv query: ListEvalsQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateEvals(options: ListEvalsQuery = ListEvalsQuery {}) -> EvalsPager {
+    EvalsPager { query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn EvalsPager.NextPage(mut pager: EvalsPager, config: SdkConfig) -> Option<DataPage<Eval>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListEvals(config, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct EvalRunsPager {
+    priv evalId: str
+    priv query: ListEvalRunsQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateEvalRuns(evalId: str, options: ListEvalRunsQuery = ListEvalRunsQuery {}) -> EvalRunsPager {
+    EvalRunsPager { evalId: evalId.clone(), query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn EvalRunsPager.NextPage(mut pager: EvalRunsPager, config: SdkConfig) -> Option<DataPage<EvalRun>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListEvalRuns(config, pager.evalId, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct EvalOutputItemsPager {
+    priv evalId: str
+    priv runId: str
+    priv query: ListEvalOutputItemsQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateEvalOutputItems(evalId: str, runId: str, options: ListEvalOutputItemsQuery = ListEvalOutputItemsQuery {}) -> EvalOutputItemsPager {
+    EvalOutputItemsPager { evalId: evalId.clone(), runId: runId.clone(), query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn EvalOutputItemsPager.NextPage(mut pager: EvalOutputItemsPager, config: SdkConfig) -> Option<DataPage<EvalOutputItem>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListEvalOutputItems(config, pager.evalId, pager.runId, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct VectorStoresPager {
+    priv query: ListVectorStoresQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateVectorStores(options: ListVectorStoresQuery = ListVectorStoresQuery {}) -> VectorStoresPager {
+    VectorStoresPager { query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn VectorStoresPager.NextPage(mut pager: VectorStoresPager, config: SdkConfig) -> Option<DataPage<VectorStore>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListVectorStores(config, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct VectorStoreFilesPager {
+    priv vectorStoreId: str
+    priv query: ListVectorStoreFilesQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateVectorStoreFiles(vectorStoreId: str, options: ListVectorStoreFilesQuery = ListVectorStoreFilesQuery {}) -> VectorStoreFilesPager {
+    VectorStoreFilesPager { vectorStoreId: vectorStoreId.clone(), query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn VectorStoreFilesPager.NextPage(mut pager: VectorStoreFilesPager, config: SdkConfig) -> Option<DataPage<VectorStoreFile>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListVectorStoreFiles(config, pager.vectorStoreId, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}
+
+pub struct VectorStoreFileBatchFilesPager {
+    priv vectorStoreId: str
+    priv batchId: str
+    priv query: ListVectorStoreFileBatchFilesQuery
+    priv cursor: DataCursorState
+}
+
+pub fn PaginateVectorStoreFileBatchFiles(vectorStoreId: str, batchId: str, options: ListVectorStoreFileBatchFilesQuery = ListVectorStoreFileBatchFilesQuery {}) -> VectorStoreFileBatchFilesPager {
+    VectorStoreFileBatchFilesPager { vectorStoreId: vectorStoreId.clone(), batchId: batchId.clone(), query: options.clone(), cursor: DataCursorStart(options.after) }
+}
+
+pub fn VectorStoreFileBatchFilesPager.NextPage(mut pager: VectorStoreFileBatchFilesPager, config: SdkConfig) -> Option<DataPage<VectorStoreFile>> needs { http.Client } fails { SdkError } {
+    if pager.cursor.done { return .None }
+    let page = ListVectorStoreFileBatchFiles(config, pager.vectorStoreId, pager.batchId, pager.query)?
+    let candidate: Option<str> = if page.data.len() == 0 { .None } else { .Some(page.data[page.data.len()-1].id.clone()) }
+    pager.query.after = DataCursorAdvance(mut pager.cursor, page.hasMore, candidate, page.data.len() > 0)?
+    .Some(move page)
+}

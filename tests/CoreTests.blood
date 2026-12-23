@@ -104,3 +104,14 @@ test "SafeHeadersPreserveAuthAndRejectOverrides" {
     assert blocked is .Err(SdkError.InvalidRequest)
     assert injected is .Err(SdkError.InvalidRequest)
 }
+
+test "PollingHeadersAllowOnlyExpectedHints" {
+    let config = SdkConfig { apiKey: "test-token" }
+    let request = BuildHttpRequestWithHeaders(config,http.Method.Get,"/items",[],.Empty,.None,[QueryParam {name:"X-Stainless-Poll-Helper",value:"true"},QueryParam {name:"X-Stainless-Custom-Poll-Interval",value:"1000"}])?
+    assert request.headers.get("X-Stainless-Poll-Helper") == .Some("true")
+    assert request.headers.get("X-Stainless-Custom-Poll-Interval") == .Some("1000")
+    let blocked = try BuildHttpRequestWithHeaders(config,http.Method.Get,"/items",[],.Empty,.None,[QueryParam {name:"X-Stainless-Custom-Poll-Interval",value:"-1"}])
+    let falseFlag = try BuildHttpRequestWithHeaders(config,http.Method.Get,"/items",[],.Empty,.None,[QueryParam {name:"X-Stainless-Poll-Helper",value:"false"}])
+    assert blocked is .Err(SdkError.InvalidRequest)
+    assert falseFlag is .Err(SdkError.InvalidRequest)
+}

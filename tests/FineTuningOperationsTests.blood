@@ -1,0 +1,201 @@
+namespace openai
+
+test "CreateFineTuningJobUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/fine_tuning/jobs" }, 200, r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateFineTuningJobRequest>(r#"{"model":"test-model","training_file":"fixture"}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: FineTuningJob = CreateFineTuningJob(config, input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetFineTuningJobUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/fine_tuning/jobs/demo-id" }, 200, r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: FineTuningJob = GetFineTuningJob(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListFineTuningJobsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/fine_tuning/jobs?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<FineTuningJob> = ListFineTuningJobs(config, ListFineTuningJobsQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "CancelFineTuningJobUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/fine_tuning/jobs/demo-id/cancel" }, 200, r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: FineTuningJob = CancelFineTuningJob(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListFineTuningJobEventsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/fine_tuning/jobs/demo-id/events?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"level":"fixture","message":"fixture","object":"test.object"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<FineTuningJobEvent> = ListFineTuningJobEvents(config, "demo-id", ListFineTuningJobEventsQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "PauseFineTuningJobUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/fine_tuning/jobs/demo-id/pause" }, 200, r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: FineTuningJob = PauseFineTuningJob(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ResumeFineTuningJobUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/fine_tuning/jobs/demo-id/resume" }, 200, r#"{"id":"sample-id","created_at":5,"hyperparameters":{},"model":"test-model","object":"test.object","organization_id":"fixture","result_files":[],"seed":5,"status":"completed","training_file":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: FineTuningJob = ResumeFineTuningJob(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListFineTuningJobCheckpointsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/fine_tuning/jobs/demo-id/checkpoints?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","metrics":{},"object":"test.object","step_number":5}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<FineTuningJobCheckpoint> = ListFineTuningJobCheckpoints(config, "demo-id", ListFineTuningJobCheckpointsQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "CreateCheckpointPermissionsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","project_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateCheckpointPermissionsRequest>(r#"{"project_ids":[]}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<CheckpointPermission> = CreateCheckpointPermissions(config, "demo-id", input)?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetCheckpointPermissionsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions?limit=3" }, 200, r#"{"data":[],"has_more":true,"object":"test.object"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: CheckpointPermissions = GetCheckpointPermissions(config, "demo-id", GetCheckpointPermissionsQuery { limit: .Some(3) })?
+        assert got.data.len() == 0
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListCheckpointPermissionsUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","project_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<CheckpointPermission> = ListCheckpointPermissions(config, "demo-id", ListCheckpointPermissionsQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "DeleteCheckpointPermissionUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Delete, .Url { url: "https://sdk.test/v1/fine_tuning/checkpoints/demo-id/permissions/demo-id" }, 200, r#"{"id":"sample-id","deleted":true,"object":"test.object"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DeletedCheckpointPermission = DeleteCheckpointPermission(config, "demo-id", "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "RunFineTuningGraderUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/fine_tuning/alpha/graders/run" }, 200, r#"{"metadata":{"errors":{"formula_parse_error":true,"invalid_variable_error":true,"other_error":true,"python_grader_runtime_error":true,"python_grader_server_error":true,"sample_parse_error":true,"truncated_observation_error":true,"unresponsive_reward_error":true},"execution_time":0.5,"name":"fixture","scores":{},"type":"fixture"},"reward":0.5,"sub_rewards":{}}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<RunFineTuningGraderRequest>(r#"{"grader":{"type":"test"},"model_sample":"fixture"}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: FineTuningGraderResult = RunFineTuningGrader(config, input)?
+        assert got.reward == 0.5
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "ValidateFineTuningGraderUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/fine_tuning/alpha/graders/validate" }, 200, r#"{}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<ValidateFineTuningGraderRequest>(r#"{"grader":{"type":"test"}}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: FineTuningGraderValidation = ValidateFineTuningGrader(config, input)?
+        assert got.grader.is_none()
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}

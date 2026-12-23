@@ -4,6 +4,20 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.4.0] - 2026-12-24
+
+### Added
+
+- 46 typed Batches, Fine-tuning, Evals and Vector Stores HTTP operations, including jobs/checkpoints/permissions, graders, eval runs/output items, vector files/batches/search, typed query and page metadata.
+- Seven vector file and file-batch create/upload/poll helpers, bounded concurrency and server polling delay hints.
+- Eleven lazy typed pagers with retained filters, continuation cursors, retry-safe state and repeated-cursor protection.
+- Safely allowlisted and validated upstream polling headers.
+
+### Verified
+
+- 151/151 integrated SDK offline tests, 5/5 separate consumer tests, check passed and lint exit 0 (28 upstream-only advisories).
+- No live calls; dynamic heterogeneous fields and other cross-cutting Python SDK conveniences remain partly implemented.
+
 ## [0.3.0] - 2026-12-24
 
 ### Added

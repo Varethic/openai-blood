@@ -69,3 +69,7 @@ and consumer use, see [Responses.md](Responses.md) and [Consumer.md](Consumer.md
 ## Expanded AI interfaces
 
 Response and Chat streaming use the injected client's opened body handle, reading bounded chunks and closing on terminal/error/cancel paths. Structured input and heterogeneous output use typed records and retained JSON values. See [Responses expansion](ResponsesExpanded.md), [Chat streaming](ChatStreaming.md), [Conversations](Conversations.md), [Embeddings](Embeddings.md) and [Moderations](Moderations.md).
+
+## Data and job APIs
+
+[Data resources](DataResources.md) use typed request and response records, shared transport, explicit filters and pages. [Vector workflows](VectorWorkflows.md) combine file upload, polling and bounded task concurrency. [Data pagination](DataPagination.md) gives lazy typed cursor states and guards repeated cursors.

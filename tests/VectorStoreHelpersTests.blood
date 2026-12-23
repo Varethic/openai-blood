@@ -1,0 +1,131 @@
+namespace openai
+
+test "VectorPollHonorsServerHintAndLimitsElapsedTime" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock } {
+        let headers = http.ClientHeaders.new()
+        headers.set("OpenAI-Poll-After-Ms", "7")?
+        let route = http.StubRoute.ok(http.Method.Get, .Exact { path: "/v1/vector_stores/vs/files/file-output" }, 200, move headers, std.bytes.of_str(r#"{"id":"file-output","created_at":1,"last_error":null,"object":"vector_store.file","status":"in_progress","usage_bytes":12,"vector_store_id":"vs"}"#))
+        http.ClientStubCtrl.add_route(route)
+        let result = try { let _ = PollVectorStoreFile(cfg, "vs", "file-output", VectorPollOptions { maxWaitMs: .Some(10) })?; false } catch { VectorPollError.TimedOut => true, other => { let _ = other; false } }
+        assert result
+        assert http.ClientStubCtrl.request_count() == 2
+        assert std.sim.ClockCtrl.sleeps() == 2
+        assert http.ClientStubCtrl.open_body_count() == 0
+        let observed = http.ClientStubCtrl.requests()
+        assert observed[0].headers.get("X-Stainless-Poll-Helper") == .Some("true")
+        assert observed[0].headers.get("X-Stainless-Custom-Poll-Interval") is .None
+    }
+}
+
+test "VectorPollExplicitIntervalOverridesInvalidHint" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock } {
+        let headers = http.ClientHeaders.new()
+        headers.set("openai-poll-after-ms", "invalid")?
+        let route = http.StubRoute.ok(http.Method.Get, .Any, 200, move headers, std.bytes.of_str(r#"{"id":"file-output","created_at":1,"last_error":null,"object":"vector_store.file","status":"in_progress","usage_bytes":12,"vector_store_id":"vs"}"#))
+        http.ClientStubCtrl.add_route(route)
+        let a = try { let _ = PollVectorStoreFile(cfg, "vs", "file-output", VectorPollOptions { pollIntervalMs: .Some(4), maxWaitMs: .Some(6) })?; false } catch { VectorPollError.TimedOut => true, other => { let _ = other; false } }
+        assert a
+        assert http.ClientStubCtrl.request_count() == 2
+        let requests = http.ClientStubCtrl.requests()
+        assert requests[0].headers.get("X-Stainless-Custom-Poll-Interval") == .Some("4")
+        let b = try { let _ = PollVectorStoreFile(cfg, "vs", "file-output")?; false } catch { SdkError.InvalidResponse => true, other => { let _ = other; false } }
+        assert b
+    }
+}
+
+test "VectorHelpersRejectExpiredDeadlineAndBadInput" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock, std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        let a = try { let _ = PollVectorStoreFile(cfg, "vs", "file-output", VectorPollOptions { maxWaitMs: .Some(0) })?; false } catch { VectorPollError.TimedOut => true, other => { let _ = other; false } }
+        assert a
+        let b = try { let _ = UploadAndPollVectorStoreFileBatch(cfg, "vs", [], [], 0)?; false } catch { SdkError.InvalidRequest => true, other => { let _ = other; false } }
+        assert b
+        let c = try { let _ = CreateAndPollVectorStoreFile(cfg, "vs", CreateVectorStoreFileRequest { fileId: "file-output" }, VectorPollOptions { pollIntervalMs: .Some(9_223_372_036_855u64) })?; false } catch { SdkError.InvalidRequest => true, other => { let _ = other; false } }
+        assert c
+        let d = try { let _ = UploadVectorStoreFile(cfg, "..", MediaFile { filename: "x", data: [] })?; false } catch { SdkError.InvalidRequest => true, other => { let _ = other; false } }
+        assert d
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "VectorCreateAndPollReturnsTerminalFileIncludingFailures" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock } {
+        http.ClientStubCtrl.on_post("/v1/vector_stores/vs/files", 200, r#"{"id":"file-output","created_at":1,"last_error":null,"object":"vector_store.file","status":"in_progress","usage_bytes":12,"vector_store_id":"vs"}"#)
+        http.ClientStubCtrl.on_get("/v1/vector_stores/vs/files/file-output", 200, r#"{"id":"file-output","created_at":1,"last_error":null,"object":"vector_store.file","status":"failed","usage_bytes":12,"vector_store_id":"vs"}"#)
+        let attr: Map<str, std.json.Value> = Map.new()
+        attr.insert("label", std.json.Value.parse(r#""fixture""#)?)
+        let file = CreateAndPollVectorStoreFile(cfg, "vs", CreateVectorStoreFileRequest { fileId: "file-output", attributes: .Some(.Some(move attr)) })?
+        assert file.status == "failed"
+        assert http.ClientStubCtrl.request_count() == 2
+        let requests = http.ClientStubCtrl.requests()
+        if requests[0].body is .Json { data } {
+            assert data.contains(r#""attributes":{"label":"fixture"}"#)
+        } else { assert false }
+        assert std.sim.ClockCtrl.sleeps() == 0
+    }
+}
+
+test "VectorUploadUsesFilePurposeThenAttachesAndOptionallyPolls" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock } {
+        http.ClientStubCtrl.on_post("/v1/files", 200, r#"{"id":"file-output","bytes":2,"created_at":1,"object":"file","purpose":"assistants","filename":"sample.txt","status":"processed"}"#)
+        http.ClientStubCtrl.on_post("/v1/vector_stores/vs/files", 200, r#"{"id":"file-output","created_at":1,"last_error":null,"object":"vector_store.file","status":"in_progress","usage_bytes":12,"vector_store_id":"vs"}"#)
+        http.ClientStubCtrl.on_get("/v1/vector_stores/vs/files/file-output", 200, r#"{"id":"file-output","created_at":1,"last_error":null,"object":"vector_store.file","status":"completed","usage_bytes":12,"vector_store_id":"vs"}"#)
+        let a = UploadVectorStoreFile(cfg, "vs", MediaFile { filename: "sample.txt", data: [65u8] })?
+        assert a.status == "in_progress"
+        let b = UploadAndPollVectorStoreFile(cfg, "vs", MediaFile { filename: "sample.txt", data: [65u8] })?
+        assert b.status == "completed"
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 5
+        if requests[0].body is .Bytes { data } {
+            let body = std.text.from_utf8_slice(data.view_of())?
+            assert body.contains("assistants") && body.contains("sample.txt")
+        } else { assert false }
+        if requests[1].body is .Json { data } { assert data.contains(r#""file_id":"file-output""#) } else { assert false }
+    }
+}
+
+test "VectorBatchPollUsesPendingFileCountNotStatus" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock } {
+        http.ClientStubCtrl.on_get("/v1/vector_stores/vs/file_batches/batch", 200, r#"{"id":"batch","created_at":1,"object":"vector_store.files_batch","status":"in_progress","vector_store_id":"vs","file_counts":{"in_progress":0,"completed":0,"cancelled":0,"failed":1,"total":1}}"#)
+        let done = PollVectorStoreFileBatch(cfg, "vs", "batch")?
+        assert done.status == "in_progress" && done.fileCounts.inProgress == 0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/v1/vector_stores/vs/file_batches/batch", 200, r#"{"id":"batch","created_at":1,"object":"vector_store.files_batch","status":"in_progress","vector_store_id":"vs","file_counts":{"in_progress":1,"completed":0,"cancelled":0,"failed":1,"total":1}}"#)
+        let timeout = try { let _ = PollVectorStoreFileBatch(cfg, "vs", "batch", VectorPollOptions { maxWaitMs: .Some(2) })?; false } catch { VectorPollError.TimedOut => true, other => { let _ = other; false } }
+        assert timeout
+        assert std.sim.ClockCtrl.sleeps() == 1
+    }
+}
+
+test "VectorBoundedBulkUploadCombinesExistingIdsAndPollsBatch" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock, std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        http.ClientStubCtrl.on_post("/v1/files", 200, r#"{"id":"file-output","bytes":2,"created_at":1,"object":"file","purpose":"assistants","filename":"sample.txt","status":"processed"}"#)
+        http.ClientStubCtrl.on_post("/v1/vector_stores/vs/file_batches", 200, r#"{"id":"batch","created_at":1,"object":"vector_store.files_batch","status":"in_progress","vector_store_id":"vs","file_counts":{"in_progress":1,"completed":0,"cancelled":0,"failed":1,"total":1}}"#)
+        http.ClientStubCtrl.on_get("/v1/vector_stores/vs/file_batches/batch", 200, r#"{"id":"batch","created_at":1,"object":"vector_store.files_batch","status":"in_progress","vector_store_id":"vs","file_counts":{"in_progress":0,"completed":0,"cancelled":0,"failed":1,"total":1}}"#)
+        let batch = UploadAndPollVectorStoreFileBatch(cfg, "vs", [MediaFile { filename: "a.txt", data: [65u8] }, MediaFile { filename: "b.txt", data: [66u8] }], ["file-existing"], 2)?
+        assert batch.fileCounts.inProgress == 0
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 4
+        if requests[2].body is .Json { data } {
+            assert data.contains(r#""file_ids":["file-existing","file-output","file-output"]"#)
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "VectorBulkUploadFailureDoesNotCreateAnIncompleteBatch" {
+    let cfg = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), std.sim.SimClockStore, std.sim.SimClock, std.tasks.Tasks = std.tasks.Tasks.Deterministic } {
+        http.ClientStubCtrl.on_post("/v1/files", 400, "bad file")
+        let result = try { let _ = UploadAndPollVectorStoreFileBatch(cfg, "vs", [MediaFile { filename: "a.txt", data: [] }])?; false } catch { SdkError.HttpStatus { status: 400 } => true, other => { let _ = other; false } }
+        assert result
+        assert http.ClientStubCtrl.request_count() == 1
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}

@@ -126,8 +126,18 @@ pub fn BuildHttpRequestWithHeaders(config: SdkConfig, method: http.Method, path:
     let request = BuildHttpRequest(config, method, path, query, body, contentType)?
     for header in headers {
         let name = std.text.ascii_lower_str(header.name)
-        if name != "openai-beta" && name != "accept" && name != "idempotency-key" && name != "x-client-request-id" && name != "openai-organization" && name != "openai-project" {
+        if name != "openai-beta" && name != "accept" && name != "idempotency-key" && name != "x-client-request-id" && name != "openai-organization" && name != "openai-project" && name != "x-stainless-poll-helper" && name != "x-stainless-custom-poll-interval" {
             fail .InvalidRequest
+        }
+        if name == "x-stainless-poll-helper" && header.value != "true" { fail .InvalidRequest }
+        if name == "x-stainless-custom-poll-interval" {
+            if header.value.is_empty() { fail .InvalidRequest }
+            for offset in 0..header.value.len() {
+                let byte = header.value.byte(offset)
+                if byte < 48 || byte > 57 { fail .InvalidRequest }
+            }
+            let delay = try { std.num.parse_u64(header.value)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
+            if delay == 0 { fail .InvalidRequest }
         }
         request = try { request.with_header(header.name, header.value)? } catch { e => { let _ = e; fail SdkError.InvalidRequest } }
     }

@@ -1,0 +1,247 @@
+namespace openai
+
+test "CreateVectorStoreUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/vector_stores" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateVectorStoreRequest>(r#"{}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStore = CreateVectorStore(config, input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetVectorStoreUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/vector_stores/demo-id" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStore = GetVectorStore(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "UpdateVectorStoreUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/vector_stores/demo-id" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<UpdateVectorStoreRequest>(r#"{}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStore = UpdateVectorStore(config, "demo-id", input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "ListVectorStoresUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/vector_stores?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"name":"fixture","object":"vector_store","status":"completed","usage_bytes":5}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<VectorStore> = ListVectorStores(config, ListVectorStoresQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "DeleteVectorStoreUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Delete, .Url { url: "https://sdk.test/v1/vector_stores/demo-id" }, 200, r#"{"id":"sample-id","deleted":true,"object":"test.object"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreDeleted = DeleteVectorStore(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "SearchVectorStoreUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/search" }, 200, r#"{"object":"list","data":[{"content":[],"file_id":"fixture","filename":"fixture","score":0.5}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<SearchVectorStoreRequest>(r#"{"query":{"type":"test"}}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<VectorStoreSearchHit> = SearchVectorStore(config, "demo-id", input)?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "CreateVectorStoreFileUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/files" }, 200, r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateVectorStoreFileRequest>(r#"{"file_id":"fixture"}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreFile = CreateVectorStoreFile(config, "demo-id", input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetVectorStoreFileUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone" }, 200, r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreFile = GetVectorStoreFile(config, "demo-id", "file/one")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "UpdateVectorStoreFileUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone" }, 200, r#"{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<UpdateVectorStoreFileRequest>(r#"{"attributes":null}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreFile = UpdateVectorStoreFile(config, "demo-id", "file/one", input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "ListVectorStoreFilesUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/files?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<VectorStoreFile> = ListVectorStoreFiles(config, "demo-id", ListVectorStoreFilesQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "DeleteVectorStoreFileUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Delete, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone" }, 200, r#"{"id":"sample-id","deleted":true,"object":"test.object"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreFileDeleted = DeleteVectorStoreFile(config, "demo-id", "file/one")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "GetVectorStoreFileContentUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/files/file%2Fone/content" }, 200, r#"{"object":"list","data":[{}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<VectorStoreFileContent> = GetVectorStoreFileContent(config, "demo-id", "file/one")?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "CreateVectorStoreFileBatchUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/file_batches" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"object":"test.object","status":"completed","vector_store_id":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateVectorStoreFileBatchRequest>(r#"{}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreFileBatch = CreateVectorStoreFileBatch(config, "demo-id", input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetVectorStoreFileBatchUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/file_batches/demo-id" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"object":"test.object","status":"completed","vector_store_id":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreFileBatch = GetVectorStoreFileBatch(config, "demo-id", "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "CancelVectorStoreFileBatchUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/file_batches/demo-id/cancel" }, 200, r#"{"id":"sample-id","created_at":5,"file_counts":{"cancelled":5,"completed":5,"failed":5,"in_progress":5,"total":5},"object":"test.object","status":"completed","vector_store_id":"fixture"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: VectorStoreFileBatch = CancelVectorStoreFileBatch(config, "demo-id", "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListVectorStoreFileBatchFilesUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/vector_stores/demo-id/file_batches/demo-id/files?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","created_at":5,"object":"test.object","status":"completed","usage_bytes":5,"vector_store_id":"fixture"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<VectorStoreFile> = ListVectorStoreFileBatchFiles(config, "demo-id", "demo-id", ListVectorStoreFileBatchFilesQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.headers.get("OpenAI-Beta") == .Some("assistants=v2")
+        assert sent.body == http.ClientBody.Empty
+    }
+}

@@ -1,0 +1,138 @@
+namespace openai
+
+/// Optional time bound applies to polling only, after uploads/attachments complete.
+/// Durations are whole milliseconds; an omitted interval uses the first server hint or 1s.
+@derive(Copy)
+pub struct VectorPollOptions {
+    pub pollIntervalMs: Option<u64> = .None
+    pub maxWaitMs: Option<u64> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum VectorPollError { TimedOut }
+
+priv fn ValidatePollOptions(options: VectorPollOptions) fails { SdkError } {
+    if options.pollIntervalMs is .Some(ms) {
+        if ms > 9_223_372_036_854u64 { fail .InvalidRequest }
+    }
+    if options.maxWaitMs is .Some(ms) {
+        if ms > 9_223_372_036_854u64 { fail .InvalidRequest }
+    }
+}
+
+priv fn PollRemainingNs(started: u64, options: VectorPollOptions) -> Option<u64> needs { std.sys.Clock } fails { VectorPollError } {
+    if options.maxWaitMs is .Some(ms) {
+        let now = std.sys.Clock.now()
+        let elapsed = if now >= started { now - started } else { 0u64 }
+        let budget = ms * 1_000_000u64
+        if elapsed >= budget { fail .TimedOut }
+        return .Some(budget - elapsed)
+    }
+    .None
+}
+
+priv fn PollDelayMs(response: http.ClientResponse) -> u64 fails { SdkError } {
+    if response.headers.get("openai-poll-after-ms") is .Some(hint) {
+        let value = try { std.num.parse_u64(hint)? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+        if value > 9_223_372_036_854u64 { fail .InvalidResponse }
+        return value
+    }
+    1000u64
+}
+
+priv fn PollSleep(delayMs: u64, started: u64, options: VectorPollOptions) needs { std.sys.Clock } fails { VectorPollError } {
+    let ns = delayMs * 1_000_000u64
+    if PollRemainingNs(started, options)? is .Some(left) {
+        if left < ns { ns = left }
+    }
+    std.sys.Clock.sleep(std.time.Duration { ns: ns.to_i64() })
+}
+
+priv fn FetchVectorPoll(config: SdkConfig, path: str, options: VectorPollOptions) -> http.ClientResponse needs { http.Client } fails { SdkError } {
+    let headers: Vec<QueryParam> = [QueryParam { name: "OpenAI-Beta", value: "assistants=v2" }, QueryParam { name: "X-Stainless-Poll-Helper", value: "true" }]
+    if options.pollIntervalMs is .Some(ms) { headers.push(QueryParam { name: "X-Stainless-Custom-Poll-Interval", value: "$ms" }) }
+    RequestRawWithHeaders(config, http.Method.Get, path, [], .Empty, .None, headers)?
+}
+
+pub fn PollVectorStoreFile(config: SdkConfig, vectorStoreId: str, fileId: str, options: VectorPollOptions = VectorPollOptions {}) -> VectorStoreFile needs { http.Client, std.sys.Clock } fails { SdkError, VectorPollError } {
+    ValidatePollOptions(options)?
+    let store = EncodePathSegment(vectorStoreId)?
+    let id = EncodePathSegment(fileId)?
+    let path = "/vector_stores/$store/files/$id"
+    let started = std.sys.Clock.now()
+    let delay = options.pollIntervalMs
+    loop {
+        let _ = PollRemainingNs(started, options)?
+        let response = FetchVectorPoll(config, path, options)?
+        let file: VectorStoreFile = try { response.json<VectorStoreFile>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+        if file.status != "in_progress" { return file }
+        if delay is .None { delay = .Some(PollDelayMs(response)?) }
+        PollSleep(delay ?? 1000u64, started, options)?
+    }
+}
+
+pub fn CreateAndPollVectorStoreFile(config: SdkConfig, vectorStoreId: str, request: CreateVectorStoreFileRequest, options: VectorPollOptions = VectorPollOptions {}) -> VectorStoreFile needs { http.Client, std.sys.Clock } fails { SdkError, VectorPollError } {
+    ValidatePollOptions(options)?
+    let _ = CreateVectorStoreFile(config, vectorStoreId, request)?
+    PollVectorStoreFile(config, vectorStoreId, request.fileId, options)?
+}
+
+pub fn UploadVectorStoreFile(config: SdkConfig, vectorStoreId: str, move file: MediaFile, chunkingStrategy: Option<std.json.Value> = .None) -> VectorStoreFile needs { http.Client } fails { SdkError } {
+    let _ = EncodePathSegment(vectorStoreId)?
+    let uploaded = CreateFile(config, move file, "assistants")?
+    CreateVectorStoreFile(config, vectorStoreId, CreateVectorStoreFileRequest { fileId: uploaded.id, chunkingStrategy: chunkingStrategy.clone() })?
+}
+
+pub fn UploadAndPollVectorStoreFile(config: SdkConfig, vectorStoreId: str, move file: MediaFile, attributes: Option<Option<Map<str, std.json.Value>>> = .None, chunkingStrategy: Option<std.json.Value> = .None, options: VectorPollOptions = VectorPollOptions {}) -> VectorStoreFile needs { http.Client, std.sys.Clock } fails { SdkError, VectorPollError } {
+    ValidatePollOptions(options)?
+    let _ = EncodePathSegment(vectorStoreId)?
+    let uploaded = CreateFile(config, move file, "assistants")?
+    let request = CreateVectorStoreFileRequest { fileId: uploaded.id, attributes: attributes.clone(), chunkingStrategy: chunkingStrategy.clone() }
+    CreateAndPollVectorStoreFile(config, vectorStoreId, request, options)?
+}
+
+pub fn PollVectorStoreFileBatch(config: SdkConfig, vectorStoreId: str, batchId: str, options: VectorPollOptions = VectorPollOptions {}) -> VectorStoreFileBatch needs { http.Client, std.sys.Clock } fails { SdkError, VectorPollError } {
+    ValidatePollOptions(options)?
+    let store = EncodePathSegment(vectorStoreId)?
+    let id = EncodePathSegment(batchId)?
+    let path = "/vector_stores/$store/file_batches/$id"
+    let started = std.sys.Clock.now()
+    let delay = options.pollIntervalMs
+    loop {
+        let _ = PollRemainingNs(started, options)?
+        let response = FetchVectorPoll(config, path, options)?
+        let batch: VectorStoreFileBatch = try { response.json<VectorStoreFileBatch>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+        if batch.fileCounts.inProgress <= 0 { return batch }
+        if delay is .None { delay = .Some(PollDelayMs(response)?) }
+        PollSleep(delay ?? 1000u64, started, options)?
+    }
+}
+
+pub fn CreateAndPollVectorStoreFileBatch(config: SdkConfig, vectorStoreId: str, request: CreateVectorStoreFileBatchRequest, options: VectorPollOptions = VectorPollOptions {}) -> VectorStoreFileBatch needs { http.Client, std.sys.Clock } fails { SdkError, VectorPollError } {
+    ValidatePollOptions(options)?
+    let batch = CreateVectorStoreFileBatch(config, vectorStoreId, request)?
+    PollVectorStoreFileBatch(config, vectorStoreId, batch.id, options)?
+}
+
+/// Upload bounded groups in parallel. Never create the batch when any upload fails.
+pub fn UploadAndPollVectorStoreFileBatch(config: SdkConfig, vectorStoreId: str, files: Vec<MediaFile>, fileIds: Vec<str> = [], maxConcurrency: u64 = 5, chunkingStrategy: Option<std.json.Value> = .None, options: VectorPollOptions = VectorPollOptions {}) -> VectorStoreFileBatch needs { http.Client, std.sys.Clock, std.tasks.Tasks } fails { SdkError, VectorPollError } {
+    ValidatePollOptions(options)?
+    let _ = EncodePathSegment(vectorStoreId)?
+    if maxConcurrency == 0 { fail SdkError.InvalidRequest }
+    let ids = fileIds.clone()
+    let uploads: Vec<Result<str, SdkError>> = std.tasks.for_n_bounded<Result<str, SdkError>>(files.len(), maxConcurrency, |i: u64| {
+        let file = MediaFile { filename: files[i].filename.clone(), data: files[i].data.clone(), contentType: files[i].contentType.clone() }
+        try {
+            let uploaded = CreateFile(config, move file, "assistants")?
+            uploaded.id
+        }
+    })
+    for result in uploads {
+        match result {
+            .Ok(id) => ids.push(id.clone()),
+            .Err(error) => fail error,
+        }
+    }
+    let request = CreateVectorStoreFileBatchRequest { fileIds: .Some(move ids), chunkingStrategy: chunkingStrategy.clone() }
+    CreateAndPollVectorStoreFileBatch(config, vectorStoreId, request, options)?
+}

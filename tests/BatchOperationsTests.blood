@@ -1,0 +1,58 @@
+namespace openai
+
+test "CreateBatchUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/batches" }, 200, r#"{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    let input = std.json.decode<CreateBatchRequest>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"fixture"}"#)?
+    provide { http.Client.Stub(move stub) } {
+        let got: Batch = CreateBatch(config, input)?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Json { data: std.json.encode(input) }
+    }
+}
+
+test "GetBatchUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/batches/demo-id" }, 200, r#"{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: Batch = GetBatch(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "ListBatchesUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Get, .Url { url: "https://sdk.test/v1/batches?limit=3" }, 200, r#"{"object":"list","data":[{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}],"has_more":false,"last_id":"sample-id"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: DataPage<Batch> = ListBatches(config, ListBatchesQuery { limit: .Some(3) })?
+        assert got.data.len() == 1
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
+
+test "CancelBatchUsesPinnedRoute" {
+    let config = SdkConfig { apiKey: "offline", baseUrl: "https://sdk.test/v1" }
+    let route = http.StubRoute.text(http.Method.Post, .Url { url: "https://sdk.test/v1/batches/demo-id/cancel" }, 200, r#"{"id":"sample-id","completion_window":"24h","created_at":5,"endpoint":"/v1/responses","input_file_id":"fixture","object":"batch","status":"completed"}"#)
+    let stub = http.ClientStubConfig.empty().with_route(move route)
+    provide { http.Client.Stub(move stub) } {
+        let got: Batch = CancelBatch(config, "demo-id")?
+        assert got.id == "sample-id"
+        assert http.ClientStubCtrl.request_count() == 1
+        let sent = http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("Authorization") == .Some("Bearer offline")
+        assert sent.body == http.ClientBody.Empty
+    }
+}
