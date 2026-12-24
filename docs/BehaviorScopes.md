@@ -107,4 +107,15 @@ unverified, and 1,097 not reviewed. Generated component:
 Whole inventory: 3,981/6,404 = 62.164272%. The prior v0.20 snapshot above
 is historical and unchanged. This is not estimated functionality.
 
+The v0.22 snapshot retains the same pinned IDs, scope classifications
+and 18 independently justified N/A. All 3,793 generated-resource
+definitions now have complete verified native-alternate evidence.
+**4,069/6,060 = 67.145215%** SDK-facing whole-definition floor, strict
+6/6,060 = 0.099010%; 492 partial, 306 missing, 127 reviewed unverified
+and 1,066 not reviewed. Optimistic non-missing ceiling 94.950495%.
+Complete pinned inventory floor 4,069/6,404 = 63.538413%, with 5,138/6,422
+reviewed. The previous v0.20 and v0.21 checkpoints above are historical.
+The generated stratum result is not an exhaustive percentage of all
+possible runtime behavior, SDK functionality or live-provider usage.
+
 Run the checker on the current committed ledger for the latest counts.

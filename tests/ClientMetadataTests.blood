@@ -104,3 +104,31 @@ test "MalformedHttpsAuthorityIsRejectedBeforeDispatch" {
         assert http.ClientStubCtrl.request_count() == 0
     }
 }
+
+test "CustomProtectedHeaderUnderscoreAliasesAreBlockedWithoutRenamingOrdinaryHeadersAndRedactedFromMetadata" {
+    let blocked=["Authorization","Proxy_Authorization","Api_Key","X_API_Key","OpenAI_API_Key","OpenAI_Admin_Key","X_AMZ_Security_Token","Set_Cookie","Content_Length","X_Forwarded_Host"]
+    let cfg=SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1",allowCustomHeaders:true}
+    let op=PreparedRequest<ParsedMetadataFixture> {method:.Get,path:"/models"}
+    let responseHeaders=http.ClientHeaders.new()
+    for name in blocked {
+        responseHeaders.set(name,"synthetic-echo")?
+        let callHeader:Vec<QueryParam>=[QueryParam {name:name.clone(),value:"synthetic-blocked"}]
+        assert (try BuildHttpRequestWithHeaders(cfg,.Get,"/models",[],.Empty,.None,callHeader)) is .Err(SdkError.InvalidRequest)
+        let configured=cfg.clone();configured.defaultHeaders=callHeader
+        assert (try BuildGetRequest(configured,"/models")) is .Err(SdkError.InvalidConfig)
+    }
+    responseHeaders.append("X_Custom_Trace","one")?
+    responseHeaders.append("X_Custom_Trace","two")?
+    let metadata=MakeResponseMetadata(200,responseHeaders)
+    for name in ["Authorization","Proxy_Authorization","Api_Key","X_API_Key","OpenAI_API_Key","OpenAI_Admin_Key","X_AMZ_Security_Token","Set_Cookie"] {
+        assert metadata.Header(name).is_none()
+    }
+    assert metadata.headers.get_all("X_Custom_Trace")==["one","two"]
+    let request=BuildHttpRequestWithHeaders(cfg,.Get,"/models",[],.Empty,.None,[QueryParam {name:"X_Custom_Trace",value:"keep-exact"}])?
+    assert request.headers.get("X_Custom_Trace")==.Some("keep-exact") && request.headers.get("X-Custom-Trace").is_none()
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Any,200,responseHeaders,std.bytes.of_str(r#"{"id":"synthetic"}"#))))} {
+        let result=op.SendParsed(cfg)?
+        assert result.value.id=="synthetic" && result.metadata.Header("Api_Key").is_none() && result.metadata.headers.get_all("X_Custom_Trace")==["one","two"]
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

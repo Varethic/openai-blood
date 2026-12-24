@@ -1,0 +1,18 @@
+namespace openai
+
+@derive(std.Json,std.Eq)
+pub struct SdkPathParameterDiagnostic {
+    pub parameter:str
+    pub message:str
+}
+pub enum SdkPathPlanFailure {
+    Missing { diagnostic:SdkPathParameterDiagnostic },
+    Plan { error:SdkError },
+}
+
+// Generated callers supply the actual pinned parameter name; no nonempty path value enters the issue.
+priv fn RequireSdkPathParameter(parameter:str,value:str) fails {SdkPathPlanFailure} {
+    if value.is_empty() {
+        fail .Missing {diagnostic:SdkPathParameterDiagnostic {parameter:parameter.clone(),message:"Expected a non-empty value for `$parameter` but received ''"}}
+    }
+}

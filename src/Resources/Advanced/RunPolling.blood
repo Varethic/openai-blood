@@ -24,22 +24,28 @@ pub fn IsTerminalRunStatus(status: AdvBetaThreadsRunStatus) -> bool {
 pub fn BetaThreadsRunsPoll(config: SdkConfig, threadId: str, runId: str, options: AssistantPollOptions) -> AdvBetaThreadsRun
     needs { http.Client, std.sys.Clock } fails { AssistantPollError } {
     ValidateAssistantPollOptions(options)?
+    let interval=options.intervalMs
+    let helperHeaders:Vec<QueryParam>=[QueryParam {name:"X-Stainless-Poll-Helper",value:"true"}]
+    // Existing native zero interval remains permitted for a bounded local
+    // no-wait loop. The shared header contract requires a positive value.
+    if options.intervalMs is .Some(n) && n>0 {
+        helperHeaders.push(QueryParam {name:"X-Stainless-Custom-Poll-Interval",value:"$n"})
+    }
     for attempt in 0..options.maxAttempts {
-        let raw = try { PrepareBetaThreadsRunsRetrieve(config, threadId, runId)?.Raw()? } catch { err => fail AssistantPollError.Sdk { error: err } }
+        let raw = try { PrepareBetaThreadsRunsRetrieve(config, threadId, runId)?.WithHeaders(helperHeaders).Raw()? } catch { err => fail AssistantPollError.Sdk { error: err } }
         let run = try {
             let data = try { raw.text()? } catch { _ => fail SdkError.InvalidResponse }
             DecodeAdvancedJson<AdvBetaThreadsRun>(data)?
         } catch { err => fail AssistantPollError.Sdk { error: err } }
         if IsTerminalRunStatus(run.status) { return run }
         if attempt + 1 == options.maxAttempts { break }
-        let interval = match options.intervalMs {
-            .Some(n) => n,
-            .None => {
-                let suggested = raw.headers.get("openai-poll-after-ms")
-                if suggested is .Some(txt) { std.num.parse_u64(txt) ?? 1000 } else { 1000 }
-            },
+        if interval.is_none() {
+            let suggested=raw.headers.get("openai-poll-after-ms")
+            interval=.Some(if suggested is .Some(txt) {std.num.parse_u64(txt) ?? 1000} else {1000})
         }
-        let capped = std.num.min<u64>(interval, options.maxIntervalMs)
+        // Pin the first chosen delay for this polling operation, including
+        // fallback, rather than honoring a changing later response header.
+        let capped = std.num.min<u64>(interval ?? 1000, options.maxIntervalMs)
         std.sys.Clock.sleep(std.time.Duration { ns: capped.to_i64() * 1_000_000i64 })
     }
     fail .AttemptsExceeded { attempts: options.maxAttempts }

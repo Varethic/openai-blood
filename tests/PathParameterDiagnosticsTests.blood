@@ -1,0 +1,28 @@
+namespace openai
+
+test "DetailedPathCheckedValidPlansRetainWireAndNoticeAndUnderlyingPlanFailures" {
+    let config=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+    let advanced=PrepareBetaThreadsRunsRetrievePathChecked(config,"thread","run")?
+    let .Some(notice)=advanced.DeprecationNotice() else {assert false;return}
+    assert notice.operation=="client.beta.threads.runs.retrieve"
+    let response=PrepareNativeResponseDeletePathChecked("resp")?
+    let media=PrepareRetrieveFilePathChecked("file")?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sys.Clock.Live} {
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Target {target:"/v1/threads/thread/runs/run"},200,"{}"))
+        assert advanced.Raw()?.status==200
+        assert http.ClientStubCtrl.requests()[0].headers.get("OpenAI-Beta")==.Some("assistants=v2")
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Delete,.Target {target:"/v1/responses/resp"},204,""))
+        let client=NewSdkClient(config)?
+        client.SendDiscard(response)?
+        assert http.ClientStubCtrl.requests()[1].headers.get("Accept")==.Some("*/*")
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Target {target:"/v1/files/file"},200,"{}"))
+        assert SendMediaCall(config,media)?.status==200
+        assert http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+    let first=try PrepareNativeConversationDeleteItemPathChecked("","")
+    if first is .Err(.Missing {diagnostic}) {assert diagnostic.parameter=="conversation_id" && diagnostic.message=="Expected a non-empty value for `conversation_id` but received ''"} else {assert false}
+    let other=try PrepareNativeResponseDeletePathChecked(" ")
+    assert other is .Err(.Plan {error:SdkError.InvalidRequest})
+}

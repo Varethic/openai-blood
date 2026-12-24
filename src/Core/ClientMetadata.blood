@@ -29,8 +29,11 @@ pub struct ParsedResponse<T> {
 
 priv fn RedactedResponseHeaders(headers: http.ClientHeaders) -> http.ClientHeaders {
     let safe = headers.clone()
-    for name in ["authorization","proxy-authorization","api-key","x-api-key","openai-api-key","openai-admin-key","x-amz-security-token","cookie","set-cookie"] {
-        safe.remove(name)
+    for entry in headers.entries() {
+        let name=ProtectedSdkHeaderName(entry.name)
+        for blocked in ["authorization","proxy-authorization","api-key","x-api-key","openai-api-key","openai-admin-key","x-amz-security-token","cookie","set-cookie"] {
+            if name==blocked {safe.remove(entry.name);break}
+        }
     }
     safe
 }

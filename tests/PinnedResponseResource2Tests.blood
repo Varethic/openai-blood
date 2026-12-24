@@ -119,6 +119,8 @@ test "PinnedBetaTestResponsesTestStreamingResponseRetrieveOverload1" {
 
 priv fn RunPinnedBetaTestResponsesTestPathParamsRetrieveOverload1() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
     let params0=std.json.decode<ResponseTypedBetaResponseRetrieveParamsNonStreaming>(r##"{}"##) ?? fail SdkError.InvalidRequest
+    let detailed0=try PrepareNativeBetaResponseRetrievePathChecked("",params0)
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="response_id" || issue0.message!="Expected a non-empty value for `response_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeBetaResponseRetrieve("",params0)
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0

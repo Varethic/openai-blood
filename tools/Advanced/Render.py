@@ -1,5 +1,6 @@
 import ast, collections, functools, hashlib, json, pathlib, re, sys, html, keyword
 from DeprecationSource import RuntimeNotice
+from PathDiagnosticSource import GuardOrder
 from dataclasses import dataclass
 from typing import Optional
 # Internal renderer, invoked by Regenerate.py; reads upstream AST without importing it.
@@ -118,6 +119,7 @@ def fixture(t):
     return nested.fixture(t)
 source_classes=[]
 notice_rows=[]
+path_checked=[]
 for spec,g,src,op,params,resp in ops:
     verb,path=spec.split(' ',1); src=src.removeprefix('./'); bg=basegroup(g)
     fn=origin(g,op); fields=[]; bodyfields=[]; qkeys=[]; pkeys=re.findall(r'\{(\w+)\}',path)
@@ -220,6 +222,11 @@ for spec,g,src,op,params,resp in ops:
     cv='config.AsSdkConfig()' if admin else 'config.clone()'
     mk='    AdvancedCall { config: '+cv+', verb: .'+verb.title()+', relativePath: '+quote(pathstr)+', query: '+('query.clone()' if q=='query' else '[]')+', payload: '+b+', mediaType: '+('mediaType' if multipart else '.None')+', headers: '+headerexpr+(', deprecatedOperation: .Some(.'+fn+')' if notice is not None else '')+' }'
     wrappers[bg].append('pub fn '+prepare+'('+', '.join(args)+') -> AdvancedCall fails { SdkError } {\n'+'\n'.join(before+[mk])+'\n}')
+    if pkeys:
+        guard=GuardOrder((root/src).read_text(),op,tuple(pkeys))
+        checks=['    RequireSdkPathParameter('+quote(key)+','+camel(key)+')?' for key in guard]
+        checks.append('    try {'+prepare+'('+', '.join(sourceNames)+')?} catch {error=>fail SdkPathPlanFailure.Plan {error}}')
+        path_checked.append('pub fn '+prepare+'PathChecked('+', '.join(args)+') -> AdvancedCall fails {SdkPathPlanFailure} {\n'+'\n'.join(checks)+'\n}')
     flow=[]
     if supportsStream and body:
         assert optional["stream"] and any(f.key=="stream" for f in body)
@@ -271,6 +278,8 @@ notice_lines += ['    }','}','','/// Explicit preflight lookup; works even when 
 notice_lines += ['        '+quote(op)+'=>.Some(.'+b+'),' for b,op,_ in notice_rows]
 notice_lines += ['        _=>.None,','    }','    if binding is .Some(value){return .Some(value.Notice())}','    .None','}','','pub fn AdvancedCall.DeprecationNotice(call:AdvancedCall)->Option<AdvancedDeprecationNotice> {','    if call.deprecatedOperation is .Some(operation){return .Some(operation.Notice())}','    .None','}']
 wr(pathlib.Path('src/Resources/Advanced/Deprecations.blood'),'\n'.join(notice_lines))
+assert len(path_checked)==233
+wr(pathlib.Path('src/Resources/Advanced/PathDiagnostics.blood'),'namespace openai\n\n'+'\n\n'.join(path_checked))
 # A single package provides root namespace symbols from every resource.
 for bg in wrappers:
     if schemas[bg]:wr(pathlib.Path('src/Models/Advanced')/(bg+'.blood'),'namespace openai\n\n'+'\n\n'.join(schemas[bg]))

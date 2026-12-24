@@ -210,14 +210,19 @@ test "WorkloadIssuerAllPinnedNonBearerTokenTypesFailBeforeCachingAndDispatch" {
         r#"{"access_token":"trusted-token","expires_in":3600,"token_type":null}"#,
         r#"{"access_token":"trusted-token","expires_in":3600,"token_type":42}"#,
     ] {
+        let rejected=try openai.DecodeWorkloadExchangeDetailed(IssuerReply(payload))
+        assert rejected is .Err(.InvalidBearerTokenType)
+        let diagnostic=openai.WorkloadExchangeDecodeFailure.InvalidBearerTokenType
+        assert "$diagnostic".contains("Bearer token type")
         let settings=IssuerIdentity()
         settings.exchangeMaxRetries=0
         let client=openai.NewWorkloadIdentityClient(settings)?
         let steps:Vec<IssuerStep>=[IssuerStep {body:payload.clone()},IssuerStep {}]
         let route=http.StubRoute.text(.Get,.Any,200,r#"{"object":"list","data":[]}"#)
         provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route.clone())),std.sim.SimClockStore,std.sim.SimClock,IssuerSequence(steps.clone()),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
-            assert (try client.Send(openai.PrepareListModels())) is .Err(_)
-            assert IssuerFixtureCtrl.requests().len()==1 && http.ClientStubCtrl.request_count()==0
+            assert (try client.Send(openai.PrepareListModels())) is .Err(.InvalidConfig)
+            let exchange=IssuerFixtureCtrl.requests()
+            assert exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
             // A valid second issuer response must be fetched; no invalid token was cached.
             assert client.Send(openai.PrepareListModels())?.data.is_empty()
             assert IssuerFixtureCtrl.requests().len()==2 && http.ClientStubCtrl.request_count()==1
@@ -225,7 +230,8 @@ test "WorkloadIssuerAllPinnedNonBearerTokenTypesFailBeforeCachingAndDispatch" {
         provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence(move steps),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,client.Origin())} {
             let tasks:Vec<openai.SdkProviderTask<openai.ModelList>>=[openai.SdkProviderTask<openai.ModelList> {operation:openai.PrepareListModels()}]
             let failed=openai.RunSdkProviderTasks(client,tasks)?
-            assert failed[0] is .Failed(_) && IssuerFixtureCtrl.requests().len()==1 && http.ClientStubCtrl.request_count()==0
+            let exchange=IssuerFixtureCtrl.requests()
+            assert failed[0] is .Failed(.InvalidConfig) && exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
             let good=openai.RunSdkProviderTasks(client,tasks)?
             assert good[0] is .Succeeded(value) && value.data.is_empty() && IssuerFixtureCtrl.requests().len()==2 && http.ClientStubCtrl.request_count()==1
         }
@@ -245,14 +251,19 @@ test "WorkloadIssuerAllPinnedUnsafeAccessTokensFailBeforeCachingAndDispatch" {
         r#"{"access_token":"trusted,token","expires_in":3600}"#,
         r#"{"access_token":"trusted=token","expires_in":3600}"#,
     ] {
+        let rejected=try openai.DecodeWorkloadExchangeDetailed(IssuerReply(payload))
+        assert rejected is .Err(.InvalidBearerAccessToken)
+        let diagnostic=openai.WorkloadExchangeDecodeFailure.InvalidBearerAccessToken
+        assert "$diagnostic".contains("valid Bearer access_token")
         let settings=IssuerIdentity()
         settings.exchangeMaxRetries=0
         let client=openai.NewWorkloadIdentityClient(settings)?
         let steps:Vec<IssuerStep>=[IssuerStep {body:payload.clone()},IssuerStep {}]
         let route=http.StubRoute.text(.Get,.Any,200,r#"{"object":"list","data":[]}"#)
         provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route.clone())),std.sim.SimClockStore,std.sim.SimClock,IssuerSequence(steps.clone()),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
-            assert (try client.Send(openai.PrepareListModels())) is .Err(_)
-            assert IssuerFixtureCtrl.requests().len()==1 && http.ClientStubCtrl.request_count()==0
+            assert (try client.Send(openai.PrepareListModels())) is .Err(.InvalidConfig)
+            let exchange=IssuerFixtureCtrl.requests()
+            assert exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
             // A valid second issuer response must be fetched; no invalid token was cached.
             assert client.Send(openai.PrepareListModels())?.data.is_empty()
             assert IssuerFixtureCtrl.requests().len()==2 && http.ClientStubCtrl.request_count()==1
@@ -260,7 +271,8 @@ test "WorkloadIssuerAllPinnedUnsafeAccessTokensFailBeforeCachingAndDispatch" {
         provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence(move steps),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,client.Origin())} {
             let tasks:Vec<openai.SdkProviderTask<openai.ModelList>>=[openai.SdkProviderTask<openai.ModelList> {operation:openai.PrepareListModels()}]
             let failed=openai.RunSdkProviderTasks(client,tasks)?
-            assert failed[0] is .Failed(_) && IssuerFixtureCtrl.requests().len()==1 && http.ClientStubCtrl.request_count()==0
+            let exchange=IssuerFixtureCtrl.requests()
+            assert failed[0] is .Failed(.InvalidConfig) && exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
             let good=openai.RunSdkProviderTasks(client,tasks)?
             assert good[0] is .Succeeded(value) && value.data.is_empty() && IssuerFixtureCtrl.requests().len()==2 && http.ClientStubCtrl.request_count()==1
         }
@@ -275,14 +287,21 @@ test "WorkloadIssuerAllPinnedBearerTokenTypeSpellingsAuthorizeRealMockApi" {
         let step=IssuerStep {body:"{\"access_token\":\"safe.jwt_token~+/==\",\"expires_in\":3600,\"token_type\":\"$label\"}"}
         let route=http.StubRoute.text(.Get,.Any,200,r#"{"object":"list","data":[]}"#)
         provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route.clone())),std.sim.SimClockStore,std.sim.SimClock,IssuerSequence([step.clone()]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
-            assert client.Send(openai.PrepareListModels())?.data.is_empty()
-            assert IssuerFixtureCtrl.requests().len()==1 && http.ClientStubCtrl.requests()[0].headers.get("Authorization")==.Some("Bearer safe.jwt_token~+/==")
+            let result=client.Send(openai.PrepareListModels())?
+            assert result.objectType=="list" && result.data.is_empty()
+            let exchange=IssuerFixtureCtrl.requests()
+            let requests=http.ClientStubCtrl.requests()
+            assert exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && exchange[0].headers.get("Authorization").is_none()
+            assert requests.len()==1 && requests[0].url=="https://mtls.api.openai.com/v1/models" && requests[0].headers.get("Authorization")==.Some("Bearer safe.jwt_token~+/==") && http.ClientStubCtrl.open_body_count()==0
         }
         provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence([step.clone()]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,client.Origin())} {
             let tasks:Vec<openai.SdkProviderTask<openai.ModelList>>=[openai.SdkProviderTask<openai.ModelList> {operation:openai.PrepareListModels()}]
             let outcomes=openai.RunSdkProviderTasks(client,tasks)?
-            assert outcomes[0] is .Succeeded(model) && model.data.is_empty()
-            assert IssuerFixtureCtrl.requests().len()==1 && http.ClientStubCtrl.requests()[0].headers.get("Authorization")==.Some("Bearer safe.jwt_token~+/==")
+            assert outcomes[0] is .Succeeded(model) && model.objectType=="list" && model.data.is_empty()
+            let exchange=IssuerFixtureCtrl.requests()
+            let requests=http.ClientStubCtrl.requests()
+            assert exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && exchange[0].headers.get("Authorization").is_none()
+            assert requests.len()==1 && requests[0].url=="https://mtls.api.openai.com/v1/models" && requests[0].headers.get("Authorization")==.Some("Bearer safe.jwt_token~+/==") && http.ClientStubCtrl.open_body_count()==0
         }
     }
 }
@@ -311,5 +330,121 @@ test "WorkloadIssuerAdminScopeUsesOnlyExplicitAdminAndNeverRefreshesBearer" {
     provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,401,"{}"))),std.sim.SimClockStore,std.sim.SimClock,IssuerSequence([IssuerStep {}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings.clone(),origin),openai.ScopedWorkloadAdminProvider(.Some("fixture-admin"),origin)} {
         assert (try client.Send(op,.Admin)) is .Err(.Status {error}) && error.statusCode==401
         assert IssuerFixtureCtrl.requests().is_empty() && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn PinnedX509HeaderSpellings()->Vec<str> {
+    ["api-key","API-Key","api_key","API_KEY","X-API-Key","x-aPi-kEy","x_api_key","X_API_KEY","X_ApI-Key","x-aPi_keY","Proxy-Authorization","proxy-authorization","proxy_authorization","PROXY_AUTHORIZATION"]
+}
+
+priv fn AllPinnedX509DefaultHeaderAliasesRejected()->bool {
+    let settings=IssuerIdentity()
+    settings.exchangeMaxRetries=0
+    for header in PinnedX509HeaderSpellings() {
+        let rows:Vec<openai.QueryParam>=[openai.QueryParam {name:header.clone(),value:"synthetic-forbidden"}]
+        assert (try openai.NewWorkloadIdentityClient(settings,openai.SdkClientOptions {defaultHeaders:rows.clone(),allowCustomHeaders:.Some(true)})) is .Err(.InvalidConfig)
+        assert (try openai.NewWorkloadIdentityClient(settings,openai.SdkClientOptions {setDefaultHeaders:.Some(rows),allowCustomHeaders:.Some(true)})) is .Err(.InvalidConfig)
+    }
+    true
+}
+
+test "PinnedX509TargetCredentialHeaderAliasesRejectBothClientAndPerCallBeforeExchangeDirectAndTask" {
+    let settings=IssuerIdentity()
+    settings.exchangeMaxRetries=0
+    let client=openai.NewWorkloadIdentityClient(settings,openai.SdkClientOptions {allowCustomHeaders:.Some(true)})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence([IssuerStep {}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,client.Origin())} {
+        assert AllPinnedX509DefaultHeaderAliasesRejected()
+        let defaultCases=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool{AllPinnedX509DefaultHeaderAliasesRejected()})
+        assert defaultCases==[true]
+        for header in PinnedX509HeaderSpellings() {
+            let options=openai.SdkCallOptions {request:openai.RequestOptions {headers:[openai.QueryParam {name:header.clone(),value:"synthetic-forbidden"}]}}
+            let op=openai.PrepareListModels()
+            assert (try client.Send(op,.Bearer,options)) is .Err(.InvalidRequest)
+            let tasks:Vec<openai.SdkProviderTask<openai.ModelList>>=[openai.SdkProviderTask<openai.ModelList> {operation:op,options}]
+            let outcomes=openai.RunSdkProviderTasks(client,tasks)?
+            assert outcomes.len()==1 && outcomes[0] is .Failed(.InvalidRequest)
+            assert IssuerFixtureCtrl.requests().is_empty() && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "PinnedX509SupportedAdminCredentialSeparateFromBearerAndRejectForeignAbsoluteTarget" {
+    let settings=IssuerIdentity()
+    settings.exchangeMaxRetries=0
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    let origin=client.Origin()
+    let routes=[http.StubRoute.text(.Get,.Url {url:"https://mtls.api.openai.com/v1/models"},200,r#"{"object":"list","data":[]}"#),http.StubRoute.text(.Get,.Url {url:"https://mtls.api.openai.com/v1/organization/projects"},200,r#"{"object":"list","data":[]}"#)]
+    let config=http.ClientStubConfig.empty().with_route(routes[0].clone()).with_route(routes[1].clone())
+    let modelOp=openai.PrepareListModels()
+    let adminOp=openai.PreparedRequest<openai.ModelList> {method:.Get,path:"/organization/projects"}
+    let foreign=openai.PreparedRequest<openai.ModelList> {method:.Get,path:"https://attacker.invalid/organization/projects"}
+    provide {http.Client.Stub(config.clone()),std.sim.SimClockStore,std.sim.SimClock,IssuerSequence([IssuerStep {body:r#"{"access_token":"trusted-token","expires_in":3600}"#}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings.clone(),origin),openai.ScopedWorkloadAdminProvider(.Some("synthetic-admin"),origin)} {
+        assert client.Send(modelOp)?.objectType=="list"
+        assert client.Send(adminOp,.Admin)?.objectType=="list"
+        assert (try client.Send(foreign,.Admin)) is .Err(.InvalidRequest)
+        let exchange=IssuerFixtureCtrl.requests()
+        let requests=http.ClientStubCtrl.requests()
+        assert exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && exchange[0].headers.get("Authorization").is_none()
+        assert requests.len()==2 && requests[0].headers.get("Authorization")==.Some("Bearer trusted-token") && requests[1].headers.get("Authorization")==.Some("Bearer synthetic-admin")
+        assert requests[0].url=="https://mtls.api.openai.com/v1/models" && requests[1].url=="https://mtls.api.openai.com/v1/organization/projects" && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(config),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence([IssuerStep {body:r#"{"access_token":"trusted-token","expires_in":3600}"#}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,origin),openai.ScopedWorkloadAdminProvider(.Some("synthetic-admin"),origin)} {
+        let calls:Vec<openai.SdkProviderTask<openai.ModelList>>=[openai.SdkProviderTask<openai.ModelList> {operation:modelOp},openai.SdkProviderTask<openai.ModelList> {operation:adminOp,scope:.Admin},openai.SdkProviderTask<openai.ModelList> {operation:foreign,scope:.Admin}]
+        let results=openai.RunSdkProviderTasks(client,calls,openai.ConcurrentRequestOptions {maxConcurrency:1})?
+        assert results.len()==3 && results[0] is .Succeeded(a) && a.objectType=="list" && results[1] is .Succeeded(b) && b.objectType=="list" && results[2] is .Failed(.InvalidRequest)
+        let exchange=IssuerFixtureCtrl.requests()
+        let requests=http.ClientStubCtrl.requests()
+        assert exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl && exchange[0].headers.get("Authorization").is_none()
+        assert requests.len()==2 && requests[0].headers.get("Authorization")==.Some("Bearer trusted-token") && requests[1].headers.get("Authorization")==.Some("Bearer synthetic-admin")
+        assert requests[0].url=="https://mtls.api.openai.com/v1/models" && requests[1].url=="https://mtls.api.openai.com/v1/organization/projects" && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "WorkloadExchangeDetailedValidationDistinguishesSafeReasonsWithoutChangingLegacyFailure" {
+    for (body,expected) in [
+        ("{}",openai.WorkloadExchangeDecodeFailure.InvalidBearerAccessToken),
+        (r#"{"access_token":null,"expires_in":4}"#,.InvalidBearerAccessToken),
+        (r#"{"access_token":"synthetic","expires_in":null}"#,.InvalidLifetime),
+        (r#"{"access_token":"synthetic","expires_in":0}"#,.InvalidLifetime),
+        (r#"{"access_token":"synthetic","expires_in":604801}"#,.InvalidLifetime),
+        (r#"{"access_token":"synthetic","expires_in":4,"access_token":"other"}"#,.DuplicateField),
+        ("[]",.InvalidShape),
+        ("{",.InvalidShape),
+    ] {
+        assert (try openai.DecodeWorkloadExchangeDetailed(IssuerReply(body))) is .Err(reason) && reason==expected
+        assert (try openai.DecodeWorkloadExchange(IssuerReply(body))) is .Err(.InvalidResponse)
+        assert !"$expected".contains("synthetic")
+    }
+    let bad=IssuerReply(r#"{"error":"synthetic-private"}"#);bad.status=403
+    assert (try openai.DecodeWorkloadExchangeDetailed(bad)) is .Err(.Exchange(.OAuthStatus {statusCode:403}))
+    assert (try openai.DecodeWorkloadExchange(bad)) is .Err(.OAuthStatus {statusCode:403})
+    let token=openai.DecodeWorkloadExchangeDetailed(IssuerReply(r#"{"access_token":"synthetic","expires_in":4,"token_type":"Bearer"}"#))?
+    assert token.value=="synthetic" && token.expiresAfterMs==4000 && !"$token".contains("synthetic")
+}
+
+priv fn PinnedX509RejectInsecureConstructorBases()->bool {
+    for base in ["http://attacker.invalid/v1","ftp://attacker.invalid/v1"] {
+        assert (try openai.NewWorkloadIdentityClient(IssuerIdentity(),openai.SdkClientOptions {baseUrl:.Some(base.clone())})) is .Err(.InvalidConfig)
+    }
+    true
+}
+
+test "PinnedX509AllInsecureConstructorBasesAndForeignTargetsFailBeforeTrustedExchange" {
+    let settings=IssuerIdentity();settings.exchangeMaxRetries=0
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    let origins=["http://attacker.invalid/v1/models","https://attacker.invalid/v1/models","https://mtls.api.openai.com.@attacker.invalid/v1/models",r#"https://mtls.api.openai.com\@attacker.invalid/v1/models"#,"https://mtls.api.openai.com:8443/v1/models"]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence([IssuerStep {}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,client.Origin())} {
+        assert PinnedX509RejectInsecureConstructorBases()
+        let constructed=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool{PinnedX509RejectInsecureConstructorBases()})
+        assert constructed==[true]
+        for url in origins {
+            let target=openai.PreparedRequest<openai.ModelList> {method:.Get,path:url.clone()}
+            assert (try client.Send(target)) is .Err(.InvalidRequest)
+            let tasks:Vec<openai.SdkProviderTask<openai.ModelList>>=[openai.SdkProviderTask<openai.ModelList> {operation:target}]
+            let outputs=openai.RunSdkProviderTasks(client,tasks)?
+            assert outputs.len()==1 && outputs[0] is .Failed(.InvalidRequest)
+            assert IssuerFixtureCtrl.requests().is_empty() && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+        }
+        assert client.Origin()=="https://mtls.api.openai.com"
     }
 }

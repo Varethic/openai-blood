@@ -102,24 +102,59 @@ priv struct WorkloadResponseWire {
     @std.Json(rename:"expires_in")
     pub expiresIn:f64
 }
-pub fn DecodeWorkloadExchange(response:http.ClientResponse)->WorkloadAccessToken fails {WorkloadExchangeFailure} {
-    if response.status==400 || response.status==401 || response.status==403{fail .OAuthStatus {statusCode:response.status}}
-    if !response.is_ok(){fail .HttpStatus {statusCode:response.status}}
-    if response.body.len()>1_048_576 {fail .InvalidResponse}
-    // A present token_type must explicitly name Bearer; null is not omission.
-    let raw=try {std.json.decode_bytes<std.json.Value>(response.body.view_of())?} catch {_=>fail WorkloadExchangeFailure.InvalidResponse}
-    let .Object {keys,..}=raw else{fail .InvalidResponse}
-    let seen:Set<str>=Set.new()
-    for i in 0..keys.len() {if !seen.insert_str_view(keys[i]){fail .InvalidResponse}}
-    if raw.get_view("token_type") is .Some(kind) {
-        let .Some(name)=kind.as_str() else{fail WorkloadExchangeFailure.InvalidResponse}
-        if std.text.ascii_lower_str(name)!="bearer"{fail .InvalidResponse}
+/// Explicit redacted response validation. The legacy issuer path maps these
+/// response reasons to WorkloadExchangeFailure.InvalidResponse unchanged.
+@derive(std.Eq,Copy)
+pub enum WorkloadExchangeDecodeFailure {
+    Exchange(WorkloadExchangeFailure),
+    ResponseTooLarge,
+    InvalidShape,
+    DuplicateField,
+    InvalidBearerTokenType,
+    InvalidBearerAccessToken,
+    InvalidLifetime,
+}
+impl std.Show for WorkloadExchangeDecodeFailure {
+    fn show(failure:Self,mut out:str) {
+        match failure {
+            .Exchange(.OAuthStatus {statusCode})=>out.push("Workload exchange OAuth failure (HTTP $statusCode)"),
+            .Exchange(.HttpStatus {statusCode})=>out.push("Workload exchange HTTP failure (HTTP $statusCode)"),
+            .Exchange(_)=>out.push("Workload token exchange failed"),
+            .ResponseTooLarge=>out.push("Workload token exchange response exceeds its bound"),
+            .InvalidShape=>out.push("Workload token exchange response must be a valid JSON object"),
+            .DuplicateField=>out.push("Workload token exchange response contains a duplicate field"),
+            .InvalidBearerTokenType=>out.push("Workload token exchange response must use the Bearer token type"),
+            .InvalidBearerAccessToken=>out.push("Workload token exchange response did not include a valid Bearer access_token"),
+            .InvalidLifetime=>out.push("Workload token exchange response did not include a supported positive, finite expires_in"),
+        }
     }
-    let decoded=try {std.json.decode_bytes<WorkloadResponseWire>(response.body.view_of())?} catch {_=>fail WorkloadExchangeFailure.InvalidResponse}
-    if !WorkloadBearerSyntax(decoded.token) || !std.f64.is_finite(decoded.expiresIn) || decoded.expiresIn<=0.0 || decoded.expiresIn>604_800.0{fail .InvalidResponse}
+}
+pub fn DecodeWorkloadExchangeDetailed(response:http.ClientResponse)->WorkloadAccessToken fails {WorkloadExchangeDecodeFailure} {
+    if response.status==400 || response.status==401 || response.status==403{fail .Exchange(.OAuthStatus {statusCode:response.status})}
+    if !response.is_ok(){fail .Exchange(.HttpStatus {statusCode:response.status})}
+    if response.body.len()>1_048_576 {fail .ResponseTooLarge}
+    let raw=try {std.json.decode_bytes<std.json.Value>(response.body.view_of())?} catch {_=>fail WorkloadExchangeDecodeFailure.InvalidShape}
+    let .Object {keys,..}=raw else{fail .InvalidShape}
+    let seen:Set<str>=Set.new()
+    for i in 0..keys.len() {if !seen.insert_str_view(keys[i]){fail .DuplicateField}}
+    if raw.get_view("token_type") is .Some(kind) {
+        let .Some(name)=kind.as_str() else{fail WorkloadExchangeDecodeFailure.InvalidBearerTokenType}
+        if std.text.ascii_lower_str(name)!="bearer"{fail .InvalidBearerTokenType}
+    }
+    let .Some(value)=raw.get_view("access_token") else {fail WorkloadExchangeDecodeFailure.InvalidBearerAccessToken}
+    let .Some(token)=value.as_str() else {fail WorkloadExchangeDecodeFailure.InvalidBearerAccessToken}
+    if !WorkloadBearerSyntax(token){fail .InvalidBearerAccessToken}
+    let decoded=try {std.json.decode_bytes<WorkloadResponseWire>(response.body.view_of())?} catch {_=>fail WorkloadExchangeDecodeFailure.InvalidLifetime}
+    if !std.f64.is_finite(decoded.expiresIn) || decoded.expiresIn<=0.0 || decoded.expiresIn>604_800.0{fail .InvalidLifetime}
     let lifetime=(decoded.expiresIn*1000.0).to_u64()
-    if lifetime==0{fail .InvalidResponse}
+    if lifetime==0{fail .InvalidLifetime}
     WorkloadAccessToken {value:decoded.token.clone(),expiresAfterMs:lifetime}
+}
+pub fn DecodeWorkloadExchange(response:http.ClientResponse)->WorkloadAccessToken fails {WorkloadExchangeFailure} {
+    try {DecodeWorkloadExchangeDetailed(response)?} catch {
+        WorkloadExchangeDecodeFailure.Exchange(error)=>fail error,
+        _=>fail WorkloadExchangeFailure.InvalidResponse,
+    }
 }
 pub fn ExchangeWorkloadToken(settings:WorkloadIdentitySettings)->WorkloadAccessToken needs {WorkloadExchangeTransport,WorkloadSubjectTokenProvider} fails {WorkloadExchangeFailure} {
     CheckWorkloadSettings(settings)?

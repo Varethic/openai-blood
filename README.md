@@ -76,9 +76,9 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification (v0.21.0): Blood 0.0.21 on Linux x86-64 with Clang 19.1.7 passed
-9,021/9,021 native offline SDK tests (all fresh, exact-name discovery/execution
-shards) and 72/72 independent external consumer tests. Check and lint exited 0; lint reports 190 advice
+Verification (v0.22.0): Blood 0.0.21 on Linux x86-64 with Clang 19.1.7 passed
+9,032/9,032 native offline SDK tests (all fresh, exact-name discovery/execution
+shards) and 76/76 independent external consumer tests. Check and lint exited 0; lint reports 190 advice
 items, no warnings/errors. Type-specific fixtures and committed-source coverage
 are not live service compatibility tests. A one-off Responses smoke used an
 external certificate-validating HTTPS test adapter; this is not a shipped
@@ -116,7 +116,7 @@ and [configured structured tasks](docs/ClientTasks.md) extend offline-tested beh
 
 - [Pinned Core behavior](docs/PinnedCoreBehavior.md), [loose Responses projection](docs/ResponseCompatibility.md), [managed media polling](docs/MediaManagedPolling.md), [verified Data contracts](docs/DataContracts.md), [webhook behavior](docs/WebhookBehavior.md), and the explicit [embedding billing pause coordinator](docs/EmbeddingBilling.md) extend source-tested behavior without enabling live actions.
 - [Synthetic local native HTTPS/WSS test](docs/LocalTransportVerification.md): four freshly executed cases covering trusted localhost HTTPS, wrong-host/untrusted-root failure, native WSS event/frame/close, wrong WSS host before upgrade. No live provider or audited production cryptographic claim.
-- [Behavioral parity evidence](docs/BehaviorParity.md) and [scope partition](docs/BehaviorScopes.md): 5,107/6,422 reviewed; 3,981/6,404 complete equivalent or alternate (62.164272%). The SDK-facing candidate universe has 3,981/6,060 wholly verified (65.693069%) after separating examples/repository workflows and individually justified N/A. Eleven mixed portable assertions were restored to the applicable denominator. 557 SDK-facing partial. Generated resources: 3,705/3,793 (97.679937%); 88 partial. See the [durable 1:1 goal checklist](docs/ParityGoal.md). These are conservative whole-definition evidence floors, not an estimate of SDK functionality implemented. No route-name or partial-case credit is silently counted as full.
+- [Behavioral parity evidence](docs/BehaviorParity.md) and [scope partition](docs/BehaviorScopes.md): 5,138/6,422 reviewed; 4,069/6,404 complete equivalent or alternate (63.538413%). The SDK-facing candidate universe has 4,069/6,060 wholly verified (67.145215%) after separating examples/repository workflows and individually justified N/A. 492 SDK-facing partial. Generated resource test definitions: 3,793/3,793 (100% of the pinned finite inventory), zero partial; broader SDK behavior remains open. See the [durable 1:1 goal checklist](docs/ParityGoal.md). These are conservative whole-definition evidence floors, not an estimate of SDK functionality implemented. No route-name or partial-case credit is silently counted as full.
 - [Typed native Responses requests](docs/ResponseTypedRequestOperations.md), [explicit pure-function Responses runner](docs/ResponseFunctionRunner.md), [Live transcript grouping](docs/LiveTranscript.md), [Azure configuration inspection](docs/AzureInspection.md), [retry summaries](docs/RetrySummaries.md), [raw Chat snapshots](docs/ChatRawSnapshot.md) and [loose embedding wire](docs/LooseEmbeddingWire.md) describe the reviewed v0.19 behavior.
 - [Data exact generated behavior](docs/DataBehaviorVerification.md), [Media exact arguments](docs/MediaGeneratedBehavior.md), [bounded upload](docs/MediaClientUpload.md), [attachment extraction](docs/MediaAttachments.md), [native Response operations](docs/ResponseNativeOperations.md), [Common pinned behavior](docs/CommonPinnedBehavior.md), [fileless multipart](docs/EncodedMultipart.md) and [explicit attachment compatibility](docs/AttachmentCompatibility.md) document reviewed v0.18 corrections and fixtures.
 

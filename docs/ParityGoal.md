@@ -13,35 +13,33 @@ names, matching type names or passing a different set of native tests.
 - [x] 429/429 indexed HTTP names (427 distinct verb/path pairs, two deprecated extras).
 - [x] 30/30 helper names; 1,252/1,252 indexed public type references (1,216 direct +36 evidenced alternate). These are inventories, not behavior equivalence.
 - [x] All 3,793 generated resource definitions reviewed and case-mapped.
-- [ ] Complete every generated resource behavior: 3,705/3,793 whole native-alternate definitions; 88 partial remain.
+- [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
 - [ ] Review every unreviewed declaration individually; no invented N/A.
-- [ ] Resolve separately identified source-only capabilities (52 total, 34 fully verified, 11 partial, 4 missing, 3 unverified).
+- [ ] Resolve separately identified source-only capabilities (55 total, 37 fully verified, 11 partial, 4 missing, 3 unverified).
 
-The v0.21 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 3,981/6,060 SDK-facing applicable or
-unknown test definitions (65.693069% conservative whole-definition floor):
-6 strict equivalent, 3,975 explicit native alternate; 557 partial, 299
-missing, 126 reviewed unverified, 1,097 not-reviewed. Whole repository
-inventory floor: 3,981/6,404 (62.164272%); 5,107/6,422 reviewed; 18
-individually justified N/A. Eleven mixed portable cases previously N/A
-were returned to the denominator as partial; historical v0.20 remains
-unchanged. Examples (236) and repository workflow (108) are separate.
-Strict floor is 6/6,060; no total functionality or live provider claim.
+The v0.22 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,069/6,060 SDK-facing applicable or
+unknown definitions (67.145215% conservative whole-definition floor):
+6 strict equivalent, 4,063 explicit native alternate; 492 partial,
+306 missing, 127 reviewed unverified, 1,066 not reviewed. Entire
+pinned repository: 4,069/6,404 (63.538413%); 5,138/6,422 reviewed;
+18 individually justified N/A, unchanged from v0.21. Examples (236)
+and repository workflow (108) separately visible. The finite generated
+test-definition stratum has all 3,793 native alternate; the full
+applicable SDK goal remains open.
 
-**Release gate:** v0.21.0 exact source passed 9,021/9,021 fresh native SDK,
-72/72 independent public consumers, 4/4 synthetic local transport, full
-check/lint and 284 unchanged Blood runtime fingerprints. Native Windows
-full-suite and live-provider interoperability remain separate.
+**Release gate:** exact v0.22.0 source 9,032/9,032 fresh native SDK,
+76/76 independent public, 4/4 synthetic local transport, full check/lint;
+284 prior runtime fingerprints unchanged, 287 captured in72 groups.
+Full native Windows and live/production interoperability still separate.
 
 ## Remaining ordered work
 
-1. [ ] Generated-case residuals: precise empty path diagnostics and
-   native notice timing (42 Advanced deprecated paths, 34 Responses and
-   Conversations path declarations, 12 Media deprecated path declarations).
-   Preserve typed legacy APIs and add explicit field-specific diagnostics
-   with direct/task pre-dispatch proof. No ambient Python warning objects
-   or actual retired service request.
+1. [x] Close the exact pinned generated-case residuals for empty path
+   diagnostic field/message and notice timing: 42 Advanced, 34 Responses
+   and Conversations, 12 Media in the finite source inventory. Preserve
+   typed legacy APIs. This does not close any unreviewed SDK behaviors.
 2. [ ] Portable core cross-cutting client cases, exact header/query/auth,
    retry observer and error/cancellation snapshots, native task/linear
    body closure, and configuration. Review unreviewed files, including

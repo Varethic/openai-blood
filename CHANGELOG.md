@@ -4,6 +4,19 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.22.0] - 2026-12-24
+
+### Added
+- Explicit source-pinned field-specific empty-path diagnostics on 233 Advanced planners and 32 specialized Media/Responses planners. Direct and task lanes check every 315 Advanced empty parameter, actual multiple-ID guard order, 17 paired Response and 16 paired Media groups (538 pinned definitions / 70 specialized individual assertions). Preserve legacy InvalidRequest, valid request and notice behavior.
+- Complete the remaining 88 reviewed generated-resource whole-definition cases (42 Advanced warning paths, 34 Responses/Conversations paths, 12 Media warning paths) using exact source field and diagnostic wording before zero HTTP dispatch. All 3,793 **pinned generated-resource test definitions** now have verified explicit native-alternate evidence; this is not exhaustive runtime, live provider or total SDK parity.
+- Shared protected header comparison normalizes underscore/hyphen credential aliases without renaming allowed custom wire headers. Exact pinned 14 X.509 spellings rejected before issuer/API dispatch, cloud signing aliases and parsed response metadata redaction checked. Explicit safe workload token decode reason API preserves existing coarse provider failures, exact Bearer/unsafe token cases, separate admin scope and foreign-target refusal. Thirty-one additional X.509 security definitions source-reviewed, remaining partial/missing/unverified; not a production mTLS guarantee.
+- Legacy pinned Assistants polling retains the first suggested/fallback interval, explicit positive interval and poll helper headers, stops at requires_action without automatic submission. Synthetic direct/task fixtures cover six terminal states by three pinned delays (36 represented combinations), exact two GETs/one captured sleep, fallback/changed hints and bounds. Historical source compatibility only; caller option overrides and actual service availability are separate.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 Linux x86-64: **9,032/9,032 fresh native** SDK tests, zero cached/failed/skipped/refused; 76/76 fresh independent public consumers; 4/4 synthetic localhost native HTTPS/WSS; full check/lint exit 0 (190 existing advice only, no warnings/errors). Four official locked package hashes unchanged. No full native Windows or live-service claim.
+- 284 previously resolved runtime fingerprints unchanged; 3 already exercised runtime API symbols additionally captured (287 total, 72 source groups). 429 REST names, 30 helpers and 1,252 indexed types retained. Exact deterministic 372 Advanced generated outputs, 233 path model groups, 32 specialized wrappers and 12 Response fixture artifacts reproduced; media input/notice catalog and 5 source guard mutation tests passed.
+- SDK-facing whole-definition evidence floor **4,069/6,060 = 67.145215%** (6 strict, 4,063 alternate; 492 partial, 306 missing, 127 reviewed unverified, 1,066 not-reviewed). Generated 3,793/3,793 wholly native alternate (100% of this finite definition inventory, zero partial). Overall 4,069/6,404 = 63.538413%; 5,138/6,422 reviewed; 18 independently justified N/A. Source-only55 separate. No denominator change from v0.21. An evidence floor is not an estimate of total SDK functionality.
+
 ## [0.21.0] - 2026-12-24
 
 ### Added

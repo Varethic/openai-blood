@@ -23,3 +23,79 @@ test "Assistant poll is bounded and invalid options fail before any request" {
         assert try { let _ = BetaThreadsRunsPoll(cfg, "t1", "run1", AssistantPollOptions { maxAttempts: 0 })?; false } catch { AssistantPollError.InvalidOptions => true, other => fail other }
     }
 }
+
+priv layer PinnedAssistantPollSequence(steps:Vec<(str,Option<str>)>):http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        let count=http.ClientStubCtrl.request_count()
+        if count>=steps.len() || req.method!=.Get || req.url!="https://example.test/v1/threads/t1/runs/run1" || http.ClientStubCtrl.open_body_count()!=0 {fail .Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"unexpected synthetic run poll request"}}}
+        let (status,hint)=steps[count]
+        let headers=http.ClientHeaders.new()
+        if hint is .Some(value) {
+            try {headers.set("openai-poll-after-ms",value)?} catch {_=>fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"invalid synthetic delay header"}}}
+        }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status:200,headers:move headers,body:std.bytes.of_str(RunFixture(status))}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn AssertPinnedAssistantPoll(options:AssistantPollOptions,expectedRequests:u64,expectedSleep:u64,expectedNs:u64,explicitHeader:Option<str>,terminal:str)->bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock,std.sim.ClockCtrl} fails {AssistantPollError} {
+    let config=SdkConfig {apiKey:"synthetic-fixture",baseUrl:"https://example.test/v1"}
+    let result=BetaThreadsRunsPoll(config,"t1","run1",options)?
+    assert result.status.value==terminal && IsTerminalRunStatus(result.status)
+    assert result.id=="run1" && result.threadId=="t1"
+    let requests=http.ClientStubCtrl.requests()
+    assert requests.len()==expectedRequests && http.ClientStubCtrl.open_body_count()==0
+    assert std.sim.ClockCtrl.sleeps()==expectedSleep && std.sim.ClockCtrl.peek_ns()==expectedNs
+    for req in requests {
+        assert req.method==.Get && req.url=="https://example.test/v1/threads/t1/runs/run1"
+        assert req.headers.get("X-Stainless-Poll-Helper")==.Some("true")
+        assert req.headers.get("X-Stainless-Custom-Poll-Interval")==explicitHeader
+        assert req.headers.get("OpenAI-Beta")==.Some("assistants=v2")
+    }
+    true
+}
+priv fn PinnedAssistantPollBothLanes(steps:Vec<(str,Option<str>)>,options:AssistantPollOptions,sleeps:u64,ns:u64,custom:Option<str>) needs {std.tasks.Tasks} fails {AssistantPollError} {
+    let count=steps.len()
+    let (lastStatus,_hint)=steps[count-1]
+    let terminal=lastStatus.clone()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),PinnedAssistantPollSequence(steps.clone()),std.sim.SimClockStore,std.sim.SimClock} {
+        assert AssertPinnedAssistantPoll(options,count,sleeps,ns,custom,terminal)?
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),PinnedAssistantPollSequence(steps),std.sim.SimClockStore,std.sim.SimClock} {
+        let outcomes=std.tasks.for_n_bounded<Result<bool,AssistantPollError>>(1,1,|_i:u64|->Result<bool,AssistantPollError>{try AssertPinnedAssistantPoll(options,count,sleeps,ns,custom,terminal)})
+        assert outcomes.len()==1 && outcomes[0] is .Ok(true)
+    }
+}
+test "LegacyAssistantPollInProgressThenRequiresActionTwoGetsOneHintSleepAndNoToolSubmit" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        PinnedAssistantPollBothLanes([("in_progress",.Some("25")),("requires_action",.Some("999"))],AssistantPollOptions {maxAttempts:2},1,25_000_000,.None)?
+    }
+}
+test "LegacyAssistantPollLatchesFirstServerHintOrOneSecondFallbackAcrossLaterHints" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let later:Vec<(str,Option<str>)>=[("in_progress",.Some("25")),("queued",.Some("100")),("requires_action",.Some("999"))]
+        PinnedAssistantPollBothLanes(later,AssistantPollOptions {maxAttempts:3},2,50_000_000,.None)?
+        PinnedAssistantPollBothLanes([("in_progress",.None),("queued",.Some("100")),("requires_action",.None)],AssistantPollOptions {maxAttempts:3},2,2_000_000_000,.None)?
+        PinnedAssistantPollBothLanes([("in_progress",.Some("invalid")),("queued",.Some("5")),("requires_action",.None)],AssistantPollOptions {maxAttempts:3},2,2_000_000_000,.None)?
+    }
+}
+test "LegacyAssistantPollExplicitPositiveIntervalAdvertisedAndIgnoresAllHints" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let steps:Vec<(str,Option<str>)>=[("in_progress",.Some("25")),("queued",.Some("100")),("requires_action",.Some("999"))]
+        PinnedAssistantPollBothLanes(steps,AssistantPollOptions {maxAttempts:3,intervalMs:.Some(7)},2,14_000_000,.Some("7"))?
+        PinnedAssistantPollBothLanes([("requires_action",.Some("25"))],AssistantPollOptions {maxAttempts:1},0,0,.None)?
+    }
+}
+
+test "LegacyAssistantPollAllSixPinnedTerminalStatesAndThreeDelayPolicies" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        for terminal in ["requires_action","cancelled","completed","failed","expired","incomplete"] {
+            PinnedAssistantPollBothLanes([("in_progress",.None),(terminal.clone(),.None)],AssistantPollOptions {maxAttempts:2},1,1_000_000_000,.None)?
+            PinnedAssistantPollBothLanes([("in_progress",.Some("125")),(terminal.clone(),.Some("125"))],AssistantPollOptions {maxAttempts:2},1,125_000_000,.None)?
+            PinnedAssistantPollBothLanes([("in_progress",.Some("125")),(terminal.clone(),.Some("125"))],AssistantPollOptions {maxAttempts:2,intervalMs:.Some(275)},1,275_000_000,.Some("275"))?
+        }
+    }
+}

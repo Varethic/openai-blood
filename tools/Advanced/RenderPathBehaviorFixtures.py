@@ -10,6 +10,7 @@ import re
 import tarfile
 
 from DeprecationSource import NoticesFromArchive,NoticeAssertions,VerifiedNoticeGate
+from PathDiagnosticSource import ArchiveGuardOrders,DiagnosticAssertions
 
 Pin="3e432ed070623e8b2ea7e131d06b297ca0d36b73"
 ArchiveDigest="8835c08e1bc2499fbe74a81007f5397e16e669eecaf14c44a65d225e0cea8949"
@@ -132,6 +133,7 @@ def Build(sdk,source):
     contracts=json.loads((sdk/"docs/AdvancedOperationWires.json").read_text())["operations"]
     byOperation={r["operation"]:r["binding"] for r in rows}
     notices=NoticesFromArchive(source,rows,contracts)
+    orders=ArchiveGuardOrders(source,rows,contracts)
     plans=ExistingPlans(sdk,contracts)
     assert set(plans)==set(contracts),set(contracts)-set(plans)
     cases={}
@@ -167,6 +169,9 @@ def Build(sdk,source):
             args=[*pieces];args[i]='""'
             invocations.append(fixture["call"]+"(cfg, "+", ".join(args)+tail+")")
         case["invocations"]=invocations
+        case["diagnosticGuardOrder"]=orders[binding]
+        case["detailedInvocations"]=[call.replace(fixture["call"]+"(",fixture["call"]+"PathChecked(",1) for call in invocations]
+        if len(pathFields)>1:case["allEmptyDetailedInvocation"]=fixture["call"]+"PathChecked(cfg, "+", ".join(['""']*len(pathFields))+tail+")"
         case["testName"]=f"Advanced {binding} rejects every pinned empty path ID before HTTP dispatch"
     return cases,upstreamRows,plans,contracts
 
@@ -182,10 +187,13 @@ def Render(cases):
             case=cases[name]
             lines += [f'priv fn RunPinnedPath{name}() -> bool needs {{http.Client,http.ClientStubCtrl}} fails {{SdkError}} {{',
                       f'    let cfg = {case["cfg"]}']
-            for call in case["invocations"]:
+            for j,call in enumerate(case["invocations"]):
+                lines+=["    {"]+["    "+line for line in DiagnosticAssertions(case["detailedInvocations"][j],case["pathFields"][j])]+["    }"]
                 lines+=NoticeAssertions(case.get("deprecationNotice"),indent="    ")
                 lines += [f"    assert try {{ let plan = {call}?; let _ = plan.Raw()?; false }}",
                           "           catch { SdkError.InvalidRequest => true, other => fail other }"]
+            if case.get("allEmptyDetailedInvocation"):
+                lines+=["    {"]+["    "+line for line in DiagnosticAssertions(case["allEmptyDetailedInvocation"],case["diagnosticGuardOrder"][0])]+["    }"]
             lines += ["    assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0","    true","}","",f'test "{case["testName"]}" {{',
                       "    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {",
                       f"        assert RunPinnedPath{name}()?",
@@ -230,7 +238,9 @@ def Evidence(upstreamRows,cases,plans,contracts,verified,noticeGate=False):
             status="verified-alternate" if native else "unverified"
             tests=[case["testName"]] if native else []
             info=f"All {len(case['pathFields'])} pinned empty path-ID calls use the actual prepared binding, expect typed InvalidRequest, assert zero HTTP dispatch and zero open handles in both direct and explicit native structured-task invocation." if native else "Exact generated negative cases prepared but not yet native-tested."
-            limits="Blood typed InvalidRequest replaces Python ValueError text; preflight rejects before HTTP, independent of validation mode."
+            limits="The original native InvalidRequest remains; the additive PathChecked plan gives exact field and empty-value message before dispatch. Native typed failure replaces Python ValueError class identity."
+            if native and noticeGate:info+=" Exact PathChecked field and message for every empty ID plus actual first guard order when multiple IDs are empty, direct and task lanes."
+            elif native:status="partial";limits+=" Exact new diagnostic assertions require the current complete native gate, not prior same-name reports."
             if row["async"]:limits+=" Source async-client preflight does not dispatch HTTP; verified native structured-task alternate with identical typed rejection. No Python async or aiohttp identity claim."
             if row["pythonWarning"]:
                 if case.get("deprecationNotice") and native and noticeGate:

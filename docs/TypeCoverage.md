@@ -1,7 +1,7 @@
 # Pinned public type binding audit
 
-Audit snapshot: `v0.21.0`. The same direct/alternate index was independently checked for
-`v0.20.0` at commit `cbcd3c2485d61cbb0944fb90bd3ba647c172e69d`. Upstream is the
+Audit snapshot: `v0.22.0`. The same direct/alternate index was independently checked for
+`v0.21.0` at commit `d66cb4d4a903d24a64c24e35639788cc6fb387bc`. Upstream is the
 [exact openai-python pin](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73).
 
 This audit measures **identifiable source-qualified declared types and alternate
@@ -100,7 +100,7 @@ not certify provider availability or supported live behavior.
 From the SDK repository:
 
 ```
-python tools/CheckTypeCrosswalk.py --archive UpstreamPython.tar.gz --ref v0.21.0 --require-alternates
+python tools/CheckTypeCrosswalk.py --archive UpstreamPython.tar.gz --ref v0.22.0 --require-alternates
 ```
 
 Use the public archive at the exact pin; SHA-256 must be

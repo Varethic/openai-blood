@@ -28,9 +28,13 @@ test "PinnedConversationsTestItemsTestStreamingResponseRetrieve" {
 
 priv fn RunPinnedConversationsTestItemsTestPathParamsRetrieve() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
     let params0=std.json.decode<ResponseTypedItemRetrieveParams>(r##"{"conversation_id":""}"##) ?? fail SdkError.InvalidRequest
+    let detailed0=try PrepareNativeConversationRetrieveItemPathChecked("msg_abc",params0)
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="conversation_id" || issue0.message!="Expected a non-empty value for `conversation_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeConversationRetrieveItem("msg_abc",params0)
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     let params1=std.json.decode<ResponseTypedItemRetrieveParams>(r##"{"conversation_id":"conv_123"}"##) ?? fail SdkError.InvalidRequest
+    let detailed1=try PrepareNativeConversationRetrieveItemPathChecked("",params1)
+    if detailed1 is .Err(.Missing {diagnostic:issue1}) {if issue1.parameter!="item_id" || issue1.message!="Expected a non-empty value for `item_id` but received ''" {return false}} else {return false}
     let plan1=try PrepareNativeConversationRetrieveItem("",params1)
     if !(plan1 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0
@@ -98,6 +102,8 @@ test "PinnedConversationsTestItemsTestStreamingResponseList" {
 
 priv fn RunPinnedConversationsTestItemsTestPathParamsList() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
     let params0=std.json.decode<ResponseTypedItemListParams>(r##"{}"##) ?? fail SdkError.InvalidRequest
+    let detailed0=try PrepareNativeConversationListItemsPathChecked("",params0)
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="conversation_id" || issue0.message!="Expected a non-empty value for `conversation_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeConversationListItems("",params0)
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0
@@ -151,8 +157,12 @@ test "PinnedConversationsTestItemsTestStreamingResponseDelete" {
 }
 
 priv fn RunPinnedConversationsTestItemsTestPathParamsDelete() -> bool needs {http.ClientStubCtrl} {
+    let detailed0=try PrepareNativeConversationDeleteItemPathChecked("","msg_abc")
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="conversation_id" || issue0.message!="Expected a non-empty value for `conversation_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeConversationDeleteItem("","msg_abc")
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
+    let detailed1=try PrepareNativeConversationDeleteItemPathChecked("conv_123","")
+    if detailed1 is .Err(.Missing {diagnostic:issue1}) {if issue1.parameter!="item_id" || issue1.message!="Expected a non-empty value for `item_id` but received ''" {return false}} else {return false}
     let plan1=try PrepareNativeConversationDeleteItem("conv_123","")
     if !(plan1 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0

@@ -4,6 +4,9 @@ import argparse, ast, hashlib, json, re
 from pathlib import Path
 from urllib.parse import urlencode
 from GenerateMediaDeprecations import ReadNotices
+import sys
+sys.path.insert(0,str(Path(__file__).parent/"Advanced"))
+from PathDiagnosticSource import EmptyPathField,MissingMessage
 
 PIN = "3e432ed070623e8b2ea7e131d06b297ca0d36b73"
 SOURCEHASHES = {'tests/api_resources/audio/test_speech.py': '595c0718a64b92e3a9372ef2cef005876a1f5f36263f1ab3b3f6f0023e0649f4', 'tests/api_resources/audio/test_transcriptions.py': '9cb9e89ccf2ddd344cfd2c12af36152e4118a38276b980b6f481428a38583207', 'tests/api_resources/audio/test_translations.py': '20c5179c4517302c41c0dda892e867cee7de36d96e6f54bffaf350e3e9c01b85', 'tests/api_resources/audio/test_voice_consents.py': 'e8016e3354021751e02c76b395b6074a3840267441092f6413306495ec448f0b', 'tests/api_resources/audio/test_voices.py': '1d8aa916e39242bbff3d461bf9254aa943cdf4cb3e9b0098a2226973edffe4e9', 'tests/api_resources/test_content_provenance_checks.py': '59659977aad7c766753e59464ca28792dfe974ab6343cce23f9bfc705e9f3987', 'tests/api_resources/test_files.py': '839d776d460d80d647826b086c7a932b84fb1071204b16da0c94bf0a42ee5eab', 'tests/api_resources/test_images.py': 'a9128415e448411a986965085d0c2b52c62951683e8eebff7d58d02a6f9bd863', 'tests/api_resources/test_uploads.py': '33ad15c5ea2e3bebff7f7a1a2313f83c334ffeb0a5a111bad797c4c72cb7249a', 'tests/api_resources/test_videos.py': 'c857cf011dee1d3df0482a738fb3d3dbe20d858f56c1af8722c7c9d47abdf9f3', 'tests/api_resources/uploads/test_parts.py': 'f5aed98690d8555292bb4914d253e15b0040c6dc804db0ffcc8fc271704b4da4'}
@@ -159,14 +162,14 @@ def DeprecationFor(fn,call,notices):
         raise ValueError("Pinned resource decorator/test warning mismatch: "+name+" "+fn.name)
     return name,message
 
-def SplitInvalidPlan(plan):
+def SplitInvalidPlan(plan,prefix="pathArg"):
     # An invalid required path is the only expected failure; decode valid
     # fixture parameters/file before capturing the actual planner error.
     expression=plan.rstrip("?")
     pattern=r'std\.json\.decode<[^>]+>\(r#".*?"#\)\?|ParitySample\(\)\?'
     setup=[]
     def Bind(match):
-        raw=match.group(0);name="pathArg"+str(len(setup))
+        raw=match.group(0);name=prefix+str(len(setup))
         setup.append(f"let {name}={raw}")
         return "move "+name if raw.startswith("ParitySample") else name
     expression=re.sub(pattern,Bind,expression,flags=re.DOTALL)
@@ -191,6 +194,9 @@ def AllCaseMap(upstream,files,mapping,notices):
                 if name!=row["noticeOperation"] or message!=row["noticeMessage"]:
                     raise ValueError("Pinned warning differs between method/raw/open/task declaration: "+name)
                 result.append({"upstream":f"{relative}::{cls.name}::{fn.name}","bloodTest":row["test"],"input":ast.unparse(target),"asynchronous":isinstance(fn,ast.AsyncFunctionDef),"assertions":[ast.unparse(n.test) for n in ast.walk(fn) if isinstance(n,ast.Assert)],"typeAssertions":[ast.unparse(n.args[0]) for n in calls if ast.unparse(n.func)=="assert_matches_type"],"expectsDeprecation":message is not None,"noticeOperation":name,"noticeMessage":message,"expectsException":any(ast.unparse(n.func)=="pytest.raises" for n in calls)})
+                if row.get("pathDiagnostic"):
+                    field=EmptyPathField(fn,target);assert row["pathDiagnostic"]=={"parameter":field,"message":MissingMessage(field)}
+                    result[-1]["pathDiagnostic"]=row["pathDiagnostic"]
     if len(result)!=298 or len({r["upstream"] for r in result})!=298 or set(r["bloodTest"] for r in result)!=set(row["test"] for row in mapping):raise ValueError("Pinned generated case inventory changed")
     if sum(row["expectsDeprecation"] for row in result)!=100:raise ValueError("Pinned deprecation assertion inventory changed")
     return result
@@ -229,13 +235,15 @@ def Main():
             mapping.append(row)
             if mode.startswith("test_path_params_"):
                 setup,invalid=SplitInvalidPlan(plan)
+                detailSetup,detailed=SplitInvalidPlan(plan,"detailArg")
+                detailed=re.sub(r'^(Prepare\w+)\(',r'\1PathChecked(',detailed,count=1)
+                field=EmptyPathField(fn,target);diag={"parameter":field,"message":MissingMessage(field)};row["pathDiagnostic"]=diag
+                detailLines=[f"let diagnostic=try {detailed}",f"let matched=if diagnostic is .Err(SdkPathPlanFailure.Missing {{diagnostic:issue}}) {{issue.parameter=={Literal(field)} && issue.message=={Literal(diag['message'])}}} else {{false}}"]
                 reject=f"(try {invalid}) is .Err(SdkError.InvalidRequest)"
-                if setup:
-                    taskSetup="; ".join(setup)
-                    worker=f"let outcome:Option<bool>=try {{{taskSetup}; {reject}}}; outcome==.Some(true)"
-                else:worker=reject
+                taskSetup="; ".join(setup+detailSetup+detailLines)
+                worker=(f"let outcome:Option<bool>=try {{{taskSetup}; matched && {reject}}}; outcome==.Some(true)" if setup or detailSetup else f"{taskSetup}; matched && {reject}")
                 lines += [f'test "{label}" {{',"    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {",
-                    f"        assert {verifyRoute}",*[f"        {line}" for line in setup],f"        assert {reject}",
+                    f"        assert {verifyRoute}",*[f"        {line}" for line in setup+detailSetup+detailLines],"        assert matched",f"        assert {reject}",
                     f"        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {{if !{verifyRoute} {{return false}}; {worker}}})",
                     "        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0","    }","}",""]
                 continue

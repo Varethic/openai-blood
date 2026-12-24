@@ -186,3 +186,20 @@ test "CloudBedrockSigV4EncodedPathAndRepeatedQueryAreStable" {
     let other=http.ClientRequest.get("https://wrong.example/openai/v1/models")
     assert (try openai.SignBedrockRequest(other,AwsFixtureScope(),AwsFixtureCreds(),"20260102T030405Z")) is .Err(.InvalidRequest)
 }
+
+test "CloudProtectedSigningHeaderAliasesAreRejectedBeforeSignerOrDispatch" {
+    let client=SignedFixtureClient()?
+    let settings=openai.BedrockProviderSettings {endpoint:.Some(.Runtime),awsRegion:.Some("us-east-1")}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,CloudSigningFixture(false,false)} {
+        for name in ["X_AMZ_DATE","x_amz_content_sha256","X_Amz_Security_Token","OpenAI_Organization","openai_project"] {
+            let headers:Vec<openai.QueryParam>=[openai.QueryParam {name:name.clone(),value:"synthetic-protected"}]
+            assert (try openai.NewBedrockSignedClient(settings,openai.SdkClientOptions {defaultHeaders:headers.clone(),allowCustomHeaders:.Some(true)})) is .Err(.InvalidRequest)
+            assert (try client.SendSigned(CloudGet(),openai.SdkCallOptions {request:openai.RequestOptions {headers:headers.clone()}})) is .Err(.InvalidRequest)
+            let operation=CloudGet();operation.headers=headers
+            assert (try client.BuildUnsigned(operation)) is .Err(.InvalidRequest)
+            assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0 && CloudSigningFixtureCtrl.calls()==0
+        }
+        let safe=client.BuildUnsigned(CloudGet(),openai.SdkCallOptions {request:openai.RequestOptions {headers:[openai.QueryParam {name:"X_Custom_Trace",value:"synthetic"}]}})?
+        assert safe.headers.get("X_Custom_Trace")==.Some("synthetic") && !safe.headers.contains("X-Custom-Trace")
+    }
+}

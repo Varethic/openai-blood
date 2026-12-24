@@ -53,6 +53,8 @@ test "PinnedTestConversationsTestStreamingResponseRetrieve" {
 }
 
 priv fn RunPinnedTestConversationsTestPathParamsRetrieve() -> bool needs {http.ClientStubCtrl} {
+    let detailed0=try PrepareNativeConversationRetrievePathChecked("")
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="conversation_id" || issue0.message!="Expected a non-empty value for `conversation_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeConversationRetrieve("")
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0
@@ -107,6 +109,8 @@ test "PinnedTestConversationsTestStreamingResponseUpdate" {
 
 priv fn RunPinnedTestConversationsTestPathParamsUpdate() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
     let params0=std.json.decode<ResponseTypedConversationUpdateParams>(r##"{"metadata":{"foo":"string"}}"##) ?? fail SdkError.InvalidRequest
+    let detailed0=try PrepareNativeConversationUpdatePathChecked("",params0)
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="conversation_id" || issue0.message!="Expected a non-empty value for `conversation_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeConversationUpdate("",params0)
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0

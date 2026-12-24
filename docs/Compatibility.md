@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,021/9,021 native SDK tests (all fresh, exact-name discovery/execution shards), 72/72 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,032/9,032 native SDK tests (all fresh, exact-name discovery/execution shards), 76/76 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -273,3 +273,15 @@ archive hashes are unchanged. Raw SSE compatibility is opt-in and bounded,
 not a change to existing strict media parsing. Full native Windows, live
 provider and audited production TLS remain unverified. See the
 [behavior audit](BehaviorParity.md) and [scope](BehaviorScopes.md).
+
+### v0.22.0 source-exact path diagnostics and protected provider behavior
+
+Linux offline native gate: 9,032/9,032 fresh SDK, 76/76 independent public
+consumers, 4/4 synthetic local native HTTPS/WSS, full typecheck and lint
+exit0 (190 advice only). All 284 prior runtime fingerprints unchanged;
+three already used runtime API symbols are additionally captured (287).
+Four locked package hashes unchanged. Detailed path diagnostics are an
+explicit native typed API, and protected credential alias comparison does
+not rename allowed wire headers. Complete pinned generated-definition
+evidence does not establish full Windows, production TLS/mTLS, live
+provider or broader workflow parity.

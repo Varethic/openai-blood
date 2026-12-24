@@ -28,6 +28,8 @@ test "PinnedBetaTestResponsesTestStreamingResponseRetrieveOverload2" {
 
 priv fn RunPinnedBetaTestResponsesTestPathParamsRetrieveOverload2() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
     let params0=std.json.decode<ResponseTypedBetaResponseRetrieveParamsStreaming>(r##"{"stream":true}"##) ?? fail SdkError.InvalidRequest
+    let detailed0=try PrepareNativeBetaResponseRetrieveStreamPathChecked("",params0)
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="response_id" || issue0.message!="Expected a non-empty value for `response_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeBetaResponseRetrieveStream("",params0)
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0
@@ -94,6 +96,8 @@ test "PinnedBetaTestResponsesTestStreamingResponseDelete" {
 }
 
 priv fn RunPinnedBetaTestResponsesTestPathParamsDelete() -> bool needs {http.ClientStubCtrl} {
+    let detailed0=try PrepareNativeResponseDeletePathChecked("",ResponsePreparedOptions {dialect:.Beta,betas:[]})
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="response_id" || issue0.message!="Expected a non-empty value for `response_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeResponseDelete("",ResponsePreparedOptions {dialect:.Beta,betas:[]})
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0

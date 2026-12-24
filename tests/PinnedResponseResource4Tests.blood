@@ -1,6 +1,8 @@
 namespace openai
 
 priv fn RunPinnedBetaTestResponsesTestPathParamsCancel() -> bool needs {http.ClientStubCtrl} {
+    let detailed0=try PrepareNativeBetaResponseCancelPathChecked("", [])
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="response_id" || issue0.message!="Expected a non-empty value for `response_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeBetaResponseCancel("", [])
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0
@@ -120,6 +122,8 @@ test "PinnedConversationsTestItemsTestStreamingResponseCreate" {
 
 priv fn RunPinnedConversationsTestItemsTestPathParamsCreate() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
     let params0=std.json.decode<ResponseTypedItemCreateParams>(r##"{"items":[{"content":"string","role":"user","type":"message"}]}"##) ?? fail SdkError.InvalidRequest
+    let detailed0=try PrepareNativeConversationCreateItemsPathChecked("",params0)
+    if detailed0 is .Err(.Missing {diagnostic:issue0}) {if issue0.parameter!="conversation_id" || issue0.message!="Expected a non-empty value for `conversation_id` but received ''" {return false}} else {return false}
     let plan0=try PrepareNativeConversationCreateItems("",params0)
     if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
     http.ClientStubCtrl.request_count()==0
