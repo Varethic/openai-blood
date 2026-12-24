@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 7,397/7,397 native SDK tests (all fresh, exact-name discovery/execution shards), 34/34 independent consumer tests, and type checking passed. Lint exited 0 with 159 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,004/9,004 native SDK tests (all fresh, exact-name discovery/execution shards), 69/69 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -249,3 +249,15 @@ The reviewed Windows portable isolated Core17+45, Common67, Advanced94
 and Media11 test groups passed; compile-negative Media/Azure checker
 verified one positive and three rejected typed contracts. This is not a
 full Windows native SDK suite or an audited production TLS/live-provider claim.
+
+### v0.20.0 source-pinned Advanced and Media behavior
+
+The exact Linux native offline gate passed 9,004/9,004 fresh tests, 69/69
+independent public consumer tests and 4/4 synthetic local native HTTPS/WSS
+fixtures. Check and lint exited zero (190 advice, no warnings/errors).
+The runtime checker retains all 284 Blood 0.0.21 compiler-resolved signature
+and definition hashes unchanged and expands the source mapping to 66 groups.
+All four locked package dependencies match the previous exact hashes.
+The full native Windows suite and live-provider/production TLS remain unverified.
+Behavioral evidence is distinct: see the [audit](BehaviorParity.md),
+[scope partition](BehaviorScopes.md), and [durable goal](ParityGoal.md).

@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse, ast, hashlib, json, re
 from pathlib import Path
 from urllib.parse import urlencode
+from GenerateMediaDeprecations import ReadNotices
 
 PIN = "3e432ed070623e8b2ea7e131d06b297ca0d36b73"
 SOURCEHASHES = {'tests/api_resources/audio/test_speech.py': '595c0718a64b92e3a9372ef2cef005876a1f5f36263f1ab3b3f6f0023e0649f4', 'tests/api_resources/audio/test_transcriptions.py': '9cb9e89ccf2ddd344cfd2c12af36152e4118a38276b980b6f481428a38583207', 'tests/api_resources/audio/test_translations.py': '20c5179c4517302c41c0dda892e867cee7de36d96e6f54bffaf350e3e9c01b85', 'tests/api_resources/audio/test_voice_consents.py': 'e8016e3354021751e02c76b395b6074a3840267441092f6413306495ec448f0b', 'tests/api_resources/audio/test_voices.py': '1d8aa916e39242bbff3d461bf9254aa943cdf4cb3e9b0098a2226973edffe4e9', 'tests/api_resources/test_content_provenance_checks.py': '59659977aad7c766753e59464ca28792dfe974ab6343cce23f9bfc705e9f3987', 'tests/api_resources/test_files.py': '839d776d460d80d647826b086c7a932b84fb1071204b16da0c94bf0a42ee5eab', 'tests/api_resources/test_images.py': 'a9128415e448411a986965085d0c2b52c62951683e8eebff7d58d02a6f9bd863', 'tests/api_resources/test_uploads.py': '33ad15c5ea2e3bebff7f7a1a2313f83c334ffeb0a5a111bad797c4c72cb7249a', 'tests/api_resources/test_videos.py': 'c857cf011dee1d3df0482a738fb3d3dbe20d858f56c1af8722c7c9d47abdf9f3', 'tests/api_resources/uploads/test_parts.py': 'f5aed98690d8555292bb4914d253e15b0040c6dc804db0ffcc8fc271704b4da4'}
@@ -148,7 +149,30 @@ def CallKey(call):
     name=name.replace(".with_raw_response.",".").replace(".with_streaming_response.",".")
     return name,[ast.literal_eval(v) for v in call.args],{k.arg:ast.literal_eval(k.value) for k in call.keywords}
 
-def AllCaseMap(upstream,files,mapping):
+def DeprecationFor(fn,call,notices):
+    name=CallKey(call)[0]
+    warns=[n for n in ast.walk(fn) if isinstance(n,ast.Call) and ast.unparse(n.func)=="pytest.warns"]
+    if any(len(w.args)!=1 or ast.unparse(w.args[0])!="DeprecationWarning" or w.keywords for w in warns):
+        raise ValueError("Unexpected pinned warning assertion: "+fn.name)
+    message=notices.get(name)
+    if bool(warns)!=(message is not None):
+        raise ValueError("Pinned resource decorator/test warning mismatch: "+name+" "+fn.name)
+    return name,message
+
+def SplitInvalidPlan(plan):
+    # An invalid required path is the only expected failure; decode valid
+    # fixture parameters/file before capturing the actual planner error.
+    expression=plan.rstrip("?")
+    pattern=r'std\.json\.decode<[^>]+>\(r#".*?"#\)\?|ParitySample\(\)\?'
+    setup=[]
+    def Bind(match):
+        raw=match.group(0);name="pathArg"+str(len(setup))
+        setup.append(f"let {name}={raw}")
+        return "move "+name if raw.startswith("ParitySample") else name
+    expression=re.sub(pattern,Bind,expression,flags=re.DOTALL)
+    return setup,expression
+
+def AllCaseMap(upstream,files,mapping,notices):
     canonical={(row["upstream"].split("::")[0],row["mode"]):row for row in mapping}
     result=[]
     for path in files:
@@ -163,12 +187,17 @@ def AllCaseMap(upstream,files,mapping):
                 canonicalCall=ast.parse(row["input"],mode="eval").body
                 if CallKey(target)!=CallKey(canonicalCall):raise ValueError(f"Different pinned arguments: {relative}::{cls.name}::{fn.name}")
                 calls=[n for n in ast.walk(fn) if isinstance(n,ast.Call)]
-                result.append({"upstream":f"{relative}::{cls.name}::{fn.name}","bloodTest":row["test"],"input":ast.unparse(target),"asynchronous":isinstance(fn,ast.AsyncFunctionDef),"assertions":[ast.unparse(n.test) for n in ast.walk(fn) if isinstance(n,ast.Assert)],"typeAssertions":[ast.unparse(n.args[0]) for n in calls if ast.unparse(n.func)=="assert_matches_type"],"expectsDeprecation":any(ast.unparse(n.func)=="pytest.warns" for n in calls),"expectsException":any(ast.unparse(n.func)=="pytest.raises" for n in calls)})
+                name,message=DeprecationFor(fn,target,notices)
+                if name!=row["noticeOperation"] or message!=row["noticeMessage"]:
+                    raise ValueError("Pinned warning differs between method/raw/open/task declaration: "+name)
+                result.append({"upstream":f"{relative}::{cls.name}::{fn.name}","bloodTest":row["test"],"input":ast.unparse(target),"asynchronous":isinstance(fn,ast.AsyncFunctionDef),"assertions":[ast.unparse(n.test) for n in ast.walk(fn) if isinstance(n,ast.Assert)],"typeAssertions":[ast.unparse(n.args[0]) for n in calls if ast.unparse(n.func)=="assert_matches_type"],"expectsDeprecation":message is not None,"noticeOperation":name,"noticeMessage":message,"expectsException":any(ast.unparse(n.func)=="pytest.raises" for n in calls)})
     if len(result)!=298 or len({r["upstream"] for r in result})!=298 or set(r["bloodTest"] for r in result)!=set(row["test"] for row in mapping):raise ValueError("Pinned generated case inventory changed")
+    if sum(row["expectsDeprecation"] for row in result)!=100:raise ValueError("Pinned deprecation assertion inventory changed")
     return result
 
 def Main():
-    parser=argparse.ArgumentParser();parser.add_argument("--upstream",type=Path,required=True);parser.add_argument("--output",type=Path,required=True);parser.add_argument("--mapping",type=Path,required=True);parser.add_argument("--all-mapping",type=Path);a=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument("--upstream",type=Path,required=True);parser.add_argument("--output",type=Path,required=True);parser.add_argument("--mapping",type=Path,required=True);parser.add_argument("--all-mapping",type=Path);parser.add_argument("--deprecation-mapping",type=Path);a=parser.parse_args()
+    notices=ReadNotices(a.upstream)
     r=a.upstream/"tests/api_resources"
     files=sorted([r/f'test_{n}.py' for n in ('files','uploads','images','videos','content_provenance_checks')]+list((r/'audio').glob('test_*.py'))+list((r/'uploads').glob('test_*.py')))
     for path in files:
@@ -190,14 +219,30 @@ def Main():
             op=re.sub(r"_overload_\d+$","",mode.removeprefix("test_method_").removeprefix("test_path_params_")).replace("_with_all_params","")
             label="MediaPinnedGenerated"+"".join(x.capitalize() for x in (stem+"_"+mode.removeprefix("test_")).split("_"))
             plan,t,kind,paged,binary,sse,reply,expected=PlanFor(path.stem,op,args,kw)
-            row={"upstream":path.relative_to(a.upstream).as_posix()+"::"+cls.name+"::"+fn.name,"test":label,"op":op,"mode":mode,"input":ast.unparse(target)}
+            name,message=DeprecationFor(fn,target,notices)
+            nameLiteral=Literal(name)
+            messageLiteral=OptionalValue(message)
+            verifyRoute=f"ParityMediaNoticeMatches(MediaRouteDeprecation({nameLiteral}),{nameLiteral},{messageLiteral})"
+            verifyPlan=f"ParityMediaNoticeMatches(plan.DeprecationNotice(),{nameLiteral},{messageLiteral})"
+            verifyWorker=f"ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),{nameLiteral},{messageLiteral})"
+            row={"upstream":path.relative_to(a.upstream).as_posix()+"::"+cls.name+"::"+fn.name,"test":label,"op":op,"mode":mode,"input":ast.unparse(target),"noticeOperation":name,"noticeMessage":message}
             mapping.append(row)
             if mode.startswith("test_path_params_"):
-                lines += [f'test "{label}" {{',"    provide {http.Client.Stub(http.ClientStubConfig.empty())} {",f"        assert (try {plan.rstrip('?')}) is .Err(.InvalidRequest)","        assert http.ClientStubCtrl.request_count()==0","    }","}",""]
+                setup,invalid=SplitInvalidPlan(plan)
+                reject=f"(try {invalid}) is .Err(SdkError.InvalidRequest)"
+                if setup:
+                    taskSetup="; ".join(setup)
+                    worker=f"let outcome:Option<bool>=try {{{taskSetup}; {reject}}}; outcome==.Some(true)"
+                else:worker=reject
+                lines += [f'test "{label}" {{',"    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {",
+                    f"        assert {verifyRoute}",*[f"        {line}" for line in setup],f"        assert {reject}",
+                    f"        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {{if !{verifyRoute} {{return false}}; {worker}}})",
+                    "        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0","    }","}",""]
                 continue
             probe = f"ProbeParitySse<{t}>(client,op,.{sse})" if sse else ("ProbeParityBinary(client,op,reply)" if binary else f"ProbeParityJson<{('DataPage<'+t+'>') if paged else t}>(client,op,.{kind},{str(paged).lower()},reply)")
             actualType="std.json.Value" if binary or sse else ("DataPage<"+t+">" if paged else t)
-            lines += [f'test "{label}" {{',f"    let plan={plan}",f"    let expected={expected}",
+            workerProbe=probe.replace("client,op","client,workerOp")
+            lines += [f'test "{label}" {{',f"    assert {verifyRoute}",f"    let plan={plan}",f"    assert {verifyPlan}",f"    let expected={expected}",
                 "    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.",
                 "    plan.accept=expected.accept.clone()",
                 "    let client=NewSdkClient(SdkConfig {apiKey:\"fixture\",baseUrl:\"https://media.example.test/v1\"})?",
@@ -212,7 +257,18 @@ def Main():
                 "        assert http.ClientStubCtrl.open_body_count()==1",
                 "        http.OpenedResponse.close_quiet(move openCheck)",
                 "        assert http.ClientStubCtrl.open_body_count()==0",
-                f"        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {{let outcome:Option<bool>=try {probe}; outcome==.Some(true)}})",
+                "        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {",
+                f"            if !{verifyRoute} {{return false}}",
+                "            let outcome:Option<bool>=try {",
+                f"                let workerPlan={plan}",
+                f"                if !{verifyWorker} {{return false}}",
+                "                workerPlan.accept=expected.accept.clone()",
+                f"                let workerOp=workerPlan.Prepared<{actualType}>()?",
+                "                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}",
+                f"                {workerProbe}?",
+                "            }",
+                "            outcome==.Some(true)",
+                "        })",
                 "        assert results==[true] && http.ClientStubCtrl.open_body_count()==0",
                 "        let requests=http.ClientStubCtrl.requests()",
                 f"        assert requests.len()=={5 if sse else 7}",
@@ -220,5 +276,8 @@ def Main():
                 "    }","}",""]
     a.output.write_text("\n".join(lines))
     a.mapping.write_text(json.dumps(mapping,indent=2)+"\n")
-    if a.all_mapping is not None:a.all_mapping.write_text(json.dumps(AllCaseMap(a.upstream,files,mapping),indent=2)+"\n")
+    cases=AllCaseMap(a.upstream,files,mapping,notices)
+    if a.all_mapping is not None:a.all_mapping.write_text(json.dumps(cases,indent=2)+"\n")
+    if a.deprecation_mapping is not None:
+        a.deprecation_mapping.write_text(json.dumps({"pin":PIN,"notices":notices,"cases":[row for row in cases if row["expectsDeprecation"]]},indent=2)+"\n")
 if __name__=="__main__":Main()

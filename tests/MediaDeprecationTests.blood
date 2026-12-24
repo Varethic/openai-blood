@@ -1,0 +1,82 @@
+namespace openai
+
+test "PinnedMediaDeprecationLookupAllFifteenExactMessagesAndCleanUnknowns" {
+    let sora="The Sora API is scheduled to permanently shut down on September 24, 2026."
+    let cases:Vec<(MediaDeprecatedOperation,str,str)>=[
+        (.AudioTranslationCreate,"client.audio.translations.create","deprecated"),
+        (.FileRetrieveContent,"client.files.retrieve_content","The `.content()` method should be used instead"),
+        (.ImageCreateVariation,"client.images.create_variation","deprecated"),
+        (.VideoCreate,"client.videos.create",sora.clone()),
+        (.VideoCreateAndPoll,"client.videos.create_and_poll",sora.clone()),
+        (.VideoCreateCharacter,"client.videos.create_character",sora.clone()),
+        (.VideoDelete,"client.videos.delete",sora.clone()),
+        (.VideoDownloadContent,"client.videos.download_content",sora.clone()),
+        (.VideoEdit,"client.videos.edit",sora.clone()),
+        (.VideoExtend,"client.videos.extend",sora.clone()),
+        (.VideoGetCharacter,"client.videos.get_character",sora.clone()),
+        (.VideoList,"client.videos.list",sora.clone()),
+        (.VideoPoll,"client.videos.poll",sora.clone()),
+        (.VideoRemix,"client.videos.remix",sora.clone()),
+        (.VideoRetrieve,"client.videos.retrieve",sora.clone()),
+    ]
+    for (kind,operation,message) in cases {
+        let notice=kind.Notice()
+        assert notice.operation==operation && notice.message==message
+        assert MediaRouteDeprecation(operation)==.Some(notice.clone())
+        let decoded=std.json.decode<MediaDeprecationNotice>(std.json.encode(notice))?
+        assert decoded.operation==operation && decoded.message==message
+    }
+    for operation in ["client.files.content","client.files.retrieve","client.images.generate","client.audio.transcriptions.create","client.videos.unknown","CLIENT.VIDEOS.CREATE"] {
+        assert MediaRouteDeprecation(operation).is_none()
+    }
+}
+
+test "PinnedMediaDeprecatedFileAliasKeepsDistinctNoticeAndUnchangedWire" {
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let modern=PrepareFileContent("file_id")?
+    let legacy=PrepareRetrieveFileContent("file_id")?
+    assert modern.path==legacy.path && modern.method==legacy.method
+    assert modern.DeprecationNotice().is_none()
+    assert legacy.DeprecationNotice()==.Some(MediaDeprecatedOperation.FileRetrieveContent.Notice())
+    let modernRequest=BuildMediaCall(config,modern)?
+    let legacyRequest=BuildMediaCall(config,legacy)?
+    assert modernRequest.url==legacyRequest.url && modernRequest.method==legacyRequest.method
+    assert modernRequest.headers.get("Accept")==.Some("application/binary") && legacyRequest.headers.get("Accept")==.Some("application/json")
+    assert !legacyRequest.headers.contains("Deprecation") && !legacyRequest.headers.contains("Warning")
+}
+
+test "PinnedMediaCheckedPlansRetainDeprecationAcrossValidationAndOptions" {
+    let reference=MediaFile {filename:"upload",contentType:"application/octet-stream",data:std.bytes.of_str("Example data")}
+    let image=PrepareCheckedCreateImageVariation(reference.clone())?
+    let translation=PrepareCheckedCreateTranslation(reference.clone(),TranslationRequest {model:"whisper-1"})?
+    let video=PrepareCheckedListVideos(.None,.Some(10),.Some("asc"))?
+    let download=PrepareCheckedDownloadVideoContent("video_id",.None)?
+    let generation=PrepareCheckedGenerateImages(ImageGenerationRequest {prompt:"fixture"})?
+    assert image.DeprecationNotice()==.Some(MediaDeprecatedOperation.ImageCreateVariation.Notice())
+    assert translation.DeprecationNotice()==.Some(MediaDeprecatedOperation.AudioTranslationCreate.Notice())
+    assert video.DeprecationNotice()==.Some(MediaDeprecatedOperation.VideoList.Notice())
+    assert download.DeprecationNotice()==.Some(MediaDeprecatedOperation.VideoDownloadContent.Notice())
+    assert generation.DeprecationNotice().is_none()
+    let request=video.Build(SdkConfig{apiKey:"fixture"})?
+    assert request.url.ends_with("/videos?limit=10&order=asc") && !request.headers.contains("Warning")
+}
+
+test "PinnedMediaPollHelperNoticesAreExplicitBeforeActualManagedCalls" {
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"})?
+    let done=r#"{"id":"video_synthetic","created_at":123,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    let queued=r#"{"id":"video_synthetic","created_at":123,"model":"sora-2","object":"video","progress":0,"seconds":"4","size":"720x1280","status":"queued"}"#
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/videos/video_synthetic"},200,done))),
+        std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert MediaRouteDeprecation("client.videos.poll")==.Some(MediaDeprecatedOperation.VideoPoll.Notice())
+        let polled=PollVideoWithClient(client,"video_synthetic")?
+        assert polled.checks==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        assert !http.ClientStubCtrl.requests()[0].headers.contains("Warning")
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/videos"},200,queued)).with_route(http.StubRoute.text(.Get,.Target {target:"/v1/videos/video_synthetic"},200,done))),
+        std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert MediaRouteDeprecation("client.videos.create_and_poll")==.Some(MediaDeprecatedOperation.VideoCreateAndPoll.Notice())
+        let result=CreateVideoAndPollWithClient(client,VideoCreateOptions {prompt:"Synthetic fixture"})?
+        assert result.checks==1 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        for request in http.ClientStubCtrl.requests() {assert !request.headers.contains("Warning")}
+    }
+}

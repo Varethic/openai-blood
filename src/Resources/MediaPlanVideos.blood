@@ -21,49 +21,55 @@ pub fn PrepareCreateVideo(request: VideoCreateOptions, reference: Option<VideoIn
             .ImageUrl { url } => parts.push(.Field { name: "input_reference[image_url]", value: url.clone() }),
         }
     }
-    MediaPlan { method: .Post, path: "/videos", payload: .Form { parts } }
+    MediaPlan { method: .Post, path: "/videos", payload: .Form { parts }, deprecatedOperation: .Some(.VideoCreate) }
 }
 
 pub fn PrepareRetrieveVideo(videoId: str) -> MediaPlan fails { SdkError } {
     let id = EncodePathSegment(videoId)?
-    MediaPlan { method: .Get, path: "/videos/$id" }
+    MediaPlan { method: .Get, path: "/videos/$id", deprecatedOperation: .Some(.VideoRetrieve) }
 }
 
 pub fn PrepareListVideos(after: Option<str> = .None, limit: Option<u64> = .None, order: Option<str> = .None) -> MediaPlan fails { SdkError } {
-    MediaPlan { method: .Get, path: "/videos", query: MediaCursorQuery(after, limit, order) }
+    MediaPlan { method: .Get, path: "/videos", query: MediaCursorQuery(after, limit, order), deprecatedOperation: .Some(.VideoList) }
 }
 
 pub fn PrepareDeleteVideo(videoId: str) -> MediaPlan fails { SdkError } {
     let id = EncodePathSegment(videoId)?
-    MediaPlan { method: .Delete, path: "/videos/$id" }
+    MediaPlan { method: .Delete, path: "/videos/$id", deprecatedOperation: .Some(.VideoDelete) }
 }
 
 pub fn PrepareCreateVideoCharacter(name: str, move file: MediaFile) -> MediaPlan fails { SdkError } {
     if name.is_empty() { fail .InvalidRequest }
     let parts: Vec<MediaPart> = [.Field { name: "name", value: name.clone() }, .File { name: "video", file: move file }]
-    MediaPlan { method: .Post, path: "/videos/characters", payload: .Form { parts } }
+    MediaPlan { method: .Post, path: "/videos/characters", payload: .Form { parts }, deprecatedOperation: .Some(.VideoCreateCharacter) }
 }
 
 pub fn PrepareGetVideoCharacter(characterId: str) -> MediaPlan fails { SdkError } {
     let id = EncodePathSegment(characterId)?
-    MediaPlan { method: .Get, path: "/videos/characters/$id" }
+    MediaPlan { method: .Get, path: "/videos/characters/$id", deprecatedOperation: .Some(.VideoGetCharacter) }
 }
 
 pub fn PrepareDownloadVideoContent(videoId: str, variant: Option<str> = .None) -> MediaPlan fails { SdkError } {
     let id = EncodePathSegment(videoId)?
-    MediaPlan { method: .Get, path: "/videos/$id/content", query: VideoVariantQuery(variant), accept: "application/binary" }
+    MediaPlan { method: .Get, path: "/videos/$id/content", query: VideoVariantQuery(variant), accept: "application/binary", deprecatedOperation: .Some(.VideoDownloadContent) }
 }
 
 pub fn PrepareEditVideo(prompt: str, source: VideoSource) -> MediaPlan fails { SdkError } {
-    PrepareVideoModification("/videos/edits", prompt, .None, source)?
+    let plan=PrepareVideoModification("/videos/edits", prompt, .None, source)?
+    plan.deprecatedOperation = .Some(.VideoEdit)
+    plan
 }
 
 pub fn PrepareExtendVideo(prompt: str, seconds: str, source: VideoSource) -> MediaPlan fails { SdkError } {
-    PrepareVideoModification("/videos/extensions", prompt, .Some(seconds.clone()), source)?
+    let plan=PrepareVideoModification("/videos/extensions", prompt, .Some(seconds.clone()), source)?
+    plan.deprecatedOperation = .Some(.VideoExtend)
+    plan
 }
 
 pub fn PrepareRemixVideo(videoId: str, request: VideoRemixRequest) -> MediaPlan fails { SdkError } {
     if request.prompt.is_empty() { fail .InvalidRequest }
     let id = EncodePathSegment(videoId)?
-    MediaJsonPlan("/videos/$id/remix", request)?
+    let plan=MediaJsonPlan("/videos/$id/remix", request)?
+    plan.deprecatedOperation = .Some(.VideoRemix)
+    plan
 }

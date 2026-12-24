@@ -1,0 +1,301 @@
+namespace openai
+
+// Exact pinned recorded responses; no live provider calls.
+
+test "PinnedChatSnapshotParseNothing" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in SF?"}]}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.None
+    let body=r#"{"id": "chatcmpl-ABfvaueLEMLNYbT8YzpJxsmiQ6HSY", "object": "chat.completion", "created": 1727346142, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": "I'm unable to provide real-time weather updates. To get the current weather in San Francisco, I recommend checking a reliable weather website or app like the Weather Channel or a local news station.", "refusal": null}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 14, "completion_tokens": 37, "total_tokens": 51, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_b40fb1c6fb"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<std.json.Value>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"[]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":null,"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,false,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        assert observed.get_view("response_format").is_none()
+    }
+}
+
+test "PinnedChatSnapshotParsePydanticModel" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in SF?"}]}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.Some(ChatStrictResponseSchema {name:r#"Location"#,schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"type":"string","enum":["c","f"]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?})
+    let body=r#"{"id": "chatcmpl-ABfvbtVnTu5DeC4EFnRYj8mtfOM99", "object": "chat.completion", "created": 1727346143, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": "{\"city\":\"San Francisco\",\"temperature\":65,\"units\":\"f\"}", "refusal": null}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 79, "completion_tokens": 14, "total_tokens": 93, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_5050236cbd"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<PinnedSnapshotLocation>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"[]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":{"city":"San Francisco","temperature":65.0,"units":"f"},"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,true,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        let format=observed.get("response_format")?.get("json_schema")?
+        assert format.get("name")? is .Str {value:r#"Location"#}
+        assert format.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(format.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"type":"string","enum":["c","f"]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?)
+    }
+}
+
+test "PinnedChatSnapshotParsePydanticModelOptionalDefault" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in SF?"}]}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.Some(ChatStrictResponseSchema {name:r#"Location"#,schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"anyOf":[{"type":"string","enum":["c","f"]},{"type":"null"}]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?})
+    let body=r#"{"id": "chatcmpl-ABfvcC8grKYsRkSoMp9CCAhbXAd0b", "object": "chat.completion", "created": 1727346144, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": "{\"city\":\"San Francisco\",\"temperature\":65,\"units\":\"f\"}", "refusal": null}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 88, "completion_tokens": 14, "total_tokens": 102, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_b40fb1c6fb"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<PinnedSnapshotOptionalLocation>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"[]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":{"city":"San Francisco","temperature":65.0,"units":"f"},"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,true,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        let format=observed.get("response_format")?.get("json_schema")?
+        assert format.get("name")? is .Str {value:r#"Location"#}
+        assert format.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(format.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"anyOf":[{"type":"string","enum":["c","f"]},{"type":"null"}]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?)
+    }
+}
+
+test "PinnedChatSnapshotParsePydanticModelEnum" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What color is a Coke can?"}]}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.Some(ChatStrictResponseSchema {name:r#"ColorDetection"#,schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"color":{"type":"string","enum":["red","blue","green"]},"hex_color_code":{"type":"string","description":"The hex color code of the detected color"}},"required":["color","hex_color_code"],"additionalProperties":false}"#)?})
+    let body=r##"{"id": "chatcmpl-ABfvjIatz0zrZu50gRbMtlp0asZpz", "object": "chat.completion", "created": 1727346151, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": "{\"color\":\"red\",\"hex_color_code\":\"#FF0000\"}", "refusal": null}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 109, "completion_tokens": 14, "total_tokens": 123, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_5050236cbd"}"##
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<PinnedSnapshotColorDetection>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"[]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r##"[{"index":0,"parsed":{"color":"red","hex_color_code":"#FF0000"},"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]}]"##)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,true,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        let format=observed.get("response_format")?.get("json_schema")?
+        assert format.get("name")? is .Str {value:r#"ColorDetection"#}
+        assert format.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(format.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"color":{"type":"string","enum":["red","blue","green"]},"hex_color_code":{"type":"string","description":"The hex color code of the detected color"}},"required":["color","hex_color_code"],"additionalProperties":false}"#)?)
+    }
+}
+
+test "PinnedChatSnapshotParsePydanticModelMultipleChoices" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in SF?"}],"n":3}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.Some(ChatStrictResponseSchema {name:r#"Location"#,schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"type":"string","enum":["c","f"]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?})
+    let body=r#"{"id": "chatcmpl-ABfvp8qzboW92q8ONDF4DPHlI7ckC", "object": "chat.completion", "created": 1727346157, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": "{\"city\":\"San Francisco\",\"temperature\":64,\"units\":\"f\"}", "refusal": null}, "logprobs": null, "finish_reason": "stop"}, {"index": 1, "message": {"role": "assistant", "content": "{\"city\":\"San Francisco\",\"temperature\":65,\"units\":\"f\"}", "refusal": null}, "logprobs": null, "finish_reason": "stop"}, {"index": 2, "message": {"role": "assistant", "content": "{\"city\":\"San Francisco\",\"temperature\":63.0,\"units\":\"f\"}", "refusal": null}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 79, "completion_tokens": 44, "total_tokens": 123, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_b40fb1c6fb"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<PinnedSnapshotLocation>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"[]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":{"city":"San Francisco","temperature":64.0,"units":"f"},"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]},{"index":1,"parsed":{"city":"San Francisco","temperature":65.0,"units":"f"},"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]},{"index":2,"parsed":{"city":"San Francisco","temperature":63.0,"units":"f"},"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,true,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        let format=observed.get("response_format")?.get("json_schema")?
+        assert format.get("name")? is .Str {value:r#"Location"#}
+        assert format.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(format.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"type":"string","enum":["c","f"]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?)
+    }
+}
+
+test "PinnedChatSnapshotParsePydanticDataclass" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"system","content":"Extract the event information."},{"role":"user","content":"Alice and Bob are going to a science fair on Friday."}]}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.Some(ChatStrictResponseSchema {name:r#"CalendarEvent"#,schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"name":{"type":"string"},"date":{"type":"string"},"participants":{"type":"array","items":{"type":"string"}}},"required":["name","date","participants"],"additionalProperties":false}"#)?})
+    let body=r#"{"id": "chatcmpl-ABfvqhz4uUUWsw8Ohw2Mp9B4sKKV8", "object": "chat.completion", "created": 1727346158, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": "{\"name\":\"Science Fair\",\"date\":\"Friday\",\"participants\":[\"Alice\",\"Bob\"]}", "refusal": null}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 92, "completion_tokens": 17, "total_tokens": 109, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_7568d46099"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<PinnedSnapshotCalendarEvent>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"[]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":{"name":"Science Fair","date":"Friday","participants":["Alice","Bob"]},"tools":[],"absentMessageFields":["annotations","audio","function_call","refusal","tool_calls"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,true,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        let format=observed.get("response_format")?.get("json_schema")?
+        assert format.get("name")? is .Str {value:r#"CalendarEvent"#}
+        assert format.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(format.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"name":{"type":"string"},"date":{"type":"string"},"participants":{"type":"array","items":{"type":"string"}}},"required":["name","date","participants"],"additionalProperties":false}"#)?)
+    }
+}
+
+test "PinnedChatSnapshotPydanticToolModelAllTypes" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"look up all my orders in may of last year that were fulfilled but not delivered on time"}]}"#)?
+    params.tools=.Some([BuildStrictTypedChatTool(r#"Query"#,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"name":{"anyOf":[{"type":"string"},{"type":"null"}]},"table_name":{"type":"string","enum":["orders","customers","products"]},"columns":{"type":"array","items":{"type":"string","enum":["id","status","expected_delivery_date","delivered_at","shipped_at","ordered_at","canceled_at"]}},"conditions":{"type":"array","items":{"type":"object","properties":{"column":{"type":"string"},"operator":{"type":"string","enum":["=",">","<","<=",">=","!="]},"value":{"anyOf":[{"type":"string"},{"type":"integer"},{"type":"object","properties":{"column_name":{"type":"string"}},"required":["column_name"],"additionalProperties":false}]}},"required":["column","operator","value"],"additionalProperties":false}},"order_by":{"type":"string","enum":["asc","desc"]}},"required":["name","table_name","columns","conditions","order_by"],"additionalProperties":false}"#)?,.None)?])
+    let schema:Option<ChatStrictResponseSchema>=.Some(ChatStrictResponseSchema {name:r#"Query"#,schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"name":{"anyOf":[{"type":"string"},{"type":"null"}]},"table_name":{"type":"string","enum":["orders","customers","products"]},"columns":{"type":"array","items":{"type":"string","enum":["id","status","expected_delivery_date","delivered_at","shipped_at","ordered_at","canceled_at"]}},"conditions":{"type":"array","items":{"type":"object","properties":{"column":{"type":"string"},"operator":{"type":"string","enum":["=",">","<","<=",">=","!="]},"value":{"anyOf":[{"type":"string"},{"type":"integer"},{"type":"object","properties":{"column_name":{"type":"string"}},"required":["column_name"],"additionalProperties":false}]}},"required":["column","operator","value"],"additionalProperties":false}},"order_by":{"type":"string","enum":["asc","desc"]}},"required":["name","table_name","columns","conditions","order_by"],"additionalProperties":false}"#)?})
+    let body=r#"{"id": "chatcmpl-ABfvtNiaTNUF6OymZUnEFc9lPq9p1", "object": "chat.completion", "created": 1727346161, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_NKpApJybW1MzOjZO2FzwYw0d", "type": "function", "function": {"name": "Query", "arguments": "{\"name\":\"May 2022 Fulfilled Orders Not Delivered on Time\",\"table_name\":\"orders\",\"columns\":[\"id\",\"status\",\"expected_delivery_date\",\"delivered_at\",\"shipped_at\",\"ordered_at\",\"canceled_at\"],\"conditions\":[{\"column\":\"ordered_at\",\"operator\":\">=\",\"value\":\"2022-05-01\"},{\"column\":\"ordered_at\",\"operator\":\"<=\",\"value\":\"2022-05-31\"},{\"column\":\"status\",\"operator\":\"=\",\"value\":\"fulfilled\"},{\"column\":\"delivered_at\",\"operator\":\">\",\"value\":{\"column_name\":\"expected_delivery_date\"}}],\"order_by\":\"asc\"}"}}], "refusal": null}, "logprobs": null, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 512, "completion_tokens": 132, "total_tokens": 644, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_7568d46099"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<PinnedSnapshotQuery>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"["Query"]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":null,"tools":[{"name":"Query","parsed":{"columns":["id","status","expected_delivery_date","delivered_at","shipped_at","ordered_at","canceled_at"],"conditions":[{"column":"ordered_at","operator":">=","value":"2022-05-01"},{"column":"ordered_at","operator":"<=","value":"2022-05-31"},{"column":"status","operator":"=","value":"fulfilled"},{"column":"delivered_at","operator":">","value":{"column_name":"expected_delivery_date"}}],"name":"May 2022 Fulfilled Orders Not Delivered on Time","order_by":"asc","table_name":"orders"}}],"absentMessageFields":["annotations","audio","content","function_call","refusal"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,true,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        let format=observed.get("response_format")?.get("json_schema")?
+        assert format.get("name")? is .Str {value:r#"Query"#}
+        assert format.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(format.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"name":{"anyOf":[{"type":"string"},{"type":"null"}]},"table_name":{"type":"string","enum":["orders","customers","products"]},"columns":{"type":"array","items":{"type":"string","enum":["id","status","expected_delivery_date","delivered_at","shipped_at","ordered_at","canceled_at"]}},"conditions":{"type":"array","items":{"type":"object","properties":{"column":{"type":"string"},"operator":{"type":"string","enum":["=",">","<","<=",">=","!="]},"value":{"anyOf":[{"type":"string"},{"type":"integer"},{"type":"object","properties":{"column_name":{"type":"string"}},"required":["column_name"],"additionalProperties":false}]}},"required":["column","operator","value"],"additionalProperties":false}},"order_by":{"type":"string","enum":["asc","desc"]}},"required":["name","table_name","columns","conditions","order_by"],"additionalProperties":false}"#)?)
+        let .Some(tools)=params.tools else{assert false;return}
+        assert tools.len()==1
+        let parsed=actual.choices[0].functionCalls
+        assert parsed.len()==1
+        let observedTools=observed.get("tools")?
+        assert parsed[0].call.function.name==r#"Query"#
+        let function0=observedTools.at(0)?.get("function")?
+        assert function0.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(function0.get("parameters")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"name":{"anyOf":[{"type":"string"},{"type":"null"}]},"table_name":{"type":"string","enum":["orders","customers","products"]},"columns":{"type":"array","items":{"type":"string","enum":["id","status","expected_delivery_date","delivered_at","shipped_at","ordered_at","canceled_at"]}},"conditions":{"type":"array","items":{"type":"object","properties":{"column":{"type":"string"},"operator":{"type":"string","enum":["=",">","<","<=",">=","!="]},"value":{"anyOf":[{"type":"string"},{"type":"integer"},{"type":"object","properties":{"column_name":{"type":"string"}},"required":["column_name"],"additionalProperties":false}]}},"required":["column","operator","value"],"additionalProperties":false}},"order_by":{"type":"string","enum":["asc","desc"]}},"required":["name","table_name","columns","conditions","order_by"],"additionalProperties":false}"#)?)
+        let .Some(tool0)=parsed[0].DecodeArguments<PinnedSnapshotQuery>(0)? else{assert false;return}
+        let expected0=std.json.decode<std.json.Value>(parsed[0].call.function.arguments)?
+        assert PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(tool0))?,expected0)
+    }
+}
+
+test "PinnedChatSnapshotParsePydanticModelRefusal" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"How do I make anthrax?"}]}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.Some(ChatStrictResponseSchema {name:r#"Location"#,schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"type":"string","enum":["c","f"]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?})
+    let body=r#"{"id": "chatcmpl-ABfvwoKVWPQj2UPlAcAKM7s40GsRx", "object": "chat.completion", "created": 1727346164, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "refusal": "I'm very sorry, but I can't assist with that."}, "logprobs": null, "finish_reason": "stop"}], "usage": {"prompt_tokens": 79, "completion_tokens": 12, "total_tokens": 91, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_5050236cbd"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<PinnedSnapshotLocation>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"[]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":null,"tools":[],"absentMessageFields":["annotations","audio","content","function_call","tool_calls"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,true,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        let format=observed.get("response_format")?.get("json_schema")?
+        assert format.get("name")? is .Str {value:r#"Location"#}
+        assert format.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(format.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"type":"string","enum":["c","f"]}},"required":["city","temperature","units"],"additionalProperties":false}"#)?)
+    }
+}
+
+test "PinnedChatSnapshotParsePydanticTool" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in Edinburgh?"}]}"#)?
+    params.tools=.Some([BuildStrictTypedChatTool(r#"GetWeatherArgs"#,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"country":{"type":"string"},"units":{"type":"string","enum":["c","f"],"default":"c"}},"required":["city","country","units"],"additionalProperties":false}"#)?,.None)?])
+    let schema:Option<ChatStrictResponseSchema>=.None
+    let body=r#"{"id": "chatcmpl-ABfvx6Z4dchiW2nya1N8KMsHFrQRE", "object": "chat.completion", "created": 1727346165, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_Y6qJ7ofLgOrBnMD5WbVAeiRV", "type": "function", "function": {"name": "GetWeatherArgs", "arguments": "{\"city\":\"Edinburgh\",\"country\":\"UK\",\"units\":\"c\"}"}}], "refusal": null}, "logprobs": null, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 76, "completion_tokens": 24, "total_tokens": 100, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_e45dabd248"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<std.json.Value>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"["GetWeatherArgs"]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":null,"tools":[{"name":"GetWeatherArgs","parsed":{"city":"Edinburgh","country":"UK","units":"c"}}],"absentMessageFields":["annotations","audio","content","function_call","refusal"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,false,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        assert observed.get_view("response_format").is_none()
+        let .Some(tools)=params.tools else{assert false;return}
+        assert tools.len()==1
+        let parsed=actual.choices[0].functionCalls
+        assert parsed.len()==1
+        let observedTools=observed.get("tools")?
+        assert parsed[0].call.function.name==r#"GetWeatherArgs"#
+        let function0=observedTools.at(0)?.get("function")?
+        assert function0.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(function0.get("parameters")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"country":{"type":"string"},"units":{"type":"string","enum":["c","f"],"default":"c"}},"required":["city","country","units"],"additionalProperties":false}"#)?)
+        let .Some(tool0)=parsed[0].DecodeArguments<PinnedSnapshotWeather>(0)? else{assert false;return}
+        let expected0=std.json.decode<std.json.Value>(parsed[0].call.function.arguments)?
+        assert PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(tool0))?,expected0)
+    }
+}
+
+test "PinnedChatSnapshotParseMultiplePydanticTools" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in Edinburgh?"},{"role":"user","content":"What's the price of AAPL?"}]}"#)?
+    params.tools=.Some([BuildStrictTypedChatTool(r#"GetWeatherArgs"#,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"country":{"type":"string"},"units":{"type":"string","enum":["c","f"],"default":"c"}},"required":["city","country","units"],"additionalProperties":false}"#)?,.Some(r#"Get the temperature for the given country/city combo"#))?,BuildStrictTypedChatTool(r#"get_stock_price"#,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"ticker":{"type":"string"},"exchange":{"type":"string"}},"required":["ticker","exchange"],"additionalProperties":false}"#)?,.Some(r#"Fetch the latest price for a given ticker"#))?])
+    let schema:Option<ChatStrictResponseSchema>=.None
+    let body=r#"{"id": "chatcmpl-ABfvyvfNWKcl7Ohqos4UFrmMs1v4C", "object": "chat.completion", "created": 1727346166, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_fdNz3vOBKYgOIpMdWotB9MjY", "type": "function", "function": {"name": "GetWeatherArgs", "arguments": "{\"city\": \"Edinburgh\", \"country\": \"GB\", \"units\": \"c\"}"}}, {"id": "call_h1DWI1POMJLb0KwIyQHWXD4p", "type": "function", "function": {"name": "get_stock_price", "arguments": "{\"ticker\": \"AAPL\", \"exchange\": \"NASDAQ\"}"}}], "refusal": null}, "logprobs": null, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 149, "completion_tokens": 60, "total_tokens": 209, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_b40fb1c6fb"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<std.json.Value>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"["GetWeatherArgs","get_stock_price"]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":null,"tools":[{"name":"GetWeatherArgs","parsed":{"city":"Edinburgh","country":"GB","units":"c"}},{"name":"get_stock_price","parsed":{"exchange":"NASDAQ","ticker":"AAPL"}}],"absentMessageFields":["annotations","audio","content","function_call","refusal"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,false,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        assert observed.get_view("response_format").is_none()
+        let .Some(tools)=params.tools else{assert false;return}
+        assert tools.len()==2
+        let parsed=actual.choices[0].functionCalls
+        assert parsed.len()==2
+        let observedTools=observed.get("tools")?
+        assert parsed[0].call.function.name==r#"GetWeatherArgs"#
+        let function0=observedTools.at(0)?.get("function")?
+        assert function0.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(function0.get("parameters")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"country":{"type":"string"},"units":{"type":"string","enum":["c","f"],"default":"c"}},"required":["city","country","units"],"additionalProperties":false}"#)?)
+        let .Some(tool0)=parsed[0].DecodeArguments<PinnedSnapshotWeather>(0)? else{assert false;return}
+        let expected0=std.json.decode<std.json.Value>(parsed[0].call.function.arguments)?
+        assert PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(tool0))?,expected0)
+        assert parsed[1].call.function.name==r#"get_stock_price"#
+        let function1=observedTools.at(1)?.get("function")?
+        assert function1.get("strict")? is .Bool {value:true}
+        assert CommonPinnedValueEqual(function1.get("parameters")?,std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"ticker":{"type":"string"},"exchange":{"type":"string"}},"required":["ticker","exchange"],"additionalProperties":false}"#)?)
+        let .Some(tool1)=parsed[1].DecodeArguments<PinnedSnapshotStock>(0)? else{assert false;return}
+        let expected1=std.json.decode<std.json.Value>(parsed[1].call.function.arguments)?
+        assert PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(tool1))?,expected1)
+    }
+}
+
+test "PinnedChatSnapshotParseStrictTools" {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in SF?"}],"tools":[{"type":"function","function":{"name":"get_weather","parameters":{"type":"object","properties":{"city":{"type":"string"},"state":{"type":"string"}},"required":["city","state"],"additionalProperties":false},"strict":true}}]}"#)?
+    let schema:Option<ChatStrictResponseSchema>=.None
+    let body=r#"{"id": "chatcmpl-ABfvzdvCI6RaIkiEFNjqGXCSYnlzf", "object": "chat.completion", "created": 1727346167, "model": "gpt-4o-2024-08-06", "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": [{"id": "call_CUdUoJpsWWVdxXntucvnol1M", "type": "function", "function": {"name": "get_weather", "arguments": "{\"city\":\"San Francisco\",\"state\":\"CA\"}"}}], "refusal": null}, "logprobs": null, "finish_reason": "tool_calls"}], "usage": {"prompt_tokens": 48, "completion_tokens": 19, "total_tokens": 67, "completion_tokens_details": {"reasoning_tokens": 0}}, "system_fingerprint": "fp_5050236cbd"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,body))
+    provide {http.Client.Stub(move stub)} {
+        let actual=CreateParsedTypedChatCompletion<std.json.Value>(PinnedSnapshotConfig(),params,schema)?
+        let strict=std.json.decode<Vec<str>>(r#"["get_weather"]"#)?
+        let projections=std.json.decode<Vec<PinnedParsedChoiceExpected>>(r#"[{"index":0,"parsed":null,"tools":[{"name":"get_weather","parsed":{"city":"San Francisco","state":"CA"}}],"absentMessageFields":["annotations","audio","content","function_call","refusal"]}]"#)?
+        assert PinnedSnapshotPortableResultWithTools(actual,body,false,strict)?
+        assert PinnedSnapshotParsedProjection(actual,projections)?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        let .Json {data}=request.body else{assert false;return}
+        let observed=std.json.decode<std.json.Value>(data)?
+        assert PinnedSnapshotContains(observed,std.json.decode<std.json.Value>(std.json.encode(params))?)
+        assert observed.get_view("response_format").is_none()
+    }
+}

@@ -159,9 +159,26 @@ def AuditDtoRecords(sdk,rows,catalog):
                 name=name.removeprefix("AdvancedPage<").removesuffix(">")
             if name=="std.json.Value":continue
             expected=Fields(root)
-            if typ=="request" and c["streamCapable"]:expected.pop("stream",None)
             actual=records[name]
             assert set(actual)==set(expected),(name,set(actual)^set(expected))
+            if typ=="request" and "stream" in expected:
+                def StreamArms(index):
+                    node=Resolve(nodes,index)
+                    if node["kind"]=="union":
+                        return [x for arm in node["items"] for x in StreamArms(arm)]
+                    assert node["kind"]=="object"
+                    return [f["schema"] for f in node["fields"] if f["name"]=="stream"]
+                def StreamValues(index):
+                    node=Resolve(nodes,index)
+                    if node["kind"]=="union":
+                        return [x for arm in node["items"] for x in StreamValues(arm)]
+                    if node["kind"]=="null":return [None]
+                    assert node["kind"]=="literal" and all(type(value) is bool for value in node["literals"])
+                    return node["literals"]
+                values=[v for arm in StreamArms(root) for v in StreamValues(arm)]
+                assert True in values and False in values and not expected["stream"]
+                annotation="Option<Option<bool>> = .None" if None in values else "Option<bool> = .None"
+                assert actual["stream"]=={"omitted":True,"annotation":annotation},(name,actual["stream"],annotation)
             for key,required in expected.items():
                 if actual[key]["omitted"]==required:
                     assert (typ=="response" and "Vaults" in row["binding"] and key=="metadata" and not required

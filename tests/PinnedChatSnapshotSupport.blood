@@ -1,0 +1,319 @@
+namespace openai
+
+@derive(std.Json,Copy,std.Eq)
+priv enum PinnedSnapshotUnits {@std.Json(rename:"c") C,@std.Json(rename:"f") F}
+@derive(std.Json)
+priv struct PinnedSnapshotLocation {pub city:str,pub temperature:f64,pub units:PinnedSnapshotUnits}
+@derive(std.Json)
+priv struct PinnedSnapshotOptionalLocation {pub city:str,pub temperature:f64,pub units:Option<PinnedSnapshotUnits>=.None}
+@derive(std.Json,Copy,std.Eq)
+priv enum PinnedSnapshotColor {@std.Json(rename:"red") Red,@std.Json(rename:"blue") Blue,@std.Json(rename:"green") Green}
+@derive(std.Json)
+priv struct PinnedSnapshotColorDetection {pub color:PinnedSnapshotColor,@std.Json(rename:"hex_color_code") pub hexColorCode:str}
+@derive(std.Json)
+priv struct PinnedSnapshotCalendarEvent {pub name:str,pub date:str,pub participants:Vec<str>}
+@derive(std.Json)
+priv struct PinnedSnapshotWeather {pub city:str,pub country:str,pub units:PinnedSnapshotUnits=.C}
+@derive(std.Json)
+priv struct PinnedSnapshotStock {pub ticker:str,pub exchange:str}
+@derive(std.Json,Copy,std.Eq)
+priv enum PinnedSnapshotTable {@std.Json(rename:"orders") Orders,@std.Json(rename:"customers") Customers,@std.Json(rename:"products") Products}
+@derive(std.Json,Copy,std.Eq)
+priv enum PinnedSnapshotColumn {
+    @std.Json(rename:"id") Id,@std.Json(rename:"status") Status,
+    @std.Json(rename:"expected_delivery_date") ExpectedDeliveryDate,@std.Json(rename:"delivered_at") DeliveredAt,
+    @std.Json(rename:"shipped_at") ShippedAt,@std.Json(rename:"ordered_at") OrderedAt,@std.Json(rename:"canceled_at") CanceledAt,
+}
+@derive(std.Json,Copy,std.Eq)
+priv enum PinnedSnapshotOperator {
+    @std.Json(rename:"=") Eq,@std.Json(rename:">") Gt,@std.Json(rename:"<") Lt,
+    @std.Json(rename:"<=") Le,@std.Json(rename:">=") Ge,@std.Json(rename:"!=") Ne,
+}
+@derive(std.Json,Copy,std.Eq)
+priv enum PinnedSnapshotOrder {@std.Json(rename:"asc") Asc,@std.Json(rename:"desc") Desc}
+@derive(std.Json)
+priv struct PinnedSnapshotDynamicValue {@std.Json(rename:"column_name") pub columnName:str}
+priv enum PinnedSnapshotConditionValue { Text(str), Integer(i64), Dynamic(PinnedSnapshotDynamicValue) }
+impl std.Json for PinnedSnapshotConditionValue {
+    fn to_json(value:Self,mut out:[u8],mut at:u64){
+        match value {.Text(v)=>v.to_json(mut out,mut at),.Integer(v)=>v.to_json(mut out,mut at),.Dynamic(v)=>v.to_json(mut out,mut at)}
+    }
+    fn from_json(bytes:[u8],mut at:u64)->Self fails {std.json.Bad}{PinnedSnapshotConditionValue.from_json_at(bytes,mut at,0)?}
+    fn from_json_at(bytes:[u8],mut at:u64,depth:u64)->Self fails {std.json.Bad}{
+        let start=at
+        let raw=std.json.raw_value_at(bytes,mut at,depth)?
+        let value=std.json.decode<std.json.Value>(raw)?
+        if value is .Str {value:text}{return .Text(text.clone())}
+        if value is .Number {..}{return .Integer(std.json.decode<i64>(raw)?)}
+        if value is .Object {..}{return .Dynamic(std.json.decode<PinnedSnapshotDynamicValue>(raw)?)}
+        fail std.json.Bad {at:start,expected:"pinned condition value",found:.Other}
+    }
+    fn absent()->Self fails {std.json.Bad}{fail std.json.Bad {at:0,expected:"pinned condition value",found:.Missing}}
+}
+@derive(std.Json)
+priv struct PinnedSnapshotCondition {pub column:str,pub operator:PinnedSnapshotOperator,pub value:PinnedSnapshotConditionValue}
+@derive(std.Json)
+priv struct PinnedSnapshotQuery {
+    pub name:Option<str>=.None
+    @std.Json(rename:"table_name") pub tableName:PinnedSnapshotTable
+    pub columns:Vec<PinnedSnapshotColumn>
+    pub conditions:Vec<PinnedSnapshotCondition>
+    @std.Json(rename:"order_by") pub orderBy:PinnedSnapshotOrder
+}
+
+priv fn PinnedSnapshotConfig()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+/// Every material recorded wire key and value must survive the typed
+/// result. Native default/optional fields may be added; known values cannot
+/// silently disappear. No Python class-repr string is executed or parsed.
+priv fn PinnedSnapshotContains(actual:std.json.Value,expected:std.json.Value)->bool {
+    if actual.kind()!=expected.kind(){return false}
+    match expected {
+        .Object {keys,values}=>{
+            for i in 0..keys.len(){
+                let .Some(value)=actual.get_view(keys[i]) else{return false}
+                if !PinnedSnapshotContains(value,values[i]){return false}
+            }
+            true
+        },
+        .List {items}=>{
+            if actual.len()!=items.len(){return false}
+            for i in 0..items.len(){
+                let .Some(value)=actual.at_view(i) else{return false}
+                if !PinnedSnapshotContains(value,items[i]){return false}
+            }
+            true
+        },
+        .Number {..}=>actual.as_f64()==expected.as_f64(),
+        _=>std.json.encode(actual)==std.json.encode(expected),
+    }
+}
+
+// Unmodeled optional fields may serialize as null, but never fabricate a
+// value for a known absent field from the recorded completion/usage.
+priv fn PinnedSnapshotKnownAndNullDefaults(actual:std.json.Value,expected:std.json.Value)->bool {
+    if !PinnedSnapshotContains(actual,expected){return false}
+    match actual {
+        .Object {keys,values}=>{
+            for i in 0..keys.len(){
+                if expected.get_view(keys[i]) is .Some(wanted){
+                    if !PinnedSnapshotKnownAndNullDefaults(values[i],wanted){return false}
+                }else if !(values[i] is .Null){return false}
+            }
+            true
+        },
+        .List {items}=>{
+            for i in 0..items.len(){
+                let .Some(wanted)=expected.at_view(i) else{return false}
+                if !PinnedSnapshotKnownAndNullDefaults(items[i],wanted){return false}
+            }
+            true
+        },
+        _=>true,
+    }
+}
+
+priv fn PinnedSnapshotPortableResultWithTools<T:std.Json>(result:TypedChatParsedCompletion<T>,raw:str,parseContent:bool,strict:Vec<str>)->bool fails {std.json.Bad,std.NotFound} {
+    let expected=std.json.decode<std.json.Value>(raw)?
+    let completion=std.json.decode<std.json.Value>(std.json.encode(result.completion))?
+    if !PinnedSnapshotKnownAndNullDefaults(completion,expected){return false}
+    let .List {items}=expected.get("choices")? else{return false}
+    if result.choices.len()!=items.len(){return false}
+    for i in 0..items.len(){
+        let expectedChoice=items[i]
+        let native=result.choices[i]
+        let actualChoice=std.json.decode<std.json.Value>(std.json.encode(native.choice))?
+        if !PinnedSnapshotKnownAndNullDefaults(actualChoice,expectedChoice){return false}
+        let msg=native.choice.message
+        if parseContent && msg.refusal.is_none() && msg.content.is_some() {
+            let .Some(parsed)=native.parsed else{return false}
+            let expectedParsed=std.json.decode<std.json.Value>(msg.content??"")?
+            let actualParsed=std.json.decode<std.json.Value>(std.json.encode(parsed))?
+            if !PinnedSnapshotContains(actualParsed,expectedParsed){return false}
+        }else{if native.parsed.is_some(){return false}}
+        if msg.toolCalls is .Some(calls){
+            if native.functionCalls.len()!=calls.len(){return false}
+            for j in 0..calls.len() {
+                let call=native.functionCalls[j]
+                let shouldParse=if strict.is_empty(){false}else{
+                    let found=false
+                    for name in strict{if name==call.call.function.name{found=true;break}}
+                    found
+                }
+                if shouldParse {
+                    let .Some(parsedArgs)=call.parsedArguments else{return false}
+                    let args=std.json.decode<std.json.Value>(call.call.function.arguments)?
+                    if !PinnedSnapshotContains(parsedArgs,args){return false}
+                }else{if call.parsedArguments.is_some(){return false}}
+            }
+        }else{if !native.functionCalls.is_empty(){return false}}
+    }
+    true
+}
+
+// Typed comparisons against independently extracted source repr values.
+@derive(std.Json)
+priv struct PinnedParsedToolExpected {pub name:str,pub parsed:Option<std.json.Value>=.None}
+@derive(std.Json)
+priv struct PinnedParsedChoiceExpected {
+    pub index:i64
+    pub parsed:Option<std.json.Value>=.None
+    pub tools:Vec<PinnedParsedToolExpected>
+    pub absentMessageFields:Vec<str>
+}
+priv fn PinnedSnapshotOptionalValue(actual:Option<std.json.Value>,expected:Option<std.json.Value>)->bool {
+    if actual.is_none(){return expected.is_none()}
+    let .Some(a)=actual else{return false}
+    let .Some(e)=expected else{return false}
+    CommonPinnedValueEqual(a,e)
+}
+priv fn PinnedSnapshotDecodeTool<T:std.Json>(call:TypedChatParsedFunctionCall,index:i64,expected:std.json.Value)->bool fails {TypedChatParseError,std.json.Bad} {
+    let .Some(value)=call.DecodeArguments<T>(index)? else{return false}
+    CommonPinnedValueEqual(std.json.decode<std.json.Value>(std.json.encode(value))?,expected)
+}
+priv fn PinnedSnapshotParsedProjection<T:std.Json>(result:TypedChatParsedCompletion<T>,expected:Vec<PinnedParsedChoiceExpected>)->bool fails {std.json.Bad,TypedChatParseError} {
+    if result.choices.len()!=expected.len(){return false}
+    for i in 0..expected.len(){
+        let row=expected[i]
+        let choice=result.choices[i]
+        if choice.choice.index!=row.index || choice.functionCalls.len()!=row.tools.len(){return false}
+        let typed:Option<std.json.Value>=if choice.parsed is .Some(value){.Some(std.json.decode<std.json.Value>(std.json.encode(value))?)}else{.None}
+        if !PinnedSnapshotOptionalValue(typed,row.parsed){return false}
+        let msg=choice.choice.message
+        for field in row.absentMessageFields {
+            let absent=match field {
+                "content"=>msg.content.is_none(),
+                "refusal"=>msg.refusal.is_none(),
+                "annotations"=>msg.annotations.is_none(),
+                "audio"=>msg.audio.is_none(),
+                "function_call"=>msg.functionCall.is_none(),
+                "tool_calls"=>msg.toolCalls.is_none(),
+                _=>false,
+            }
+            if !absent{return false}
+        }
+        for j in 0..row.tools.len(){
+            let tool=row.tools[j]
+            let call=choice.functionCalls[j]
+            if call.call.function.name!=tool.name{return false}
+            if !PinnedSnapshotOptionalValue(call.parsedArguments,tool.parsed){return false}
+            if tool.parsed is .Some(wanted){
+                let matches=match tool.name {
+                    "Query"=>PinnedSnapshotDecodeTool<PinnedSnapshotQuery>(call,row.index,wanted)?,
+                    "GetWeatherArgs"=>PinnedSnapshotDecodeTool<PinnedSnapshotWeather>(call,row.index,wanted)?,
+                    "get_stock_price"=>PinnedSnapshotDecodeTool<PinnedSnapshotStock>(call,row.index,wanted)?,
+                    _=>true,
+                }
+                if !matches{return false}
+            }
+        }
+    }
+    true
+}
+
+// Complete JSON prefixes must already be observable. Incomplete native scalar
+// prefixes intentionally remain absent; Python jiter has other partial rules.
+priv fn PinnedSnapshotCompletedPrefix(parsed:Option<std.json.Value>,prefix:str,enabled:bool)->bool {
+    if !enabled{return parsed.is_none()}
+    let complete:Option<std.json.Value>=try std.json.decode<std.json.Value>(prefix)
+    if complete.is_some(){return PinnedSnapshotOptionalValue(parsed,complete)}
+    true
+}
+priv fn PinnedSnapshotStrictName(strict:Vec<str>,name:str)->bool {
+    for x in strict{if x==name{return true}}
+    false
+}
+
+// Explicit expected records keep comparison independent of the SDK accumulator.
+@derive(std.Json)
+priv struct PinnedStreamEventExpected {
+    pub kind:str
+    pub raw:Option<std.json.Value>=.None
+    pub choice:Option<u64>=.None
+    pub tool:Option<u64>=.None
+    pub name:Option<str>=.None
+    pub arguments:Option<str>=.None
+    pub text:Option<str>=.None
+    pub delta:Option<str>=.None
+    pub parsed:Option<std.json.Value>=.None
+}
+priv fn PinnedStreamEventMatches<T:std.Json>(event:TypedChatParsedStreamEvent<T>,raw:Option<std.json.Value>,expected:PinnedStreamEventExpected,original:std.json.Value,strict:Vec<str>,parseContent:bool)->bool fails {std.json.Bad,std.NotFound} {
+    if expected.kind=="chunk" {
+        if !(event is .Chunk {..}){return false}
+        let .Some(value)=raw else{return false}
+        let .Some(wanted)=expected.raw else{return false}
+        return CommonPinnedValueEqual(value,wanted)
+    }
+    if raw.is_some(){return false}
+    match event {
+        .Chunk {..}=>false,
+        .ContentDelta {choiceIndex,delta,snapshot,parsed}=>expected.kind=="content.delta" && expected.choice==.Some(choiceIndex) && expected.delta==.Some(delta.clone()) && original.get("snapshot")?.as_str()==.Some(snapshot.clone()) && PinnedSnapshotCompletedPrefix(parsed,snapshot,parseContent),
+        .ContentDone {choiceIndex,content,parsed}=>{
+            if expected.kind!="content.done" || expected.choice!=.Some(choiceIndex) || expected.text!=.Some(content.clone()){return false}
+            if parsed.is_none(){return expected.parsed.is_none()}
+            let .Some(actual)=parsed else{return false}
+            let .Some(wanted)=expected.parsed else{return false}
+            PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(actual))?,wanted)
+        },
+        .RefusalDelta {choiceIndex,delta,snapshot}=>expected.kind=="refusal.delta" && expected.choice==.Some(choiceIndex) && expected.delta==.Some(delta.clone()) && original.get("snapshot")?.as_str()==.Some(snapshot.clone()),
+        .RefusalDone {choiceIndex,refusal}=>expected.kind=="refusal.done" && expected.choice==.Some(choiceIndex) && expected.text==.Some(refusal.clone()),
+        .FunctionArgumentsDelta {choiceIndex,toolIndex,name,arguments,argumentsDelta,parsedArguments}=>expected.kind=="tool_calls.function.arguments.delta" && expected.choice==.Some(choiceIndex) && expected.tool==.Some(toolIndex) && expected.name==.Some(name.clone()) && expected.arguments==.Some(arguments.clone()) && expected.delta==.Some(argumentsDelta.clone()) && PinnedSnapshotCompletedPrefix(parsedArguments,arguments,PinnedSnapshotStrictName(strict,name)),
+        .FunctionArgumentsDone {choiceIndex,toolIndex,name,arguments,parsedArguments}=>{
+            if expected.kind!="tool_calls.function.arguments.done" || expected.choice!=.Some(choiceIndex) || expected.tool!=.Some(toolIndex) || expected.name!=.Some(name.clone()) || expected.arguments!=.Some(arguments.clone()){return false}
+            if parsedArguments.is_none(){return expected.parsed.is_none()}
+            let .Some(value)=parsedArguments else{return false}
+            let .Some(wanted)=expected.parsed else{return false}
+            CommonPinnedValueEqual(value,wanted)
+        },
+        .LogprobsContentDelta {choiceIndex,content,snapshot}=>expected.kind=="logprobs.content.delta" && expected.choice==.Some(choiceIndex) && PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(content))?,original.get("values")?) && PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(snapshot))?,original.get("snapshot")?),
+        .LogprobsContentDone {choiceIndex,content}=>expected.kind=="logprobs.content.done" && expected.choice==.Some(choiceIndex) && PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(content))?,original.get("values")?),
+        .LogprobsRefusalDelta {choiceIndex,refusal,snapshot}=>expected.kind=="logprobs.refusal.delta" && expected.choice==.Some(choiceIndex) && PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(refusal))?,original.get("values")?) && PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(snapshot))?,original.get("snapshot")?),
+        .LogprobsRefusalDone {choiceIndex,refusal}=>expected.kind=="logprobs.refusal.done" && expected.choice==.Some(choiceIndex) && PinnedSnapshotContains(std.json.decode<std.json.Value>(std.json.encode(refusal))?,original.get("values")?),
+    }
+}
+priv fn PinnedStreamSnapshotScenario<T:std.Json>(plan:TypedChatParsedStreamPlan<T>,expected:str,events:str,strict:Vec<str>,parseContent:bool,projections:Vec<PinnedParsedChoiceExpected>)->bool needs {http.Client} fails {std.json.Bad,std.NotFound,ChatPullError,SdkError,TypedChatParseError} {
+    let reader=plan.OpenPull(PinnedSnapshotConfig())?
+    defer reader.Close()
+    let rows=std.json.decode<Vec<std.json.Value>>(events)?
+    let shapes=std.json.decode<Vec<PinnedStreamEventExpected>>(events)?
+    let count:u64=0
+    let chunks:u64=0
+    loop {
+        let .Some(envelope)=reader.NextEnvelope()? else{break}
+        if count>=rows.len(){return false}
+        if envelope.event is .Chunk {..}{chunks+=1}
+        if !PinnedStreamEventMatches(envelope.event,envelope.rawChunk,shapes[count],rows[count],strict,parseContent)?{return false}
+        // At a done event the current snapshot must expose the finished value.
+        if envelope.event is .ContentDone {choiceIndex,content,parsed}{
+            let current=reader.Snapshot()?
+            let found=false
+            for choice in current.choices {
+                if choice.index==choiceIndex {
+                    found=true
+                    if choice.content!=.Some(content.clone()){return false}
+                    let typed:Option<std.json.Value>=if parsed is .Some(value){.Some(std.json.decode<std.json.Value>(std.json.encode(value))?)}else{.None}
+                    if !PinnedSnapshotOptionalValue(choice.parsed,typed){return false}
+                }
+            }
+            if !found{return false}
+        }
+        count+=1
+    }
+    if count!=rows.len() || reader.State()!=.Done || reader.Chunks()!=chunks{return false}
+    let final=reader.Final()?
+    if !PinnedSnapshotPortableResultWithTools(final,expected,parseContent,strict)?{return false}
+    if !PinnedSnapshotParsedProjection(final,projections)?{return false}
+    let snapshot=reader.FinalSnapshot()?
+    if snapshot.choices.len()!=projections.len(){return false}
+    for i in 0..projections.len(){
+        let projection=projections[i]
+        let choice=snapshot.choices[i]
+        if choice.index!=projection.index.to_u64() || !PinnedSnapshotOptionalValue(choice.parsed,projection.parsed) || choice.tools.len()!=projection.tools.len(){return false}
+        for j in 0..projection.tools.len(){
+            let tool=choice.tools[j]
+            let wanted=projection.tools[j]
+            if tool.index!=j || tool.name!=.Some(wanted.name.clone()) || !PinnedSnapshotOptionalValue(tool.parsedArguments,wanted.parsed){return false}
+        }
+    }
+    true
+}

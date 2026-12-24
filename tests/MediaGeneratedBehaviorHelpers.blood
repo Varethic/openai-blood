@@ -112,3 +112,11 @@ priv fn ProbeParitySse<T:std.Json>(client:SdkClient,op:PreparedRequest<std.json.
     let report=ConsumePinnedMediaEvents<T>(move raw,family,|_:PinnedMediaStreamEvent<T>|->bool {seen+=1;true},PinnedMediaStreamOptions {termination:.Compatible})?
     report.finish is .Completed && report.eventsRead==0 && seen==0
 }
+
+priv fn ParityMediaNoticeMatches(actual:Option<MediaDeprecationNotice>,operation:str,message:Option<str>)->bool {
+    if message is .Some(expected) {
+        let .Some(notice)=actual else{return false}
+        return notice.operation==operation && notice.message==expected
+    }
+    actual.is_none()
+}

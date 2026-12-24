@@ -1,0 +1,77 @@
+namespace openai
+
+// Exact pinned upstream resource decorators, deliberately no automatic logging.
+@derive(Copy,std.Eq)
+pub enum MediaDeprecatedOperation {
+    AudioTranslationCreate,
+    FileRetrieveContent,
+    ImageCreateVariation,
+    VideoCreate,
+    VideoCreateAndPoll,
+    VideoCreateCharacter,
+    VideoDelete,
+    VideoDownloadContent,
+    VideoEdit,
+    VideoExtend,
+    VideoGetCharacter,
+    VideoList,
+    VideoPoll,
+    VideoRemix,
+    VideoRetrieve,
+}
+
+@derive(std.Json,std.Eq)
+pub struct MediaDeprecationNotice {
+    pub operation:str
+    pub message:str
+}
+
+pub fn MediaRouteDeprecation(name:str)->Option<MediaDeprecationNotice> {
+    let notice:Option<str>=match name {
+        "client.audio.translations.create"=>.Some("deprecated"),
+        "client.files.retrieve_content"=>.Some("The `.content()` method should be used instead"),
+        "client.images.create_variation"=>.Some("deprecated"),
+        "client.videos.create"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.create_and_poll"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.create_character"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.delete"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.download_content"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.edit"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.extend"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.get_character"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.list"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.poll"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.remix"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        "client.videos.retrieve"=>.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."),
+        _=>.None,
+    }
+    if notice is .Some(message){return .Some(MediaDeprecationNotice {operation:name.clone(),message:message.clone()})}
+    .None
+}
+
+pub fn MediaDeprecatedOperation.Notice(operation:MediaDeprecatedOperation)->MediaDeprecationNotice {
+    match operation {
+        .AudioTranslationCreate=>MediaDeprecationNotice {operation:"client.audio.translations.create",message:"deprecated"},
+        .FileRetrieveContent=>MediaDeprecationNotice {operation:"client.files.retrieve_content",message:"The `.content()` method should be used instead"},
+        .ImageCreateVariation=>MediaDeprecationNotice {operation:"client.images.create_variation",message:"deprecated"},
+        .VideoCreate=>MediaDeprecationNotice {operation:"client.videos.create",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoCreateAndPoll=>MediaDeprecationNotice {operation:"client.videos.create_and_poll",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoCreateCharacter=>MediaDeprecationNotice {operation:"client.videos.create_character",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoDelete=>MediaDeprecationNotice {operation:"client.videos.delete",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoDownloadContent=>MediaDeprecationNotice {operation:"client.videos.download_content",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoEdit=>MediaDeprecationNotice {operation:"client.videos.edit",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoExtend=>MediaDeprecationNotice {operation:"client.videos.extend",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoGetCharacter=>MediaDeprecationNotice {operation:"client.videos.get_character",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoList=>MediaDeprecationNotice {operation:"client.videos.list",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoPoll=>MediaDeprecationNotice {operation:"client.videos.poll",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoRemix=>MediaDeprecationNotice {operation:"client.videos.remix",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+        .VideoRetrieve=>MediaDeprecationNotice {operation:"client.videos.retrieve",message:"The Sora API is scheduled to permanently shut down on September 24, 2026."},
+    }
+}
+
+pub fn MediaPlan.DeprecationNotice(plan:MediaPlan)->Option<MediaDeprecationNotice> {
+    if plan.deprecatedOperation is .Some(operation){return .Some(operation.Notice())}
+    .None
+}
+
+pub fn PinnedMediaCall.DeprecationNotice(call:PinnedMediaCall)->Option<MediaDeprecationNotice> {call.plan.DeprecationNotice()}

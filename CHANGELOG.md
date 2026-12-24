@@ -4,6 +4,20 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.20.0] - 2026-12-24
+
+### Added
+- Complete source-pinned ordinary Advanced argument fixture matrix (479 literal groups, 2,222 pinned generated declarations), adding 431 previously unexercised native direct and structured-task groups. Exact request method/URL/query/body/header assertions, raw/open lifecycle and checked synthetic response decoding; separate specialized stream/SDP/multipart cases remain inventoried.
+- Preserve explicit false/null/omission in five stream-capable ordinary Advanced request shapes, with buffered true refusal before dispatch and explicit owned SSE streaming instead. All 318 Advanced operations retain their source-derived graph contracts.
+- Source-derived explicit native Media deprecation notice inventory for 15 logical methods, 13 ordinary plan stamps, typed checked-plan propagation and distinct alias/poll helper notices. All 100 pinned warning assertions covered by explicit lookup/metadata and 73 generated fixture groups; 12 invalid-ID declarations remain partial for exact Python diagnostic text. No ambient Python warnings, real retired service calls or wire injection.
+- Recorded Chat source behavior fixtures: 11 exact completion and 11 exact SSE snapshots (376 raw chunks / 756 projected events), plus three edge cases. Typed/native raw payloads, partial and final snapshots, strict tool schema behavior and ownership remain explicit; no production transport changes.
+- Durable [1:1 parity goal](docs/ParityGoal.md), source obligations and exact audited remaining-case checklist. Goal completion is distinct from name coverage and requires assertion-level evidence.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 Linux x86-64: **9,004/9,004 fresh native** exact SDK tests; zero cached, failed, skipped or refused. 69/69 freshly executed independent public consumer tests in a separate local dependency workspace, four synthetic localhost native HTTPS/WSS tests; full check and lint exit0 (190 advice only, no warnings/errors). Four official locked package hashes unchanged. No complete native Windows gate or live provider claim.
+- Runtime audit 284 compiler-resolved symbols, 66 source groups, zero signature/definition drift for the previously resolved 284. Independent 429 REST names, 30 helpers and 1,252 indexed types (1,216 direct +36 evidenced alternate) unchanged. Deterministic generated 370-file baseline plus exact Advanced cases/operation-wire graph, Media notice generation and recorded Chat source extraction verified; generator and behavioral audit unit checks pass.
+- SDK-facing exact pinned declaration evidence floor **3,749/6,049 = 61.977186%** (6 strict equivalent, 3,743 explicit native alternates; 742 partial, 297 missing, 124 unverified, 1,137 not-reviewed). Generated API strata 3,493/3,793 = 92.090693%; full inventory 3,749/6,393 = 58.642265%. 5,067/6,422 reviewed; 29 individually justified N/A. The release introduces 1,938 complete alternate definitions but corrects 42 historical path-case overcredits because the pinned methods also assert unimplemented Advanced deprecation warnings: net +1,896 over the published v0.19 ledger. Source-only capabilities separate (49 total). This is a conservative test-definition floor, not a total SDK/functionality or live-provider estimate.
+
 ## [0.19.0] - 2026-12-24
 
 ### Added

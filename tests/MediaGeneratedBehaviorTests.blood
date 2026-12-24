@@ -3,7 +3,9 @@ namespace openai
 // Exact test call inputs generated from openai-python 3e432ed070623e8b2ea7e131d06b297ca0d36b73; synthetic responses, offline effects.
 
 test "MediaPinnedGeneratedSpeechMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.speech.create"),"client.audio.speech.create",.None)
     let plan=PrepareCreateSpeech(std.json.decode<SpeechRequest>(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.speech.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/speech",accept:"application/octet-stream",fields:[],fileNames:[],jsonBody:.Some(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -21,7 +23,18 @@ test "MediaPinnedGeneratedSpeechMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.speech.create"),"client.audio.speech.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateSpeech(std.json.decode<SpeechRequest>(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.speech.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityBinary(client,workerOp,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -30,7 +43,9 @@ test "MediaPinnedGeneratedSpeechMethodCreate" {
 }
 
 test "MediaPinnedGeneratedSpeechMethodCreateWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.speech.create"),"client.audio.speech.create",.None)
     let plan=PrepareCreateSpeech(std.json.decode<SpeechRequest>(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash","instructions":"instructions","response_format":"mp3","speed":0.25,"stream_format":"sse"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.speech.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/speech",accept:"application/octet-stream",fields:[],fileNames:[],jsonBody:.Some(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash","instructions":"instructions","response_format":"mp3","speed":0.25,"stream_format":"sse"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -48,7 +63,18 @@ test "MediaPinnedGeneratedSpeechMethodCreateWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.speech.create"),"client.audio.speech.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateSpeech(std.json.decode<SpeechRequest>(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash","instructions":"instructions","response_format":"mp3","speed":0.25,"stream_format":"sse"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.speech.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityBinary(client,workerOp,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -57,7 +83,9 @@ test "MediaPinnedGeneratedSpeechMethodCreateWithAllParams" {
 }
 
 test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None)
     let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.transcriptions.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -75,7 +103,18 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaAudioTranscription>(client,op,.TranscriptionCreateResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.transcriptions.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaAudioTranscription>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaAudioTranscription>(client,workerOp,.TranscriptionCreateResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -84,7 +123,9 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload1" {
 }
 
 test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None)
     let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","chunking_strategy":"auto","include":["logprobs"],"keywords":["string"],"known_speaker_names":["string"],"known_speaker_references":["string"],"language":"language","languages":["string"],"prompt":"prompt","response_format":"json","stream":false,"temperature":0,"timestamp_granularities":["word"]}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.transcriptions.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe"),("chunking_strategy","auto"),("include[]","logprobs"),("keywords[]","string"),("known_speaker_names[]","string"),("known_speaker_references[]","string"),("language","language"),("languages[]","string"),("prompt","prompt"),("response_format","json"),("stream","false"),("temperature","0"),("timestamp_granularities[]","word")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -102,7 +143,18 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaAudioTranscription>(client,op,.TranscriptionCreateResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","chunking_strategy":"auto","include":["logprobs"],"keywords":["string"],"known_speaker_names":["string"],"known_speaker_references":["string"],"language":"language","languages":["string"],"prompt":"prompt","response_format":"json","stream":false,"temperature":0,"timestamp_granularities":["word"]}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.transcriptions.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaAudioTranscription>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaAudioTranscription>(client,workerOp,.TranscriptionCreateResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -111,7 +163,9 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload1" {
 }
 
 test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None)
     let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","stream":true}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.transcriptions.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe"),("stream","true")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -129,7 +183,18 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaTranscriptionEvent>(client,op,.Transcription); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","stream":true}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.transcriptions.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParitySse<ExactMediaTranscriptionEvent>(client,workerOp,.Transcription)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==5
@@ -138,7 +203,9 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload2" {
 }
 
 test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None)
     let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","stream":true,"chunking_strategy":"auto","include":["logprobs"],"keywords":["string"],"known_speaker_names":["string"],"known_speaker_references":["string"],"language":"language","languages":["string"],"prompt":"prompt","response_format":"json","temperature":0,"timestamp_granularities":["word"]}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.transcriptions.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe"),("stream","true"),("chunking_strategy","auto"),("include[]","logprobs"),("keywords[]","string"),("known_speaker_names[]","string"),("known_speaker_references[]","string"),("language","language"),("languages[]","string"),("prompt","prompt"),("response_format","json"),("temperature","0"),("timestamp_granularities[]","word")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -156,7 +223,18 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaTranscriptionEvent>(client,op,.Transcription); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.transcriptions.create"),"client.audio.transcriptions.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","stream":true,"chunking_strategy":"auto","include":["logprobs"],"keywords":["string"],"known_speaker_names":["string"],"known_speaker_references":["string"],"language":"language","languages":["string"],"prompt":"prompt","response_format":"json","temperature":0,"timestamp_granularities":["word"]}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.transcriptions.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParitySse<ExactMediaTranscriptionEvent>(client,workerOp,.Transcription)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==5
@@ -165,7 +243,9 @@ test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload2" {
 }
 
 test "MediaPinnedGeneratedTranslationsMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.translations.create"),"client.audio.translations.create",.Some("deprecated"))
     let plan=PrepareCreateTranslation(ParitySample()?,std.json.decode<TranslationRequest>(r#"{"model":"whisper-1"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.translations.create",.Some("deprecated"))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/translations",accept:"application/json",fields:[("model","whisper-1")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -183,7 +263,18 @@ test "MediaPinnedGeneratedTranslationsMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<AudioTranslation>(client,op,.TranslationCreateResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.translations.create"),"client.audio.translations.create",.Some("deprecated")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateTranslation(ParitySample()?,std.json.decode<TranslationRequest>(r#"{"model":"whisper-1"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.translations.create",.Some("deprecated")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<AudioTranslation>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<AudioTranslation>(client,workerOp,.TranslationCreateResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -192,7 +283,9 @@ test "MediaPinnedGeneratedTranslationsMethodCreate" {
 }
 
 test "MediaPinnedGeneratedTranslationsMethodCreateWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.translations.create"),"client.audio.translations.create",.Some("deprecated"))
     let plan=PrepareCreateTranslation(ParitySample()?,std.json.decode<TranslationRequest>(r#"{"model":"whisper-1","prompt":"prompt","response_format":"json","temperature":0}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.translations.create",.Some("deprecated"))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/translations",accept:"application/json",fields:[("model","whisper-1"),("prompt","prompt"),("response_format","json"),("temperature","0")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -210,7 +303,18 @@ test "MediaPinnedGeneratedTranslationsMethodCreateWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<AudioTranslation>(client,op,.TranslationCreateResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.translations.create"),"client.audio.translations.create",.Some("deprecated")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateTranslation(ParitySample()?,std.json.decode<TranslationRequest>(r#"{"model":"whisper-1","prompt":"prompt","response_format":"json","temperature":0}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.translations.create",.Some("deprecated")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<AudioTranslation>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<AudioTranslation>(client,workerOp,.TranslationCreateResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -219,7 +323,9 @@ test "MediaPinnedGeneratedTranslationsMethodCreateWithAllParams" {
 }
 
 test "MediaPinnedGeneratedVoiceConsentsMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.create"),"client.audio.voice_consents.create",.None)
     let plan=PrepareCreateVoiceConsent("language","name",ParitySample()?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voice_consents.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voice_consents",accept:"application/json",fields:[("language","language"),("name","name")],fileNames:["recording"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -237,7 +343,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.create"),"client.audio.voice_consents.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVoiceConsent("language","name",ParitySample()?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voice_consents.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoiceConsent>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoiceConsent>(client,workerOp,.VoiceConsent,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -246,7 +363,9 @@ test "MediaPinnedGeneratedVoiceConsentsMethodCreate" {
 }
 
 test "MediaPinnedGeneratedVoiceConsentsMethodRetrieve" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.retrieve"),"client.audio.voice_consents.retrieve",.None)
     let plan=PrepareRetrieveVoiceConsent("consent_id")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voice_consents.retrieve",.None)
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/audio/voice_consents/consent_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -264,7 +383,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodRetrieve" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.retrieve"),"client.audio.voice_consents.retrieve",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareRetrieveVoiceConsent("consent_id")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voice_consents.retrieve",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoiceConsent>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoiceConsent>(client,workerOp,.VoiceConsent,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -273,14 +403,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodRetrieve" {
 }
 
 test "MediaPinnedGeneratedVoiceConsentsPathParamsRetrieve" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareRetrieveVoiceConsent("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.retrieve"),"client.audio.voice_consents.retrieve",.None)
+        assert (try PrepareRetrieveVoiceConsent("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.retrieve"),"client.audio.voice_consents.retrieve",.None) {return false}; (try PrepareRetrieveVoiceConsent("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVoiceConsentsMethodUpdate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.update"),"client.audio.voice_consents.update",.None)
     let plan=PrepareUpdateVoiceConsent("consent_id",std.json.decode<VoiceConsentUpdateRequest>(r#"{"name":"name"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voice_consents.update",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voice_consents/consent_id",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"name":"name"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -298,7 +432,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodUpdate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.update"),"client.audio.voice_consents.update",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareUpdateVoiceConsent("consent_id",std.json.decode<VoiceConsentUpdateRequest>(r#"{"name":"name"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voice_consents.update",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoiceConsent>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoiceConsent>(client,workerOp,.VoiceConsent,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -307,14 +452,19 @@ test "MediaPinnedGeneratedVoiceConsentsMethodUpdate" {
 }
 
 test "MediaPinnedGeneratedVoiceConsentsPathParamsUpdate" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareUpdateVoiceConsent("",std.json.decode<VoiceConsentUpdateRequest>(r#"{"name":"name"}"#)?)) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.update"),"client.audio.voice_consents.update",.None)
+        let pathArg0=std.json.decode<VoiceConsentUpdateRequest>(r#"{"name":"name"}"#)?
+        assert (try PrepareUpdateVoiceConsent("",pathArg0)) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.update"),"client.audio.voice_consents.update",.None) {return false}; let outcome:Option<bool>=try {let pathArg0=std.json.decode<VoiceConsentUpdateRequest>(r#"{"name":"name"}"#)?; (try PrepareUpdateVoiceConsent("",pathArg0)) is .Err(SdkError.InvalidRequest)}; outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVoiceConsentsMethodList" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.list"),"client.audio.voice_consents.list",.None)
     let plan=PrepareListVoiceConsents(.None,.None)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voice_consents.list",.None)
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/audio/voice_consents",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -332,7 +482,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodList" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,op,.VoiceConsent,true,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.list"),"client.audio.voice_consents.list",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareListVoiceConsents(.None,.None)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voice_consents.list",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<DataPage<ExactMediaVoiceConsent>>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,workerOp,.VoiceConsent,true,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -341,7 +502,9 @@ test "MediaPinnedGeneratedVoiceConsentsMethodList" {
 }
 
 test "MediaPinnedGeneratedVoiceConsentsMethodListWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.list"),"client.audio.voice_consents.list",.None)
     let plan=PrepareListVoiceConsents(.Some("after"),.Some(0))?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voice_consents.list",.None)
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/audio/voice_consents?after=after&limit=0",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -359,7 +522,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodListWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,op,.VoiceConsent,true,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.list"),"client.audio.voice_consents.list",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareListVoiceConsents(.Some("after"),.Some(0))?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voice_consents.list",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<DataPage<ExactMediaVoiceConsent>>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,workerOp,.VoiceConsent,true,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -368,7 +542,9 @@ test "MediaPinnedGeneratedVoiceConsentsMethodListWithAllParams" {
 }
 
 test "MediaPinnedGeneratedVoiceConsentsMethodDelete" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.delete"),"client.audio.voice_consents.delete",.None)
     let plan=PrepareDeleteVoiceConsent("consent_id")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voice_consents.delete",.None)
     let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/audio/voice_consents/consent_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -386,7 +562,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodDelete" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsentDeleted>(client,op,.VoiceConsentDeleted,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.delete"),"client.audio.voice_consents.delete",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareDeleteVoiceConsent("consent_id")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voice_consents.delete",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoiceConsentDeleted>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoiceConsentDeleted>(client,workerOp,.VoiceConsentDeleted,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -395,14 +582,18 @@ test "MediaPinnedGeneratedVoiceConsentsMethodDelete" {
 }
 
 test "MediaPinnedGeneratedVoiceConsentsPathParamsDelete" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareDeleteVoiceConsent("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.delete"),"client.audio.voice_consents.delete",.None)
+        assert (try PrepareDeleteVoiceConsent("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voice_consents.delete"),"client.audio.voice_consents.delete",.None) {return false}; (try PrepareDeleteVoiceConsent("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVoicesMethodCreateOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None)
     let plan=PrepareCreateVoiceSample("x","consent",ParitySample()?,false)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voices.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("consent","consent"),("name","x")],fileNames:["audio_sample"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -420,7 +611,18 @@ test "MediaPinnedGeneratedVoicesMethodCreateOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVoiceSample("x","consent",ParitySample()?,false)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voices.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoice>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoice>(client,workerOp,.Voice,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -429,7 +631,9 @@ test "MediaPinnedGeneratedVoicesMethodCreateOverload1" {
 }
 
 test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None)
     let plan=PrepareCreateVoiceSample("x","consent",ParitySample()?,true)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voices.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("consent","consent"),("name","x"),("type","audio_sample")],fileNames:["audio_sample"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -447,7 +651,18 @@ test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVoiceSample("x","consent",ParitySample()?,true)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voices.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoice>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoice>(client,workerOp,.Voice,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -456,7 +671,9 @@ test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload1" {
 }
 
 test "MediaPinnedGeneratedVoicesMethodCreateOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None)
     let plan=PrepareCreateVoice("x",.Prompt {prompt:"prompt",model:.None,scriptHint:.None})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voices.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("name","x"),("prompt","prompt"),("type","prompt")],fileNames:[],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -474,7 +691,18 @@ test "MediaPinnedGeneratedVoicesMethodCreateOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVoice("x",.Prompt {prompt:"prompt",model:.None,scriptHint:.None})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voices.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoice>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoice>(client,workerOp,.Voice,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -483,7 +711,9 @@ test "MediaPinnedGeneratedVoicesMethodCreateOverload2" {
 }
 
 test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None)
     let plan=PrepareCreateVoice("x",.Prompt {prompt:"prompt",model:.Some("auto"),scriptHint:.Some("script_hint")})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voices.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("name","x"),("prompt","prompt"),("type","prompt"),("model","auto"),("script_hint","script_hint")],fileNames:[],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -501,7 +731,18 @@ test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.create"),"client.audio.voices.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVoice("x",.Prompt {prompt:"prompt",model:.Some("auto"),scriptHint:.Some("script_hint")})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voices.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoice>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoice>(client,workerOp,.Voice,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -510,7 +751,9 @@ test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload2" {
 }
 
 test "MediaPinnedGeneratedVoicesMethodDelete" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.delete"),"client.audio.voices.delete",.None)
     let plan=PrepareDeleteVoice("voice_id")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.audio.voices.delete",.None)
     let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/audio/voices/voice_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -528,7 +771,18 @@ test "MediaPinnedGeneratedVoicesMethodDelete" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceDeleted>(client,op,.VoiceDeleted,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.delete"),"client.audio.voices.delete",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareDeleteVoice("voice_id")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.audio.voices.delete",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVoiceDeleted>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVoiceDeleted>(client,workerOp,.VoiceDeleted,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -537,14 +791,18 @@ test "MediaPinnedGeneratedVoicesMethodDelete" {
 }
 
 test "MediaPinnedGeneratedVoicesPathParamsDelete" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareDeleteVoice("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.delete"),"client.audio.voices.delete",.None)
+        assert (try PrepareDeleteVoice("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.audio.voices.delete"),"client.audio.voices.delete",.None) {return false}; (try PrepareDeleteVoice("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedContentProvenanceChecksMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.content_provenance_checks.create"),"client.content_provenance_checks.create",.None)
     let plan=PrepareCreateContentProvenanceCheck(ParitySample()?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.content_provenance_checks.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/content_provenance_checks",accept:"application/json",fields:[],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -562,7 +820,18 @@ test "MediaPinnedGeneratedContentProvenanceChecksMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaProvenanceCheck>(client,op,.ContentProvenanceCheck,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.content_provenance_checks.create"),"client.content_provenance_checks.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateContentProvenanceCheck(ParitySample()?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.content_provenance_checks.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaProvenanceCheck>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaProvenanceCheck>(client,workerOp,.ContentProvenanceCheck,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -571,7 +840,9 @@ test "MediaPinnedGeneratedContentProvenanceChecksMethodCreate" {
 }
 
 test "MediaPinnedGeneratedFilesMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.create"),"client.files.create",.None)
     let plan=PrepareCreateFile(ParitySample()?,"assistants",.None)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/files",accept:"application/json",fields:[("purpose","assistants")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -589,7 +860,18 @@ test "MediaPinnedGeneratedFilesMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.create"),"client.files.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateFile(ParitySample()?,"assistants",.None)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaFileObject>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaFileObject>(client,workerOp,.FileObject,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -598,7 +880,9 @@ test "MediaPinnedGeneratedFilesMethodCreate" {
 }
 
 test "MediaPinnedGeneratedFilesMethodCreateWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.create"),"client.files.create",.None)
     let plan=PrepareCreateFile(ParitySample()?,"assistants",.Some(std.json.decode<UploadExpiry>(r#"{"anchor":"created_at","seconds":3600}"#)?))?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/files",accept:"application/json",fields:[("purpose","assistants"),("expires_after[anchor]","created_at"),("expires_after[seconds]","3600")],fileNames:["file"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -616,7 +900,18 @@ test "MediaPinnedGeneratedFilesMethodCreateWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.create"),"client.files.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateFile(ParitySample()?,"assistants",.Some(std.json.decode<UploadExpiry>(r#"{"anchor":"created_at","seconds":3600}"#)?))?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaFileObject>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaFileObject>(client,workerOp,.FileObject,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -625,7 +920,9 @@ test "MediaPinnedGeneratedFilesMethodCreateWithAllParams" {
 }
 
 test "MediaPinnedGeneratedFilesMethodRetrieve" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve"),"client.files.retrieve",.None)
     let plan=PrepareRetrieveFile("file_id")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.retrieve",.None)
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files/file_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -643,7 +940,18 @@ test "MediaPinnedGeneratedFilesMethodRetrieve" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve"),"client.files.retrieve",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareRetrieveFile("file_id")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.retrieve",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaFileObject>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaFileObject>(client,workerOp,.FileObject,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -652,14 +960,18 @@ test "MediaPinnedGeneratedFilesMethodRetrieve" {
 }
 
 test "MediaPinnedGeneratedFilesPathParamsRetrieve" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareRetrieveFile("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve"),"client.files.retrieve",.None)
+        assert (try PrepareRetrieveFile("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve"),"client.files.retrieve",.None) {return false}; (try PrepareRetrieveFile("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedFilesMethodList" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.list"),"client.files.list",.None)
     let plan=PrepareListFiles(FileListOptions {})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.list",.None)
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -677,7 +989,18 @@ test "MediaPinnedGeneratedFilesMethodList" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaFileObject>>(client,op,.FileObject,true,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.list"),"client.files.list",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareListFiles(FileListOptions {})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.list",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<DataPage<ExactMediaFileObject>>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<DataPage<ExactMediaFileObject>>(client,workerOp,.FileObject,true,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -686,7 +1009,9 @@ test "MediaPinnedGeneratedFilesMethodList" {
 }
 
 test "MediaPinnedGeneratedFilesMethodListWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.list"),"client.files.list",.None)
     let plan=PrepareListFiles(FileListOptions {after:.Some("after"),limit:.Some(0),order:.Some("asc"),purpose:.Some("purpose")})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.list",.None)
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files?after=after&limit=0&order=asc&purpose=purpose",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -704,7 +1029,18 @@ test "MediaPinnedGeneratedFilesMethodListWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaFileObject>>(client,op,.FileObject,true,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.list"),"client.files.list",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareListFiles(FileListOptions {after:.Some("after"),limit:.Some(0),order:.Some("asc"),purpose:.Some("purpose")})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.list",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<DataPage<ExactMediaFileObject>>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<DataPage<ExactMediaFileObject>>(client,workerOp,.FileObject,true,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -713,7 +1049,9 @@ test "MediaPinnedGeneratedFilesMethodListWithAllParams" {
 }
 
 test "MediaPinnedGeneratedFilesMethodDelete" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.delete"),"client.files.delete",.None)
     let plan=PrepareDeleteFile("file_id")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.delete",.None)
     let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/files/file_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -731,7 +1069,18 @@ test "MediaPinnedGeneratedFilesMethodDelete" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileDeleted>(client,op,.FileDeleted,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.delete"),"client.files.delete",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareDeleteFile("file_id")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.delete",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaFileDeleted>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaFileDeleted>(client,workerOp,.FileDeleted,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -740,14 +1089,18 @@ test "MediaPinnedGeneratedFilesMethodDelete" {
 }
 
 test "MediaPinnedGeneratedFilesPathParamsDelete" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareDeleteFile("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.delete"),"client.files.delete",.None)
+        assert (try PrepareDeleteFile("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.delete"),"client.files.delete",.None) {return false}; (try PrepareDeleteFile("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedFilesMethodContent" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.content"),"client.files.content",.None)
     let plan=PrepareFileContent("file_id")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.content",.None)
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files/file_id/content",accept:"application/binary",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -765,7 +1118,18 @@ test "MediaPinnedGeneratedFilesMethodContent" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.content"),"client.files.content",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareFileContent("file_id")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.content",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityBinary(client,workerOp,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -774,14 +1138,18 @@ test "MediaPinnedGeneratedFilesMethodContent" {
 }
 
 test "MediaPinnedGeneratedFilesPathParamsContent" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareFileContent("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.content"),"client.files.content",.None)
+        assert (try PrepareFileContent("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.content"),"client.files.content",.None) {return false}; (try PrepareFileContent("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedFilesMethodRetrieveContent" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve_content"),"client.files.retrieve_content",.Some("The `.content()` method should be used instead"))
     let plan=PrepareRetrieveFileContent("file_id")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.files.retrieve_content",.Some("The `.content()` method should be used instead"))
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files/file_id/content",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -799,7 +1167,18 @@ test "MediaPinnedGeneratedFilesMethodRetrieveContent" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve_content"),"client.files.retrieve_content",.Some("The `.content()` method should be used instead")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareRetrieveFileContent("file_id")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.files.retrieve_content",.Some("The `.content()` method should be used instead")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityBinary(client,workerOp,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -808,14 +1187,18 @@ test "MediaPinnedGeneratedFilesMethodRetrieveContent" {
 }
 
 test "MediaPinnedGeneratedFilesPathParamsRetrieveContent" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareRetrieveFileContent("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve_content"),"client.files.retrieve_content",.Some("The `.content()` method should be used instead"))
+        assert (try PrepareRetrieveFileContent("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.files.retrieve_content"),"client.files.retrieve_content",.Some("The `.content()` method should be used instead")) {return false}; (try PrepareRetrieveFileContent("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedImagesMethodCreateVariation" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.create_variation"),"client.images.create_variation",.Some("deprecated"))
     let plan=PrepareCreateImageVariation(ParitySample()?,std.json.decode<ImageVariationOptions>(r#"{}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.create_variation",.Some("deprecated"))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/variations",accept:"application/json",fields:[],fileNames:["image"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -833,7 +1216,18 @@ test "MediaPinnedGeneratedImagesMethodCreateVariation" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.create_variation"),"client.images.create_variation",.Some("deprecated")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateImageVariation(ParitySample()?,std.json.decode<ImageVariationOptions>(r#"{}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.create_variation",.Some("deprecated")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaImagesResponse>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaImagesResponse>(client,workerOp,.ImagesResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -842,7 +1236,9 @@ test "MediaPinnedGeneratedImagesMethodCreateVariation" {
 }
 
 test "MediaPinnedGeneratedImagesMethodCreateVariationWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.create_variation"),"client.images.create_variation",.Some("deprecated"))
     let plan=PrepareCreateImageVariation(ParitySample()?,std.json.decode<ImageVariationOptions>(r#"{"model":"gpt-image-1.5","n":1,"response_format":"url","size":"1024x1024","user":"user-1234"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.create_variation",.Some("deprecated"))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/variations",accept:"application/json",fields:[("model","gpt-image-1.5"),("n","1"),("response_format","url"),("size","1024x1024"),("user","user-1234")],fileNames:["image"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -860,7 +1256,18 @@ test "MediaPinnedGeneratedImagesMethodCreateVariationWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.create_variation"),"client.images.create_variation",.Some("deprecated")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateImageVariation(ParitySample()?,std.json.decode<ImageVariationOptions>(r#"{"model":"gpt-image-1.5","n":1,"response_format":"url","size":"1024x1024","user":"user-1234"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.create_variation",.Some("deprecated")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaImagesResponse>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaImagesResponse>(client,workerOp,.ImagesResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -869,7 +1276,9 @@ test "MediaPinnedGeneratedImagesMethodCreateVariationWithAllParams" {
 }
 
 test "MediaPinnedGeneratedImagesMethodEditOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None)
     let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.edit",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"Add a watercolor effect to this image","model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -887,7 +1296,18 @@ test "MediaPinnedGeneratedImagesMethodEditOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.edit",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaImagesResponse>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaImagesResponse>(client,workerOp,.ImagesResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -896,7 +1316,9 @@ test "MediaPinnedGeneratedImagesMethodEditOverload1" {
 }
 
 test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None)
     let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","background":"transparent","complexity":"low","encrypted_edit_state":"encrypted_edit_state","frame_count":2,"frame_duration_ms":20,"images":[{"file_id":"file-abc123","image_url":"https://example.com/source-image.png"}],"input_fidelity":"high","model":"gpt-image-2.6-flare","moderation":"auto","n":1,"output_compression":100,"output_format":"png","partial_images":1,"previous_request_id":"req_123","quality":"high","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","store":true,"stream":false,"svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?,ImageEditFiles {images:[ParitySample()?],mask:.Some(ParitySample()?),markup:.Some(ParitySample()?)})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.edit",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[("prompt","Add a watercolor effect to this image"),("background","transparent"),("complexity","low"),("encrypted_edit_state","encrypted_edit_state"),("frame_count","2"),("frame_duration_ms","20"),("images[][file_id]","file-abc123"),("images[][image_url]","https://example.com/source-image.png"),("input_fidelity","high"),("model","gpt-image-2.6-flare"),("moderation","auto"),("n","1"),("output_compression","100"),("output_format","png"),("partial_images","1"),("previous_request_id","req_123"),("quality","high"),("response_format","url"),("safety_identifier","user-1234"),("size","1024x1024"),("store","true"),("stream","false"),("svg[model]","x"),("svg[reasoning][effort]","none"),("user","user-1234")],fileNames:["image","mask","markup"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -914,7 +1336,18 @@ test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","background":"transparent","complexity":"low","encrypted_edit_state":"encrypted_edit_state","frame_count":2,"frame_duration_ms":20,"images":[{"file_id":"file-abc123","image_url":"https://example.com/source-image.png"}],"input_fidelity":"high","model":"gpt-image-2.6-flare","moderation":"auto","n":1,"output_compression":100,"output_format":"png","partial_images":1,"previous_request_id":"req_123","quality":"high","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","store":true,"stream":false,"svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?,ImageEditFiles {images:[ParitySample()?],mask:.Some(ParitySample()?),markup:.Some(ParitySample()?)})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.edit",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaImagesResponse>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaImagesResponse>(client,workerOp,.ImagesResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -923,7 +1356,9 @@ test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload1" {
 }
 
 test "MediaPinnedGeneratedImagesMethodEditOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None)
     let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.edit",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -941,7 +1376,18 @@ test "MediaPinnedGeneratedImagesMethodEditOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaEditedImageEvent>(client,op,.EditedImage); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.edit",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParitySse<ExactMediaEditedImageEvent>(client,workerOp,.EditedImage)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==5
@@ -950,7 +1396,9 @@ test "MediaPinnedGeneratedImagesMethodEditOverload2" {
 }
 
 test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None)
     let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024","background":"transparent","complexity":"low","encrypted_edit_state":"encrypted_edit_state","frame_count":2,"frame_duration_ms":20,"images":[{"file_id":"file-abc123","image_url":"https://example.com/source-image.png"}],"input_fidelity":"high","moderation":"auto","n":1,"output_compression":100,"output_format":"png","partial_images":1,"response_format":"url","safety_identifier":"user-1234","store":true,"svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?,ImageEditFiles {images:[ParitySample()?],mask:.Some(ParitySample()?),markup:.Some(ParitySample()?)})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.edit",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[("prompt","Add a watercolor effect to this image"),("stream","true"),("model","gpt-image-2.6-flare"),("previous_request_id","req_123"),("quality","high"),("size","1024x1024"),("background","transparent"),("complexity","low"),("encrypted_edit_state","encrypted_edit_state"),("frame_count","2"),("frame_duration_ms","20"),("images[][file_id]","file-abc123"),("images[][image_url]","https://example.com/source-image.png"),("input_fidelity","high"),("moderation","auto"),("n","1"),("output_compression","100"),("output_format","png"),("partial_images","1"),("response_format","url"),("safety_identifier","user-1234"),("store","true"),("svg[model]","x"),("svg[reasoning][effort]","none"),("user","user-1234")],fileNames:["image","mask","markup"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -968,7 +1416,18 @@ test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaEditedImageEvent>(client,op,.EditedImage); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.edit"),"client.images.edit",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024","background":"transparent","complexity":"low","encrypted_edit_state":"encrypted_edit_state","frame_count":2,"frame_duration_ms":20,"images":[{"file_id":"file-abc123","image_url":"https://example.com/source-image.png"}],"input_fidelity":"high","moderation":"auto","n":1,"output_compression":100,"output_format":"png","partial_images":1,"response_format":"url","safety_identifier":"user-1234","store":true,"svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?,ImageEditFiles {images:[ParitySample()?],mask:.Some(ParitySample()?),markup:.Some(ParitySample()?)})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.edit",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParitySse<ExactMediaEditedImageEvent>(client,workerOp,.EditedImage)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==5
@@ -977,7 +1436,9 @@ test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload2" {
 }
 
 test "MediaPinnedGeneratedImagesMethodGenerateOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None)
     let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.generate",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -995,7 +1456,18 @@ test "MediaPinnedGeneratedImagesMethodGenerateOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.generate",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaImagesResponse>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaImagesResponse>(client,workerOp,.ImagesResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1004,7 +1476,9 @@ test "MediaPinnedGeneratedImagesMethodGenerateOverload1" {
 }
 
 test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload1" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None)
     let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","stream":false,"style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.generate",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter","background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","stream":false,"style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1022,7 +1496,18 @@ test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload1" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","stream":false,"style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.generate",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaImagesResponse>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaImagesResponse>(client,workerOp,.ImagesResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1031,7 +1516,9 @@ test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload1" {
 }
 
 test "MediaPinnedGeneratedImagesMethodGenerateOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None)
     let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","stream":true}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.generate",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter","stream":true}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1049,7 +1536,18 @@ test "MediaPinnedGeneratedImagesMethodGenerateOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaGeneratedImageEvent>(client,op,.GeneratedImage); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","stream":true}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.generate",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParitySse<ExactMediaGeneratedImageEvent>(client,workerOp,.GeneratedImage)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==5
@@ -1058,7 +1556,9 @@ test "MediaPinnedGeneratedImagesMethodGenerateOverload2" {
 }
 
 test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload2" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None)
     let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","stream":true,"background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.images.generate",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter","stream":true,"background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1076,7 +1576,18 @@ test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload2" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaGeneratedImageEvent>(client,op,.GeneratedImage); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.images.generate"),"client.images.generate",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","stream":true,"background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.images.generate",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParitySse<ExactMediaGeneratedImageEvent>(client,workerOp,.GeneratedImage)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==5
@@ -1085,7 +1596,9 @@ test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload2" {
 }
 
 test "MediaPinnedGeneratedUploadsMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.create"),"client.uploads.create",.None)
     let plan=PrepareCreateUpload(std.json.decode<UploadCreateRequest>(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.uploads.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1103,7 +1616,18 @@ test "MediaPinnedGeneratedUploadsMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.create"),"client.uploads.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateUpload(std.json.decode<UploadCreateRequest>(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.uploads.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaUpload>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaUpload>(client,workerOp,.Upload,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1112,7 +1636,9 @@ test "MediaPinnedGeneratedUploadsMethodCreate" {
 }
 
 test "MediaPinnedGeneratedUploadsMethodCreateWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.create"),"client.uploads.create",.None)
     let plan=PrepareCreateUpload(std.json.decode<UploadCreateRequest>(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants","expires_after":{"anchor":"created_at","seconds":3600}}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.uploads.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants","expires_after":{"anchor":"created_at","seconds":3600}}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1130,7 +1656,18 @@ test "MediaPinnedGeneratedUploadsMethodCreateWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.create"),"client.uploads.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateUpload(std.json.decode<UploadCreateRequest>(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants","expires_after":{"anchor":"created_at","seconds":3600}}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.uploads.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaUpload>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaUpload>(client,workerOp,.Upload,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1139,7 +1676,9 @@ test "MediaPinnedGeneratedUploadsMethodCreateWithAllParams" {
 }
 
 test "MediaPinnedGeneratedUploadsMethodCancel" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.cancel"),"client.uploads.cancel",.None)
     let plan=PrepareCancelUpload("upload_abc123")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.uploads.cancel",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/cancel",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1157,7 +1696,18 @@ test "MediaPinnedGeneratedUploadsMethodCancel" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.cancel"),"client.uploads.cancel",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCancelUpload("upload_abc123")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.uploads.cancel",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaUpload>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaUpload>(client,workerOp,.Upload,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1166,14 +1716,18 @@ test "MediaPinnedGeneratedUploadsMethodCancel" {
 }
 
 test "MediaPinnedGeneratedUploadsPathParamsCancel" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareCancelUpload("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.cancel"),"client.uploads.cancel",.None)
+        assert (try PrepareCancelUpload("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.cancel"),"client.uploads.cancel",.None) {return false}; (try PrepareCancelUpload("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedUploadsMethodComplete" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.complete"),"client.uploads.complete",.None)
     let plan=PrepareCompleteUpload("upload_abc123",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"]}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.uploads.complete",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/complete",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"part_ids":["string"]}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1191,7 +1745,18 @@ test "MediaPinnedGeneratedUploadsMethodComplete" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.complete"),"client.uploads.complete",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCompleteUpload("upload_abc123",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"]}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.uploads.complete",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaUpload>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaUpload>(client,workerOp,.Upload,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1200,7 +1765,9 @@ test "MediaPinnedGeneratedUploadsMethodComplete" {
 }
 
 test "MediaPinnedGeneratedUploadsMethodCompleteWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.complete"),"client.uploads.complete",.None)
     let plan=PrepareCompleteUpload("upload_abc123",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"],"md5":"md5"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.uploads.complete",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/complete",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"part_ids":["string"],"md5":"md5"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1218,7 +1785,18 @@ test "MediaPinnedGeneratedUploadsMethodCompleteWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.complete"),"client.uploads.complete",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCompleteUpload("upload_abc123",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"],"md5":"md5"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.uploads.complete",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaUpload>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaUpload>(client,workerOp,.Upload,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1227,14 +1805,19 @@ test "MediaPinnedGeneratedUploadsMethodCompleteWithAllParams" {
 }
 
 test "MediaPinnedGeneratedUploadsPathParamsComplete" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareCompleteUpload("",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"]}"#)?)) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.complete"),"client.uploads.complete",.None)
+        let pathArg0=std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"]}"#)?
+        assert (try PrepareCompleteUpload("",pathArg0)) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.complete"),"client.uploads.complete",.None) {return false}; let outcome:Option<bool>=try {let pathArg0=std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"]}"#)?; (try PrepareCompleteUpload("",pathArg0)) is .Err(SdkError.InvalidRequest)}; outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVideosMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.create"),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareCreateVideo(std.json.decode<VideoCreateOptions>(r#"{"prompt":"x"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos",accept:"application/json",fields:[("prompt","x")],fileNames:[],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1252,7 +1835,18 @@ test "MediaPinnedGeneratedVideosMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.create"),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVideo(std.json.decode<VideoCreateOptions>(r#"{"prompt":"x"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVideo>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVideo>(client,workerOp,.Video,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1261,7 +1855,9 @@ test "MediaPinnedGeneratedVideosMethodCreate" {
 }
 
 test "MediaPinnedGeneratedVideosMethodCreateWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.create"),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareCreateVideo(std.json.decode<VideoCreateOptions>(r#"{"prompt":"x","model":"sora-2","seconds":"4","size":"720x1280"}"#)?,.Some(.File {file:ParitySample()?}))?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos",accept:"application/json",fields:[("prompt","x"),("model","sora-2"),("seconds","4"),("size","720x1280")],fileNames:["input_reference"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1279,7 +1875,18 @@ test "MediaPinnedGeneratedVideosMethodCreateWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.create"),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVideo(std.json.decode<VideoCreateOptions>(r#"{"prompt":"x","model":"sora-2","seconds":"4","size":"720x1280"}"#)?,.Some(.File {file:ParitySample()?}))?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.create",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVideo>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVideo>(client,workerOp,.Video,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1288,7 +1895,9 @@ test "MediaPinnedGeneratedVideosMethodCreateWithAllParams" {
 }
 
 test "MediaPinnedGeneratedVideosMethodRetrieve" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.retrieve"),"client.videos.retrieve",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareRetrieveVideo("video_123")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.retrieve",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/video_123",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1306,7 +1915,18 @@ test "MediaPinnedGeneratedVideosMethodRetrieve" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.retrieve"),"client.videos.retrieve",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareRetrieveVideo("video_123")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.retrieve",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVideo>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVideo>(client,workerOp,.Video,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1315,14 +1935,18 @@ test "MediaPinnedGeneratedVideosMethodRetrieve" {
 }
 
 test "MediaPinnedGeneratedVideosPathParamsRetrieve" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareRetrieveVideo("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.retrieve"),"client.videos.retrieve",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
+        assert (try PrepareRetrieveVideo("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.retrieve"),"client.videos.retrieve",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}; (try PrepareRetrieveVideo("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVideosMethodList" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.list"),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareListVideos(.None,.None,.None)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1340,7 +1964,18 @@ test "MediaPinnedGeneratedVideosMethodList" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVideo>>(client,op,.Video,true,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.list"),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareListVideos(.None,.None,.None)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<DataPage<ExactMediaVideo>>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<DataPage<ExactMediaVideo>>(client,workerOp,.Video,true,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1349,7 +1984,9 @@ test "MediaPinnedGeneratedVideosMethodList" {
 }
 
 test "MediaPinnedGeneratedVideosMethodListWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.list"),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareListVideos(.Some("after"),.Some(0),.Some("asc"))?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos?after=after&limit=0&order=asc",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1367,7 +2004,18 @@ test "MediaPinnedGeneratedVideosMethodListWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVideo>>(client,op,.Video,true,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.list"),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareListVideos(.Some("after"),.Some(0),.Some("asc"))?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.list",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<DataPage<ExactMediaVideo>>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<DataPage<ExactMediaVideo>>(client,workerOp,.Video,true,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1376,7 +2024,9 @@ test "MediaPinnedGeneratedVideosMethodListWithAllParams" {
 }
 
 test "MediaPinnedGeneratedVideosMethodDelete" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.delete"),"client.videos.delete",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareDeleteVideo("video_123")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.delete",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/videos/video_123",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1394,7 +2044,18 @@ test "MediaPinnedGeneratedVideosMethodDelete" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideoDeleted>(client,op,.VideoDeleteResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.delete"),"client.videos.delete",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareDeleteVideo("video_123")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.delete",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVideoDeleted>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVideoDeleted>(client,workerOp,.VideoDeleteResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1403,14 +2064,18 @@ test "MediaPinnedGeneratedVideosMethodDelete" {
 }
 
 test "MediaPinnedGeneratedVideosPathParamsDelete" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareDeleteVideo("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.delete"),"client.videos.delete",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
+        assert (try PrepareDeleteVideo("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.delete"),"client.videos.delete",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}; (try PrepareDeleteVideo("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVideosMethodCreateCharacter" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.create_character"),"client.videos.create_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareCreateVideoCharacter("x",ParitySample()?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.create_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/characters",accept:"application/json",fields:[("name","x")],fileNames:["video"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1428,7 +2093,18 @@ test "MediaPinnedGeneratedVideosMethodCreateCharacter" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<VideoCharacter>(client,op,.VideoCreateCharacterResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.create_character"),"client.videos.create_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateVideoCharacter("x",ParitySample()?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.create_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<VideoCharacter>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<VideoCharacter>(client,workerOp,.VideoCreateCharacterResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1437,7 +2113,9 @@ test "MediaPinnedGeneratedVideosMethodCreateCharacter" {
 }
 
 test "MediaPinnedGeneratedVideosMethodDownloadContent" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.download_content"),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareDownloadVideoContent("video_123",.None)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/video_123/content",accept:"application/binary",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1455,7 +2133,18 @@ test "MediaPinnedGeneratedVideosMethodDownloadContent" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.download_content"),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareDownloadVideoContent("video_123",.None)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityBinary(client,workerOp,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1464,7 +2153,9 @@ test "MediaPinnedGeneratedVideosMethodDownloadContent" {
 }
 
 test "MediaPinnedGeneratedVideosMethodDownloadContentWithAllParams" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.download_content"),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareDownloadVideoContent("video_123",.Some("video"))?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/video_123/content?variant=video",accept:"application/binary",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1482,7 +2173,18 @@ test "MediaPinnedGeneratedVideosMethodDownloadContentWithAllParams" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.download_content"),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareDownloadVideoContent("video_123",.Some("video"))?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<std.json.Value>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityBinary(client,workerOp,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1491,14 +2193,18 @@ test "MediaPinnedGeneratedVideosMethodDownloadContentWithAllParams" {
 }
 
 test "MediaPinnedGeneratedVideosPathParamsDownloadContent" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareDownloadVideoContent("",.None)) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.download_content"),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
+        assert (try PrepareDownloadVideoContent("",.None)) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.download_content"),"client.videos.download_content",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}; (try PrepareDownloadVideoContent("",.None)) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVideosMethodEdit" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.edit"),"client.videos.edit",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareEditVideo("x",.File {file:ParitySample()?})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.edit",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/edits",accept:"application/json",fields:[("prompt","x")],fileNames:["video"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1516,7 +2222,18 @@ test "MediaPinnedGeneratedVideosMethodEdit" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.edit"),"client.videos.edit",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareEditVideo("x",.File {file:ParitySample()?})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.edit",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVideo>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVideo>(client,workerOp,.Video,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1525,7 +2242,9 @@ test "MediaPinnedGeneratedVideosMethodEdit" {
 }
 
 test "MediaPinnedGeneratedVideosMethodExtend" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.extend"),"client.videos.extend",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareExtendVideo("x","4",.File {file:ParitySample()?})?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.extend",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/extensions",accept:"application/json",fields:[("prompt","x"),("seconds","4")],fileNames:["video"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1543,7 +2262,18 @@ test "MediaPinnedGeneratedVideosMethodExtend" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.extend"),"client.videos.extend",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareExtendVideo("x","4",.File {file:ParitySample()?})?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.extend",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVideo>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVideo>(client,workerOp,.Video,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1552,7 +2282,9 @@ test "MediaPinnedGeneratedVideosMethodExtend" {
 }
 
 test "MediaPinnedGeneratedVideosMethodGetCharacter" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.get_character"),"client.videos.get_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareGetVideoCharacter("char_123")?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.get_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/characters/char_123",accept:"application/json",fields:[],fileNames:[],multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1570,7 +2302,18 @@ test "MediaPinnedGeneratedVideosMethodGetCharacter" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<VideoCharacter>(client,op,.VideoGetCharacterResponse,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.get_character"),"client.videos.get_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareGetVideoCharacter("char_123")?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.get_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<VideoCharacter>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<VideoCharacter>(client,workerOp,.VideoGetCharacterResponse,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1579,14 +2322,18 @@ test "MediaPinnedGeneratedVideosMethodGetCharacter" {
 }
 
 test "MediaPinnedGeneratedVideosPathParamsGetCharacter" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareGetVideoCharacter("")) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.get_character"),"client.videos.get_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
+        assert (try PrepareGetVideoCharacter("")) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.get_character"),"client.videos.get_character",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}; (try PrepareGetVideoCharacter("")) is .Err(SdkError.InvalidRequest)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedVideosMethodRemix" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.remix"),"client.videos.remix",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let plan=PrepareRemixVideo("video_123",std.json.decode<VideoRemixRequest>(r#"{"prompt":"x"}"#)?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.videos.remix",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/video_123/remix",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"x"}"#),multipart:false}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1604,7 +2351,18 @@ test "MediaPinnedGeneratedVideosMethodRemix" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.remix"),"client.videos.remix",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareRemixVideo("video_123",std.json.decode<VideoRemixRequest>(r#"{"prompt":"x"}"#)?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.videos.remix",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaVideo>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaVideo>(client,workerOp,.Video,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1613,14 +2371,19 @@ test "MediaPinnedGeneratedVideosMethodRemix" {
 }
 
 test "MediaPinnedGeneratedVideosPathParamsRemix" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareRemixVideo("",std.json.decode<VideoRemixRequest>(r#"{"prompt":"x"}"#)?)) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.remix"),"client.videos.remix",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026."))
+        let pathArg0=std.json.decode<VideoRemixRequest>(r#"{"prompt":"x"}"#)?
+        assert (try PrepareRemixVideo("",pathArg0)) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.videos.remix"),"client.videos.remix",.Some("The Sora API is scheduled to permanently shut down on September 24, 2026.")) {return false}; let outcome:Option<bool>=try {let pathArg0=std.json.decode<VideoRemixRequest>(r#"{"prompt":"x"}"#)?; (try PrepareRemixVideo("",pathArg0)) is .Err(SdkError.InvalidRequest)}; outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }
 
 test "MediaPinnedGeneratedPartsMethodCreate" {
+    assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.parts.create"),"client.uploads.parts.create",.None)
     let plan=PrepareCreateUploadPart("upload_abc123",ParitySample()?)?
+    assert ParityMediaNoticeMatches(plan.DeprecationNotice(),"client.uploads.parts.create",.None)
     let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/parts",accept:"application/json",fields:[],fileNames:["data"],multipart:true}
     // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
     plan.accept=expected.accept.clone()
@@ -1638,7 +2401,18 @@ test "MediaPinnedGeneratedPartsMethodCreate" {
         assert http.ClientStubCtrl.open_body_count()==1
         http.OpenedResponse.close_quiet(move openCheck)
         assert http.ClientStubCtrl.open_body_count()==0
-        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUploadPart>(client,op,.UploadPart,false,reply); outcome==.Some(true)})
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {
+            if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.parts.create"),"client.uploads.parts.create",.None) {return false}
+            let outcome:Option<bool>=try {
+                let workerPlan=PrepareCreateUploadPart("upload_abc123",ParitySample()?)?
+                if !ParityMediaNoticeMatches(workerPlan.DeprecationNotice(),"client.uploads.parts.create",.None) {return false}
+                workerPlan.accept=expected.accept.clone()
+                let workerOp=workerPlan.Prepared<ExactMediaUploadPart>()?
+                if !VerifyParityWire(client.Build(workerOp)?,expected)? {return false}
+                ProbeParityJson<ExactMediaUploadPart>(client,workerOp,.UploadPart,false,reply)?
+            }
+            outcome==.Some(true)
+        })
         assert results==[true] && http.ClientStubCtrl.open_body_count()==0
         let requests=http.ClientStubCtrl.requests()
         assert requests.len()==7
@@ -1647,8 +2421,11 @@ test "MediaPinnedGeneratedPartsMethodCreate" {
 }
 
 test "MediaPinnedGeneratedPartsPathParamsCreate" {
-    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
-        assert (try PrepareCreateUploadPart("",ParitySample()?)) is .Err(.InvalidRequest)
-        assert http.ClientStubCtrl.request_count()==0
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.parts.create"),"client.uploads.parts.create",.None)
+        let pathArg0=ParitySample()?
+        assert (try PrepareCreateUploadPart("",move pathArg0)) is .Err(SdkError.InvalidRequest)
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {if !ParityMediaNoticeMatches(MediaRouteDeprecation("client.uploads.parts.create"),"client.uploads.parts.create",.None) {return false}; let outcome:Option<bool>=try {let pathArg0=ParitySample()?; (try PrepareCreateUploadPart("",move pathArg0)) is .Err(SdkError.InvalidRequest)}; outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
     }
 }

@@ -1,0 +1,49 @@
+namespace openai
+
+priv fn CheckPinnedAdvancedStreamBody(call:AdvancedCall,expected:Option<str>) fails {SdkError,std.json.Bad} {
+    let .Json {data}=call.payload else {fail .InvalidRequest}
+    let body=std.json.Value.parse(data)?
+    let field=body.get_view("stream")
+    if expected is .Some(value) {
+        let .Some(actual)=field else {assert false;return}
+        assert std.json.encode(actual)==value
+    } else {assert field.is_none()}
+}
+test "PinnedAdvancedExplicitBufferedStreamFalseNullAndOmitted" {
+    let config=SdkConfig {apiKey:"fixture"}
+    CheckPinnedAdvancedStreamBody(PrepareBetaAgentsSessionsCreate(config,BetaAgentsSessionsCreateRequest {})?,.None)?
+    CheckPinnedAdvancedStreamBody(PrepareBetaAgentsSessionsCreate(config,BetaAgentsSessionsCreateRequest {stream:.Some(false)})?,.Some("false"))?
+    CheckPinnedAdvancedStreamBody(PrepareBetaThreadsCreateAndRun(config,BetaThreadsCreateAndRunRequest {assistantId:"a",stream:.Some(.Some(false))})?,.Some("false"))?
+    CheckPinnedAdvancedStreamBody(PrepareBetaThreadsRunsCreate(config,"t",BetaThreadsRunsCreateRequest {assistantId:"a",stream:.Some(.Some(false))},[])?,.Some("false"))?
+    CheckPinnedAdvancedStreamBody(PrepareBetaThreadsRunsSubmitToolOutputs(config,"t","r",BetaThreadsRunsSubmitToolOutputsRequest {toolOutputs:[],stream:.Some(.Some(false))})?,.Some("false"))?
+    CheckPinnedAdvancedStreamBody(PrepareCompletionsCreate(config,CompletionsCreateRequest {model:"m",stream:.Some(.Some(false))})?,.Some("false"))?
+    CheckPinnedAdvancedStreamBody(PrepareBetaThreadsCreateAndRun(config,BetaThreadsCreateAndRunRequest {assistantId:"a",stream:.Some(.None)})?,.Some("null"))?
+    CheckPinnedAdvancedStreamBody(PrepareBetaThreadsRunsCreate(config,"t",BetaThreadsRunsCreateRequest {assistantId:"a",stream:.Some(.None)},[])?,.Some("null"))?
+    CheckPinnedAdvancedStreamBody(PrepareBetaThreadsRunsSubmitToolOutputs(config,"t","r",BetaThreadsRunsSubmitToolOutputsRequest {toolOutputs:[],stream:.Some(.None)})?,.Some("null"))?
+    CheckPinnedAdvancedStreamBody(PrepareCompletionsCreate(config,CompletionsCreateRequest {model:"m",stream:.Some(.None)})?,.Some("null"))?
+}
+test "PinnedAdvancedBufferedTrueRejectedBeforeDispatchAndExplicitStreamWorks" {
+    let config=SdkConfig {apiKey:"fixture"}
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    let route=http.StubRoute.ok(.Post,.Any,200,headers,std.bytes.of_str("data: [DONE]\n\n"))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        assert (try BetaAgentsSessionsCreate(config,BetaAgentsSessionsCreateRequest {stream:.Some(true)})) is .Err(.InvalidRequest)
+        assert (try BetaThreadsCreateAndRun(config,BetaThreadsCreateAndRunRequest {assistantId:"a",stream:.Some(.Some(true))})) is .Err(.InvalidRequest)
+        assert (try BetaThreadsRunsCreate(config,"t",BetaThreadsRunsCreateRequest {assistantId:"a",stream:.Some(.Some(true))},[])) is .Err(.InvalidRequest)
+        assert (try BetaThreadsRunsSubmitToolOutputs(config,"t","r",BetaThreadsRunsSubmitToolOutputsRequest {toolOutputs:[],stream:.Some(.Some(true))})) is .Err(.InvalidRequest)
+        assert (try CompletionsCreate(config,CompletionsCreateRequest {model:"m",stream:.Some(.Some(true))})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+        assert BetaAgentsSessionsCreateStream(config,BetaAgentsSessionsCreateRequest {stream:.Some(true)},|_:AdvancedStreamEvent|->bool{true})?==.Done
+        assert BetaThreadsCreateAndRunStream(config,BetaThreadsCreateAndRunRequest {assistantId:"a",stream:.Some(.Some(false))},|_:AdvancedStreamEvent|->bool{true})?==.Done
+        assert BetaThreadsRunsCreateStream(config,"t",BetaThreadsRunsCreateRequest {assistantId:"a"},[],|_:AdvancedStreamEvent|->bool{true})?==.Done
+        assert BetaThreadsRunsSubmitToolOutputsStream(config,"t","r",BetaThreadsRunsSubmitToolOutputsRequest {toolOutputs:[]},|_:AdvancedStreamEvent|->bool{true})?==.Done
+        assert CompletionsCreateStream(config,CompletionsCreateRequest {model:"m"},|_:AdvancedStreamEvent|->bool{true})?==.Done
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==5 && http.ClientStubCtrl.open_body_count()==0
+        for request in requests {
+            let .Json {data}=request.body else {assert false;return}
+            assert std.json.Value.parse(data)?.get_view("stream") is .Some(.Bool {value:true})
+        }
+    }
+}

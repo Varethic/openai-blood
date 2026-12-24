@@ -141,7 +141,7 @@ for spec,g,src,op,params,resp in ops:
         result=[]
         for k,v in source:
             anno=allargs[v].annotation
-            t=nested.type(src,anno)
+            t="bool" if v=="stream" else nested.type(src,anno)
             if optional.get(v,False) and nullable(anno): t='Option<'+t+'>'
             result.append(Field(k,camel(v),t,optional.get(v,False),nullable(anno) and not optional.get(v,False)))
         return result
@@ -160,10 +160,7 @@ for spec,g,src,op,params,resp in ops:
     binary='HttpxBinaryResponseContent' in resp
     nodata=resp=='None'
     supportsStream=any(v=='stream' for k,v in bodyfields)
-    if fn=='CompletionsCreate': # legacy Completions can also stream; add separate streaming entrypoint below
-        bodyfields=[(k,v) for k,v in bodyfields if v!='stream']
-    if 'stream' in dict(bodyfields).values():
-        bodyfields=[(k,v) for k,v in bodyfields if v!='stream']
+    # Preserve explicit false and pinned nullable stream values. Native streaming wrappers own SSE handles.
     body=fields_for(bodyfields)
     reqtype=fn+'Request'
     if multipart:
@@ -219,7 +216,13 @@ for spec,g,src,op,params,resp in ops:
     cv='config.AsSdkConfig()' if admin else 'config.clone()'
     mk='    AdvancedCall { config: '+cv+', verb: .'+verb.title()+', relativePath: '+quote(pathstr)+', query: '+('query.clone()' if q=='query' else '[]')+', payload: '+b+', mediaType: '+('mediaType' if multipart else '.None')+', headers: '+headerexpr+' }'
     wrappers[bg].append('pub fn '+prepare+'('+', '.join(args)+') -> AdvancedCall fails { SdkError } {\n'+'\n'.join(before+[mk])+'\n}')
-    flow=['    let call = '+prepare+'('+', '.join(sourceNames)+')?']
+    flow=[]
+    if supportsStream and body:
+        assert optional["stream"] and any(f.key=="stream" for f in body)
+        if ret not in ("http.OpenedResponse","http.ClientResponse","()"):
+            true_value=".Some(.Some(true))" if nullable(allargs["stream"].annotation) else ".Some(true)"
+            flow+=["    if request.stream == "+true_value+" { fail .InvalidRequest }"]
+    flow+=['    let call = '+prepare+'('+', '.join(sourceNames)+')?']
     if ret=='http.OpenedResponse': flow+=['    call.Open()?']
     elif ret=='http.ClientResponse': flow+=['    call.Raw()?']
     elif ret=='()': flow+=['    let _ = call.Raw()?']
