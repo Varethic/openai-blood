@@ -1,0 +1,315 @@
+namespace openai
+
+priv fn RawSseFeed(mut decoder:RawSdkSseDecoder,input:[u8],mut frames:Vec<RawSdkSseFrame>) fails {SdkSseError} {
+    let at:u64=0
+    loop {
+        let next=decoder.Step(input,mut at)?
+        let .Some(frame)=move next else{break}
+        frames.push(move frame)
+    }
+    assert at==input.len()
+}
+priv fn RawSseFragment(mut decoder:RawSdkSseDecoder,input:[u8],size:u64,mut frames:Vec<RawSdkSseFrame>) fails {SdkSseError} {
+    let offset:u64=0
+    while offset<input.len() {
+        let end=std.num.min<u64>(input.len(),offset+size)
+        RawSseFeed(mut decoder,input[offset..end],mut frames)?
+        offset=end
+    }
+}
+priv fn RawSseFinished(decoder:RawSdkSseDecoder)->bool {
+    let state=decoder.Pending()
+    state.closed && state.lineBytes==0 && state.dataBytes==0 && state.dataLines==0 && !state.hasLastId
+}
+priv fn RawSseUnterminated()->bool fails {SdkSseError} {
+    for line in [":x\n","data:x\n","ignored:x\n"] {
+        let input=std.bytes.Bytes.new()
+        for _ in 0..2000u64 {input.push_str(line)}
+        for fragment in [1u64,97u64,100000u64] {
+            let decoder=NewRawSdkSseDecoder()?
+            let frames:Vec<RawSdkSseFrame>=[]
+            RawSseFragment(mut decoder,input.view_of(),fragment,mut frames)?
+            decoder.Finish()?
+            assert frames.is_empty() && RawSseFinished(decoder)
+        }
+    }
+    true
+}
+priv fn RawSseEveryBoundary()->bool fails {SdkSseError} {
+    for ending in ["\n","\r","\r\n"] {
+        let input=std.bytes.of_str("data:ok${ending}${ending}")
+        for split in 0..input.len()+1 {
+            let decoder=NewRawSdkSseDecoder()?
+            let frames:Vec<RawSdkSseFrame>=[]
+            RawSseFeed(mut decoder,input[0..split],mut frames)?
+            let empty:Vec<u8>=[]
+            RawSseFeed(mut decoder,empty.view_of(),mut frames)?
+            RawSseFeed(mut decoder,input[split..input.len()],mut frames)?
+            decoder.Finish()?
+            assert frames.len()==1 && frames[0].data=="ok" && frames[0].event.is_none() && RawSseFinished(decoder)
+        }
+    }
+    true
+}
+priv fn RawSseBufferChunks()->bool fails {SdkSseError} {
+    let decoder=NewRawSdkSseDecoder()?
+    let frames:Vec<RawSdkSseFrame>=[]
+    let first=std.bytes.of_str("data:he")
+    let middle=std.bytes.Bytes.new();middle.push_str("llo\r")
+    let last:Vec<u8>=[10,13,10]
+    RawSseFeed(mut decoder,first.view_of(),mut frames)?
+    RawSseFeed(mut decoder,middle.view_of(),mut frames)?
+    RawSseFeed(mut decoder,last.view_of(),mut frames)?
+    decoder.Finish()?
+    assert frames.len()==1 && frames[0].data=="hello" && RawSseFinished(decoder)
+    true
+}
+priv fn RawSseMany()->bool fails {SdkSseError} {
+    let decoder=NewRawSdkSseDecoder()?
+    let input=std.bytes.Bytes.new()
+    for _ in 0..2000u64 {input.push_str("data:ok\n\n")}
+    let frames:Vec<RawSdkSseFrame>=[]
+    RawSseFeed(mut decoder,input.view_of(),mut frames)?
+    decoder.Finish()?
+    assert frames.len()==2000 && RawSseFinished(decoder)
+    for frame in frames {assert frame.data=="ok"}
+    true
+}
+priv fn RawSseAbove64MiB()->bool fails {SdkSseError} {
+    let size=1048576u64
+    let decoder=NewRawSdkSseDecoder(SdkSseLimits {maxLineBytes:134217728,maxEventBytes:134217728})?
+    let frames:Vec<RawSdkSseFrame>=[]
+    RawSseFeed(mut decoder,std.bytes.of_str("data:"),mut frames)?
+    let chunk=std.bytes.Bytes.with_capacity(size)
+    for _ in 0..size {chunk.push_byte(120)}
+    for _ in 0..64u64 {
+        RawSseFeed(mut decoder,chunk.view_of(),mut frames)?
+        assert frames.is_empty()
+    }
+    RawSseFeed(mut decoder,std.bytes.of_str("x\n\n"),mut frames)?
+    decoder.Finish()?
+    assert frames.len()==1 && frames[0].data.len()==64*size+1 && RawSseFinished(decoder)
+    let data=frames[0].data
+    let allX=for i in 0..data.len() {if data.byte(i)!=120 {break false}} else {true}
+    assert allX
+    true
+}
+priv fn RawSseLargeLegitimate()->bool fails {SdkSseError} {
+    let decoder=NewRawSdkSseDecoder()?
+    let value=std.bytes.Bytes.with_capacity(2097152+32)
+    for _ in 0..2097152u64 {value.push_byte(120)}
+    value.push_str("известни ")
+    let expected=std.text.from_utf8_slice(value.view_of()) ?? fail SdkSseError.InvalidUtf8
+    let wire=std.bytes.Bytes.new();wire.push_str("data:");wire.push_bytes(value.view_of());wire.push_str("\r\n\r\n")
+    let frames:Vec<RawSdkSseFrame>=[]
+    RawSseFragment(mut decoder,wire.view_of(),4093,mut frames)?
+    decoder.Finish()?
+    assert frames.len()==1 && frames[0].data==expected && RawSseFinished(decoder)
+    let repeated=NewRawSdkSseDecoder()?
+    let input=std.bytes.Bytes.new();let out=std.bytes.Bytes.new()
+    for i in 0..10000u64 {input.push_str("data:x\n");if i>0 {out.push_byte(10)};out.push_byte(120)}
+    input.push_byte(10)
+    let events:Vec<RawSdkSseFrame>=[]
+    RawSseFeed(mut repeated,input.view_of(),mut events)?
+    repeated.Finish()?
+    assert events.len()==1 && events[0].data==(std.text.from_utf8_slice(out.view_of()) ?? fail SdkSseError.InvalidUtf8) && RawSseFinished(repeated)
+    true
+}
+priv fn RawSseMixedEof()->bool fails {SdkSseError} {
+    let wire=std.bytes.of_str("id:one\r\ndata:известни\r\n\ndata:two\n\rdata:unfinished")
+    for size in [1u64,100u64] {
+        let decoder=NewRawSdkSseDecoder()?
+        let frames:Vec<RawSdkSseFrame>=[]
+        RawSseFragment(mut decoder,wire.view_of(),size,mut frames)?
+        decoder.Finish()?
+        assert frames.len()==2 && frames[0].data=="известни" && frames[0].id==.Some("one") && frames[1].data=="two" && frames[1].id==.Some("one")
+        assert RawSseFinished(decoder)
+    }
+    true
+}
+priv fn RawSseIgnored()->bool fails {SdkSseError} {
+    for line in [":x\n","ignored:x\n"] {
+        let decoder=NewRawSdkSseDecoder()?
+        let frames:Vec<RawSdkSseFrame>=[]
+        for _ in 0..10000u64 {
+            RawSseFeed(mut decoder,std.bytes.of_str(line),mut frames)?
+            let pending=decoder.Pending()
+            assert pending.dataLines==0 && pending.dataBytes==0 && pending.lineBytes==0 && frames.is_empty()
+        }
+        RawSseFeed(mut decoder,std.bytes.of_str("data:ok\n"),mut frames)?
+        assert decoder.Pending().dataLines==1 && decoder.Pending().dataBytes==2 && frames.is_empty()
+        RawSseFeed(mut decoder,std.bytes.of_str("\n"),mut frames)?
+        decoder.Finish()?
+        assert frames.len()==1 && frames[0].data=="ok" && RawSseFinished(decoder)
+    }
+    true
+}
+priv fn RawSseLargeFields()->bool fails {SdkSseError} {
+    let value=std.bytes.Bytes.new()
+    for _ in 0..65536u64 {value.push_byte(97)}
+    value.push_str("🌊")
+    let text=std.text.from_utf8_slice(value.view_of()) ?? fail SdkSseError.InvalidUtf8
+    let wire=std.bytes.Bytes.new();wire.push_str("data:  $text\r\ndata:$text\n\n")
+    let decoder=NewRawSdkSseDecoder()?
+    let frames:Vec<RawSdkSseFrame>=[]
+    RawSseFragment(mut decoder,wire.view_of(),4096,mut frames)?
+    decoder.Finish()?
+    assert frames.len()==1 && frames[0].data==" $text\n$text" && RawSseFinished(decoder)
+    let raw=std.bytes.Bytes.new();raw.push_str("data: $text");raw.push_byte(255);raw.push_byte(10);raw.push_byte(10)
+    let invalid=NewRawSdkSseDecoder()?
+    let at:u64=0
+    assert (try invalid.Step(raw.view_of(),mut at)) is .Err(.InvalidUtf8) && RawSseFinished(invalid)
+    true
+}
+priv fn RawSsePendingLine()->bool fails {SdkSseError} {
+    let decoder=NewRawSdkSseDecoder()?
+    let frames:Vec<RawSdkSseFrame>=[]
+    for i in 0..4096u64 {
+        RawSseFeed(mut decoder,[120],mut frames)?
+        assert frames.is_empty() && decoder.Pending().lineBytes==i+1
+    }
+    RawSseFeed(mut decoder,[10],mut frames)?
+    assert frames.is_empty() && decoder.Pending().lineBytes==0
+    decoder.Finish()?
+    assert RawSseFinished(decoder)
+    true
+}
+priv fn RawSseInvalidEof()->bool fails {SdkSseError} {
+    let decoder=NewRawSdkSseDecoder()?
+    let frames:Vec<RawSdkSseFrame>=[]
+    RawSseFeed(mut decoder,std.bytes.of_str("data:ok\ndata:"),mut frames)?
+    RawSseFeed(mut decoder,[226],mut frames)?
+    assert frames.is_empty() && decoder.Pending().dataLines==1 && decoder.Pending().lineBytes==6
+    assert (try decoder.Finish()) is .Err(.InvalidUtf8)
+    assert RawSseFinished(decoder)
+    true
+}
+// Explicit raw decoder event-presence/empty-data differences from normalized media SSE.
+priv fn RawSseMetadataCases()->bool fails {SdkSseError} {
+    let inputs:Vec<str>=[
+        "event: completion\ndata: {\"foo\":true}\n\n",
+        "data: {\"foo\":true}\n\n",
+        "event: ping\n\n",
+        "event: ping\n\nevent: completion\n\n",
+        "event: ping\ndata: {\"foo\":true}\n\nevent: completion\ndata: {\"bar\":false}\n\n",
+        "event: ping\ndata: {\ndata: \"foo\":\ndata: \ndata:\ndata: true}\n\n\n",
+        "event: ping\ndata: {\"foo\": \"my long\\n\\ncontent\"}\n\n\n",
+        "event: ping\ndata: {\ndata: \"foo\":\ndata: true}\n\n\n",
+        "data: {\"content\":\" culpa\"}\n\ndata: {\"content\":\"  \"}\n\ndata: {\"content\":\"foo\"}\n\n",
+        "data: {\"content\":\"известни\"}\n\n",
+    ]
+    let names:Vec<Vec<Option<str>>>=[[.Some("completion")],[.None],[.Some("ping")],[.Some("ping"),.Some("completion")],[.Some("ping"),.Some("completion")],[.Some("ping")],[.Some("ping")],[.Some("ping")],[.None,.None,.None],[.None]]
+    let payloads:Vec<Vec<str>>=[["{\"foo\":true}"],["{\"foo\":true}"],[""],["",""],["{\"foo\":true}","{\"bar\":false}"],["{\n\"foo\":\n\n\ntrue}"],["{\"foo\": \"my long\\n\\ncontent\"}"],["{\n\"foo\":\ntrue}"],["{\"content\":\" culpa\"}","{\"content\":\"  \"}","{\"content\":\"foo\"}"],["{\"content\":\"известни\"}"]]
+    for i in 0..inputs.len() {
+        let decoder=NewRawSdkSseDecoder()?
+        let frames:Vec<RawSdkSseFrame>=[]
+        RawSseFragment(mut decoder,std.bytes.of_str(inputs[i]),1,mut frames)?
+        decoder.Finish()?
+        assert frames.len()==payloads[i].len() && RawSseFinished(decoder)
+        for j in 0..frames.len() {
+            assert frames[j].event==names[i][j] && frames[j].data==payloads[i][j]
+            if !frames[j].data.is_empty() {
+                let actual=frames[j].Json() ?? fail SdkSseError.InvalidUtf8
+                let expected=std.json.Value.parse(payloads[i][j]) ?? fail SdkSseError.InvalidUtf8
+                assert actual==expected
+            }
+        }
+    }
+    true
+}
+
+test "PinnedRawSseUnterminatedDirectAndNativeTask" {
+    assert RawSseUnterminated()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseUnterminated()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseEveryBoundaryDirectAndNativeTask" {
+    assert RawSseEveryBoundary()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseEveryBoundary()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseBufferChunksDirectAndNativeTask" {
+    assert RawSseBufferChunks()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseBufferChunks()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseManyDirectAndNativeTask" {
+    assert RawSseMany()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseMany()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseAbove64MiBDirectAndNativeTask" {
+    assert RawSseAbove64MiB()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseAbove64MiB()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseLargeLegitimateDirectAndNativeTask" {
+    assert RawSseLargeLegitimate()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseLargeLegitimate()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseMixedEofDirectAndNativeTask" {
+    assert RawSseMixedEof()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseMixedEof()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseIgnoredDirectAndNativeTask" {
+    assert RawSseIgnored()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseIgnored()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseLargeFieldsDirectAndNativeTask" {
+    assert RawSseLargeFields()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseLargeFields()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSsePendingLineDirectAndNativeTask" {
+    assert RawSsePendingLine()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSsePendingLine()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseInvalidEofDirectAndNativeTask" {
+    assert RawSseInvalidEof()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseInvalidEof()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseMetadataCasesDirectAndNativeTask" {
+    assert RawSseMetadataCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let result=std.tasks.for_n_bounded<Result<bool,SdkSseError>>(1,1,|_i:u64|->Result<bool,SdkSseError> {try RawSseMetadataCases()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}

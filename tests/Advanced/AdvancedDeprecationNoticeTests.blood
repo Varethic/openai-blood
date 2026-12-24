@@ -1,0 +1,23 @@
+namespace openai
+
+test "Advanced deprecated prepared notice survives query header JSON composition without wire leakage" {
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let request=std.json.decode<CompletionsCreateRequest>(r##"{"model":"fixture","prompt":"fixture"}"##)?
+    let call=PrepareCompletionsCreate(config,request)?
+    let expected=AdvancedDeprecationNotice {operation:"client.completions.create",message:"deprecated"}
+    assert call.DeprecationNotice()==.Some(expected.clone())
+    assert AdvancedRouteDeprecation("client.completions.create")==.Some(expected.clone())
+    let extras:Map<str,std.json.Value>=Map.new()
+    extras.insert("stream",std.json.Value.Bool{value:true})
+    let changed=call.WithQuery([QueryParam {name:"fixture",value:"yes"}]).WithHeaders([QueryParam {name:"X-Fixture",value:"yes"}]).WithBodyFields(extras)?
+    assert changed.DeprecationNotice()==.Some(expected)
+    assert changed.headers.len()==1 && changed.headers[0].name=="X-Fixture"
+    assert changed.query.len()==1 && changed.query[0].name=="fixture"
+    let .Json {data}=changed.payload else{fail SdkError.InvalidResponse}
+    let value=std.json.Value.parse(data)?
+    assert value.get("stream")?.as_bool()==.Some(true)
+    assert value.get_view("deprecatedOperation") is .None && value.get_view("deprecationNotice") is .None
+    assert AdvancedRouteDeprecation("client.responses.create") is .None
+    assert AdvancedRouteDeprecation("client.beta.realtime.sessions.create") is .None
+    assert AdvancedRouteDeprecation("not-a-route") is .None
+}

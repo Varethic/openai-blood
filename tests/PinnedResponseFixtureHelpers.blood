@@ -60,6 +60,9 @@ priv fn PinnedResponseFixtureCheck<T:std.Json>(op:PreparedRequest<T>,method:http
                     assert ResponseTypedWireExact(std.json.decode<std.json.Value>(responseBody)?,value)
                 }
             }
+        } else if empty && mode is .Method {
+            // The pinned ordinary DELETE returns None even when bytes are present. Native unit is explicit.
+            client.SendDiscard(op)?
         } else if empty || mode is .Raw {
             let raw=client.SendRaw(op)?
             assert http.ClientStubCtrl.open_body_count()==0 && raw.status==(if empty {204u16} else {200u16})
@@ -75,6 +78,7 @@ priv fn PinnedResponseFixtureCheck<T:std.Json>(op:PreparedRequest<T>,method:http
         let request=http.ClientStubCtrl.requests()[before]
         assert request.method==method && request.url=="https://example.test$target"
         assert request.headers.get("X-Stainless-Lang")==.Some("blood") && request.headers.get("OpenAI-Beta")==betas
+        if empty {assert request.headers.get("Accept")==.Some("*/*")}
         if body is .Some(expected) {
             if request.body is .Json {data} {
                 let actual=std.json.decode<std.json.Value>(data)?

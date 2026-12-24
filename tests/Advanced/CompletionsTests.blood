@@ -8,6 +8,8 @@ test "Advanced CompletionsCreate dispatches its pinned route" {
         let value = CompletionsCreate(cfg, CompletionsCreateRequest { model: "fixture" })?
         assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse("{\"id\":\"fixture\",\"choices\":[],\"created\":2,\"model\":\"fixture\",\"object\":\"fixture\"}")?
         let plan = PrepareCompletionsCreate(cfg, CompletionsCreateRequest { model: "fixture" })?
+        assert plan.DeprecationNotice()==.Some(AdvancedDeprecationNotice {operation:"client.completions.create",message:"deprecated"})
+        assert AdvancedRouteDeprecation("client.completions.create")==.Some(AdvancedDeprecationNotice {operation:"client.completions.create",message:"deprecated"})
         let raw = plan.Raw()?
         assert raw.status == 200
         let opened = plan.Open()?

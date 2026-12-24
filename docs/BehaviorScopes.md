@@ -87,4 +87,24 @@ boundary not implementation completeness. Entire pinned inventory floor:
 3,749/6,393 = 58.642265%. Source-only obligations are separate. See
 [ParityGoal.md](ParityGoal.md) for the durable remaining-work checklist.
 
+The v0.21 snapshot retains the same inventory and module-classification
+scope. The pinned inventory and 6,078 SDK-facing candidate identities are unchanged.
+Re-review restored 11 previously N/A declarations to the applicable denominator
+because they contain portable assertions in addition to Python-specific ones.
+The restored cases cover five selective file-copy value assertions, Bedrock
+copy/reconfiguration values, vector upload preflight without effects, loose
+mutable response snapshot preservation, incompatible callback handling,
+public retry reason discriminants, and Assistants warning message/count.
+All eleven remain partial, not credited as complete. This changes the
+denominator from 6,049 to 6,060 without rewriting the historical v0.20
+checkpoint. The ledger records the exact IDs, fixture references and
+remaining limitations.
+
+3,981/6,060 = **65.693069%** SDK-facing verified whole-definition floor,
+strict 6/6,060 = 0.099010%; 557 partial, 299 missing, 126 reviewed
+unverified, and 1,097 not reviewed. Generated component:
+3,705/3,793 = 97.679937%. Optimistic non-missing ceiling: 95.066007%.
+Whole inventory: 3,981/6,404 = 62.164272%. The prior v0.20 snapshot above
+is historical and unchanged. This is not estimated functionality.
+
 Run the checker on the current committed ledger for the latest counts.

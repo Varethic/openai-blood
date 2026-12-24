@@ -21,11 +21,21 @@ pub struct BoundedSdkSseParser {
     priv pendingLf:bool=false
     priv hasData:bool=false
     priv closed:bool=false
+    priv rawCompatible:bool=false
+    priv eventPresent:bool=false
+    priv idPresent:bool=false
+    priv rawRetry:Option<i64>=.None
+    priv dataLines:u64=0
+}
+priv fn NewSdkSseParserMode(limits:SdkSseLimits,rawCompatible:bool)->BoundedSdkSseParser fails {SdkSseError} {
+    // The existing media limit stays unchanged. Only the explicit raw decoder accepts a larger bounded cap.
+    let maxBytes=if rawCompatible {134217728u64} else {67108864u64}
+    if limits.maxLineBytes==0 || limits.maxLineBytes>maxBytes || limits.maxEventBytes==0 || limits.maxEventBytes>maxBytes ||
+       limits.maxMetadataBytes==0 || limits.maxMetadataBytes>1048576 {fail .InvalidLimits}
+    BoundedSdkSseParser {limits,rawCompatible}
 }
 pub fn NewBoundedSdkSseParser(limits:SdkSseLimits=SdkSseLimits {})->BoundedSdkSseParser fails {SdkSseError} {
-    if limits.maxLineBytes==0 || limits.maxLineBytes>67108864 || limits.maxEventBytes==0 || limits.maxEventBytes>67108864 ||
-       limits.maxMetadataBytes==0 || limits.maxMetadataBytes>1048576 {fail .InvalidLimits}
-    BoundedSdkSseParser {limits}
+    NewSdkSseParserMode(limits,false)?
 }
 pub fn BoundedSdkSseParser.Abort(mut parser:BoundedSdkSseParser) {
     parser.line=std.bytes.Bytes.new()
@@ -33,6 +43,12 @@ pub fn BoundedSdkSseParser.Abort(mut parser:BoundedSdkSseParser) {
     parser.eventName=""
     parser.lastId=""
     parser.retry=.None
+    parser.rawRetry=.None
+    parser.eventPresent=false
+    parser.idPresent=false
+    parser.hasData=false
+    parser.dataLines=0
+    parser.pendingLf=false
     parser.closed=true
 }
 priv fn ReadSdkSseUtf8(data:[u8])->str fails {SdkSseError} {
@@ -41,25 +57,38 @@ priv fn ReadSdkSseUtf8(data:[u8])->str fails {SdkSseError} {
 priv fn ResetSdkSseEvent(mut parser:BoundedSdkSseParser) {
     parser.data.clear()
     parser.eventName=""
+    parser.eventPresent=false
     parser.retry=.None
+    parser.rawRetry=.None
     parser.hasData=false
+    parser.dataLines=0
 }
-priv fn DispatchSdkSseEvent(mut parser:BoundedSdkSseParser)->Option<http.SseEvent> fails {SdkSseError} {
-    if !parser.hasData {
+// Preserve exact raw presence before mapping to the existing normalized http.SseEvent.
+priv struct SdkSseFrameParts {
+    pub eventName:Option<str>
+    pub lastId:Option<str>
+    pub retry:Option<u64>
+    pub rawRetry:Option<i64>
+    pub data:str
+}
+priv fn DispatchSdkSseEvent(mut parser:BoundedSdkSseParser)->Option<SdkSseFrameParts> fails {SdkSseError} {
+    let metadata=parser.rawCompatible && (!parser.eventName.is_empty() || !parser.lastId.is_empty() || parser.rawRetry.is_some())
+    if !parser.hasData && !metadata {
         ResetSdkSseEvent(mut parser)
         return .None
     }
     // The returned data owns the payload; no large event-data copy is required.
     let bytes=std.mem.replace(mut parser.data,std.bytes.Bytes.new())
     let text=try {bytes.into_str()?} catch {_=>fail SdkSseError.InvalidUtf8}
-    let event=http.SseEvent {
-        event:if parser.eventName.is_empty() {"message"} else {parser.eventName.clone()},
-        data:move text,id:parser.lastId.clone(),retry:parser.retry,
+    let event=SdkSseFrameParts {
+        eventName:if parser.eventPresent {.Some(parser.eventName.clone())} else {.None},
+        lastId:if parser.idPresent {.Some(parser.lastId.clone())} else {.None},
+        data:move text,retry:parser.retry,rawRetry:parser.rawRetry,
     }
     ResetSdkSseEvent(mut parser)
     .Some(move event)
 }
-priv fn SdkSseLine(mut parser:BoundedSdkSseParser,line:[u8])->Option<http.SseEvent> fails {SdkSseError} {
+priv fn SdkSseLine(mut parser:BoundedSdkSseParser,line:[u8])->Option<SdkSseFrameParts> fails {SdkSseError} {
     let start:u64=0
     if parser.firstLine && line.len()>=3 && line[0]==239 && line[1]==187 && line[2]==191 {start=3}
     parser.firstLine=false
@@ -78,18 +107,25 @@ priv fn SdkSseLine(mut parser:BoundedSdkSseParser,line:[u8])->Option<http.SseEve
             if parser.hasData {parser.data.push_byte(10)}
             parser.data.push_bytes(value)
             parser.hasData=true
+            parser.dataLines+=1
         },
         "event"|"id"=>{
             if value.len()>parser.limits.maxMetadataBytes {fail .MetadataLimit}
             if name=="event" {
                 parser.eventName=ReadSdkSseUtf8(value)?
+                parser.eventPresent=true
             } else {
                 let nul=for byte in value {if byte==0 {break true}} else {false}
-                if !nul {parser.lastId=ReadSdkSseUtf8(value)?}
+                if !nul {parser.lastId=ReadSdkSseUtf8(value)?;parser.idPresent=true}
             }
         },
         "retry"=>{
             if value.len()>parser.limits.maxMetadataBytes {fail .MetadataLimit}
+            if parser.rawCompatible {
+                let text=ReadSdkSseUtf8(value)?
+                let parsed:Option<i64>=try std.num.parse_i64(text.trim())
+                if parsed.is_some() {parser.rawRetry=parsed}
+            }
             let digits=if value.is_empty() {false} else {for byte in value {if byte<48 || byte>57 {break false}} else {true}}
             if digits {
                 let text=ReadSdkSseUtf8(value)?
@@ -103,7 +139,7 @@ priv fn SdkSseLine(mut parser:BoundedSdkSseParser,line:[u8])->Option<http.SseEve
 }
 // Advance an offset into a network chunk and return at most one complete event.
 // Any malformed frame closes the parser instead of interpreting its tail as a new event.
-pub fn BoundedSdkSseParser.Step(mut parser:BoundedSdkSseParser,input:[u8],mut offset:u64)->Option<http.SseEvent> fails {SdkSseError} {
+priv fn StepSdkSseFrame(mut parser:BoundedSdkSseParser,input:[u8],mut offset:u64)->Option<SdkSseFrameParts> fails {SdkSseError} {
     if parser.closed {fail .Closed}
     if offset>input.len() {parser.Abort();fail .InvalidOffset}
     while offset<input.len() {
@@ -124,16 +160,63 @@ pub fn BoundedSdkSseParser.Step(mut parser:BoundedSdkSseParser,input:[u8],mut of
         offset+=1
         let line=std.mem.replace(mut parser.line,std.bytes.Bytes.new())
         let ready=try {SdkSseLine(mut parser,line.view_of())?} catch {error=>{parser.Abort();fail error}}
-        line.clear()
-        parser.line=move line
+        // A raw huge frame should not retain its full line allocation into the next read.
+        if !parser.rawCompatible || line.len()<=1048576 {line.clear();parser.line=move line}
         match move ready {.None=>(),.Some(event)=>return .Some(move event)}
     }
     .None
 }
+pub fn BoundedSdkSseParser.Step(mut parser:BoundedSdkSseParser,input:[u8],mut offset:u64)->Option<http.SseEvent> fails {SdkSseError} {
+    let next=StepSdkSseFrame(mut parser,input,mut offset)?
+    let .Some(frame)=move next else {return .None}
+    let name=frame.eventName ?? ""
+    .Some(http.SseEvent {event:if name.is_empty() {"message"} else {name.clone()},id:frame.lastId ?? "",retry:frame.retry,data:move frame.data})
+}
+
 // No implicit event is dispatched at EOF; strict callers can reject a partial final frame.
 pub fn BoundedSdkSseParser.Finish(mut parser:BoundedSdkSseParser) fails {SdkSseError} {
     if parser.closed {fail .Closed}
     let incomplete=parser.line.len()>0 || parser.hasData || !parser.eventName.is_empty()
     parser.Abort()
     if incomplete {fail .Incomplete}
+}
+
+
+/// Explicit raw SSE decoding compatible with the pinned decoder's optional metadata and EOF policy.
+/// It never parses JSON itself or performs I/O, and still enforces caller-configured finite bounds.
+pub struct RawSdkSseFrame {
+    pub event:Option<str>
+    pub data:str
+    pub id:Option<str>
+    pub retry:Option<i64>
+}
+pub fn RawSdkSseFrame.Json(frame:RawSdkSseFrame)->std.json.Value fails {std.json.Bad} {std.json.Value.parse(frame.data)?}
+@derive(Copy)
+pub struct RawSdkSsePending {
+    pub lineBytes:u64
+    pub dataBytes:u64
+    pub dataLines:u64
+    pub hasLastId:bool
+    pub closed:bool
+}
+pub struct RawSdkSseDecoder {
+    priv parser:BoundedSdkSseParser
+}
+pub fn NewRawSdkSseDecoder(limits:SdkSseLimits=SdkSseLimits {})->RawSdkSseDecoder fails {SdkSseError} {
+    RawSdkSseDecoder {parser:NewSdkSseParserMode(limits,true)?}
+}
+pub fn RawSdkSseDecoder.Step(mut decoder:RawSdkSseDecoder,input:[u8],mut offset:u64)->Option<RawSdkSseFrame> fails {SdkSseError} {
+    let next=StepSdkSseFrame(mut decoder.parser,input,mut offset)?
+    let .Some(frame)=move next else {return .None}
+    .Some(RawSdkSseFrame {event:move frame.eventName,data:move frame.data,id:move frame.lastId,retry:frame.rawRetry})
+}
+pub fn RawSdkSseDecoder.Pending(decoder:RawSdkSseDecoder)->RawSdkSsePending {
+    RawSdkSsePending {lineBytes:decoder.parser.line.len(),dataBytes:decoder.parser.data.len(),dataLines:decoder.parser.dataLines,hasLastId:decoder.parser.idPresent,closed:decoder.parser.closed}
+}
+pub fn RawSdkSseDecoder.Abort(mut decoder:RawSdkSseDecoder) {decoder.parser.Abort()}
+// Pinned raw iteration validates a final partial line's UTF-8, discards it and any undelivered event, then resets state.
+pub fn RawSdkSseDecoder.Finish(mut decoder:RawSdkSseDecoder) fails {SdkSseError} {
+    if decoder.parser.closed {fail .Closed}
+    try {std.bytes.validate_utf8(decoder.parser.line.view_of())?} catch {_=>{decoder.Abort();fail SdkSseError.InvalidUtf8}}
+    decoder.Abort()
 }

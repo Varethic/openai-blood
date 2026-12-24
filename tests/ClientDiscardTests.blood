@@ -1,0 +1,27 @@
+namespace openai
+
+// The pinned None response cast discards a successful payload without a JSON decoder.
+// Raw alternate retains the identical successful bytes; status failures remain typed.
+test "ConfiguredDiscardReturnsUnitForEmptyAndOpaqueSuccessAndPreservesStatusFailure" {
+    let op=PrepareNativeResponseDelete("fixture")?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sys.Clock.Live} {
+        let client=NewSdkClient(SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"})?
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Delete,.Any,204,""))
+        client.SendDiscard(op,SdkCallOptions {maxRetries:.Some(0)})?
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Delete,.Any,200,"not-json"))
+        client.SendDiscard(op,SdkCallOptions {maxRetries:.Some(0)})?
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        let raw=client.SendRaw(op,SdkCallOptions {maxRetries:.Some(0)})?
+        assert raw.status==200 && raw.body==std.bytes.of_str("not-json")
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(http.StubRoute.text(.Delete,.Any,404,r#"{"error":{"message":"missing"}}"#))
+        let failed=try client.SendDiscard(op,SdkCallOptions {maxRetries:.Some(0)})
+        assert failed is .Err(.Status {error:_}) && http.ClientStubCtrl.request_count()==4 && http.ClientStubCtrl.open_body_count()==0
+        for request in http.ClientStubCtrl.requests() {
+            assert request.method==.Delete && request.url=="https://example.test/v1/responses/fixture"
+            assert request.headers.get("Accept")==.Some("*/*")
+        }
+    }
+}

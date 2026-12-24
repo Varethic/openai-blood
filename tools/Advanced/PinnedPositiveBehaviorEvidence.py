@@ -8,9 +8,12 @@ import argparse,ast,hashlib,json
 from collections import Counter
 from pathlib import Path
 from RenderPathBehaviorFixtures import Pin,VerifiedArchive,TestFunctions
+from DeprecationSource import VerifiedNoticeGate
 
 def Main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--source',type=Path,required=True);p.add_argument('--cases',type=Path,required=True,action='append');p.add_argument('--native-report',type=Path,required=True,action='append');p.add_argument('--output',type=Path,required=True);a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--source',type=Path,required=True);p.add_argument('--cases',type=Path,required=True,action='append');p.add_argument('--native-report',type=Path,required=True,action='append');p.add_argument('--output',type=Path,required=True);p.add_argument('--sdk',type=Path);p.add_argument('--gate-summary',type=Path);a=p.parse_args()
+    if bool(a.sdk)!=bool(a.gate_summary):raise ValueError('Provide both --sdk and --gate-summary for verified notice credit')
+    noticeGate=VerifiedNoticeGate(a.sdk,a.gate_summary,a.native_report) if a.gate_summary else False
     source={}
     for file,tree in VerifiedArchive(a.source):
         for key,test in TestFunctions(tree,file):
@@ -45,8 +48,12 @@ def Main():
             if isStream:limits+=' Stream raw and Open variants share a linear body rather than a buffered response; explicit Accept text/event-stream; generated source only checks stream object/close, not provider event semantics.'
             elif normal and not direct:limits+=' Explicit prepared header adapter replaces free resource function when source idempotency_key is supplied.'
             if asyncTest:limits+=' Same actual operation verified in native structured task; no Python async runtime identity.'
-            if warning:limits+=' Python DeprecationWarning context/count not implemented; route behavior only.'
-            evidence.append({'upstream':key,'status':'partial' if warning else 'verified-alternate','bloodTests':[c['testName']],'evidence':info,'limitations':limits,'sources':[c['source']]})
+            notice=c.get('deprecationNotice') if noticeGate else None
+            if warning and notice:
+                info+=' Exact source-pinned deprecation message and operation identity retrieved from both route lookup and prepared plan before dispatch in direct and task lanes.'
+                limits+=' Explicit caller-controlled notice replaces Python warning context; no ambient warning class/count identity.'
+            elif warning:limits+=' Python DeprecationWarning context/count not implemented; route behavior only.'
+            evidence.append({'upstream':key,'status':'partial' if warning and not notice else 'verified-alternate','bloodTests':[c['testName']],'evidence':info,'limitations':limits,'sources':[c['source']]})
     assert len({r['upstream'] for r in evidence})==len(evidence)
     if a.output.exists():raise ValueError('Refusing to overwrite existing ledger')
     a.output.write_text(json.dumps(evidence,indent=2,ensure_ascii=False)+'\n',encoding='utf-8',newline='\n')

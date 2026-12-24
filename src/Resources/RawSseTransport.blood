@@ -1,0 +1,38 @@
+namespace openai
+
+@derive(Copy)
+pub struct RawSdkSseReadOptions {
+    pub limits:SdkSseLimits=SdkSseLimits {}
+    pub read:MediaReadOptions=MediaReadOptions {}
+    pub maxEvents:u64=100000
+}
+pub struct RawSdkSseReadResult {
+    pub transfer:MediaReadResult
+    pub events:u64
+}
+
+// Own the caller-supplied body for the entire visit and reuse the existing bounded detailed read/error lifecycle.
+// Raw framing intentionally does not interpret JSON, a [DONE] sentinel, or a typed event domain.
+pub fn VisitRawSdkSseFrames(move opened:http.OpenedResponse,onFrame:|RawSdkSseFrame|->bool,
+    options:RawSdkSseReadOptions=RawSdkSseReadOptions {},cancel:Option<std.tasks.CancelToken>=.None)->RawSdkSseReadResult
+    needs {http.Client,std.tasks.Tasks} fails {PreparedFailure,SdkSseError} {
+    let decoder=try {if options.maxEvents==0 {fail SdkSseError.InvalidLimits};NewRawSdkSseDecoder(options.limits)?} catch {error=>{
+        let (_,_,handle)=http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        fail error
+    }}
+    let count:u64=0
+    let transfer=VisitDetailedMediaChunks(move opened,|chunk:http.ClientBodyChunk,_status:u16,_headers:http.ClientHeaders|->bool {
+        let at:u64=0
+        loop {
+            let next=decoder.Step(chunk.data.view_of(),mut at)?
+            let .Some(frame)=move next else{break}
+            if count>=options.maxEvents {decoder.Abort();fail SdkSseError.EventCountLimit}
+            count+=1
+            if !onFrame(frame) {decoder.Abort();return false}
+        }
+        if chunk.done {decoder.Finish()?}
+        true
+    },options.read,||{DetailedMediaCancelled(cancel)})?
+    RawSdkSseReadResult {transfer:move transfer,events:count}
+}

@@ -9,6 +9,8 @@ from pathlib import Path
 import re
 import tarfile
 
+from DeprecationSource import NoticesFromArchive,NoticeAssertions,VerifiedNoticeGate
+
 Pin="3e432ed070623e8b2ea7e131d06b297ca0d36b73"
 ArchiveDigest="8835c08e1bc2499fbe74a81007f5397e16e669eecaf14c44a65d225e0cea8949"
 Groups=("admin/","beta/","containers/","realtime/","live/","skills/","webhooks/","safety/")
@@ -129,6 +131,7 @@ def Build(sdk,source):
     rows=json.loads((sdk/"docs/AdvancedOperations.json").read_text())
     contracts=json.loads((sdk/"docs/AdvancedOperationWires.json").read_text())["operations"]
     byOperation={r["operation"]:r["binding"] for r in rows}
+    notices=NoticesFromArchive(source,rows,contracts)
     plans=ExistingPlans(sdk,contracts)
     assert set(plans)==set(contracts),set(contracts)-set(plans)
     cases={}
@@ -138,7 +141,8 @@ def Build(sdk,source):
             dispatches=Calls(test,byOperation)
             negative=EmptyPathCases(test,byOperation)
             mapped=sorted({binding for _,binding in dispatches})
-            upstreamRows.append({"upstream":key,"name":test.name,"async":isinstance(test,ast.AsyncFunctionDef),
+            warning=any(isinstance(n,ast.Call) and ast.unparse(n.func)=="pytest.warns" for n in ast.walk(test))
+            upstreamRows.append({"upstream":key,"name":test.name,"async":isinstance(test,ast.AsyncFunctionDef),"pythonWarning":warning,
                                  "bindings":mapped,"negative":negative or [],"decorators":[ast.unparse(d) for d in test.decorator_list]})
             if negative:
                 binding=negative[0][0]
@@ -146,6 +150,9 @@ def Build(sdk,source):
                 expected=contracts[binding]["pathFields"]
                 assert set(fields)==set(expected) and len(fields)==len(expected),(key,fields,expected)
                 case=cases.setdefault(binding,{"pathFields":expected,"upstream":[]})
+                if warning:
+                    assert binding in notices,(key,binding)
+                    case["deprecationNotice"]=notices[binding]
                 case["upstream"].append(key)
     # Scope is the exact upstream path-test list, not all declared routes.
     for binding,case in cases.items():
@@ -176,6 +183,7 @@ def Render(cases):
             lines += [f'priv fn RunPinnedPath{name}() -> bool needs {{http.Client,http.ClientStubCtrl}} fails {{SdkError}} {{',
                       f'    let cfg = {case["cfg"]}']
             for call in case["invocations"]:
+                lines+=NoticeAssertions(case.get("deprecationNotice"),indent="    ")
                 lines += [f"    assert try {{ let plan = {call}?; let _ = plan.Raw()?; false }}",
                           "           catch { SdkError.InvalidRequest => true, other => fail other }"]
             lines += ["    assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0","    true","}","",f'test "{case["testName"]}" {{',
@@ -206,7 +214,7 @@ def NativeVerified(reports,cases):
         passed.update(names)
     return passed
 
-def Evidence(upstreamRows,cases,plans,contracts,verified):
+def Evidence(upstreamRows,cases,plans,contracts,verified,noticeGate=False):
     rows=[]
     for row in upstreamRows:
         bindings=row["bindings"]
@@ -224,6 +232,13 @@ def Evidence(upstreamRows,cases,plans,contracts,verified):
             info=f"All {len(case['pathFields'])} pinned empty path-ID calls use the actual prepared binding, expect typed InvalidRequest, assert zero HTTP dispatch and zero open handles in both direct and explicit native structured-task invocation." if native else "Exact generated negative cases prepared but not yet native-tested."
             limits="Blood typed InvalidRequest replaces Python ValueError text; preflight rejects before HTTP, independent of validation mode."
             if row["async"]:limits+=" Source async-client preflight does not dispatch HTTP; verified native structured-task alternate with identical typed rejection. No Python async or aiohttp identity claim."
+            if row["pythonWarning"]:
+                if case.get("deprecationNotice") and native and noticeGate:
+                    info+=" Exact runtime decorator notice is explicitly retrieved before each invalid-ID preflight in both native lanes."
+                    limits+=" Caller-controlled native notice replaces the Python runtime warning context; no ambient Warning object/count identity."
+                else:
+                    status="partial" if native else "unverified"
+                    limits+=" Pinned warning assertion not covered by native evidence."
             source=[case["source"]]
         elif tests:
             status="partial"
@@ -246,6 +261,7 @@ def Run():
     mode.add_argument("--check",action="store_true")
     p.add_argument("--evidence",type=Path,help="Write separate audit rows; optional exact native JSON reports support verified paths")
     p.add_argument("--native-report",type=Path,action="append",default=[],help="Exact disjoint native path-test report(s)")
+    p.add_argument("--gate-summary",type=Path,help="Exact fresh integrated source summary required before warning credit")
     args=p.parse_args()
     cases,upstreamRows,plans,contracts=Build(args.sdk.resolve(),args.source.resolve())
     outputs=Render(cases)
@@ -257,7 +273,8 @@ def Run():
         for rel,value in outputs.items():
             if (args.sdk/rel).read_text(encoding="utf-8")!=value:raise ValueError("Fixture differs from pinned source: "+rel)
     if args.evidence:
-        result=Evidence(upstreamRows,cases,plans,contracts,NativeVerified(args.native_report,cases))
+        noticeGate=VerifiedNoticeGate(args.sdk,args.gate_summary,args.native_report) if args.gate_summary else False
+        result=Evidence(upstreamRows,cases,plans,contracts,NativeVerified(args.native_report,cases),noticeGate)
         args.evidence.write_text(json.dumps(result,indent=2)+"\n",encoding="utf-8")
         print("Evidence statuses",Counter(r["status"] for r in result))
     print("Generated declarations",len(upstreamRows),"path operations",len(cases),"IDs",sum(len(v["pathFields"]) for v in cases.values()))

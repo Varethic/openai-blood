@@ -13,6 +13,8 @@ from RenderPathBehaviorFixtures import Pin,ArchiveDigest,VerifiedArchive,TestFun
 
 Target='tests/Advanced/PinnedPositiveBehavior'
 
+from DeprecationSource import NoticesFromArchive,NoticeAssertions
+
 def Q(s):return json.dumps(s,ensure_ascii=False)
 def J(v):return json.dumps(v,ensure_ascii=False,separators=(',',':'))
 def R(s):
@@ -112,6 +114,7 @@ def Build(sdk,source):
     with tarfile.open(source,'r:gz') as archive:
         sourceTexts={item.name.removeprefix(f'openai-python-{Pin}/'):archive.extractfile(item).read().decode('utf-8') for item in archive if item.isfile() and item.name in wanted}
     assert len(sourceTexts)==len(wanted)
+    notices=NoticesFromArchive(source,rows,contracts)
     for file,tree in VerifiedArchive(source):
         for key,test in TestFunctions(tree,file):
             if test.name.startswith('test_path_params_'):continue
@@ -168,6 +171,7 @@ def Build(sdk,source):
                 combined=J([name,pathArgs,body,query,idempotency]);fingerprint=hashlib.sha256(combined.encode()).hexdigest()[:12]
                 caseName=name+'_'+fingerprint
                 case=cases.setdefault(caseName,{'binding':name,'source':c['source'],'preparedSource':prepSource,'cfg':plans[name]['cfg'],'plan':plan,'directCall':directCall if idempotency is None else None,'expectedBody':body,'expectedQuery':query,'expectedTarget':target,'expectedBeta':headers.get('openai-beta'),'expectedAccept':headers.get('accept','application/json'),'expectedIdempotency':idempotency,'responseMode':c['responseMode'],'responseSample':sample,'responseType':responseType,'method':c['method'],'upstream':[],'modes':set()})
+                if name in notices:case['deprecationNotice']=notices[name]
                 case['modes'].add(mode);case['upstream'].append({'key':key,'mode':mode,'async':asyncTest,'decorators':[ast.unparse(x) for x in test.decorator_list]})
             except (ValueError,TypeError) as e:
                 excluded.append({'upstream':key,'binding':name,'reason':str(e),'source':c['source']})
@@ -190,6 +194,9 @@ def Render(sdk,source,chunk,selected=None):
             lines += [f'priv fn RunPinnedAdvancedPositive{key}() -> bool needs {{http.Client,http.ClientStubCtrl,std.sys.Clock}} fails {{PinnedAdvancedFixtureFailure}} {{',
                       '    try {',f'        let cfg={c["cfg"]}',f'        let call={c["plan"]}',f'        let graph=PinnedAdvancedPositiveGraph{n}()',
                       f'        assert PinnedAdvancedPositiveCheck<{c["responseType"]}>(call,graph,{Q(c["binding"])},.{method},{Q(c["expectedTarget"])},{RawOption(c["expectedBody"])},{Option(c["expectedBeta"])},{Q(c["expectedAccept"])},{Option(c["expectedIdempotency"])},{R(response)},{kind},{modes})?']
+            # Explicit notice assertion is executed in both the direct and native task lanes.
+            # Insert after typed plan creation, before actual dispatch checks.
+            if c.get('deprecationNotice') is not None:lines[-1:-1]=NoticeAssertions(c['deprecationNotice'],'call')
             if 'Method' in c['modes'] and c['directCall']:
                 lines += ['        let before=http.ClientStubCtrl.request_count()']
                 if c['responseMode']=='empty':lines += [f'        {c["directCall"]}']

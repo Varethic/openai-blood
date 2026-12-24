@@ -1,4 +1,5 @@
 import ast, collections, functools, hashlib, json, pathlib, re, sys, html, keyword
+from DeprecationSource import RuntimeNotice
 from dataclasses import dataclass
 from typing import Optional
 # Internal renderer, invoked by Regenerate.py; reads upstream AST without importing it.
@@ -116,10 +117,13 @@ primitive_fixture=fixture
 def fixture(t):
     return nested.fixture(t)
 source_classes=[]
+notice_rows=[]
 for spec,g,src,op,params,resp in ops:
     verb,path=spec.split(' ',1); src=src.removeprefix('./'); bg=basegroup(g)
     fn=origin(g,op); fields=[]; bodyfields=[]; qkeys=[]; pkeys=re.findall(r'\{(\w+)\}',path)
     original=[v for c in module(src).body if isinstance(c,ast.ClassDef) and 'SyncAPIResource' in [stdn(b) for b in c.bases] for v in c.body if isinstance(v,ast.FunctionDef) and v.name==op][-1]
+    notice=RuntimeNotice((root/src).read_text(),op)
+    if notice is not None:notice_rows.append((fn,"client."+g+"."+op,notice))
     text=ast.unparse(original)
     a=original.args; allargs={v.arg:v for v in a.args+a.kwonlyargs}
     optional={v.arg:bool(d) for v,d in zip(a.kwonlyargs,a.kw_defaults)}
@@ -214,7 +218,7 @@ for spec,g,src,op,params,resp in ops:
     prepare='Prepare'+fn; sourceNames=[x.split(':',1)[0].strip() for x in args]
     b='wireBody' if multipart else ('.Json { data: std.json.encode(request) }' if body else '.Json { data: "{}" }' if bodyval else '.Empty')
     cv='config.AsSdkConfig()' if admin else 'config.clone()'
-    mk='    AdvancedCall { config: '+cv+', verb: .'+verb.title()+', relativePath: '+quote(pathstr)+', query: '+('query.clone()' if q=='query' else '[]')+', payload: '+b+', mediaType: '+('mediaType' if multipart else '.None')+', headers: '+headerexpr+' }'
+    mk='    AdvancedCall { config: '+cv+', verb: .'+verb.title()+', relativePath: '+quote(pathstr)+', query: '+('query.clone()' if q=='query' else '[]')+', payload: '+b+', mediaType: '+('mediaType' if multipart else '.None')+', headers: '+headerexpr+(', deprecatedOperation: .Some(.'+fn+')' if notice is not None else '')+' }'
     wrappers[bg].append('pub fn '+prepare+'('+', '.join(args)+') -> AdvancedCall fails { SdkError } {\n'+'\n'.join(before+[mk])+'\n}')
     flow=[]
     if supportsStream and body:
@@ -239,7 +243,7 @@ for spec,g,src,op,params,resp in ops:
     # One spec-derived HTTP stub for every public wrapper. Typed responses get required fixture fields.
     obj={f.key:fixture(f.t)[1] for f in response_fields if not f.optional}
     payload=('data' if binary else '' if nodata else json.dumps({'data':[obj],'has_more':False} if ispage else obj,separators=(',',':')))
-    tests[bg].append(dict(fn=fn,args=testargs,verb=verb.title(),path=testpath,ret=ret,admin=admin,body=payload,binary=binary,stream=streaming))
+    tests[bg].append(dict(fn=fn,args=testargs,verb=verb.title(),path=testpath,ret=ret,admin=admin,body=payload,binary=binary,stream=streaming,notice=notice,operation="client."+g+"."+op))
     rows.append(dict(operation='client.'+g+'.'+op,binding=fn,method=verb.upper(),path=path,request=reqtype if body and not multipart else 'multipart' if multipart else None,response=ret,group=bg,prepared=prepare,streamEvents=fn+'Stream' if supportsStream else None,nextPage=fn+'Next' if ispage and q=='query' and policy!='None' else None,fixture='route fixture',note='Uses JSON values for nested or variant schema fields; no native async wrapper.'))
         # Canonical top-level (where one exists), including the original module provenance.
     if sp and retpath and (root/retpath).is_file():
@@ -255,6 +259,18 @@ for spec,g,src,op,params,resp in ops:
             name=pas(pathlib.Path(f).stem)
             r=nested.bound(f,name)
             if r and r[2]=='class': rows[-1]['canonicalParams']=nested.declare(r)
+# Pinned per-operation notices are explicit metadata rather than ambient warning side effects.
+notice_rows.sort()
+assert len(notice_rows)==24 and len({r[0] for r in notice_rows})==24
+notice_lines=['namespace openai','','// Source-pinned runtime decorators. The caller controls notice presentation.',
+    '@derive(Copy,std.Eq)','pub enum AdvancedDeprecatedOperation {']
+notice_lines += ['    '+binding+',' for binding,_,_ in notice_rows]
+notice_lines += ['}','','@derive(std.Json,std.Eq)','pub struct AdvancedDeprecationNotice {','    pub operation:str','    pub message:str','}','','pub fn AdvancedDeprecatedOperation.Notice(operation:AdvancedDeprecatedOperation)->AdvancedDeprecationNotice {','    match operation {']
+notice_lines += ['        .'+b+'=>AdvancedDeprecationNotice {operation:'+quote(op)+',message:'+quote(m)+'},' for b,op,m in notice_rows]
+notice_lines += ['    }','}','','/// Explicit preflight lookup; works even when arguments will be rejected.','pub fn AdvancedRouteDeprecation(operation:str)->Option<AdvancedDeprecationNotice> {','    let binding:Option<AdvancedDeprecatedOperation>=match operation {']
+notice_lines += ['        '+quote(op)+'=>.Some(.'+b+'),' for b,op,_ in notice_rows]
+notice_lines += ['        _=>.None,','    }','    if binding is .Some(value){return .Some(value.Notice())}','    .None','}','','pub fn AdvancedCall.DeprecationNotice(call:AdvancedCall)->Option<AdvancedDeprecationNotice> {','    if call.deprecatedOperation is .Some(operation){return .Some(operation.Notice())}','    .None','}']
+wr(pathlib.Path('src/Resources/Advanced/Deprecations.blood'),'\n'.join(notice_lines))
 # A single package provides root namespace symbols from every resource.
 for bg in wrappers:
     if schemas[bg]:wr(pathlib.Path('src/Models/Advanced')/(bg+'.blood'),'namespace openai\n\n'+'\n\n'.join(schemas[bg]))
@@ -268,8 +284,11 @@ for bg in wrappers:
         elif t['ret']=='()': lines+=['        '+use]
         elif t['binary']:lines+=['        let response = '+use,'        assert response.text()? == "data"']
         else:lines+=['        let value = '+use,'        assert std.json.Value.parse(std.json.encode(value))? == std.json.Value.parse('+quote(t['body'])+')?']
-        lines+=['        let plan = Prepare'+use,
-                '        let raw = plan.Raw()?',
+        lines+=['        let plan = Prepare'+use]
+        if t['notice'] is not None:
+            expected='AdvancedDeprecationNotice {operation:'+quote(t['operation'])+',message:'+quote(t['notice'])+'}'
+            lines+=['        assert plan.DeprecationNotice()==.Some('+expected+')', '        assert AdvancedRouteDeprecation('+quote(t['operation'])+')==.Some('+expected+')']
+        lines+=['        let raw = plan.Raw()?',
                 '        assert raw.status == '+('204' if t['ret']=='()' else '200'),
                 '        let opened = plan.Open()?',
                 '        http.OpenedResponse.close(move opened)?']

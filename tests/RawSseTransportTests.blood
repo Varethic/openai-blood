@@ -1,0 +1,105 @@
+namespace openai
+
+@derive(Copy)
+priv enum RawTransportFixtureFailure { Build }
+priv fn RawTransportClient()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn RawTransportPlan()->PreparedRequest<std.json.Value> {PreparedRequest<std.json.Value> {method:.Get,path:"/events"}}
+priv fn RawTransportRoute(input:str,chunk:u64)->http.ClientStubConfig {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")??()
+    let route=http.StubRoute.ok(.Get,.Target {target:"/v1/events"},200,move headers,std.bytes.of_str(input))
+    http.ClientStubConfig {routes:[move route],chunk_size:chunk}
+}
+priv fn RunRawTransportCase(input:str,names:Vec<Option<str>>,payloads:Vec<str>)->bool needs {std.sys.Clock,std.tasks.Tasks} fails {RawTransportFixtureFailure} {
+    try {
+        provide {http.Client.Stub(RawTransportRoute(input,1))} {
+            let client=NewSdkClient(RawTransportClient())?
+            let opened=client.Open(RawTransportPlan())?
+            assert http.ClientStubCtrl.open_body_count()==1
+            let resultFrames:Vec<RawSdkSseFrame>=[]
+            let report=VisitRawSdkSseFrames(move opened,|frame:RawSdkSseFrame|->bool {resultFrames.push(frame.clone());true})?
+            assert report.events==payloads.len() && report.transfer.bytesRead==input.len() && report.transfer.end==.Complete && report.transfer.status==200
+            assert resultFrames.len()==names.len() && resultFrames.len()==payloads.len()
+            for i in 0..resultFrames.len() {
+                let frame=resultFrames[i].clone()
+                let expectedName=names[i].clone()
+                let payload=payloads[i].clone()
+                assert frame.event==expectedName && frame.data==payload
+                if !payload.is_empty() {assert frame.Json()?==std.json.Value.parse(payload)?}
+            }
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    } catch {_=>fail RawTransportFixtureFailure.Build}
+}
+priv fn RawPinnedTransportMatrix()->bool needs {std.sys.Clock,std.tasks.Tasks} fails {RawTransportFixtureFailure} {
+    let inputs:Vec<str>=[
+        "event: completion\ndata: {\"foo\":true}\n\n",
+        "data: {\"foo\":true}\n\n",
+        "event: ping\n\n",
+        "event: ping\n\nevent: completion\n\n",
+        "event: ping\ndata: {\"foo\":true}\n\nevent: completion\ndata: {\"bar\":false}\n\n",
+        "event: ping\ndata: {\ndata: \"foo\":\ndata: \ndata:\ndata: true}\n\n\n",
+        "event: ping\ndata: {\"foo\": \"my long\\n\\ncontent\"}\n\n\n",
+        "event: ping\ndata: {\ndata: \"foo\":\ndata: true}\n\n\n",
+        "data: {\"content\":\" culpa\"}\n\ndata: {\"content\":\"  \"}\n\ndata: {\"content\":\"foo\"}\n\n",
+        "data: {\"content\":\"известни\"}\n\n",
+    ]
+    let names:Vec<Vec<Option<str>>>=[[.Some("completion")],[.None],[.Some("ping")],[.Some("ping"),.Some("completion")],[.Some("ping"),.Some("completion")],[.Some("ping")],[.Some("ping")],[.Some("ping")],[.None,.None,.None],[.None]]
+    let payloads:Vec<Vec<str>>=[["{\"foo\":true}"],["{\"foo\":true}"],[""],["",""],["{\"foo\":true}","{\"bar\":false}"],["{\n\"foo\":\n\n\ntrue}"],["{\"foo\": \"my long\\n\\ncontent\"}"],["{\n\"foo\":\ntrue}"],["{\"content\":\" culpa\"}","{\"content\":\"  \"}","{\"content\":\"foo\"}"],["{\"content\":\"известни\"}"]]
+    for i in 0..inputs.len() {assert RunRawTransportCase(inputs[i],names[i],payloads[i])?}
+    true
+}
+priv fn RawTransportEarlyClosure()->bool needs {std.sys.Clock,std.tasks.Tasks} fails {RawTransportFixtureFailure} {
+    try {
+        // Exact pinned {} then partial frame; the first callback requests no further reads.
+        provide {http.Client.Stub(RawTransportRoute("data:{}\n\ndata:partial",9))} {
+            let client=NewSdkClient(RawTransportClient())?
+            let opened=client.Open(RawTransportPlan())?
+            let count:u64=0
+            let report=VisitRawSdkSseFrames(move opened,|frame:RawSdkSseFrame|->bool {assert frame.data=="{}";count+=1;false})?
+            assert count==1 && report.events==1 && report.transfer.end==.Cancelled && report.transfer.bytesRead==9
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    } catch {_=>fail RawTransportFixtureFailure.Build}
+}
+priv fn RawTransportBounds()->bool needs {std.sys.Clock,std.tasks.Tasks} fails {RawTransportFixtureFailure} {
+    try {
+        provide {http.Client.Stub(RawTransportRoute("data:one\n\ndata:two\n\n",1))} {
+            let client=NewSdkClient(RawTransportClient())?
+            let count:u64=0
+            assert try {let _=VisitRawSdkSseFrames(client.Open(RawTransportPlan())?,|frame:RawSdkSseFrame|->bool {assert frame.data=="one";count+=1;true},RawSdkSseReadOptions {maxEvents:1})?;false}
+                   catch {SdkSseError.EventCountLimit=>true,_=>fail RawTransportFixtureFailure.Build}
+            assert count==1 && http.ClientStubCtrl.open_body_count()==0
+            assert try {let _=VisitRawSdkSseFrames(client.Open(RawTransportPlan())?,|_frame:RawSdkSseFrame|->bool {false},RawSdkSseReadOptions {maxEvents:0})?;false}
+                   catch {SdkSseError.InvalidLimits=>true,_=>fail RawTransportFixtureFailure.Build}
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    } catch {_=>fail RawTransportFixtureFailure.Build}
+}
+
+test "PinnedRawSseActualOpenedResponseAllTenSourceEventCases" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RawPinnedTransportMatrix()?
+        let result=std.tasks.for_n_bounded<Result<bool,RawTransportFixtureFailure>>(1,1,|_i:u64|->Result<bool,RawTransportFixtureFailure> {try RawPinnedTransportMatrix()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "PinnedRawSseActualOpenedResponseEarlyStopClosesBeforePartialTail" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RawTransportEarlyClosure()?
+        let result=std.tasks.for_n_bounded<Result<bool,RawTransportFixtureFailure>>(1,1,|_i:u64|->Result<bool,RawTransportFixtureFailure> {try RawTransportEarlyClosure()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+test "RawSseActualOpenedResponseBoundsAndInvalidLimitsClose" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RawTransportBounds()?
+        let result=std.tasks.for_n_bounded<Result<bool,RawTransportFixtureFailure>>(1,1,|_i:u64|->Result<bool,RawTransportFixtureFailure> {try RawTransportBounds()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}

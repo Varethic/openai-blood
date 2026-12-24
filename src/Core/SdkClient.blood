@@ -224,6 +224,12 @@ pub fn SdkClient.SendRaw<T>(client: SdkClient, op: PreparedRequest<T>, options: 
     response
 }
 
+/// Send a response whose successful value is unit; never try to decode a successful body.
+/// This still performs normal bounded buffering, status validation and retry policy.
+pub fn SdkClient.SendDiscard<T>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions = SdkCallOptions {}) -> () needs { http.Client,std.sys.Clock } fails { PreparedFailure } {
+    let _ = client.SendRaw(op,options)?
+}
+
 pub fn SdkClient.SendParsed<T: std.Json>(client: SdkClient, op: PreparedRequest<T>, options: SdkCallOptions = SdkCallOptions {}) -> ParsedResponse<T> needs { http.Client,std.sys.Clock } fails { PreparedFailure } {
     ParseResponseWithMetadata<T>(client.SendRaw(op,options)?)?
 }

@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,004/9,004 native SDK tests (all fresh, exact-name discovery/execution shards), 69/69 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,021/9,021 native SDK tests (all fresh, exact-name discovery/execution shards), 72/72 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -261,3 +261,15 @@ All four locked package dependencies match the previous exact hashes.
 The full native Windows suite and live-provider/production TLS remain unverified.
 Behavioral evidence is distinct: see the [audit](BehaviorParity.md),
 [scope partition](BehaviorScopes.md), and [durable goal](ParityGoal.md).
+
+### v0.21.0 explicit notices, unit results and raw SSE
+
+The Linux native offline gate passed 9,021/9,021 fresh SDK tests, 72/72
+independent consumer tests and 4/4 synthetic local native HTTPS/WSS
+fixtures. Check/lint exited zero (190 advice, no warnings/errors).
+All 284 previously captured Blood 0.0.21 runtime signatures and definitions
+are unchanged, now mapped to 69 source groups; four exact dependency
+archive hashes are unchanged. Raw SSE compatibility is opt-in and bounded,
+not a change to existing strict media parsing. Full native Windows, live
+provider and audited production TLS remain unverified. See the
+[behavior audit](BehaviorParity.md) and [scope](BehaviorScopes.md).

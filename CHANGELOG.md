@@ -4,6 +4,18 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.21.0] - 2026-12-24
+
+### Added
+- Source-derived explicit native deprecation notice inventory for 24 Advanced logical operations, exact pinned messages and prepared-call metadata preserved through composition without wire leakage. 66 direct/task fixture groups cover 248 warning definitions; 206 ordinary or stream definitions gain complete native-alternate evidence, 42 empty-path definitions remain partial for exact field-specific diagnostics.
+- Configured `SdkClient.SendDiscard` for native unit-success results with bounded body/status/retry handling and owned-body closure. Six stable/Beta Responses ordinary delete definitions now use that result instead of a raw-response surrogate; 200 opaque, 204, and non-success status regressions verified.
+- Explicit bounded raw incremental SSE decoder and owned HTTP visitor, separately from existing strict media defaults. Optional event name/ID, metadata-only frames, UTF-8 fragmentation, multiline/EOF/reset, early stop/closure, bounded event/byte counts and opt-in 64 MiB+1 event verified in direct and structured-task lanes. Twenty complete pinned raw streaming/framing cases; UTF-8 byte positions, Python decoder subclass behavior and unbounded input remain separate.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 Linux x86-64: **9,021/9,021 fresh native** SDK tests, zero cached/failed/skipped/refused, 72/72 fresh independent public consumer tests, 4/4 synthetic localhost native HTTPS/WSS fixtures; check/lint exit0 (190 advice only, no warnings/errors). Four official locked package hashes unchanged. No complete Windows suite, live-provider or audited production TLS claim.
+- 284 compiler-resolved runtime symbols unchanged across 69 mapped source groups; 429 named HTTP methods, 30 helpers and 1,252 indexed public type references unchanged. Deterministic 371-output Advanced baseline, positive/path/SSE cases, Responses fixture regeneration, and notice/audit units passed.
+- SDK-facing whole-definition evidence floor **3,981/6,060 = 65.693069%** (6 strict equivalent, 3,975 native alternate; 557 partial, 299 missing, 126 unverified, 1,097 not-reviewed). Generated API: 3,705/3,793 = 97.679937%; 88 partial. Overall inventory 3,981/6,404 = 62.164272%; 5,107/6,422 reviewed, 18 individually justified N/A. Added 232 wholly verified definitions. Re-review restored 11 former N/A mixed portable/identity cases as partial, changing the scoped denominator from 6,049 to 6,060. The published v0.20 historical denominator and result remain intact. Source-only cases tracked separately (52 total). This is a conservative evidence floor, not estimated total SDK functionality.
+
 ## [0.20.0] - 2026-12-24
 
 ### Added

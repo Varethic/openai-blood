@@ -7,12 +7,14 @@ from urllib.parse import quote
 from RenderPathBehaviorFixtures import Pin,ArchiveDigest,VerifiedArchive,TestFunctions,Calls,Chain,ExistingPlans
 from RenderPositiveBehaviorFixtures import Q,J,R,Option,RawOption,Normalize,Flatten,SourceQueryJson,Aliases,SourceInfo
 
+from DeprecationSource import NoticesFromArchive,NoticeAssertions
+
 def Build(sdk,source):
     sys.path.insert(0,str(sdk/'tools/Advanced'))
     from RenderOperationWires import Subset
     rows=json.loads((sdk/'docs/AdvancedOperations.json').read_text());by={r['operation']:r['binding'] for r in rows};info={r['binding']:r for r in rows}
     graph=json.loads((sdk/'docs/AdvancedOperationWires.json').read_text());contracts=graph['operations'];nodes=graph['nodes'];roots=graph['roots']
-    plans=ExistingPlans(sdk,contracts);cases={}
+    plans=ExistingPlans(sdk,contracts);cases={};notices=NoticesFromArchive(source,rows,contracts)
     assert hashlib.sha256(source.read_bytes()).hexdigest()==ArchiveDigest
     with tarfile.open(source,'r:gz') as archive:aliases=Aliases(archive)
     wanted={f'openai-python-{Pin}/{v["source"]}' for v in contracts.values()}
@@ -45,6 +47,7 @@ def Build(sdk,source):
             modes='Raw' if 'with_raw_response' in Chain(call.func) else 'Open' if 'with_streaming_response' in Chain(call.func) else 'Method'
             warning=any(isinstance(n,ast.Call) and ast.unparse(n.func)=='pytest.warns' for n in ast.walk(test))
             value=cases.setdefault(ident,{'binding':name,'source':c['source'],'cfg':plans[name]['cfg'],'plan':f'Prepare{name}('+', '.join(part)+')?','direct':(r['streamEvents'] or name)+'('+', '.join(part),'alreadySse':c['responseMode']=='sse','method':c['method'].title(),'target':target,'expectedBody':body,'beta':headers.get('openai-beta'),'modes':set(),'upstream':[]})
+            if name in notices:value['deprecationNotice']=notices[name]
             value['modes'].add(modes);value['upstream'].append({'key':key,'mode':modes,'async':isinstance(test,ast.AsyncFunctionDef),'pythonWarnings':warning});
     for ident,c in cases.items():c['modes']=sorted(c['modes']);c['testName']='Advanced pinned stream '+ident
     return cases,Subset(graph,sorted({c['binding'] for c in cases.values()}))
@@ -58,6 +61,7 @@ def Render(sdk,source):
         direct=c['direct']+')?' if c['alreadySse'] else c['direct']+',PinnedAdvancedStreamEvent)?'
         lines += [f'priv fn RunPinnedAdvancedStream{ident}()->bool needs {{http.Client,http.ClientStubCtrl,std.sys.Clock}} fails {{PinnedAdvancedFixtureFailure}} {{','    try {',f'        let cfg={c["cfg"]}',f'        let call={c["plan"]}',
                   f'        assert PinnedAdvancedStreamCheck(call,PinnedAdvancedStreamGraph(),{Q(c["binding"])},.{method},{target},{body},{beta},{modes})?']
+        if c.get('deprecationNotice') is not None:lines[-1:-1]=NoticeAssertions(c['deprecationNotice'],'call')
         if 'Method' in c['modes']:
             lines += ['        let before=http.ClientStubCtrl.request_count()']
             if c['alreadySse']:lines += [f'        let opened={direct}','        assert http.ClientStubCtrl.open_body_count()==1','        assert ReadAdvancedStream(move opened,PinnedAdvancedStreamEvent)? is .Done']
