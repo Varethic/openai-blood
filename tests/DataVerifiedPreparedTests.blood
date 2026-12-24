@@ -1,0 +1,146 @@
+namespace verifiedflow
+
+priv fn DataStrictVerification() -> openai.DataVerificationOptions {
+    openai.DataVerificationOptions {contract:openai.DataContractOptions {rejectUnknownFields:true}}
+}
+
+priv fn EmptyFineTuningPage() -> str { r#"{"data":[],"has_more":false}"# }
+
+test "VerifiedPreparedUsesEffectiveOmissionsStructuredRootsAndTimeoutWithoutMutatingOriginal" {
+    let catalog=Catalog()?
+    let config=openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1",
+        defaultQuery:[openai.QueryParam {name:"metadata[old]",value:"stale"},openai.QueryParam {name:"metadata.sibling",value:"also-stale"},openai.QueryParam {name:"limit",value:"bad-int"},openai.QueryParam {name:"after",value:"old-cursor"}],
+        allowCustomHeaders:true,defaultHeaders:[openai.QueryParam {name:"X-Client-Request-ID",value:"old-request"},openai.QueryParam {name:"X-Fixture-Custom",value:"old-custom"}],
+    }
+    let base=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {})?.PrepareVerified(DataStrictVerification())
+    let call=base.WithStructuredQuery(std.json.decode<std.json.Value>(r#"{"metadata":{"new":"demo"},"after":null}"#)?)?.WithOptions(openai.RequestOptions {omitDefaultQuery:["limit"],omitDefaultHeaders:["X-Client-Request-ID"],omitCustomHeaders:["X-Fixture-Custom"],timeout:.Some(http.ClientTimeout {total_ms:23}),maxResponseBytes:.Some(200)})?
+    assert call.ContractName()=="client.fine_tuning.jobs.list"
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/fine_tuning/jobs?metadata%5Bnew%5D=demo"},200,EmptyFineTuningPage()))
+    provide {http.Client.Stub(move stub)} {
+        // The old inherited query is still invalid on the unmodified base.
+        assert (try base.Validate(config,catalog)) is .Err(.Contract(_))
+        call.Validate(config,catalog)?
+        assert http.ClientStubCtrl.request_count()==0
+        assert call.Send(config,catalog)?.model.data.is_empty()
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("x-client-request-id") is .None && request.headers.get("x-fixture-custom") is .None
+        assert request.timeout.total_ms==23 && request.max_response_bytes==200
+        assert config.defaultQuery.len()==4 && config.defaultHeaders.len()==2
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "VerifiedPreparedDistinguishesMetadataRootRemovalFromExplicitNullQuery" {
+    let catalog=Catalog()?
+    let config=openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1",defaultQuery:[openai.QueryParam {name:"metadata[old]",value:"stale"}]}
+    let base=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {})?.PrepareVerified(DataStrictVerification())
+    let erased=base.WithStructuredQuery(std.json.decode<std.json.Value>(r#"{"metadata":null}"#)?)?
+    let explicit=erased.WithOptions(openai.RequestOptions {query:[openai.QueryParam {name:"metadata",value:"null"}]})?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/fine_tuning/jobs"},200,EmptyFineTuningPage())).with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/fine_tuning/jobs?metadata=null"},200,EmptyFineTuningPage()))
+    provide {http.Client.Stub(move stub)} {
+        let _=erased.Send(config,catalog)?
+        let _=explicit.Send(config,catalog)?
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[0].url!=requests[1].url
+    }
+}
+
+test "VerifiedPreparedExtraJsonAndBodyReplacementMustPassFinalExactContract" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactCreateBatch(openai.DataExactBatchCreateParams {completionWindow:.Hours24,endpoint:.V1Responses,inputFileId:"f"})?.PrepareVerified(DataStrictVerification())
+    let extra:Map<str,std.json.Value>=Map.new()
+    extra.insert("metadata",std.json.Value.Null)
+    let valid=op.WithOptions(openai.RequestOptions {extraJson:.Some(move extra)})?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,BatchJson()))
+    provide {http.Client.Stub(move stub)} {
+        assert valid.Send(Config(),catalog)?.model.status==.Completed
+        let request=http.ClientStubCtrl.requests()[0]
+        let .Json {data}=request.body else {assert false;return}
+        assert std.json.decode<openai.DataExactBatchCreateParams>(data)?.metadata is .Null
+        let missing=op.WithOptions(openai.RequestOptions {body:.Some(.Json {data:r#"{"completion_window":"24h","endpoint":"/v1/responses"}"#})})?
+        let error=try missing.Send(Config(),catalog)
+        assert error is .Err(.Contract(_))
+        let incorrectType=op.WithOptions(openai.RequestOptions {contentType:.Some("application/octet-stream")})?
+        assert (try incorrectType.Send(Config(),catalog)) is .Err(.Contract(_))
+        let raw=op.WithOptions(openai.RequestOptions {body:.Some(.Bytes {data:[1,2,3]})})?
+        assert (try raw.Send(Config(),catalog)) is .Err(.Contract(_))
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "VerifiedPreparedNeverAllowsKnownFieldsInWrongWireLocations" {
+    let catalog=Catalog()?
+    let create=openai.PrepareExactCreateBatch(openai.DataExactBatchCreateParams {completionWindow:.Hours24,endpoint:.V1Responses,inputFileId:"f"})?.PrepareVerified()
+    let wrongQuery=create.WithOptions(openai.RequestOptions {body:.Some(.Json {data:r#"{"completion_window":"24h","endpoint":"/v1/responses"}"#}),query:[openai.QueryParam {name:"input_file_id",value:"f"}]})?
+    let list=openai.PrepareExactListBatches(openai.DataExactBatchListParams {})?.PrepareVerified()
+    let wrongBody=list.WithOptions(openai.RequestOptions {body:.Some(.Json {data:r#"{"limit":2}"#})})?
+    let fine=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {})?.PrepareVerified()
+    let wrongRoot=fine.WithStructuredQuery(std.json.decode<std.json.Value>(r#"{"metadata":{"key":"v"}}"#)?,openai.StructuredQueryOptions {nestedFormat:.Dots})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let failure=try wrongQuery.Send(Config(),catalog)
+        if failure is .Err(.Contract(error)) { assert error.issue.kind==.RouteMismatch && error.issue.path=="/input_file_id" } else {assert false}
+        assert (try wrongBody.Send(Config(),catalog)) is .Err(.Contract(_))
+        assert (try wrongRoot.Send(Config(),catalog)) is .Err(.Contract(_))
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "VerifiedPreparedRawBufferPreservesOriginalBytesHeadersAndTypedExtras" {
+    let catalog=Catalog()?
+    let call=openai.PrepareExactGetBatch("b")?.PrepareVerified()
+    let payload=BatchJson().replace("}",r#", "future": {"n": 1.00}}"#)
+    let headers=http.ClientHeaders.new()
+    headers.set("x-request-id","req-data")?
+    headers.set("x-fixture","retained")?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Any,200,move headers,std.bytes.of_str(payload)))
+    provide {http.Client.Stub(move stub)} {
+        let result=call.SendRawVerified(Config(),catalog)?
+        assert result.record.model.status==.Completed && result.record.requestId==.Some("req-data")
+        assert result.record.ModelExtra()?.contains("future")
+        assert result.response.headers.get("x-fixture")==.Some("retained") && result.response.body==std.bytes.of_str(payload)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "VerifiedPreparedRawOpenedResponseChecksRequestAndClosesHTTPFailures" {
+    let catalog=Catalog()?
+    let call=openai.PrepareExactGetBatch("b")?.PrepareVerified()
+    let route=http.StubRoute.text(.Get,.Any,200,BatchJson())
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let opened=call.OpenRequestVerified(Config(),catalog)?
+        let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+        assert status==200 && http.ClientStubCtrl.open_body_count()==1
+        defer http.Client.close_body_quiet(move handle)
+        let chunk=http.Client.read_body(mut handle,1024)?
+        assert chunk.data==std.bytes.of_str(BatchJson())
+    }
+    let failure=http.StubRoute.text(.Get,.Any,403,r#"{"error":{"code":"denied"}}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move failure))} {
+        let opened=try call.OpenRequestVerified(Config(),catalog)
+        match move opened {
+            .Ok(value)=>{let (_,_,h)=http.OpenedResponse.into_parts(move value);http.Client.close_body_quiet(move h);assert false},
+            .Err(.Transport(.Status {error}))=>assert error.statusCode==403,
+            .Err(_)=>assert false,
+        }
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "VerifiedPreparedRetryAndConcurrentCallsPreserveEffectiveOptions" {
+    let catalog=Catalog()?
+    let call=openai.PrepareExactGetBatch("b")?.PrepareVerified().WithOptions(openai.RequestOptions {headers:[openai.QueryParam {name:"X-Client-Request-ID",value:"verify-retry"}]})?
+    let replies:Vec<http.StubReply>=[PollReply(r#"{"error":{"code":"temporary"}}"#,500),PollReply(BatchJson())]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+        let result=call.SendWithRetry(Config(),catalog,openai.OpenAIRetryPolicy {jitter:false})?
+        assert result.model.status==.Completed && http.ClientStubCtrl.request_count()==2
+        for request in http.ClientStubCtrl.requests() {assert request.headers.get("x-client-request-id")==.Some("verify-retry")}
+    }
+    let invalid=call.WithOptions(openai.RequestOptions {body:.Some(.Json {data:"{}"})})?
+    let calls:Vec<openai.VerifiedDataCall<openai.DataExactBatch>>=[call.clone(),move invalid,call.clone()]
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,BatchJson()))
+    provide {http.Client.Stub(move stub),std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let results=openai.RunVerifiedDataCalls(Config(),catalog,calls,openai.ConcurrentRequestOptions {maxConcurrency:1,stopAfterFailure:true})?
+        assert results.len()==3 && results[0] is .Succeeded(_) && results[1] is .Failed(.Contract(_)) && results[2] is .NotStarted(.EarlierFailure)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

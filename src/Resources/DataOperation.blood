@@ -8,6 +8,7 @@ pub struct DataOperation<T> {
     priv body: Option<str>
     priv headers: Vec<QueryParam>
     priv contractName: str
+    priv replaceQueryRoots: Vec<str> = []
     priv marker: Option<T> = .None
 }
 
@@ -21,12 +22,19 @@ pub fn DataReply.Parse<T: std.Json>(reply: DataReply<T>) -> T fails { SdkError }
     try { reply.response.json<T>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
 }
 
+priv fn DataOperationConfig(config:SdkConfig,roots:Vec<str>) -> SdkConfig {
+    if roots.is_empty() { return config.clone() }
+    let effective=config.clone()
+    effective.defaultQuery=OmitQueryRoots(config.defaultQuery,roots)
+    effective
+}
+
 priv fn DataOperationBody<T>(op: DataOperation<T>) -> http.ClientBody {
     match op.body { .Some(text) => .Json { data: text.clone() }, .None => .Empty }
 }
 
 pub fn DataOperation.SendRaw<T>(op: DataOperation<T>, config: SdkConfig) -> DataReply<T> needs { http.Client } fails { SdkError } {
-    let response = RequestRawWithHeaders(config, op.method, op.path, op.query, DataOperationBody(op), .None, op.headers)?
+    let response = RequestRawWithHeaders(DataOperationConfig(config,op.replaceQueryRoots), op.method, op.path, op.query, DataOperationBody(op), .None, op.headers)?
     DataReply<T> { response: move response }
 }
 
@@ -36,7 +44,7 @@ pub fn DataOperation.Send<T: std.Json>(op: DataOperation<T>, config: SdkConfig) 
 
 /// Return headers immediately without buffering. Consume and close the body under the same http.Client provider.
 pub fn DataOperation.Open<T>(op: DataOperation<T>, config: SdkConfig) -> http.OpenedResponse needs { http.Client } fails { SdkError } {
-    OpenRawWithHeaders(config, op.method, op.path, op.query, DataOperationBody(op), .None, op.headers)?
+    OpenRawWithHeaders(DataOperationConfig(config,op.replaceQueryRoots), op.method, op.path, op.query, DataOperationBody(op), .None, op.headers)?
 }
 
 
@@ -81,6 +89,7 @@ pub fn DataOperation.WithOptions<T>(op: DataOperation<T>, options: DataRequestOp
         query: DataMergeParams(op.query, options.query, false),
         headers: DataMergeParams(op.headers, options.headers, true),
         contractName:op.contractName.clone(),
+        replaceQueryRoots:op.replaceQueryRoots.clone(),
     }
 }
 

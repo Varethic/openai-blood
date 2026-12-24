@@ -1,0 +1,136 @@
+namespace openai
+
+/// Credentials remain separate. The original logical route cannot be changed by the shared request options.
+pub struct VerifiedDataCall<T> {
+    priv prepared: PreparedRequest<T>
+    priv contractName: str
+    priv verification: DataContractOptions
+}
+
+pub fn DataOperation.PrepareVerified<T>(op:DataOperation<T>,verification:DataVerificationOptions = DataVerificationOptions {}) -> VerifiedDataCall<T> {
+    let prepared=op.AsPrepared()
+    prepared.timeout=verification.timeout
+    prepared.maxResponseBytes=verification.maxResponseBytes
+    VerifiedDataCall<T> {prepared:move prepared,contractName:op.contractName.clone(),verification:verification.contract}
+}
+
+pub fn VerifiedDataCall.ContractName<T>(call:VerifiedDataCall<T>) -> str { call.contractName.clone() }
+
+/// Shared options apply over the initial verification transport settings, but cannot alter path/method.
+pub fn VerifiedDataCall.WithOptions<T>(call:VerifiedDataCall<T>,options:RequestOptions) -> VerifiedDataCall<T> fails {SdkError} {
+    VerifiedDataCall<T> {prepared:call.prepared.WithOptions(options)?,contractName:call.contractName.clone(),verification:call.verification}
+}
+
+pub fn VerifiedDataCall.WithStructuredQuery<T>(call:VerifiedDataCall<T>,overrides:std.json.Value,options:StructuredQueryOptions = StructuredQueryOptions {}) -> VerifiedDataCall<T> fails {SdkError} {
+    VerifiedDataCall<T> {prepared:call.prepared.WithStructuredQuery(overrides,options)?,contractName:call.contractName.clone(),verification:call.verification}
+}
+
+priv fn VerifiedPreparedBuildFailure(error:SdkError) -> DataWorkflowFailure {
+    if error is .InvalidConfig { .Transport(.InvalidConfig) } else { .Transport(.InvalidRequest) }
+}
+
+priv fn VerifiedPreparedRequestError(kind:DataContractIssueKind,path:str="") -> DataWorkflowFailure {
+    NewDataWorkflowFailure(ContractError(kind,path),.Request)
+}
+
+priv fn VerifiedEffectiveQuery<T>(call:VerifiedDataCall<T>,config:SdkConfig) -> Vec<QueryParam> fails {DataWorkflowFailure} {
+    // Reuse exactly the Core transformations used by BuildPreparedRequest.
+    let omitted=try { MergePreparedOmissions([],call.prepared.omitDefaultQuery,false)? } catch {e=>fail VerifiedPreparedBuildFailure(e)}
+    OmitQueryRoots(OmitPreparedDefaults(config.defaultQuery,omitted,false),call.prepared.replaceQueryRoots)
+}
+
+priv fn VerifiedQueryFieldRoot(name:str) -> str {
+    let bracket=name.split("[")[0].clone()
+    bracket.split(".")[0].clone()
+}
+
+priv fn VerifiedPreparedRequest<T>(call:VerifiedDataCall<T>,config:SdkConfig,catalog:DataContractCatalog) -> http.ClientRequest fails {DataWorkflowFailure} {
+    let route=try { catalog.Route(call.contractName)? } catch { e=>fail NewDataWorkflowFailure(e,.Request) }
+    let body:Option<str>=match call.prepared.body {
+        .Empty=>.None,
+        .Json {data}=>.Some(data.clone()),
+        _=>fail VerifiedPreparedRequestError(.WrongKind),
+    }
+    // Read-only operations use their query/path parameters; the data-group write models are JSON bodies.
+    let method=call.prepared.method
+    if (method==.Get || method==.Delete) && body is .Some(_) { fail VerifiedPreparedRequestError(.RouteMismatch) }
+    let effective=config.clone()
+    effective.defaultQuery=VerifiedEffectiveQuery(call,config)?
+    let fields=try { ContractRequestFields(catalog,route.requestShape)? } catch {e=>fail NewDataWorkflowFailure(e,.Request)}
+    for param in MergeQuery(effective.defaultQuery,call.prepared.query) {
+        let root=VerifiedQueryFieldRoot(param.name)
+        if fields.contains(root) {
+            if method != .Get && method != .Delete { fail VerifiedPreparedRequestError(.RouteMismatch,ContractPath("",root)) }
+            // The only nested query in the pinned data routes is bracket-form metadata.
+            if param.name!=root && !(root=="metadata" && param.name.starts_with("metadata[") && param.name.ends_with("]")) {
+                fail VerifiedPreparedRequestError(.RouteMismatch,ContractPath("",root))
+            }
+        }
+    }
+    let logical=DataOperation<T> {
+        method,path:call.prepared.path.clone(),query:call.prepared.query.clone(),body:move body,
+        headers:call.prepared.headers.clone(),contractName:call.contractName.clone(),
+    }
+    try { logical.ValidateContract(effective,catalog,call.verification)? } catch {e=>fail NewDataWorkflowFailure(e,.Request)}
+    let request=try { BuildPreparedRequest(call.prepared,config)? } catch {e=>fail VerifiedPreparedBuildFailure(e)}
+    if logical.body is .Some(_) {
+        // The underlying Json body implies application/json when no explicit header exists.
+        if request.headers.get("content-type") is .Some(contentType) {
+            if std.text.ascii_lower_str(contentType.split(";")[0].trim())!="application/json" {fail VerifiedPreparedRequestError(.WrongKind)}
+        }
+    }
+    request
+}
+
+/// Validate effective logical field presence and the same finalized HTTP request without dispatching it.
+pub fn VerifiedDataCall.Validate<T>(call:VerifiedDataCall<T>,config:SdkConfig,catalog:DataContractCatalog) fails {DataWorkflowFailure} {
+    let _=VerifiedPreparedRequest(call,config,catalog)?
+}
+
+pub struct VerifiedDataHttp<T> {
+    pub record: DataModelRecord<T>
+    /// Original buffered response, including exact bytes and headers. Never logged by this helper.
+    pub response: http.ClientResponse
+}
+
+/// Send the exact preflighted request and keep the raw buffered HTTP response alongside its checked model.
+pub fn VerifiedDataCall.SendRawVerified<T:std.Json>(call:VerifiedDataCall<T>,config:SdkConfig,catalog:DataContractCatalog) -> VerifiedDataHttp<T> needs {http.Client} fails {DataWorkflowFailure} {
+    let request=VerifiedPreparedRequest(call,config,catalog)?
+    let response=try { http.Client.execute(request)? } catch { e=>fail DataWorkflowFailure.Transport(PreparedTransportFailure(e)) }
+    if !response.is_ok() { fail .Transport(.Status {error:PreparedStatus(response.status,response.headers,response.body)}) }
+    let record=FinishVerifiedData<T>(response,catalog,call.contractName,call.verification)?
+    VerifiedDataHttp<T> {record:move record,response:move response}
+}
+
+pub fn VerifiedDataCall.Send<T:std.Json>(call:VerifiedDataCall<T>,config:SdkConfig,catalog:DataContractCatalog) -> DataModelRecord<T> needs {http.Client} fails {DataWorkflowFailure} {
+    let result=call.SendRawVerified(config,catalog)?
+    move result.record
+}
+
+/// Request-only verification for callers who explicitly need an unbuffered body; no response-schema claim.
+pub fn VerifiedDataCall.OpenRequestVerified<T>(call:VerifiedDataCall<T>,config:SdkConfig,catalog:DataContractCatalog) -> http.OpenedResponse needs {http.Client} fails {DataWorkflowFailure} {
+    call.Validate(config,catalog)?
+    try { call.prepared.OpenDetailed(config)? } catch {e=>fail DataWorkflowFailure.Transport(move e)}
+}
+
+/// Opt-in retry validates this credential-free prepared call before its ordinary explicit retry policy.
+pub fn VerifiedDataCall.SendWithRetry<T:std.Json>(call:VerifiedDataCall<T>,config:SdkConfig,catalog:DataContractCatalog,policy:OpenAIRetryPolicy) -> DataModelRecord<T> needs {http.Client,std.sys.Clock} fails {DataWorkflowFailure} {
+    call.Validate(config,catalog)?
+    let response=try { call.prepared.SendRawWithRetry(config,policy)? } catch {e=>fail DataWorkflowFailure.Transport(move e)}
+    FinishVerifiedData<T>(response,catalog,call.contractName,call.verification)?
+}
+
+/// Bounded independent calls with the same verification and transport policy, preserving input order.
+pub fn RunVerifiedDataCalls<T:std.Json + std.Portable>(config:SdkConfig,catalog:DataContractCatalog,calls:Vec<VerifiedDataCall<T>>,options:ConcurrentRequestOptions = ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> Vec<VerifiedDataOutcome<T>> needs {http.Client,std.tasks.Tasks} fails {DataWorkflowFailure} {
+    try { CheckConcurrentOptions(options)? } catch { e=>fail DataWorkflowFailure.Transport(move e) }
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<VerifiedDataOutcome<T>>(calls.len(),options.maxConcurrency,|i:u64| -> VerifiedDataOutcome<T> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) {return .NotStarted(reason)}
+        let result=try calls[i].Send(config,catalog)
+        match move result {
+            .Ok(value)=>.Succeeded(move value),
+            .Err(error)=>{if options.stopAfterFailure {failure.cancel()};.Failed(move error)},
+        }
+    })
+}

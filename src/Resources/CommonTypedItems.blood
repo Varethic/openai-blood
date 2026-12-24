@@ -1,0 +1,70 @@
+namespace openai
+
+/// Lazy item cursor over an existing typed Common cursor. Only unread rows of
+/// the current page are retained. Item order follows the provider exactly.
+pub struct CommonTypedCursorItems<T> {
+    priv pages:CommonTypedCursorPager<T>
+    priv pending:Vec<T>=[]
+    priv exhausted:bool=false
+}
+
+pub struct CommonTypedItemBatch<T> {
+    pub items:Vec<T>
+    /// True only when the iterator actually observes exhaustion.
+    pub exhausted:bool
+    pub cancelled:bool=false
+    pub error:Option<SdkError>=.None
+}
+
+pub fn CommonTypedCursorPager.Items<T>(move pager:CommonTypedCursorPager<T>) -> CommonTypedCursorItems<T> {
+    CommonTypedCursorItems<T> {pages:move pager}
+}
+
+pub fn CommonTypedCursorItems.Next<T:std.Json>(mut items:CommonTypedCursorItems<T>,config:SdkConfig,getId:T->str) -> Option<T> needs {http.Client} fails {SdkError} {
+    if items.exhausted{return .None}
+    if items.pending.is_empty() {
+        let next=items.pages.NextPage(config,getId)?
+        match move next {
+            .None=>{items.exhausted=true;return .None},
+            .Some(page)=>{
+                items.pending=move page.data
+                if items.pending.is_empty(){items.exhausted=true;return .None}
+                items.pending.reverse()
+            },
+        }
+    }
+    try items.pending.pop()
+}
+
+/// Take at most limit rows. The loop checks cancellation before each row and
+/// before any new page fetch, and returns already delivered rows with errors.
+/// It does not speculate by fetching another page to set exhausted=true.
+pub fn CommonTypedCursorItems.Take<T:std.Json>(mut items:CommonTypedCursorItems<T>,config:SdkConfig,limit:u64,getId:T->str,stopped:||->bool) -> CommonTypedItemBatch<T> needs {http.Client} {
+    let result:Vec<T>=[]
+    for _ in 0..limit {
+        if stopped(){return CommonTypedItemBatch<T> {items:move result,exhausted:items.exhausted,cancelled:true}}
+        let fetched=try items.Next(config,getId)
+        match move fetched {
+            .Ok(.Some(item))=>result.push(move item),
+            .Ok(.None)=>break,
+            .Err(error)=>return CommonTypedItemBatch<T> {items:move result,exhausted:items.exhausted,error:.Some(error)},
+        }
+    }
+    CommonTypedItemBatch<T> {items:move result,exhausted:items.exhausted}
+}
+
+pub fn ListTypedChatCompletionItems(params:CommonTypedCompletionListParams) -> CommonTypedCursorItems<CommonTypedChatCompletion> fails {SdkError} {
+    PaginateTypedChatCompletions(params)?.Items()
+}
+
+pub fn ListTypedChatCompletionMessageItems(id:str,params:CommonTypedMessageListParams) -> CommonTypedCursorItems<CommonTypedChatCompletionStoreMessage> fails {SdkError} {
+    PaginateTypedChatCompletionMessages(id,params)?.Items()
+}
+
+pub fn CommonTypedCursorItems.NextCompletion(mut items:CommonTypedCursorItems<CommonTypedChatCompletion>,config:SdkConfig) -> Option<CommonTypedChatCompletion> needs {http.Client} fails {SdkError} {
+    items.Next(config,|item:CommonTypedChatCompletion| {item.id.clone()})?
+}
+
+pub fn CommonTypedCursorItems.NextMessage(mut items:CommonTypedCursorItems<CommonTypedChatCompletionStoreMessage>,config:SdkConfig) -> Option<CommonTypedChatCompletionStoreMessage> needs {http.Client} fails {SdkError} {
+    items.Next(config,|item:CommonTypedChatCompletionStoreMessage| {item.id.clone()})?
+}

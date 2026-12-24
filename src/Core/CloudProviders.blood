@@ -1,0 +1,243 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum CloudSdkProvider { Vertex, Bedrock }
+@derive(std.Json,std.Eq,Copy)
+pub enum BedrockEndpoint {
+    @std.Json(rename:"mantle")
+    Mantle,
+    @std.Json(rename:"runtime")
+    Runtime,
+}
+@derive(std.Eq,Copy)
+pub enum CloudProviderAuthMode { Bearer, SigV4 }
+
+pub struct VertexProviderSettings {
+    pub project:Option<str>=.None
+    pub location:Option<str>=.None
+    pub baseUrl:Option<str>=.None
+    pub trustedCustomOrigin:Option<str>=.None
+}
+
+pub struct BedrockProviderSettings {
+    pub endpoint:Option<BedrockEndpoint>=.None
+    pub awsRegion:Option<str>=.None
+    pub baseUrl:Option<str>=.None
+    pub trustedCustomOrigin:Option<str>=.None
+}
+
+pub struct CloudProviderClient {
+    priv inner:SdkProviderClient
+    priv provider:CloudSdkProvider
+    priv authMode:CloudProviderAuthMode
+    priv awsRegion:Option<str>
+    priv endpoint:Option<BedrockEndpoint>
+}
+impl std.Show for CloudProviderClient {
+    fn show(_client:Self,mut out:str){out.push("OpenAI cloud provider ([redacted])")}
+}
+
+priv fn CloudAlphaNum(b:u8)->bool {(b>=48&&b<=57)||(b>=65&&b<=90)||(b>=97&&b<=122)}
+priv fn ValidVertexProject(project:str)->bool {
+    if project.is_empty() || project.len()>256 || !CloudAlphaNum(project.byte(0)){return false}
+    for i in 0..project.len(){let b=project.byte(i);if !(CloudAlphaNum(b)||b==95||b==45||b==46||b==58){return false}}
+    true
+}
+priv fn ValidVertexLocation(location:str)->bool {
+    if location.is_empty() || location.len()>48 || location.starts_with("-") || location.ends_with("-"){return false}
+    for i in 0..location.len(){let b=location.byte(i);if !((b>=97&&b<=122)||(b>=48&&b<=57)||b==45){return false}}
+    true
+}
+
+priv fn ApprovedCloudBase(base:str,canonical:bool,trusted:Option<str>) -> str fails {SdkError} {
+    let config=SdkConfig {apiKey:ProviderRoutingPlaceholder,baseUrl:base.clone()}
+    let prefix=PageBasePrefix(config)?
+    let origin=CanonicalSdkOrigin(base)?
+    if !canonical {
+        let .Some(expected)=trusted else {fail .InvalidConfig}
+        let parsed=try {http.parse_url(expected)?} catch {_=>fail SdkError.InvalidConfig}
+        if parsed.target!="/" || CanonicalSdkOrigin(expected)?!=origin {fail .InvalidConfig}
+    }
+    "$origin$prefix"
+}
+
+pub fn ResolveVertexBaseUrl(settings:VertexProviderSettings) -> str fails {SdkError} {
+    if settings.baseUrl is .Some(base) {
+        let parsed=try {http.parse_url(base)?} catch {_=>fail SdkError.InvalidConfig}
+        let host=std.text.ascii_lower_str(parsed.host)
+        let suffix="-aiplatform.googleapis.com"
+        let regional=host.ends_with(suffix) && ValidVertexLocation(host[..host.len()-suffix.len()])
+        let canonical=parsed.port==443 && (host=="aiplatform.googleapis.com" || regional)
+        return ApprovedCloudBase(base,canonical,settings.trustedCustomOrigin)?
+    }
+    let .Some(project)=settings.project else {fail .InvalidConfig}
+    let .Some(location)=settings.location else {fail .InvalidConfig}
+    if !ValidVertexProject(project) || !ValidVertexLocation(location){fail .InvalidConfig}
+    let host=if location=="global"{"aiplatform.googleapis.com"}else{"${location}-aiplatform.googleapis.com"}
+    "https://$host/v1/projects/$project/locations/$location/publishers/openai/v1"
+}
+
+pub fn VertexProviderSettingsFromEnvironment() -> VertexProviderSettings needs {std.sys.Env} fails {SdkError} {
+    VertexProviderSettings {project:ReadConfigEnvironment("GOOGLE_CLOUD_PROJECT")?,location:ReadConfigEnvironment("GOOGLE_CLOUD_LOCATION")?}
+}
+
+priv fn ValidBedrockRegion(awsRegion:str)->bool {
+    if awsRegion.is_empty() || awsRegion.len()>63 {return false}
+    let parts=awsRegion.split("-")
+    if parts.len()<3 || parts[0].len()<2 || parts[0].len()>8 {return false}
+    for b in std.bytes.of_str(parts[0]) {if b<97 || b>122 {return false}}
+    for i in 1..parts.len()-1 {
+        if parts[i].is_empty(){return false}
+        for b in std.bytes.of_str(parts[i]) {if !((b>=97&&b<=122)||(b>=48&&b<=57)){return false}}
+    }
+    let last=parts[parts.len()-1]
+    if last.is_empty(){return false}
+    for b in std.bytes.of_str(last){if b<48||b>57{return false}}
+    true
+}
+
+priv fn RuntimeBedrockSuffixes(awsRegion:str)->(str,str) {
+    if awsRegion.starts_with("cn-"){return ("amazonaws.com.cn","api.amazonwebservices.com.cn")}
+    if awsRegion.starts_with("eusc-"){return ("amazonaws.eu","api.amazonwebservices.eu")}
+    if awsRegion.starts_with("us-iso-"){return ("c2s.ic.gov","api.aws.ic.gov")}
+    if awsRegion.starts_with("us-isob-"){return ("sc2s.sgov.gov","api.aws.scloud")}
+    if awsRegion.starts_with("eu-isoe-"){return ("cloud.adc-e.uk","api.cloud-aws.adc-e.uk")}
+    if awsRegion.starts_with("us-isof-"){return ("csp.hci.ic.gov","api.aws.hci.ic.gov")}
+    ("amazonaws.com","api.aws")
+}
+
+priv fn CanonicalBedrockHost(host:str)->Option<(BedrockEndpoint,str)> {
+    let parts=host.split(".")
+    if parts.len()<4 || !ValidBedrockRegion(parts[1]){return .None}
+    let awsRegion=parts[1].clone()
+    let suffix:str=""
+    for i in 2..parts.len(){if i>2{suffix.push(".")};suffix.push(parts[i])}
+    if parts[0]=="bedrock-mantle" && suffix=="api.aws"{return .Some((BedrockEndpoint.Mantle,awsRegion))}
+    let (normal,dual)=RuntimeBedrockSuffixes(awsRegion)
+    if (parts[0]=="bedrock-runtime" || parts[0]=="bedrock-runtime-fips") && (suffix==normal || suffix==dual) {return .Some((BedrockEndpoint.Runtime,awsRegion))}
+    .None
+}
+
+pub struct ResolvedBedrockProvider {
+    pub baseUrl:str
+    pub endpoint:BedrockEndpoint
+    pub awsRegion:Option<str>
+}
+
+priv fn StripBedrockResponsesPath(prefix:str)->str {
+    let at:u64=0
+    while at<prefix.len() {
+        if prefix[at..prefix.len()].starts_with("/responses") {
+            let end=at+10
+            if end==prefix.len() || prefix.byte(end)==47{return prefix[..at].clone()}
+        }
+        at+=1
+    }
+    prefix.clone()
+}
+
+pub fn ResolveBedrockProvider(settings:BedrockProviderSettings) -> ResolvedBedrockProvider fails {SdkError} {
+    if settings.awsRegion is .Some(value){if !ValidBedrockRegion(value){fail .InvalidConfig}}
+    if settings.baseUrl is .Some(base) {
+        let parsed=try {http.parse_url(base)?} catch {_=>fail SdkError.InvalidConfig}
+        let canonical=CanonicalBedrockHost(std.text.ascii_lower_str(parsed.host))
+        let endpoint:BedrockEndpoint=settings.endpoint ?? .Mantle
+        let awsRegion=settings.awsRegion.clone()
+        if canonical is .Some((family,actualRegion)) {
+            if settings.endpoint.is_some() && endpoint!=family {fail .InvalidConfig}
+            if settings.awsRegion.is_some() && awsRegion!=.Some(actualRegion.clone()) {fail .InvalidConfig}
+            endpoint=family;awsRegion=.Some(actualRegion.clone())
+        }
+        let normalized=ApprovedCloudBase(base,canonical.is_some() && parsed.port==443,settings.trustedCustomOrigin)?
+        let prefix=PageBasePrefix(SdkConfig {apiKey:ProviderRoutingPlaceholder,baseUrl:normalized.clone()})?
+        let origin=CanonicalSdkOrigin(normalized)?
+        ResolvedBedrockProvider {baseUrl:"$origin${StripBedrockResponsesPath(prefix)}",endpoint,awsRegion:move awsRegion}
+    } else {
+        let .Some(awsRegion)=settings.awsRegion else {fail .InvalidConfig}
+        let endpoint=settings.endpoint ?? .Mantle
+        let (suffix,_)=RuntimeBedrockSuffixes(awsRegion)
+        let host=if endpoint==.Runtime {"bedrock-runtime.$awsRegion.$suffix"}else{"bedrock-mantle.$awsRegion.api.aws"}
+        ResolvedBedrockProvider {baseUrl:"https://$host/openai/v1",endpoint,awsRegion:.Some(awsRegion.clone())}
+    }
+}
+
+pub fn BedrockProviderSettingsFromEnvironment() -> BedrockProviderSettings needs {std.sys.Env} fails {SdkError} {
+    let primary=ReadConfigEnvironment("AWS_REGION")?
+    let awsRegion=if primary.is_some(){primary.clone()}else{ReadConfigEnvironment("AWS_DEFAULT_REGION")?}
+    if awsRegion is .Some(value){if !ValidBedrockRegion(value){fail .InvalidConfig}}
+    BedrockProviderSettings {awsRegion:move awsRegion,baseUrl:ReadConfigEnvironment("AWS_BEDROCK_BASE_URL")?}
+}
+
+pub fn BedrockBearerCredentialsFromEnvironment() -> SdkCredentialSet needs {std.sys.Env} fails {SdkError} {
+    let .Some(token)=ReadConfigEnvironment("AWS_BEARER_TOKEN_BEDROCK")? else{fail .InvalidConfig}
+    SdkCredentialSet {bearer:.Some(token.clone())}
+}
+
+priv fn CloudReservedHeader(name:str)->bool {
+    let n=std.text.ascii_lower_str(name)
+    n=="authorization" || n=="api-key" || n=="x-api-key" || n=="openai-organization" || n=="openai-project" || n=="host" || n=="x-amz-date" || n=="x-amz-content-sha256" || n=="x-amz-security-token"
+}
+
+priv fn CheckCloudHeaders(headers:Vec<QueryParam>) fails {SdkError} {
+    for header in headers {if CloudReservedHeader(header.name){fail .InvalidRequest}}
+}
+
+priv fn BuildCloudProvider(base:str,kind:CloudSdkProvider,mode:CloudProviderAuthMode,awsRegion:Option<str>,endpoint:Option<BedrockEndpoint>,options:SdkClientOptions) -> CloudProviderClient fails {SdkError} {
+    if options.apiKey.is_some() || options.baseUrl.is_some() || options.dataResidency.is_some() || options.organization is .Set {..} || options.project is .Set {..} {fail .InvalidConfig}
+    CheckCloudHeaders(options.defaultHeaders)?
+    if options.setDefaultHeaders is .Some(headers){CheckCloudHeaders(headers)?}
+    let configured=options.clone();configured.baseUrl=.Some(base.clone())
+    let inner=NewSdkProviderClient(configured)?
+    CloudProviderClient {inner:move inner,provider:kind,authMode:mode,awsRegion:awsRegion.clone(),endpoint}
+}
+
+pub fn NewVertexProviderClient(settings:VertexProviderSettings,options:SdkClientOptions=SdkClientOptions {}) -> CloudProviderClient fails {SdkError} {
+    BuildCloudProvider(ResolveVertexBaseUrl(settings)?,.Vertex,.Bearer,.None,.None,options)?
+}
+pub fn NewBedrockBearerClient(settings:BedrockProviderSettings,options:SdkClientOptions=SdkClientOptions {}) -> CloudProviderClient fails {SdkError} {
+    let resolved=ResolveBedrockProvider(settings)?
+    BuildCloudProvider(resolved.baseUrl,.Bedrock,.Bearer,resolved.awsRegion,.Some(resolved.endpoint),options)?
+}
+pub fn NewBedrockSignedClient(settings:BedrockProviderSettings,options:SdkClientOptions=SdkClientOptions {}) -> CloudProviderClient fails {SdkError} {
+    let resolved=ResolveBedrockProvider(settings)?
+    if resolved.awsRegion.is_none(){fail .InvalidConfig}
+    BuildCloudProvider(resolved.baseUrl,.Bedrock,.SigV4,resolved.awsRegion,.Some(resolved.endpoint),options)?
+}
+
+pub fn CloudProviderClient.Origin(client:CloudProviderClient)->str {client.inner.origin.clone()}
+pub fn CloudProviderClient.BaseUrl(client:CloudProviderClient)->str {client.inner.client.configuration.baseUrl.clone()}
+pub fn CloudProviderClient.Provider(client:CloudProviderClient)->CloudSdkProvider {client.provider}
+pub fn CloudProviderClient.AuthMode(client:CloudProviderClient)->CloudProviderAuthMode {client.authMode}
+pub fn CloudProviderClient.Region(client:CloudProviderClient)->Option<str>{client.awsRegion.clone()}
+pub fn CloudProviderClient.Endpoint(client:CloudProviderClient)->Option<BedrockEndpoint>{client.endpoint}
+
+priv fn VerifyCloudCall<T>(op:PreparedRequest<T>,options:SdkCallOptions) fails {PreparedFailure} {
+    VerifyProviderScope(op,.Bearer)?
+    try {CheckCloudHeaders(op.headers)?;CheckCloudHeaders(options.request.headers)?} catch {_=>fail PreparedFailure.InvalidRequest}
+}
+
+pub fn CloudProviderClient.BuildUnsigned<T>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {}) -> http.ClientRequest fails {PreparedFailure} {
+    VerifyCloudCall(op,options)?
+    let request=try {client.inner.client.Build(op,options)?} catch {e=>match e{.InvalidConfig=>fail PreparedFailure.InvalidConfig,_=>fail PreparedFailure.InvalidRequest}}
+    let origin=try {CanonicalSdkOrigin(request.url)?} catch {_=>fail PreparedFailure.InvalidConfig}
+    if origin!=client.Origin() || request.headers.get("Authorization")!=.Some("Bearer $ProviderRoutingPlaceholder"){fail .InvalidConfig}
+    request.headers.remove("Authorization")
+    request
+}
+
+pub fn CloudProviderClient.SendRaw<T>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {}) -> http.ClientResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    if client.authMode!=.Bearer{fail .InvalidConfig}
+    VerifyCloudCall(op,options)?
+    client.inner.SendRaw(op,.Bearer,options)?
+}
+pub fn CloudProviderClient.SendParsed<T:std.Json>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {}) -> ParsedResponse<T> needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    ParseResponseWithMetadata<T>(client.SendRaw(op,options)?)?
+}
+pub fn CloudProviderClient.Send<T:std.Json>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {}) -> T needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    let decoded=client.SendParsed(op,options)?;decoded.value
+}
+pub fn CloudProviderClient.Open<T>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {}) -> http.OpenedResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    if client.authMode!=.Bearer{fail .InvalidConfig}
+    VerifyCloudCall(op,options)?
+    client.inner.Open(op,.Bearer,options)?
+}

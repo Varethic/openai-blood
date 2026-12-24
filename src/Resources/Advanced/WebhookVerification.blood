@@ -35,8 +35,8 @@ pub struct VerifiedWebhookEvent {
     pub objectType: Option<str> = .None
 }
 
-/// Verify the exact, unmodified UTF-8 body. Explicit time makes replay-window tests deterministic.
-pub fn WebhooksVerifySignatureAt(payload: str, headers: WebhookHeaders, secret: str, now: u64, tolerance: u64) fails { WebhookError } {
+// Verify against the original byte slice rather than a parsed or reserialized body.
+priv fn WebhookVerifyRawAt(payload: [u8], headers: WebhookHeaders, secret: str, now: u64, tolerance: u64) fails { WebhookError } {
     if headers.id.is_empty() || headers.timestamp.is_empty() || headers.signature.is_empty() { fail .MissingHeader }
     let issued = try { std.num.parse_u64(headers.timestamp)? } catch { _ => fail WebhookError.InvalidTimestamp }
     let difference = if now >= issued { now - issued } else { issued - now }
@@ -60,6 +60,23 @@ pub fn WebhooksVerifySignatureAt(payload: str, headers: WebhookHeaders, secret: 
     fail .SignatureMismatch
 }
 
+/// Verify the exact, unmodified UTF-8 body. Explicit time makes replay-window tests deterministic.
+pub fn WebhooksVerifySignatureAt(payload: str, headers: WebhookHeaders, secret: str, now: u64, tolerance: u64) fails { WebhookError } {
+    WebhookVerifyRawAt(payload, headers, secret, now, tolerance)?
+}
+
+/// Byte-body counterpart: validate UTF-8, then HMAC the unchanged bytes including whitespace.
+pub fn WebhooksVerifySignatureBytesAt(payload: [u8], headers: WebhookHeaders, secret: str, now: u64, tolerance: u64 = 300) fails { WebhookError } {
+    try { std.bytes.validate_utf8(payload)? } catch { _ => fail WebhookError.InvalidPayload }
+    WebhookVerifyRawAt(payload, headers, secret, now, tolerance)?
+}
+
+pub fn WebhooksVerifySignatureBytes(payload: [u8], headers: WebhookHeaders, secret: str, tolerance: u64 = 300) needs { std.sys.Clock } fails { WebhookError } {
+    let seconds = std.sys.Clock.wall().ns / 1_000_000_000i64
+    if seconds < 0 { fail .InvalidTimestamp }
+    WebhooksVerifySignatureBytesAt(payload, headers, secret, seconds.to_u64(), tolerance)?
+}
+
 pub fn WebhooksVerifySignature(payload: str, headers: WebhookHeaders, secret: str, tolerance: u64 = 300) needs { std.sys.Clock } fails { WebhookError } {
     let seconds: i64 = std.sys.Clock.wall().ns / 1_000_000_000i64
     if seconds < 0 { fail .InvalidTimestamp }
@@ -75,4 +92,14 @@ pub fn WebhooksUnwrapAt(payload: str, headers: WebhookHeaders, secret: str, now:
 pub fn WebhooksUnwrap(payload: str, headers: WebhookHeaders, secret: str) -> VerifiedWebhookEvent needs { std.sys.Clock } fails { WebhookError } {
     WebhooksVerifySignature(payload, headers, secret)?
     try { std.json.decode<VerifiedWebhookEvent>(payload)? } catch { _ => fail WebhookError.InvalidPayload }
+}
+
+pub fn WebhooksUnwrapBytesAt(payload: [u8], headers: WebhookHeaders, secret: str, now: u64, tolerance: u64 = 300) -> VerifiedWebhookEvent fails { WebhookError } {
+    WebhooksVerifySignatureBytesAt(payload, headers, secret, now, tolerance)?
+    try { std.json.decode_bytes<VerifiedWebhookEvent>(payload)? } catch { _ => fail WebhookError.InvalidPayload }
+}
+
+pub fn WebhooksUnwrapBytes(payload: [u8], headers: WebhookHeaders, secret: str, tolerance: u64 = 300) -> VerifiedWebhookEvent needs { std.sys.Clock } fails { WebhookError } {
+    WebhooksVerifySignatureBytes(payload, headers, secret, tolerance)?
+    try { std.json.decode_bytes<VerifiedWebhookEvent>(payload)? } catch { _ => fail WebhookError.InvalidPayload }
 }

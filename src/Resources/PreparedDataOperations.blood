@@ -56,7 +56,9 @@ pub fn PrepareListFineTuningJobs(options: ListFineTuningJobsQuery) -> DataOperat
             }
         }
     }
-    NewDataOperation<DataPage<FineTuningJob>>(http.Method.Get, path, query, .None, [], "client.fine_tuning.jobs.list")?
+    let op = NewDataOperation<DataPage<FineTuningJob>>(http.Method.Get, path, query, .None, [], "client.fine_tuning.jobs.list")?
+    if options.metadata is .Some(_) { op.replaceQueryRoots = ["metadata"] }
+    op
 }
 
 pub fn PrepareCancelFineTuningJob(fineTuningJobId: str) -> DataOperation<FineTuningJob> fails { SdkError } {

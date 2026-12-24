@@ -1,0 +1,143 @@
+namespace openai
+
+priv fn OperationFixtureConfig() -> SdkConfig { SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"} }
+
+test "Advanced operation contract checks actual route body and typed Realtime response before returning original bytes" {
+    let catalog=AdvancedOperationFixtureCatalog()?
+    let contract=catalog.Contract("RealtimeClientSecretsCreate")?
+    assert catalog.Count()==13 && contract.method=="POST" && contract.path=="/realtime/client_secrets" && contract.bodyMode=="json" && contract.responseMode=="json"
+    let call=PrepareRealtimeClientSecretsCreate(OperationFixtureConfig(),RealtimeClientSecretsCreateRequest {})?
+    assert call.CheckOperationRequest(catalog,"RealtimeClientSecretsCreate")? is .Json {checked} && checked.Original()=="{}"
+    let raw=r#"{"expires_at":1,"session":{"id":"fixture","object":"realtime.session","type":"realtime","future":{"x":1}},"value":"fixture"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/realtime/client_secrets"},200,raw))
+    provide {http.Client.Stub(move stub)} {
+        let checked=call.DecodeOperationChecked(catalog,"RealtimeClientSecretsCreate")?
+        assert checked.Original()==raw
+        assert checked.Project<RealtimeClientSecretsCreateResult>()?.expiresAt==1
+        assert http.ClientStubCtrl.open_body_count()==0
+        assert try {let _=call.DecodeOperationChecked(catalog,"RealtimeClientSecretsCreate",AdvancedWireOptions {maxBytes:8})?;false}
+               catch {AdvancedOperationWireError.Wire {error:.ResourceLimit}=>true,other=>fail other}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "Advanced operation contract rejects wrong operation and null model before dispatch" {
+    let catalog=AdvancedOperationFixtureCatalog()?
+    let call=PrepareDecisionsCreate(OperationFixtureConfig(),DecisionsCreateRequest {model:"fixture",input:.Str {value:"fixture"},questions:[]})?
+    let fields:Map<str,std.json.Value>=Map.new()
+    fields.insert("model",.Null)
+    let bad=call.clone().WithBodyFields(fields)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert try {let _=bad.DecodeOperationChecked(catalog,"DecisionsCreate")?;false}
+               catch {AdvancedOperationWireError.Wire {error:.InvalidValue {..}}=>true,other=>fail other}
+        assert try {let _=call.DecodeOperationChecked(catalog,"RealtimeClientSecretsCreate")?;false}
+               catch {AdvancedOperationWireError.RouteMismatch=>true,other=>fail other}
+        assert try {let _=call.DecodeOperationChecked(catalog,"not-a-real-binding")?;false}
+               catch {AdvancedOperationWireError.UnknownOperation=>true,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "Advanced operation contract validates exact pinned pagination envelope and nested item literal" {
+    let catalog=AdvancedOperationFixtureCatalog()?
+    let call=PrepareBetaAgentsSessionsArtifactsList(OperationFixtureConfig(),"s",[])?
+    assert catalog.Contract("BetaAgentsSessionsArtifactsList")?.responseMode=="page"
+    let valid=r#"{"data":[{"id":"fixture","created_at":1,"environment_id":"fixture","object":"agent.session.artifact","path":"fixture","session_id":"fixture","size_bytes":1,"turn_id":"fixture"}]}"#
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,valid)))} {
+        let checked=call.DecodeOperationChecked(catalog,"BetaAgentsSessionsArtifactsList")?
+        assert checked.Project<AdvancedPage<BetaAgentsSessionsArtifactsListResult>>()?.data.len()==1
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/v1/agents/sessions/s/artifacts",200,valid.replace("agent.session.artifact","unknown.object"))
+        assert try {let _=call.DecodeOperationChecked(catalog,"BetaAgentsSessionsArtifactsList")?;false}
+               catch {AdvancedOperationWireError.Wire {error:.InvalidValue {kind:.LiteralMismatch,..}}=>true,other=>fail other}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    let admin=PrepareOrgCertificatesActivate(AdminConfig {adminApiKey:"fixture",baseUrl:"https://example.test/v1"},OrgCertificatesActivateRequest {certificateIds:[]})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,r#"{"data":[]}"#)))} {
+        assert try {let _=admin.DecodeOperationChecked(catalog,"OrgCertificatesActivate")?;false}
+               catch {AdvancedOperationWireError.Wire {error:.InvalidValue {kind:.MissingField,..}}=>true,other=>fail other}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_post("/v1/organization/certificates/activate",200,r#"{"data":[],"object":"list"}"#)
+        assert admin.DecodeOperationChecked(catalog,"OrgCertificatesActivate")?.Original()==r#"{"data":[],"object":"list"}"#
+    }
+}
+
+test "Advanced operation contract distinguishes JSON and explicit unchecked multipart or SDP plans" {
+    let catalog=AdvancedOperationFixtureCatalog()?
+    let cfg=OperationFixtureConfig()
+    let existing=PrepareContainersFilesCreate(cfg,"c",.Existing {id:"fixture"})?
+    assert existing.CheckOperationRequest(catalog,"ContainersFilesCreate")? is .Json { .. }
+    let file=MediaFile {filename:"fixture.txt",data:[65]}
+    let container=PrepareContainersFilesCreate(cfg,"c",.Upload {file:file.clone()})?
+    assert container.CheckOperationRequest(catalog,"ContainersFilesCreate")? is .MultipartUnchecked
+    let skill=PrepareSkillsCreate(cfg,.File {file:file.clone()})?
+    assert skill.CheckOperationRequest(catalog,"SkillsCreate")? is .MultipartUnchecked
+    let omitted=PrepareSkillsCreate(cfg,.Omitted)?
+    assert omitted.CheckOperationRequest(catalog,"SkillsCreate")? is .Json { .. }
+    let version=PrepareSkillsVersionsCreate(cfg,"skill",.File {file})?
+    assert version.CheckOperationRequest(catalog,"SkillsVersionsCreate")? is .MultipartUnchecked
+    let offer=PrepareRealtimeCallsCreate(cfg,"v=0",.None)?
+    assert offer.CheckOperationRequest(catalog,"RealtimeCallsCreate")? is .SdpUnchecked
+    let session=PrepareRealtimeCallsCreate(cfg,"v=0",.Some(std.json.Value.parse("{}")?))?
+    assert session.CheckOperationRequest(catalog,"RealtimeCallsCreate")? is .MultipartUnchecked
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,"fixture-answer")))} {
+        assert try {let _=offer.DecodeOperationChecked(catalog,"RealtimeCallsCreate")?;false}
+               catch {AdvancedOperationWireError.NonJsonResponse=>true,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==0
+        assert offer.RawOperationChecked(catalog,"RealtimeCallsCreate")?.text()?=="fixture-answer"
+    }
+}
+
+test "Advanced operation contract refuses buffering SSE and transfers owned handles explicitly" {
+    let catalog=AdvancedOperationFixtureCatalog()?
+    let cfg=OperationFixtureConfig()
+    let call=PrepareBetaAgentsSessionsEventsStream(cfg,"s",[])?
+    let req=PrepareBetaAgentsSessionsCreate(cfg,BetaAgentsSessionsCreateRequest {})?
+    let fields:Map<str,std.json.Value>=Map.new()
+    fields.insert("stream",.Bool {value:true})
+    let marked=req.WithBodyFields(fields)?
+    let headers=http.ClientHeaders.new()
+    headers.append("Content-Type","text/event-stream")?
+    let route=http.StubRoute.ok(.Get,.Any,200,move headers,std.bytes.of_str("data: {}\n\n"))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        assert try {let _=marked.DecodeOperationChecked(catalog,"BetaAgentsSessionsCreate")?;false}
+               catch {AdvancedOperationWireError.StreamingResponse=>true,other=>fail other}
+        assert try {let _=call.RawOperationChecked(catalog,"BetaAgentsSessionsEventsStream")?;false}
+               catch {AdvancedOperationWireError.StreamingResponse=>true,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==0
+        let opened=call.OpenOperationChecked(catalog,"BetaAgentsSessionsEventsStream")?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move opened)
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    let acceptsStream=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1",defaultHeaders:[QueryParam {name:"Accept",value:"text/event-stream"}]}
+    let jsonCall=PrepareRealtimeClientSecretsCreate(acceptsStream,RealtimeClientSecretsCreateRequest {})?
+    let raw=r#"{"expires_at":1,"session":{"id":"fixture","object":"realtime.session","type":"realtime"},"value":"fixture"}"#
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,raw)))} {
+        assert try {let _=jsonCall.DecodeOperationChecked(catalog,"RealtimeClientSecretsCreate")?;false}
+               catch {AdvancedOperationWireError.StreamingResponse=>true,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==0
+        let overridden=jsonCall.WithHeaders([QueryParam {name:"accept",value:"application/json"}])
+        assert overridden.DecodeOperationChecked(catalog,"RealtimeClientSecretsCreate")?.Original()==raw
+        assert http.ClientStubCtrl.requests()[0].headers.get("Accept")==.Some("application/json")
+    }
+}
+
+test "Advanced operation contract checks deprecated transcription result ChatKit union and empty events route" {
+    let catalog=AdvancedOperationFixtureCatalog()?
+    let cfg=OperationFixtureConfig()
+    let transcription=PrepareBetaRealtimeTranscriptionSessionsCreate(cfg,BetaRealtimeTranscriptionSessionsCreateRequest {})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,r#"{"client_secret":{"expires_at":1,"value":"fixture"}}"#)))} {
+        assert transcription.DecodeOperationChecked(catalog,"BetaRealtimeTranscriptionSessionsCreate")?.Original()==r#"{"client_secret":{"expires_at":1,"value":"fixture"}}"#
+    }
+    let chatkit=PrepareBetaChatkitThreadsListItems(cfg,"thread",[])?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"data":[{"id":"fixture","type":"unknown"}]}"#)))} {
+        assert try {let _=chatkit.DecodeOperationChecked(catalog,"BetaChatkitThreadsListItems")?;false}
+               catch {AdvancedOperationWireError.Wire {error:.InvalidValue {..}}=>true,other=>fail other}
+    }
+    let events=PrepareBetaAgentsSessionsEventsCreate(cfg,"s",BetaAgentsSessionsEventsCreateRequest {events:[]})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,204,"")))} {
+        assert events.RawOperationChecked(catalog,"BetaAgentsSessionsEventsCreate")?.status==204
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

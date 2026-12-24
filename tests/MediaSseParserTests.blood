@@ -1,0 +1,108 @@
+namespace openai
+
+test "BoundedSdkSseParserHandlesSplitBomUtf8CrLfMultipleDataLinesAndPersistentId" {
+    let parser=NewBoundedSdkSseParser()?
+    let bytes:Vec<u8>=[239,187,191]
+    for b in std.bytes.of_str(": keepalive\r\nid: fixture-id\r\nretry: 25\r\nretry: wrong\r\nevent: fixture.event\r\ndata: {\"text\":\"€😊\",\r\ndata: \"item\":1}\r\n\r\ndata: next\n\n") {bytes.push(b)}
+    let events:Vec<http.SseEvent>=[]
+    for i in 0..bytes.len() {
+        let offset:u64=0
+        loop {
+            let next=parser.Step(bytes[i..i+1],mut offset)?
+            let .Some(event)=move next else {break}
+            events.push(move event)
+        }
+        assert offset==1
+    }
+    parser.Finish()?
+    assert events.len()==2 && events[0].event=="fixture.event" && events[0].id=="fixture-id" && events[0].retry==.Some(25)
+    assert events[0].data=="{\"text\":\"€😊\",\n\"item\":1}"
+    assert events[1].event=="message" && events[1].id=="fixture-id" && events[1].retry.is_none() && events[1].data=="next"
+}
+test "BoundedSdkSseParserEmitsLargeLineBeyondNativeRuntimeLimit" {
+    let count:u64=1_100_000
+    let bytes=std.bytes.Bytes.with_capacity(count+64)
+    bytes.push_str("data: {\"b64_json\":\"")
+    for _ in 0..count {bytes.push_byte(65)}
+    bytes.push_str("\"}\r\n\r\n")
+    let parser=NewBoundedSdkSseParser(SdkSseLimits {maxLineBytes:2_097_152,maxEventBytes:2_097_152})?
+    let frame:Option<http.SseEvent>=.None
+    let at:u64=0
+    while at<bytes.len() {
+        let end=std.num.min<u64>(at+8192,bytes.len())
+        let offset:u64=0
+        loop {
+            let next=parser.Step(bytes.view_of()[at..end],mut offset)?
+            let .Some(event)=move next else {break}
+            assert frame.is_none()
+            frame=.Some(move event)
+        }
+        assert offset==end-at
+        at=end
+    }
+    parser.Finish()?
+    let .Some(event)=frame else {assert false;return}
+    let json=std.json.Value.parse(event.data)?
+    let .Some(payload)=json.get("b64_json")?.as_str() else {assert false;return}
+    assert payload.len()==count && payload.byte(0)==65 && payload.byte(count-1)==65 && event.event=="message"
+}
+test "BoundedSdkSseParserSupportsEventDataBeyondNativeFourMiBCapAcrossLines" {
+    let count:u64=1_000_000
+    let bytes=std.bytes.Bytes.with_capacity(5*count+64)
+    for _ in 0..5u64 {
+        bytes.push_str("data: ")
+        for _ in 0..count {bytes.push_byte(65)}
+        bytes.push_byte(10)
+    }
+    bytes.push_byte(10)
+    let parser=NewBoundedSdkSseParser(SdkSseLimits {maxLineBytes:1048576,maxEventBytes:6000000})?
+    let frame:Option<http.SseEvent>=.None
+    let at:u64=0
+    while at<bytes.len() {
+        let end=std.num.min<u64>(at+65536,bytes.len())
+        let offset:u64=0
+        loop {
+            let next=parser.Step(bytes.view_of()[at..end],mut offset)?
+            let .Some(event)=move next else {break}
+            assert frame.is_none()
+            frame=.Some(move event)
+        }
+        at=end
+    }
+    parser.Finish()?
+    let .Some(event)=frame else {assert false;return}
+    assert event.data.len()==5*count+4 && event.data.byte(count)==10 && event.data.byte(count+1)==65
+    assert event.data.byte(event.data.len()-1)==65
+}
+test "BoundedSdkSseParserLimitsLineEventAndMetadataAndClosesAfterRefusedTail" {
+    let p=NewBoundedSdkSseParser(SdkSseLimits {maxLineBytes:8,maxEventBytes:16,maxMetadataBytes:4})?
+    let at:u64=0
+    let long=std.bytes.of_str("data: 12345")
+    assert (try p.Step(long,mut at)) is .Err(.LineLimit)
+    let safe=std.bytes.of_str("\n\ndata:x\n\n")
+    at=0
+    assert (try p.Step(safe,mut at)) is .Err(.Closed)
+    let event=NewBoundedSdkSseParser(SdkSseLimits {maxLineBytes:32,maxEventBytes:3,maxMetadataBytes:4})?
+    at=0
+    assert (try event.Step(std.bytes.of_str("data: ab\ndata: cd\n\n"),mut at)) is .Err(.EventLimit)
+    let metadata=NewBoundedSdkSseParser(SdkSseLimits {maxLineBytes:32,maxEventBytes:16,maxMetadataBytes:2})?
+    at=0
+    assert (try metadata.Step(std.bytes.of_str("event: extended\n"),mut at)) is .Err(.MetadataLimit)
+}
+test "BoundedSdkSseParserRejectsInvalidUtf8AndOffsetAndDoesNotDispatchMetadataOnlyOrPartialEof" {
+    let bad=NewBoundedSdkSseParser()?
+    let at:u64=0
+    assert (try bad.Step([100,97,116,97,58,32,255,10],mut at)) is .Err(.InvalidUtf8)
+    let offset=NewBoundedSdkSseParser()?
+    at=2
+    assert (try offset.Step([0],mut at)) is .Err(.InvalidOffset)
+    let empty=NewBoundedSdkSseParser()?
+    at=0
+    assert empty.Step(std.bytes.of_str("id: fixture\nretry: 1\n\n:comment\n\n"),mut at)?.is_none()
+    empty.Finish()?
+    let partial=NewBoundedSdkSseParser()?
+    at=0
+    assert partial.Step(std.bytes.of_str("data: unfinished\n"),mut at)?.is_none()
+    assert (try partial.Finish()) is .Err(.Incomplete)
+    assert (try NewBoundedSdkSseParser(SdkSseLimits {maxLineBytes:0})) is .Err(.InvalidLimits)
+}

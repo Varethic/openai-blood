@@ -1,0 +1,201 @@
+namespace openai
+
+/// Source-derived method contract. Request and response roots are distinct from Python convenience types.
+@derive(std.Json)
+pub struct AdvancedOperationWireContract {
+    pub operation: str
+    pub source: str
+    pub method: str
+    pub path: str
+    pub bodyMode: str
+    pub responseMode: str
+    pub pathFields: Vec<str>
+    pub bodyFields: Vec<str>
+    pub queryFields: Vec<str>
+    pub streamCapable: bool
+    pub pageKind: Option<str> = .None
+    pub requestSchema: Option<str> = .None
+    pub responseSchema: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct AdvancedOperationWireIndex {
+    pub operations: Map<str,AdvancedOperationWireContract>
+}
+
+pub struct AdvancedOperationWireCatalog {
+    priv registry: AdvancedWireRegistry
+    priv contracts: Map<str,AdvancedOperationWireContract>
+}
+
+pub enum AdvancedOperationWireError {
+    InvalidCatalog, UnknownOperation, RouteMismatch, BodyModeMismatch, NonJsonResponse, StreamingResponse,
+    Wire { error: AdvancedWireError },
+    Request { error: SdkError },
+}
+
+pub enum AdvancedOperationBodyValidation {
+    NoBody,
+    Json { checked: CheckedAdvancedWire },
+    MultipartUnchecked,
+    SdpUnchecked,
+}
+
+pub fn AdvancedOperationWireCatalog.New(catalogText: str) -> AdvancedOperationWireCatalog fails { AdvancedOperationWireError } {
+    let registry = try { AdvancedWireRegistry.New(catalogText)? } catch { e => fail AdvancedOperationWireError.Wire {error:e} }
+    let index = try { std.json.decode<AdvancedOperationWireIndex>(catalogText)? } catch { _ => fail AdvancedOperationWireError.InvalidCatalog }
+    if index.operations.is_empty() || index.operations.len()>4096 { fail .InvalidCatalog }
+    let roots: Set<str> = Set.new()
+    for (name,contract) in index.operations.entries() {
+        if name.is_empty() || contract.operation.is_empty() || contract.source.is_empty() || !contract.path.starts_with("/") { fail AdvancedOperationWireError.InvalidCatalog }
+        match contract.method {
+            "GET" | "POST" | "PUT" | "PATCH" | "DELETE" => (),
+            _ => fail AdvancedOperationWireError.InvalidCatalog,
+        }
+        let actualFields: Vec<str> = []
+        for part in contract.path.split("/") {
+            if part.starts_with("{") && part.ends_with("}") && part.len()>2 {
+                actualFields.push(part[1..part.len()-1].clone())
+            } else if part.contains("{") || part.contains("}") {
+                fail AdvancedOperationWireError.InvalidCatalog
+            }
+        }
+        if actualFields != contract.pathFields { fail AdvancedOperationWireError.InvalidCatalog }
+        let jsonRequest = match contract.bodyMode {
+            "json" | "json_or_multipart" => true,
+            "none" | "sdp_or_multipart" => false,
+            _ => fail AdvancedOperationWireError.InvalidCatalog,
+        }
+        let jsonResponse = match contract.responseMode {
+            "json" | "page" => true,
+            "raw" | "empty" | "sse" => false,
+            _ => fail AdvancedOperationWireError.InvalidCatalog,
+        }
+        if jsonRequest != (contract.requestSchema is .Some(_)) || jsonResponse != (contract.responseSchema is .Some(_)) { fail AdvancedOperationWireError.InvalidCatalog }
+        if contract.requestSchema is .Some(root) {
+            if root!="${name}.request" || !registry.Contains(root) || !roots.insert(root.clone()) { fail AdvancedOperationWireError.InvalidCatalog }
+        }
+        if contract.responseSchema is .Some(root) {
+            if root!="${name}.response" || !registry.Contains(root) || !roots.insert(root.clone()) { fail AdvancedOperationWireError.InvalidCatalog }
+        }
+        if (contract.responseMode=="page") != (contract.pageKind is .Some(_)) { fail AdvancedOperationWireError.InvalidCatalog }
+    }
+    if roots.len()!=registry.Count() { fail .InvalidCatalog }
+    AdvancedOperationWireCatalog {registry:move registry,contracts:index.operations}
+}
+
+pub fn AdvancedOperationWireCatalog.Count(catalog: AdvancedOperationWireCatalog) -> u64 { catalog.contracts.len() }
+
+pub fn AdvancedOperationWireCatalog.Contract(catalog: AdvancedOperationWireCatalog, binding: str) -> AdvancedOperationWireContract fails { AdvancedOperationWireError } {
+    try { catalog.contracts.get(binding)? } catch { std.NotFound => fail AdvancedOperationWireError.UnknownOperation }
+}
+
+priv fn OperationMethodMatches(method: http.Method, expected: str) -> bool {
+    match expected {
+        "GET" => method==.Get,
+        "POST" => method==.Post,
+        "PATCH" => method==.Patch,
+        "PUT" => method==.Put,
+        "DELETE" => method==.Delete,
+        _ => false,
+    }
+}
+
+priv fn OperationCheckRoute(call: AdvancedCall, contract: AdvancedOperationWireContract) fails { AdvancedOperationWireError } {
+    if !OperationMethodMatches(call.verb,contract.method) { fail .RouteMismatch }
+    let pattern=contract.path.split("/")
+    let actual=call.relativePath.split("/")
+    if pattern.len()!=actual.len() { fail .RouteMismatch }
+    for i in 0..pattern.len() {
+        let expected=pattern[i]
+        if expected.starts_with("{") && expected.ends_with("}") {
+            if actual[i].is_empty() { fail AdvancedOperationWireError.RouteMismatch }
+        } else if expected!=actual[i] {
+            fail AdvancedOperationWireError.RouteMismatch
+        }
+    }
+}
+
+priv fn OperationBridge(error: CheckedAdvancedCallError) -> AdvancedOperationWireError {
+    match error {
+        .Wire {error} => .Wire {error:error.clone()},
+        .Request {error} => .Request {error},
+        .NotJsonBody => .BodyModeMismatch,
+    }
+}
+
+/// Validate the prepared method/path and actual JSON body. Multipart and SDP are explicit unchecked alternatives.
+pub fn AdvancedCall.CheckOperationRequest(call: AdvancedCall, catalog: AdvancedOperationWireCatalog, binding: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> AdvancedOperationBodyValidation fails { AdvancedOperationWireError } {
+    let contract = catalog.Contract(binding)?
+    OperationCheckRoute(call,contract)?
+    try { WireOptions(options)? } catch { e => fail AdvancedOperationWireError.Wire {error:e} }
+    match call.payload {
+        .Empty => {
+            if contract.bodyMode!="none" { fail AdvancedOperationWireError.BodyModeMismatch }
+            .NoBody
+        },
+        .Json { .. } => {
+            let .Some(schema) = contract.requestSchema else { fail AdvancedOperationWireError.BodyModeMismatch }
+            let checked = try { call.CheckJsonBody(catalog.registry,schema,options)? } catch { e => fail OperationBridge(e) }
+            .Json {checked:move checked}
+        },
+        .Bytes { .. } => {
+            if (contract.bodyMode!="json_or_multipart" && contract.bodyMode!="sdp_or_multipart") ||
+                !(call.mediaType ?? "").starts_with("multipart/form-data; boundary=") { fail AdvancedOperationWireError.BodyModeMismatch }
+            .MultipartUnchecked
+        },
+        .Text { .. } => {
+            if contract.bodyMode!="sdp_or_multipart" || call.mediaType!=.Some("application/sdp") { fail AdvancedOperationWireError.BodyModeMismatch }
+            .SdpUnchecked
+        },
+    }
+}
+
+priv fn OperationRefuseStream(call: AdvancedCall, contract: AdvancedOperationWireContract) fails { AdvancedOperationWireError } {
+    if contract.responseMode=="sse" { fail .StreamingResponse }
+    let request=try { BuildHttpRequestWithHeaders(call.config,call.verb,call.relativePath,call.query,call.payload,call.mediaType,call.headers)? }
+                catch { e=>fail AdvancedOperationWireError.Request {error:e} }
+    let accept=std.text.ascii_lower_str(request.headers.get("Accept") ?? "")
+    if accept.contains("text/event-stream") { fail .StreamingResponse }
+    if contract.streamCapable && call.payload is .Json {data} {
+        let json=try { std.json.Value.parse(data)? } catch { _=>fail AdvancedOperationWireError.BodyModeMismatch }
+        if json.get_view("stream") is .Some(value) && value.as_bool()==.Some(true) { fail .StreamingResponse }
+    }
+}
+
+/// Perform the real prepared call after checking the request; validate bounded response bytes against its own operation root.
+pub fn AdvancedCall.DecodeOperationChecked(call: AdvancedCall, catalog: AdvancedOperationWireCatalog, binding: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> CheckedAdvancedWire
+    needs { http.Client } fails { AdvancedOperationWireError } {
+    let contract=catalog.Contract(binding)?
+    let _=call.CheckOperationRequest(catalog,binding,options)?
+    OperationRefuseStream(call,contract)?
+    let .Some(schema)=contract.responseSchema else { fail .NonJsonResponse }
+    try { call.DecodeChecked(catalog.registry,schema,options)? } catch { e=>fail OperationBridge(e) }
+}
+
+pub fn AdvancedCall.DecodeOperationValue<T:std.Json>(call: AdvancedCall, catalog: AdvancedOperationWireCatalog, binding: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> T
+    needs { http.Client } fails { AdvancedOperationWireError } {
+    let checked=call.DecodeOperationChecked(catalog,binding,options)?
+    try { checked.Project<T>()? } catch { e=>fail AdvancedOperationWireError.Wire {error:e} }
+}
+
+/// Guard the request; raw bytes, status and headers remain unvalidated. Streams must use OpenOperationChecked.
+pub fn AdvancedCall.RawOperationChecked(call: AdvancedCall, catalog: AdvancedOperationWireCatalog, binding: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> http.ClientResponse
+    needs { http.Client } fails { AdvancedOperationWireError } {
+    let contract=catalog.Contract(binding)?
+    let _=call.CheckOperationRequest(catalog,binding,options)?
+    OperationRefuseStream(call,contract)?
+    try { call.Raw()? } catch { e=>fail AdvancedOperationWireError.Request {error:e} }
+}
+
+/// Guard the request, then transfer body ownership to the caller; response events/bytes are not JSON validated.
+pub fn AdvancedCall.OpenOperationChecked(call: AdvancedCall, catalog: AdvancedOperationWireCatalog, binding: str,
+    options: AdvancedWireOptions = AdvancedWireOptions {}) -> http.OpenedResponse
+    needs { http.Client } fails { AdvancedOperationWireError } {
+    let _=call.CheckOperationRequest(catalog,binding,options)?
+    try { call.Open()? } catch { e=>fail AdvancedOperationWireError.Request {error:e} }
+}

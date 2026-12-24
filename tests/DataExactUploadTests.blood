@@ -1,0 +1,180 @@
+namespace verifiedflow
+
+priv fn UploadedFile(id:str,purpose:str="assistants",status:str="processed") -> str {
+    r#"{"id":"fileId","object":"file","bytes":3,"created_at":1,"filename":"fixture.txt","purpose":"filePurpose","status":"fileStatus","future":true}"#.replace("fileId",id).replace("filePurpose",purpose).replace("fileStatus",status)
+}
+
+priv fn UploadFixture(name:str="fixture.txt") -> openai.MediaFile { openai.MediaFile {filename:name.clone(),data:[65,66,67],contentType:"text/plain"} }
+
+priv fn CheckUploadRequest(request:http.ClientRequest) {
+    assert request.method==.Post && request.url=="https://example.test/v1/files"
+    let contentType=request.headers.get("content-type") ?? ""
+    assert contentType.starts_with("multipart/form-data; boundary=")
+    let .Bytes {data}=request.body else {assert false;return}
+    let body=try std.text.from_utf8_slice(data.view_of())
+    if body is .Ok(text) { assert text.contains("name=\"purpose\"\r\n\r\nassistants") && text.contains("ABC") }
+    else { assert false }
+}
+
+test "ExactVectorUploadAttachesOnceAndKeepsUploadThenAttachmentMetadata" {
+    let catalog=Catalog()?
+    let replies:Vec<http.StubReply>=[PollReply(UploadedFile("file-1")),PollReply(FileState("file-1","vs","in_progress"))]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies)} {
+        let result=openai.ExactUploadVectorStoreFile(Config(),catalog,"vs",UploadFixture())?
+        if result.upload is .Uploaded(record) { assert record.model.id=="file-1" && record.wire.Field("future")? is .Value(_) }
+        else {assert false}
+        let .Some(attached)=result.attachment else {assert false;return}
+        assert attached.model.id=="file-1" && result.polling is .None && result.error is .None
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2
+        CheckUploadRequest(requests[0])
+        assert requests[1].method==.Post && requests[1].url=="https://example.test/v1/vector_stores/vs/files"
+        let .Json {data}=requests[1].body else {assert false;return}
+        assert std.json.decode<openai.DataExactFileCreateParams>(data)?.fileId=="file-1"
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactVectorUploadAttachmentFailureRetainsUploadedIdAndDetailedError" {
+    let catalog=Catalog()?
+    let replies:Vec<http.StubReply>=[PollReply(UploadedFile("file-1")),PollReply(r#"{"error":{"code":"attach-failed"}}"#,409)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies)} {
+        let result=openai.ExactUploadVectorStoreFile(Config(),catalog,"vs",UploadFixture())?
+        if result.upload is .Uploaded(record) {assert record.model.id=="file-1"} else {assert false}
+        assert result.attachment is .None && result.error is .Some(.Transport(.Status {..}))
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactVectorUploadRejectsUnexpectedUploadedPurposeWithoutAttachment" {
+    let catalog=Catalog()?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,UploadedFile("unexpected","batch")))
+    provide {http.Client.Stub(move stub)} {
+        let result=openai.ExactUploadVectorStoreFile(Config(),catalog,"vs",UploadFixture())?
+        if result.upload is .Rejected {record,issue} {assert issue==.UnexpectedPurpose && record.model.id=="unexpected"}
+        else {assert false}
+        assert result.attachment is .None && http.ClientStubCtrl.request_count()==1
+    }
+}
+
+test "ExactVectorUploadAndPollDoesNotReplayMutations" {
+    let catalog=Catalog()?
+    let replies:Vec<http.StubReply>=[PollReply(UploadedFile("file-1")),PollReply(FileState("file-1","vs","in_progress")),PollReply(FileState("file-1","vs","completed"))]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=openai.ExactUploadAndPollVectorStoreFile(Config(),catalog,"vs",UploadFixture())?
+        assert result.upload is .Uploaded(_) && result.attachment is .Some(_) && result.error is .None
+        let .Some(polling)=result.polling else {assert false;return}
+        assert polling.stop==.Terminal && polling.attempts==1
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==3 && requests[0].method==.Post && requests[1].method==.Post && requests[2].method==.Get
+        assert requests[2].url=="https://example.test/v1/vector_stores/vs/files/file-1"
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactVectorBatchUploadKeepsInputOrderAndExistingIdsInSingleBatch" {
+    let catalog=Catalog()?
+    let replies:Vec<http.StubReply>=[PollReply(UploadedFile("f1")),PollReply(UploadedFile("f2")),PollReply(BatchState("new",1)),PollReply(BatchState("new",0))]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let files:Vec<openai.MediaFile>=[UploadFixture("one.txt"),UploadFixture("two.txt")]
+        let result=openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",files,["existing"],1)?
+        assert result.uploads.len()==2 && result.existingFileIds==["existing"] && result.attachment is .Some(_) && result.error is .None
+        if result.uploads[0] is .Uploaded(record) {assert record.model.id=="f1"} else {assert false}
+        if result.uploads[1] is .Uploaded(record) {assert record.model.id=="f2"} else {assert false}
+        let .Some(polling)=result.polling else {assert false;return}
+        assert polling.stop==.Terminal
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==4
+        CheckUploadRequest(requests[0]); CheckUploadRequest(requests[1])
+        assert requests[2].method==.Post && requests[2].url=="https://example.test/v1/vector_stores/vs/file_batches"
+        let .Json {data}=requests[2].body else {assert false;return}
+        let payload=std.json.decode<openai.DataExactFileBatchCreateParams>(data)?
+        assert payload.fileIds==.Some(["existing","f1","f2"])
+        assert requests[3].method==.Get && requests[3].url=="https://example.test/v1/vector_stores/vs/file_batches/new"
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactVectorBatchFailurePreservesSuccessfulUploadAndStopsQueuedWork" {
+    let catalog=Catalog()?
+    let replies:Vec<http.StubReply>=[PollReply(UploadedFile("f1")),PollReply(r#"{"error":{"code":"upload-failed"}}"#,500)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let files:Vec<openai.MediaFile>=[UploadFixture("one.txt"),UploadFixture("two.txt"),UploadFixture("three.txt")]
+        let result=openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",files,[],1)?
+        assert result.uploads.len()==3 && result.attachment is .None && result.polling is .None
+        if result.uploads[0] is .Uploaded(record) {assert record.model.id=="f1"} else {assert false}
+        assert result.uploads[1] is .Failed(.Status {..}) && result.uploads[2] is .NotStarted(.EarlierFailure)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactUploadPreflightAndCancellationPreventAnyUpload" {
+    let catalog=Catalog()?
+    let stop=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    stop.cancel()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let wrongStore=try openai.ExactUploadVectorStoreFile(Config(),catalog,"",UploadFixture())
+        assert wrongStore is .Err(.Transport(.InvalidRequest))
+        let files:Vec<openai.MediaFile>=[UploadFixture("one.txt"),UploadFixture("../invalid")]
+        let invalid=try openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",files,[],1)
+        assert invalid is .Err(.Transport(.InvalidRequest))
+        let result=openai.ExactUploadAndPollVectorStoreFile(Config(),catalog,"vs",UploadFixture(),openai.ExactVectorAttachmentOptions {},openai.ExactPollPolicy {},openai.DataVerificationOptions {},.Some(stop.token()))?
+        assert result.upload is .NotStarted(.Cancelled) && result.cancelledBeforeAttach
+        let canceled=openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",[UploadFixture()],[],1,openai.ExactVectorAttachmentOptions {},openai.ExactPollPolicy {},openai.DataVerificationOptions {},.Some(stop.token()))?
+        assert canceled.uploads.len()==1 && canceled.uploads[0] is .NotStarted(.Cancelled) && canceled.cancelledBeforeAttach
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+priv layer CancelAfterUpload(move source:std.tasks.CancelSource):http.Client needs {http.Client} {
+    defer std.tasks.CancelSource.close(move source)
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let upload=req.method==.Post && req.url.ends_with("/files")
+        let opened=http.Client.open(req)?
+        if upload {source.cancel()}
+        move opened
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "ExactUploadCancellationBetweenUploadAndAttachmentPreservesUploadedId" {
+    let catalog=Catalog()?
+    let source=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move source)
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,UploadedFile("ready")))
+    provide {http.Client.Stub(move stub),std.tasks.Tasks = std.tasks.Tasks.Deterministic,CancelAfterUpload(source.share()),std.sim.SimClockStore,std.sim.SimClock} {
+        let result=openai.ExactUploadAndPollVectorStoreFile(Config(),catalog,"vs",UploadFixture(),openai.ExactVectorAttachmentOptions {},openai.ExactPollPolicy {},openai.DataVerificationOptions {},.Some(source.token()))?
+        if result.upload is .Uploaded(record) {assert record.model.id=="ready"} else {assert false}
+        assert result.cancelledBeforeAttach && result.attachment is .None && result.polling is .None
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactVectorBatchWithExistingFilesSkipsUploadAndCanPollZeroTimes" {
+    let catalog=Catalog()?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/vector_stores/vs/file_batches"},200,BatchState("new",1)))
+    provide {http.Client.Stub(move stub),std.tasks.Tasks = std.tasks.Tasks.Deterministic,std.sim.SimClockStore,std.sim.SimClock} {
+        let result=openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",[],["old-a","old-b"],2,openai.ExactVectorAttachmentOptions {},openai.ExactPollPolicy {maxWaitMs:0})?
+        assert result.uploads.is_empty() && result.attachment is .Some(_)
+        if result.polling is .Some(poll) {assert poll.stop==.TimedOut && poll.attempts==0} else {assert false}
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==1 && requests[0].method==.Post
+        let .Json {data}=requests[0].body else {assert false;return}
+        assert std.json.decode<openai.DataExactFileBatchCreateParams>(data)?.fileIds==.Some(["old-a","old-b"])
+    }
+}
+
+test "ZeroVectorPollIntervalIsRejectedBeforeUploadMutations" {
+    let catalog=Catalog()?
+    let zero=openai.ExactPollPolicy {pollIntervalMs:.Some(0)}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let single=try openai.ExactUploadAndPollVectorStoreFile(Config(),catalog,"vs",UploadFixture(),openai.ExactVectorAttachmentOptions {},zero)
+        assert single is .Err(.Transport(.InvalidRequest))
+        let batch=try openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",[UploadFixture()],[],1,openai.ExactVectorAttachmentOptions {},zero)
+        assert batch is .Err(.Transport(.InvalidRequest))
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

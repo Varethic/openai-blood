@@ -1,0 +1,38 @@
+namespace openai
+
+pub struct PinnedMediaResponseError {
+    pub path:str
+    pub problem:PinnedMediaRequestProblem
+}
+impl std.Show for PinnedMediaResponseError {
+    fn show(_error:Self,mut out:str) {out.push("Pinned media response validation failed")}
+}
+
+// Raw JSON validation is independent of the caller's selected typed response and its field defaults.
+pub fn ValidatePinnedMediaResponse(kind:PinnedMediaResponseKind,body:std.json.Value,options:PinnedMediaValidationOptions=PinnedMediaValidationOptions {}) fails {PinnedMediaResponseError} {
+    if options.maxDepth==0 || options.maxDepth>64 || options.maxNodes==0 || options.maxNodes>1_000_000 {
+        fail PinnedMediaResponseError {path:"/",problem:.Bounds}
+    }
+    let rawBudget=options.maxNodes
+    let budget=options.maxNodes
+    try {CheckMediaWireTree(body,"",0,options,mut rawBudget)?;CheckMediaSchema(PinnedMediaResponseSchema(kind),body,"",0,[],options,mut budget)?}
+    catch {error=>fail PinnedMediaResponseError {path:error.path.clone(),problem:error.problem}}
+}
+pub fn DecodePinnedMediaResponse<T:std.Json>(kind:PinnedMediaResponseKind,body:str,validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->ExactMediaValue<T> fails {SdkError,PinnedMediaResponseError} {
+    let raw=DecodeMediaJson<std.json.Value>(body)?
+    ValidatePinnedMediaResponse(kind,raw,validation)?
+    ExactMediaValue<T> {typed:DecodeMediaJson<T>(body)?,raw:move raw}
+}
+pub fn ValidatePinnedMediaHttp<T:std.Json>(kind:PinnedMediaResponseKind,move response:http.ClientResponse,validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->ExactMediaHttp<T> fails {PreparedFailure,PinnedMediaResponseError} {
+    if !response.is_ok() {fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    let raw=MediaTypedDetailed<std.json.Value>(response)?
+    ValidatePinnedMediaResponse(kind,raw,validation)?
+    let typed=MediaTypedDetailed<T>(response)?
+    ExactMediaHttp<T> {value:ExactMediaValue<T> {typed:move typed,raw:move raw},response:move response}
+}
+pub fn ReadPinnedMediaResponse<T:std.Json>(config:SdkConfig,plan:MediaPlan,kind:PinnedMediaResponseKind,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->ExactMediaHttp<T> needs {http.Client} fails {PreparedFailure,PinnedMediaResponseError} {
+    ValidatePinnedMediaHttp<T>(kind,SendMediaCallDetailed(config,plan,options)?,validation)?
+}
+pub fn PinnedMediaCall.ReadPinned<T:std.Json>(call:PinnedMediaCall,config:SdkConfig,kind:PinnedMediaResponseKind,validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->ExactMediaHttp<T> needs {http.Client} fails {PreparedFailure,PinnedMediaResponseError,PinnedMediaRequestError} {
+    ValidatePinnedMediaHttp<T>(kind,call.SendRaw(config)?,validation)?
+}

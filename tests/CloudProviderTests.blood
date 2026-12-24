@@ -1,0 +1,188 @@
+namespace cloudprovidertest
+
+@derive(std.Json)
+priv struct CloudFixture {pub id:str}
+priv fn CloudGet(path:str="/models")->openai.PreparedRequest<CloudFixture> {
+    openai.PreparedRequest<CloudFixture> {method:.Get,path:path.clone()}
+}
+priv fn CloudPost()->openai.PreparedRequest<CloudFixture> {
+    openai.PreparedRequest<CloudFixture> {method:.Post,path:"/responses",body:.Json {data:r#"{"input":"hello"}"#}}
+}
+
+test "CloudVertexProviderResolvesPinAndRequiresExplicitCustomOrigin" {
+    assert openai.ResolveVertexBaseUrl(openai.VertexProviderSettings {project:.Some("test-project"),location:.Some("global")})?=="https://aiplatform.googleapis.com/v1/projects/test-project/locations/global/publishers/openai/v1"
+    assert openai.ResolveVertexBaseUrl(openai.VertexProviderSettings {project:.Some("domain:project"),location:.Some("us-central1")})?=="https://us-central1-aiplatform.googleapis.com/v1/projects/domain:project/locations/us-central1/publishers/openai/v1"
+    for project in ["","../foo","foo/bar","a?b","x%2fy"] {
+        assert (try openai.ResolveVertexBaseUrl(openai.VertexProviderSettings {project:.Some(project.clone()),location:.Some("global")})) is .Err(.InvalidConfig)
+    }
+    for base in ["https://gateway.example/v1","https://aiplatform.googleapis.com.evil.invalid/v1","https://aiplatform.googleapis.com:8443/v1","http://aiplatform.googleapis.com/v1"] {
+        assert (try openai.ResolveVertexBaseUrl(openai.VertexProviderSettings {baseUrl:.Some(base.clone())})) is .Err(.InvalidConfig)
+    }
+    assert openai.ResolveVertexBaseUrl(openai.VertexProviderSettings {baseUrl:.Some("https://gateway.example:8443/v1/"),trustedCustomOrigin:.Some("https://gateway.example:8443")})?=="https://gateway.example:8443/v1"
+    assert (try openai.ResolveVertexBaseUrl(openai.VertexProviderSettings {baseUrl:.Some("https://gateway.example/v1"),trustedCustomOrigin:.Some("https://wrong.example")})) is .Err(.InvalidConfig)
+    assert (try openai.ResolveVertexBaseUrl(openai.VertexProviderSettings {baseUrl:.Some("https://gateway.example/v1"),trustedCustomOrigin:.Some("https://gateway.example/extra")})) is .Err(.InvalidConfig)
+}
+
+test "CloudBedrockProviderPartitionsEndpointRegionAndResponsesSuffix" {
+    let partitions=[("us-east-1","amazonaws.com"),("cn-north-1","amazonaws.com.cn"),("eusc-de-east-1","amazonaws.eu"),("us-iso-east-1","c2s.ic.gov"),("us-isob-east-1","sc2s.sgov.gov"),("eu-isoe-west-1","cloud.adc-e.uk"),("us-isof-south-1","csp.hci.ic.gov")]
+    for (regionName,suffix) in partitions {
+        let resolved=openai.ResolveBedrockProvider(openai.BedrockProviderSettings {endpoint:.Some(.Runtime),awsRegion:.Some(regionName.clone())})?
+        assert resolved.baseUrl=="https://bedrock-runtime.$regionName.$suffix/openai/v1" && resolved.endpoint==.Runtime && resolved.awsRegion==.Some(regionName.clone())
+    }
+    let mantle=openai.ResolveBedrockProvider(openai.BedrockProviderSettings {awsRegion:.Some("us-west-2")})?
+    assert mantle.endpoint==.Mantle && mantle.baseUrl=="https://bedrock-mantle.us-west-2.api.aws/openai/v1"
+    let runtime=openai.ResolveBedrockProvider(openai.BedrockProviderSettings {baseUrl:.Some("https://bedrock-runtime-fips.cn-north-1.api.amazonwebservices.com.cn/openai/v1/responses/old")})?
+    assert runtime.endpoint==.Runtime && runtime.awsRegion==.Some("cn-north-1") && runtime.baseUrl=="https://bedrock-runtime-fips.cn-north-1.api.amazonwebservices.com.cn/openai/v1"
+    assert (try openai.ResolveBedrockProvider(openai.BedrockProviderSettings {awsRegion:.Some("../bad")})) is .Err(.InvalidConfig)
+    assert (try openai.ResolveBedrockProvider(openai.BedrockProviderSettings {baseUrl:.Some("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"),endpoint:.Some(.Mantle)})) is .Err(.InvalidConfig)
+    assert (try openai.ResolveBedrockProvider(openai.BedrockProviderSettings {baseUrl:.Some("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1"),awsRegion:.Some("us-east-2")})) is .Err(.InvalidConfig)
+    assert (try openai.ResolveBedrockProvider(openai.BedrockProviderSettings {baseUrl:.Some("https://bedrock-runtime.us-east-1.amazonaws.com:9000/openai/v1")})) is .Err(.InvalidConfig)
+    assert (try openai.NewBedrockSignedClient(openai.BedrockProviderSettings {baseUrl:.Some("https://gateway.example/v1"),trustedCustomOrigin:.Some("https://gateway.example")})) is .Err(.InvalidConfig)
+}
+
+test "CloudProviderSettingsUseOnlyExplicitEnvironmentCapability" {
+    let env=std.sys.EnvMap.from([("GOOGLE_CLOUD_PROJECT","fixture-project"),("GOOGLE_CLOUD_LOCATION","europe-west4"),("AWS_DEFAULT_REGION","us-west-2"),("AWS_BEARER_TOKEN_BEDROCK","fixture-bearer")])?
+    provide {std.sys.Env.Fixed(move env)} {
+        assert openai.ResolveVertexBaseUrl(openai.VertexProviderSettingsFromEnvironment()?)?=="https://europe-west4-aiplatform.googleapis.com/v1/projects/fixture-project/locations/europe-west4/publishers/openai/v1"
+        assert openai.ResolveBedrockProvider(openai.BedrockProviderSettingsFromEnvironment()?)?.awsRegion==.Some("us-west-2")
+        let credentials=openai.BedrockBearerCredentialsFromEnvironment()?
+        assert credentials.bearer==.Some("fixture-bearer") && "$credentials"=="SdkCredentialSet([redacted])"
+    }
+    provide {std.sys.Env.Empty} {assert (try openai.BedrockBearerCredentialsFromEnvironment()) is .Err(.InvalidConfig)}
+}
+
+test "CloudProviderActualBearerSendAndProtectedRouting" {
+    let client=openai.NewVertexProviderClient(openai.VertexProviderSettings {baseUrl:.Some("https://fixture.example/v1"),trustedCustomOrigin:.Some("https://fixture.example")})?
+    let config=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Url {url:"https://fixture.example/v1/models"},200,r#"{"id":"fixture"}"#))
+    let unsigned=client.BuildUnsigned(CloudGet())?
+    assert unsigned.url=="https://fixture.example/v1/models" && !unsigned.headers.contains("Authorization")
+    assert "$client"=="OpenAI cloud provider ([redacted])"
+    provide {http.Client.Stub(move config),openai.StaticSdkCredentialProvider(openai.SdkCredentialSet {bearer:.Some("fixture-token")},client.Origin()),std.sim.SimClockStore,std.sim.SimClock} {
+        assert client.Send(CloudGet())?.id=="fixture"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==1 && requests[0].headers.get("Authorization")==.Some("Bearer fixture-token")
+        assert (try client.Send(CloudGet("/organization/users"))) is .Err(.InvalidRequest)
+        assert (try client.Send(CloudGet("https://wrong.example/models"))) is .Err(.InvalidRequest)
+        let callOptions=openai.SdkCallOptions {request:openai.RequestOptions {headers:[openai.QueryParam {name:"x-amz-date",value:"some-date"}]}}
+        assert (try client.Send(CloudGet(),callOptions)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    let unsafeOptions=openai.SdkClientOptions {defaultHeaders:[openai.QueryParam {name:"OpenAI-Project",value:"disallowed"}]}
+    assert (try openai.NewVertexProviderClient(openai.VertexProviderSettings {project:.Some("fixture"),location:.Some("global")},unsafeOptions)) is .Err(.InvalidRequest)
+}
+priv fn AwsFixtureCreds(session:bool=true)->openai.BedrockAwsCredentials {
+    openai.BedrockAwsCredentials {accessKeyId:"FixtureAccess123",secretAccessKey:"fixture-secret-material",sessionToken:if session{.Some("fixture-session")}else{.None}}
+}
+priv fn AwsFixtureScope()->openai.BedrockSigningScope {
+    openai.BedrockSigningScope {origin:"https://bedrock-runtime.us-east-1.amazonaws.com",awsRegion:"us-east-1",endpoint:.Runtime,service:"bedrock"}
+}
+test "CloudBedrockSigV4KnownIndependentHmacVector" {
+    let req=http.ClientRequest.post("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/responses?b=2&a=one%20two&a=%2B").with_json_body(r#"{"input":"hello"}"#).with_header("Accept","application/json")?.with_header("Content-Type","application/json")?.with_header("X-Custom"," one   two ")?
+    let signature=openai.SignBedrockRequest(req,AwsFixtureScope(),AwsFixtureCreds(),"20260102T030405Z")?
+    assert signature.contentSha256=="402397da9d5fb35c9dd2bde9646e07b821eb8c53bac5362303a0e52a925c9caf"
+    assert signature.authorization=="AWS4-HMAC-SHA256 Credential=FixtureAccess123/20260102/us-east-1/bedrock/aws4_request, SignedHeaders=accept;content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token;x-custom, Signature=b564f8d3cbfd9ae12ac25ddd09b3d52869eecf51735e30df2c49fba27bac6d8a"
+    assert signature.sessionToken==.Some("fixture-session") && "$signature"=="Bedrock signature ([redacted])"
+    assert openai.AwsSigV4Timestamp(std.time.parse_rfc3339("2026-01-02T03:04:05Z")?)?=="20260102T030405Z"
+    assert (try openai.SignBedrockRequest(req,AwsFixtureScope(),AwsFixtureCreds(),"20260230T000000Z")) is .Err(.InvalidConfig)
+    let bad=req.with_header("Authorization","Bearer bad")?
+    assert (try openai.SignBedrockRequest(bad,AwsFixtureScope(),AwsFixtureCreds(),"20260102T030405Z")) is .Err(.InvalidRequest)
+    let creds=AwsFixtureCreds()
+    assert "$creds"=="AWS credentials ([redacted])"
+}
+priv shareable service CloudSigningFixtureCtrl {fn calls()->u64;}
+priv layer CloudSigningFixture(bad:bool,slow:bool):openai.BedrockSigningAuthority,CloudSigningFixtureCtrl needs {std.sys.Clock} {
+    let count:std.sync.Shared<std.sync.Mutex<u64>> = std.sync.Shared.new_mutex<u64>(0)
+    fn sign(request:http.ClientRequest,scope:openai.BedrockSigningScope)->openai.BedrockSignatureHeaders fails {openai.SdkError} {
+        count.with_mutex(|mut n:u64|{n+=1})
+        if slow{std.sys.Clock.sleep(std.time.Duration {ns:2_000_000_000})}
+        let result=openai.SignBedrockRequest(request,scope,AwsFixtureCreds(),"20260102T030405Z")?
+        if bad{result.contentSha256="bad-hash"}
+        result
+    }
+    fn calls()->u64 {count.with_mutex(|mut n:u64|->u64{n})}
+}
+priv layer CloudSignedSequence(move statuses:Vec<u16>):http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let i=http.ClientStubCtrl.request_count()
+        if i>=statuses.len() || http.ClientStubCtrl.open_body_count()!=0 {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"fixture unexpected dispatch"}}}
+        let status=statuses[i]
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status,body:std.bytes.of_str(r#"{"id":"fixture"}"#)}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn SignedFixtureClient()->openai.CloudProviderClient fails {openai.SdkError}{
+    openai.NewBedrockSignedClient(openai.BedrockProviderSettings {awsRegion:.Some("us-east-1"),endpoint:.Some(.Runtime)},openai.SdkClientOptions {retryPolicy:.Some(openai.OpenAIRetryPolicy {jitter:false,maxRetries:1,maxElapsedMs:1000})})?
+}
+
+test "CloudBedrockActualSignedRetriesAndOwnedStream" {
+    let client=SignedFixtureClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),CloudSignedSequence([503,200]),std.sim.SimClockStore,std.sim.SimClock,CloudSigningFixture(false,false)} {
+        assert client.SendSigned(CloudGet())?.id=="fixture"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && CloudSigningFixtureCtrl.calls()==2
+        assert requests[0].url=="https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/models"
+        assert requests[0].headers.get("Host")==.Some("bedrock-runtime.us-east-1.amazonaws.com")
+        assert requests[0].headers.get("X-Amz-Security-Token")==.Some("fixture-session")
+        let .Some(first)=requests[0].headers.get("Authorization") else{assert false;return}
+        let .Some(second)=requests[1].headers.get("Authorization") else{assert false;return}
+        assert first.starts_with("AWS4-HMAC-SHA256 Credential=FixtureAccess123/") && first!=second
+        assert requests[0].headers.get("X-Stainless-Retry-Count")==.Some("0") && requests[1].headers.get("X-Stainless-Retry-Count")==.Some("1")
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),CloudSignedSequence([200]),std.sim.SimClockStore,std.sim.SimClock,CloudSigningFixture(false,false)} {
+        let opened=client.OpenSigned(CloudPost())?
+        assert opened.status==200 && http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move opened)
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "CloudBedrockSignatureFailClosedAndNoUnsafePostReplay" {
+    let client=SignedFixtureClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,CloudSigningFixture(true,false)} {
+        assert (try client.SendSigned(CloudGet())) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==0 && CloudSigningFixtureCtrl.calls()==1
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,CloudSigningFixture(false,true)} {
+        assert (try client.SendSigned(CloudGet())) is .Err(.Timeout {phase:.Total})
+        assert http.ClientStubCtrl.request_count()==0 && CloudSigningFixtureCtrl.calls()==1
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),CloudSignedSequence([503,200]),std.sim.SimClockStore,std.sim.SimClock,CloudSigningFixture(false,false)} {
+        assert (try client.SendSigned(CloudPost())) is .Err(.Status {error}) && error.statusCode==503
+        assert http.ClientStubCtrl.request_count()==1 && CloudSigningFixtureCtrl.calls()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+priv layer AwsCredentialFixture:openai.BedrockAwsCredentialProvider {
+    fn resolve(scope:openai.BedrockSigningScope)->openai.BedrockAwsCredentials fails {openai.SdkError} {
+        if scope.origin!="https://bedrock-runtime.us-east-1.amazonaws.com" || scope.awsRegion!="us-east-1" || scope.service!="bedrock" {fail .InvalidConfig}
+        AwsFixtureCreds(false)
+    }
+}
+test "CloudBedrockNativeCredentialLayerAndBinaryPayload" {
+    let client=SignedFixtureClient()?
+    let body=CloudPost()
+    body.body=.Bytes {data:[0u8,255u8,1u8]}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),CloudSignedSequence([200]),std.sim.SimClockStore,std.sim.SimClock,AwsCredentialFixture,openai.NativeBedrockSigningAuthority} {
+        assert client.SendSigned(body)?.id=="fixture"
+        let request=http.ClientStubCtrl.requests()[0]
+        assert request.headers.get("X-Amz-Content-SHA256")==.Some("47ffa3ea45a70b8a41c2c0825df323c00a8b7a01c1ea06083cc41dddcc001123")
+        assert !request.headers.contains("X-Amz-Security-Token")
+        let auth=request.headers.get("Authorization") ?? ""
+        assert auth.contains("/us-east-1/bedrock/aws4_request") && !auth.contains("x-amz-security-token")
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "CloudBedrockSigV4EncodedPathAndRepeatedQueryAreStable" {
+    let first=http.ClientRequest.get("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/files/a%2Fb?tag=z&tag=%2B&empty=").with_header("Accept","application/json")?
+    let second=http.ClientRequest.get("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/files/a%2Fb?empty=&tag=+&tag=z").with_header("Accept","application/json")?
+    let one=openai.SignBedrockRequest(first,AwsFixtureScope(),AwsFixtureCreds(),"20260102T030405Z")?
+    let two=openai.SignBedrockRequest(second,AwsFixtureScope(),AwsFixtureCreds(),"20260102T030405Z")?
+    assert one.authorization==two.authorization
+    let traversal=http.ClientRequest.get("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1/%2E%2E/models")
+    assert (try openai.SignBedrockRequest(traversal,AwsFixtureScope(),AwsFixtureCreds(),"20260102T030405Z")) is .Err(.InvalidRequest)
+    let other=http.ClientRequest.get("https://wrong.example/openai/v1/models")
+    assert (try openai.SignBedrockRequest(other,AwsFixtureScope(),AwsFixtureCreds(),"20260102T030405Z")) is .Err(.InvalidRequest)
+}

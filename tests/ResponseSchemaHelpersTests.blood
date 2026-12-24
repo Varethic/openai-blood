@@ -1,0 +1,81 @@
+namespace openai
+
+@derive(std.Json, Copy)
+priv struct SchemaResponseAnswer { pub answer: i64 }
+impl OpenAIJsonSchema for SchemaResponseAnswer {
+    fn Schema() -> std.json.Value fails { SdkError } {
+        std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"answer":{"type":"integer","default":null}}}"#) ?? fail SdkError.InvalidRequest
+    }
+}
+
+priv fn SchemaResponseFixture() -> str {
+    r#"{"id":"resp_fixture","object":"response","model":"example","output":[{"type":"message","id":"msg_fixture","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"{\"answer\":42}","annotations":[]}]}]}"#
+}
+
+test "ResponseSchemaTraitStrictSchemaAndFunctionTool" {
+    let format = BuildTypedResponseSchema<SchemaResponseAnswer>("answer", .Some("An answer"))?
+    assert format.strict == .Some(true) && format.schema.get("additionalProperties")?.as_bool() == .Some(false)
+    assert format.schema.get("required")?.len() == 1 && format.schema.get("properties")?.get("answer")?.get_view("default").is_none()
+    let tool = BuildTypedResponseFunctionTool<SchemaResponseAnswer>("lookup")?
+    assert tool.strict == .Some(true) && (tool.parameters ?? fail SdkError.InvalidResponse).get("required")?.len() == 1
+    assert (try BuildTypedResponseSchema<SchemaResponseAnswer>("bad name")) is .Err(SdkError.InvalidRequest)
+}
+
+test "ResponseSchemaTraitStableBetaActualRequests" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        http.ClientStubCtrl.on_post("/v1/responses", 200, SchemaResponseFixture())
+        http.ClientStubCtrl.on(.Post, .Target { target: "/v1/responses?beta=true" }, 200, SchemaResponseFixture())
+        let base = ResponseCreateParams { model: .Some("example") }
+        let stable = CreateStructuredResponseOf<SchemaResponseAnswer>(config, base, "answer")?
+        assert stable.parsedText.len() == 1 && stable.parsedText[0].value.answer == 42
+        let beta = CreateBetaStructuredResponseOf<SchemaResponseAnswer>(config, BetaResponseCreateParams { request: base.clone() }, "answer", ["responses_multi_agent=v1"])?
+        assert beta.parsedText[0].value.answer == 42 && base.text.is_none()
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 2 && requests[1].headers.get("OpenAI-Beta") == .Some("responses_multi_agent=v1")
+        for request in requests {
+            if request.body is .Json { data } {
+                let wire = std.json.decode<std.json.Value>(data)?
+                let format = wire.get("text")?.get("format")?
+                assert format.get("type")?.as_str() == .Some("json_schema") && format.get("schema")?.get("additionalProperties")?.as_bool() == .Some(false)
+            } else { assert false }
+        }
+    }
+}
+
+priv fn SchemaResponseEvent(mut state: ResponseSnapshotState, body: str) fails { SdkError } {
+    ApplyResponseSnapshotEvent(mut state, DecodeResponseStreamEvent(http.SseEvent { data: body.clone() })?)?
+}
+
+test "ResponseSchemaTraitPartialJsonOnlyFinalPhaseAndMatchingFunction" {
+    let state = NewResponseSnapshot()?
+    SchemaResponseEvent(mut state, r#"{"type":"response.created","response":{"id":"resp_fixture","object":"response","output":[]}}"#)?
+    SchemaResponseEvent(mut state, r#"{"type":"response.output_item.added","output_index":0,"item":{"type":"message","id":"msg_commentary","role":"assistant","phase":"commentary","content":[{"type":"output_text","text":"not JSON"}]}}"#)?
+    SchemaResponseEvent(mut state, r#"{"type":"response.output_item.added","output_index":1,"item":{"type":"message","id":"msg_answer","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"{\"answer\":42,"}]}}"#)?
+    SchemaResponseEvent(mut state, r#"{"type":"response.output_item.added","output_index":2,"item":{"type":"function_call","id":"call_item","call_id":"call_fixture","name":"lookup","namespace":"math","arguments":"{\"answer\":42,"}}"#)?
+    assert state.ParsePartialText(0, 0)?.is_none() && state.ParsePartialText(9, 0)?.is_none()
+    let partial = state.ParsePartialText(1, 0)? ?? fail SdkError.InvalidResponse
+    assert !partial.complete && (partial.parsed ?? fail SdkError.InvalidResponse).get("answer")?.as_i64() == .Some(42)
+    assert state.ParsePartialArguments(2, "other", .Some("math"))?.is_none() && state.ParsePartialArguments(2, "lookup")?.is_none()
+    let arguments = state.ParsePartialArguments(2, "lookup", .Some("math"))? ?? fail SdkError.InvalidResponse
+    assert !arguments.complete && (arguments.parsed ?? fail SdkError.InvalidResponse).get("answer")?.as_i64() == .Some(42)
+    assert (try state.ParseFinal<SchemaResponseAnswer>()) is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponseSchemaTraitStreamReconstructsFinalBeforeNativeParse" {
+    let headers = http.ClientHeaders.new()
+    headers.set("Content-Type", "text/event-stream") ?? ()
+    let body = std.text.join(["data: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\"}}\n\n",
+        "data: {\"type\":\"response.output_item.done\",\"sequence_number\":2,\"output_index\":1,\"item\":{\"type\":\"message\",\"id\":\"msg_fixture\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"content\":[{\"type\":\"output_text\",\"text\":\"{\\\"answer\\\":42}\",\"annotations\":[]}]}}\n\n",
+        "data: {\"type\":\"response.completed\",\"sequence_number\":3,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"future\":true}}\n\n"], "")
+    let stub = http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post, .Target { target: "/v1/responses" }, 200, move headers, std.bytes.of_str(body))).with_chunk_size(1)
+    provide { http.Client.Stub(move stub) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let result = CollectStructuredResponseOf<SchemaResponseAnswer>(config, ResponseCreateParams { model: .Some("example") }, "answer", |event: ResponseStreamEvent, state: ResponseSnapshotState| -> bool { let _ = event; let _ = state; true })?
+        let parsed = result.parsed ?? fail SdkError.InvalidResponse
+        assert result.result is .Completed && parsed.parsedText[0].value.answer == 42 && parsed.raw.get("future")?.as_bool() == .Some(true)
+        assert http.ClientStubCtrl.open_body_count() == 0
+        let canceled = CollectStructuredResponseOf<SchemaResponseAnswer>(config, ResponseCreateParams { model: .Some("example") }, "answer", |event: ResponseStreamEvent, state: ResponseSnapshotState| -> bool { let _ = event; let _ = state; false })?
+        assert canceled.result is .Cancelled && canceled.parsed.is_none() && http.ClientStubCtrl.open_body_count() == 0
+    }
+}

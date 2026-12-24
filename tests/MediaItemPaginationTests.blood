@@ -1,0 +1,130 @@
+namespace openai
+
+priv fn MediaPagerConfig()->SdkConfig {SdkConfig {apiKey:"fixture",baseUrl:"https://sdk.test/v1"}}
+priv fn MediaPagerFile(id:str)->str {
+    "{\"id\":\"$id\",\"object\":\"file\",\"bytes\":1,\"created_at\":1,\"filename\":\"fixture.txt\",\"purpose\":\"assistants\",\"status\":\"processed\"}"
+}
+priv fn MediaPagerVideo(id:str)->str {
+    "{\"id\":\"$id\",\"object\":\"video\",\"created_at\":1,\"model\":\"sora-2\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}"
+}
+priv fn MediaPagerConsent(id:str)->str {
+    "{\"id\":\"$id\",\"object\":\"audio.voice_consent\",\"created_at\":1,\"name\":\"fixture\",\"language\":\"en\"}"
+}
+priv fn MediaPagerList(data:Vec<str>,extra:str="")->str {
+    let text="{\"data\":["
+    for i in 0..data.len() {if i!=0 {text.push(",")};text.push(data[i])}
+    text.push("]")
+    text.push(extra)
+    text.push("}")
+    text
+}
+test "MediaPagerFilesKeepsEffectiveQueryHeadersTypedPageAndRawContinuation" {
+    let cfg=MediaPagerConfig()
+    cfg.defaultQuery=[QueryParam {name:"provider",value:"fixture"}]
+    let req=FileListOptions {after:.Some("original"),limit:.Some(2),purpose:.Some("assistants")}
+    let opts=MediaCallOptions {extraQuery:[QueryParam {name:"after",value:"initial"}],extraHeaders:[QueryParam {name:"X-Client-Request-Id",value:"fixture-page"}]}
+    let pages=PaginateMediaFiles(cfg,req,opts)?
+    assert pages.PagesRead()==0 && pages.HasNext()
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/files?provider=fixture&limit=2&purpose=assistants&after=initial"},200,MediaPagerList([MediaPagerFile("first")],r#", "has_more":true,"last_id":"not-cursor""#))
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/files?provider=fixture&limit=2&purpose=assistants&after=first"},200,MediaPagerList([MediaPagerFile("second")],r#", "has_more":false"#))
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(one)=pages.Next(cfg)? else {assert false;return}
+        assert one.value.data[0].id=="first" && one.metadata.statusCode==200 && one.stopReason==.More
+        assert one.raw.get("last_id")?.as_str()==.Some("not-cursor")
+        let .Some(two)=pages.Next(cfg)? else {assert false;return}
+        assert two.value.data[0].id=="second" && two.stopReason==.Done && !pages.HasNext()
+        assert pages.Next(cfg)?.is_none() && pages.PagesRead()==2
+        for request in http.ClientStubCtrl.requests() {assert request.headers.get("X-Client-Request-Id")==.Some("fixture-page")}
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "ExactVideoPagerUsesOpaqueServerCursorAndCanExtendFinitePageLimit" {
+    let cfg=MediaPagerConfig()
+    let pages=PaginateExactMediaVideos(cfg,.None,.Some(1),.Some("desc"),MediaCallOptions {},1)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/videos?limit=1&order=desc"},200,MediaPagerList([MediaPagerVideo("item")],r#", "has_more":true,"last_id":"server cursor/one""#))
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/videos?limit=1&order=desc&after=server%20cursor%2Fone"},200,MediaPagerList([MediaPagerVideo("next")],r#", "has_more":true"#))
+        let .Some(one)=pages.Next(cfg)? else {assert false;return}
+        assert one.value.data[0].id=="item" && one.stopReason==.PageLimit && !pages.HasNext()
+        assert pages.Next(cfg)?.is_none() && http.ClientStubCtrl.request_count()==1
+        pages.IncreaseLimit(2)?
+        assert pages.HasNext()
+        let .Some(two)=pages.Next(cfg)? else {assert false;return}
+        assert two.value.data[0].id=="next" && two.stopReason==.Done && http.ClientStubCtrl.request_count()==2
+    }
+}
+test "MediaVoiceConsentItemsRetainUnreadMiddlePageAndUseLastItemId" {
+    let cfg=MediaPagerConfig()
+    let cursor=PaginateExactMediaVoiceConsents(cfg,.None,.Some(2))?.MediaItems()
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/audio/voice_consents?limit=2"},200,MediaPagerList([MediaPagerConsent("one"),MediaPagerConsent("two")],r#", "has_more":true,"last_id":"ignore""#))
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/audio/voice_consents?limit=2&after=two"},200,MediaPagerList([MediaPagerConsent("three")],r#", "has_more":false"#))
+        let one=cursor.Take(cfg,1)
+        assert one.items.len()==1 && one.items[0].id=="one" && one.stopReason==.More && one.error.is_none()
+        assert cursor.PagesRead()==1 && cursor.MayHaveNext() && http.ClientStubCtrl.request_count()==1
+        let next=cursor.Take(cfg,1)
+        assert next.items.len()==1 && next.items[0].id=="two" && http.ClientStubCtrl.request_count()==1
+        let .Some(last)=cursor.Next(cfg)? else {assert false;return}
+        assert last.id=="three" && cursor.PagesRead()==2 && !cursor.MayHaveNext() && cursor.StopReason()==.Done
+        assert cursor.Next(cfg)?.is_none() && http.ClientStubCtrl.request_count()==2
+    }
+}
+test "MediaItemBatchReturnsPartialRichStatusErrorAndCanResumeSameFailedPage" {
+    let cfg=MediaPagerConfig()
+    let cursor=PaginateExactMediaFiles(cfg)?.MediaItems()
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/files"},200,MediaPagerList([MediaPagerFile("one")],r#", "has_more":true"#))
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/files?after=one"},503,r#"{"error":{"message":"fixture unavailable"}}"#)
+        let first=cursor.Take(cfg,10)
+        assert first.items.len()==1 && first.items[0].id=="one" && first.stopReason==.More && !first.cancelled
+        if first.error is .Some(.Status {error}) {assert error.statusCode==503 && error.message==.Some("fixture unavailable")} else {assert false}
+        assert cursor.PagesRead()==1 && http.ClientStubCtrl.request_count()==2
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/files?after=one"},200,MediaPagerList([MediaPagerFile("two")],r#", "has_more":false"#))
+        let recovered=cursor.Take(cfg,3)
+        assert recovered.items.len()==1 && recovered.items[0].id=="two" && recovered.stopReason==.Done && recovered.error.is_none()
+        assert http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+priv layer CancelMediaPagerFetch(move stop:std.tasks.CancelSource):http.Client needs {http.Client} {
+    defer std.tasks.CancelSource.close(move stop)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {stop.cancel();http.Client.open(req)?}
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+test "MediaItemCancellationBeforeDispatchAndDuringFetchDoesNotLoseBufferedPage" {
+    let cfg=MediaPagerConfig()
+    let cursor=PaginateMediaFiles(cfg)?.MediaItems()
+    let pre=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move pre)
+    pre.cancel()
+    let active=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move active)
+    let route=http.StubRoute.text(.Get,.Any,200,MediaPagerList([MediaPagerFile("one"),MediaPagerFile("two")],r#", "has_more":false"#))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.tasks.Tasks=std.tasks.Tasks.Deterministic,CancelMediaPagerFetch(active.share())} {
+        let early=cursor.TakeCancellable(cfg,2,pre.token())
+        assert early.cancelled && early.items.is_empty() && http.ClientStubCtrl.request_count()==0
+        let during=cursor.TakeCancellable(cfg,2,active.token())
+        assert during.cancelled && during.items.is_empty() && during.error.is_none() && cursor.PagesRead()==1 && http.ClientStubCtrl.request_count()==1
+        let rest=cursor.Take(cfg,3)
+        assert rest.items.len()==2 && rest.items[0].id=="one" && rest.items[1].id=="two" && rest.stopReason==.Done
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "MediaPagerWithClientUsesSharedMetadataAndRefusesCrossOriginContinuation" {
+    let cfg=MediaPagerConfig()
+    let client=NewSdkClient(cfg)?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+    let cursor=PaginateMediaVoiceConsents(cfg)?.MediaItems()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock} {
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/audio/voice_consents"},200,MediaPagerList([MediaPagerConsent("a")],r#", "has_more":true"#))
+        let .Some(first)=cursor.NextWithClient(client)? else {assert false;return}
+        assert first.id=="a"
+        let other=SdkConfig {apiKey:"fixture-other",baseUrl:"https://other.test/v1"}
+        assert (try cursor.Next(other)) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Lang")==.Some("blood")
+        cursor.Stop()
+        assert !cursor.MayHaveNext() && cursor.StopReason()==.Stopped && cursor.Next(cfg)?.is_none()
+    }
+}

@@ -1,0 +1,105 @@
+namespace openai
+
+priv fn StartMediaPager<T>(config:SdkConfig,plan:MediaPlan,protocol:SdkPageProtocol,options:MediaCallOptions,maxPages:u64)->SdkPageCursor<DataPage<T>> fails {SdkError} {
+    NewSdkPageCursor(config,plan.Prepared<DataPage<T>>(options)?,protocol,maxPages)?
+}
+pub fn PaginateMediaFiles(config:SdkConfig,request:FileListOptions=FileListOptions {},options:MediaCallOptions=MediaCallOptions {},maxPages:u64=1000)->SdkPageCursor<DataPage<FileObject>> fails {SdkError} {
+    StartMediaPager<FileObject>(config,PrepareListFiles(request)?,.Cursor,options,maxPages)?
+}
+pub fn PaginateExactMediaFiles(config:SdkConfig,request:FileListOptions=FileListOptions {},options:MediaCallOptions=MediaCallOptions {},maxPages:u64=1000)->SdkPageCursor<DataPage<ExactMediaFileObject>> fails {SdkError} {
+    StartMediaPager<ExactMediaFileObject>(config,PrepareListFiles(request)?,.Cursor,options,maxPages)?
+}
+pub fn PaginateMediaVideos(config:SdkConfig,after:Option<str>=.None,limit:Option<u64>=.None,order:Option<str>=.None,options:MediaCallOptions=MediaCallOptions {},maxPages:u64=1000)->SdkPageCursor<DataPage<VideoObject>> fails {SdkError} {
+    StartMediaPager<VideoObject>(config,PrepareListVideos(after,limit,order)?,.ConversationCursor,options,maxPages)?
+}
+pub fn PaginateExactMediaVideos(config:SdkConfig,after:Option<str>=.None,limit:Option<u64>=.None,order:Option<str>=.None,options:MediaCallOptions=MediaCallOptions {},maxPages:u64=1000)->SdkPageCursor<DataPage<ExactMediaVideo>> fails {SdkError} {
+    StartMediaPager<ExactMediaVideo>(config,PrepareListVideos(after,limit,order)?,.ConversationCursor,options,maxPages)?
+}
+pub fn PaginateMediaVoiceConsents(config:SdkConfig,after:Option<str>=.None,limit:Option<u64>=.None,options:MediaCallOptions=MediaCallOptions {},maxPages:u64=1000)->SdkPageCursor<DataPage<MediaVoiceConsent>> fails {SdkError} {
+    StartMediaPager<MediaVoiceConsent>(config,PrepareListVoiceConsents(after,limit)?,.Cursor,options,maxPages)?
+}
+pub fn PaginateExactMediaVoiceConsents(config:SdkConfig,after:Option<str>=.None,limit:Option<u64>=.None,options:MediaCallOptions=MediaCallOptions {},maxPages:u64=1000)->SdkPageCursor<DataPage<ExactMediaVoiceConsent>> fails {SdkError} {
+    StartMediaPager<ExactMediaVoiceConsent>(config,PrepareListVoiceConsents(after,limit)?,.Cursor,options,maxPages)?
+}
+
+/// A caller-owned lazy item cursor retains only the unread items from its current page.
+pub struct MediaItemCursor<T> {
+    priv pages:SdkPageCursor<DataPage<T>>
+    priv pending:Vec<T>=[]
+}
+pub struct MediaItemBatch<T> {
+    pub items:Vec<T>
+    pub stopReason:SdkPageStopReason
+    pub error:Option<PreparedFailure>=.None
+    pub cancelled:bool=false
+}
+pub fn SdkPageCursor.MediaItems<T>(move cursor:SdkPageCursor<DataPage<T>>)->MediaItemCursor<T> {
+    MediaItemCursor<T> {pages:move cursor}
+}
+pub fn MediaItemCursor.MayHaveNext<T>(cursor:MediaItemCursor<T>)->bool {
+    !cursor.pending.is_empty() || cursor.pages.HasNext()
+}
+pub fn MediaItemCursor.PagesRead<T>(cursor:MediaItemCursor<T>)->u64 {cursor.pages.PagesRead()}
+pub fn MediaItemCursor.StopReason<T>(cursor:MediaItemCursor<T>)->SdkPageStopReason {
+    if !cursor.pending.is_empty() {.More} else {cursor.pages.StopReason()}
+}
+pub fn MediaItemCursor.IncreaseLimit<T>(mut cursor:MediaItemCursor<T>,limit:u64) fails {SdkError} {cursor.pages.IncreaseLimit(limit)?}
+pub fn MediaItemCursor.Stop<T>(mut cursor:MediaItemCursor<T>) {cursor.pending.clear();cursor.pages.Stop()}
+
+priv fn FillMediaItems<T>(mut cursor:MediaItemCursor<T>,fetch:|mut SdkPageCursor<DataPage<T>>|->Result<Option<SdkPageResult<DataPage<T>>>,PreparedFailure>) fails {PreparedFailure} {
+    if !cursor.pending.is_empty() {return}
+    let outcome=fetch(mut cursor.pages)
+    match move outcome {
+        .Err(error)=>fail move error,
+        .Ok(.None)=>(),
+        .Ok(.Some(result))=>{
+            cursor.pending=move result.value.data
+            cursor.pending.reverse()
+        },
+    }
+}
+priv fn PopMediaItem<T>(mut cursor:MediaItemCursor<T>)->Option<T> {try cursor.pending.pop()}
+pub fn MediaItemCursor.Next<T:std.Json>(mut cursor:MediaItemCursor<T>,config:SdkConfig)->Option<T> needs {http.Client} fails {PreparedFailure} {
+    if cursor.pending.is_empty() {
+        let next=cursor.pages.Next(config)?
+        match move next {.None=>(),.Some(result)=>{cursor.pending=move result.value.data;cursor.pending.reverse()}}
+    }
+    let item:Option<T>=try cursor.pending.pop()
+    item
+}
+pub fn MediaItemCursor.NextWithClient<T:std.Json>(mut cursor:MediaItemCursor<T>,client:SdkClient)->Option<T> needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    if cursor.pending.is_empty() {
+        let next=cursor.pages.NextWithClient(client)?
+        match move next {.None=>(),.Some(result)=>{cursor.pending=move result.value.data;cursor.pending.reverse()}}
+    }
+    let item:Option<T>=try cursor.pending.pop()
+    item
+}
+priv fn TakeMediaItems<T>(mut cursor:MediaItemCursor<T>,limit:u64,fetch:|mut SdkPageCursor<DataPage<T>>|->Result<Option<SdkPageResult<DataPage<T>>>,PreparedFailure>,stopped:||->bool)->MediaItemBatch<T> {
+    let output:Vec<T>=[]
+    for _ in 0..limit {
+        if stopped() {return MediaItemBatch<T> {items:move output,stopReason:cursor.StopReason(),cancelled:true}}
+        let loaded=try FillMediaItems(mut cursor,fetch)
+        if loaded is .Err(error) {
+            return MediaItemBatch<T> {items:move output,stopReason:cursor.StopReason(),error:.Some(error.clone()),cancelled:error is .Cancelled}
+        }
+        // An in-flight successful page remains buffered if cancellation happened during fetch.
+        if stopped() {return MediaItemBatch<T> {items:move output,stopReason:cursor.StopReason(),cancelled:true}}
+        let next=PopMediaItem(mut cursor)
+        let .Some(item)=move next else {break}
+        output.push(move item)
+    }
+    MediaItemBatch<T> {items:move output,stopReason:cursor.StopReason()}
+}
+pub fn MediaItemCursor.Take<T:std.Json>(mut cursor:MediaItemCursor<T>,config:SdkConfig,limit:u64)->MediaItemBatch<T> needs {http.Client} {
+    TakeMediaItems(mut cursor,limit,|mut pages:SdkPageCursor<DataPage<T>>| {try pages.Next(config.clone())},|| {false})
+}
+pub fn MediaItemCursor.TakeWithClient<T:std.Json>(mut cursor:MediaItemCursor<T>,client:SdkClient,limit:u64)->MediaItemBatch<T> needs {http.Client,std.sys.Clock} {
+    TakeMediaItems(mut cursor,limit,|mut pages:SdkPageCursor<DataPage<T>>| {try pages.NextWithClient(client.clone())},|| {false})
+}
+pub fn MediaItemCursor.TakeCancellable<T:std.Json>(mut cursor:MediaItemCursor<T>,config:SdkConfig,limit:u64,token:std.tasks.CancelToken)->MediaItemBatch<T> needs {http.Client,std.tasks.Tasks} {
+    TakeMediaItems(mut cursor,limit,|mut pages:SdkPageCursor<DataPage<T>>| {try pages.Next(config.clone())},|| {token.is_cancelled() || std.tasks.scope_cancelled()})
+}
+pub fn MediaItemCursor.TakeCancellableWithClient<T:std.Json>(mut cursor:MediaItemCursor<T>,client:SdkClient,limit:u64,token:std.tasks.CancelToken)->MediaItemBatch<T> needs {http.Client,std.sys.Clock,std.tasks.Tasks} {
+    TakeMediaItems(mut cursor,limit,|mut pages:SdkPageCursor<DataPage<T>>| {try pages.NextWithClient(client.clone())},|| {token.is_cancelled() || std.tasks.scope_cancelled()})
+}

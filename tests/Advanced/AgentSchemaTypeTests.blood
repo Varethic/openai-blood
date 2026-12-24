@@ -1,0 +1,32 @@
+namespace openai
+
+@derive(std.Json)
+priv struct AgentSchemaFixture {
+    pub count:i64
+    @std.Json(omit_empty)
+    pub label:Option<str>=.None
+}
+impl OpenAIJsonSchema for AgentSchemaFixture {
+    fn Schema() -> std.json.Value fails {SdkError} {
+        OpenAIJsonObject([OpenAIJsonFieldOf<i64>("count")?,OpenAIOptionalJsonFieldOf<Option<str>>("label")?])?
+    }
+}
+
+test "Agent static explicit schema trait builds typed input tools and strict output without reflection" {
+    let tool=NewAgentFunctionToolFor<AgentSchemaFixture>("lookup","fixture")?
+    let shape=tool.Wire()?.value.get("parameters")?
+    assert shape.get("required")?==std.json.Value.parse(r#"["count"]"#)?
+    let decoded=tool.DecodeArguments<AgentSchemaFixture>(AgentToolCall(std.json.Value.parse(r#"{"count":1}"#)?))?
+    assert decoded.count==1 && decoded.label is .None
+    let configured=WithStrictAgentOutputType<AgentSchemaFixture>(BetaAgentsSessionsCreateRequest {})?
+    let .Some(agent)=configured.agent else {fail SdkError.InvalidResponse}
+    let .Some(.Some(text))=agent.text else {fail SdkError.InvalidResponse}
+    let .Some(.Some(format))=text.format else {fail SdkError.InvalidResponse}
+    let schema=format.value.get("schema")?
+    assert schema.get("required")?==std.json.Value.parse(r#"["count","label"]"#)?
+    assert schema.get("additionalProperties")? is .Bool {value:false}
+    assert try {let _=NewAgentFunctionToolFor<i64>("invalid","")?;false}
+           catch {AgentFunctionToolError.InvalidDefinition=>true,other=>fail other}
+    assert try {let _=WithStrictAgentOutputType<AgentSchemaFixture>(configured)?;false}
+           catch {SdkError.InvalidRequest=>true,other=>fail other}
+}

@@ -1,0 +1,97 @@
+namespace openai
+
+pub struct ParsedResponseToolArguments {
+    pub outputIndex: u64
+    pub callId: str
+    pub name: str
+    pub namespaceValue: Option<str>
+    pub rawArguments: str
+    pub parsed: Option<std.json.Value> = .None
+    pub rawItem: std.json.Value
+}
+
+pub struct ParsedResponseWithTools<T> {
+    pub response: StructuredResponseResult<T>
+    pub functionArguments: Vec<ParsedResponseToolArguments>
+}
+
+priv fn RegisteredToolText(value: std.json.Value, key: str) -> str fails { SdkError } {
+    try { ResponseJsonText(value, key)? } catch { _ => fail SdkError.InvalidRequest }
+}
+
+priv fn RegisteredToolList(value: std.json.Value) -> Vec<std.json.Value> fails { SdkError } {
+    let .List { items } = value else { fail .InvalidRequest }
+    let result: Vec<std.json.Value> = []
+    for i in 0..items.len() { result.push(items.get(i).clone()) }
+    result
+}
+
+// A matching namespace owns its nested names; only deferred top-level functions
+// may identify themselves by their own name as namespace. No tool executes.
+pub fn FindRegisteredResponseFunctionTool(inputTools: Vec<std.json.Value>, name: str, namespaceValue: Option<str> = .None) -> Option<std.json.Value> fails { SdkError } {
+    if namespaceValue is .Some(space) {
+        for tool in inputTools {
+            if RegisteredToolText(tool, "type")? == "namespace" && RegisteredToolText(tool, "name")? == space {
+                let nested = try { tool.get("tools")? } catch { NotFound {} => fail SdkError.InvalidRequest }
+                for function in RegisteredToolList(nested)? {
+                    if RegisteredToolText(function, "type")? == "function" && RegisteredToolText(function, "name")? == name { return .Some(function.clone()) }
+                }
+                return .None
+            }
+        }
+        if space != name { return .None }
+    }
+    for tool in inputTools {
+        if RegisteredToolText(tool, "type")? == "function" && RegisteredToolText(tool, "name")? == name { return .Some(tool.clone()) }
+    }
+    .None
+}
+
+priv fn RegisteredToolIsStrict(inputTools: Vec<std.json.Value>, name: str, namespaceValue: Option<str>) -> bool fails { SdkError } {
+    let .Some(tool) = FindRegisteredResponseFunctionTool(inputTools, name, namespaceValue)? else { return false }
+    if tool.get_view("strict") is .Some(value) {
+        if value is .Null { return false }
+        return value.as_bool() ?? fail SdkError.InvalidRequest
+    }
+    false
+}
+
+pub fn ParseRegisteredResponseToolArguments(response: std.json.Value, inputTools: Vec<std.json.Value>) -> Vec<ParsedResponseToolArguments> fails { SdkError } {
+    let result: Vec<ParsedResponseToolArguments> = []
+    let output = ResponseOutputArray(response)?
+    for i in 0..output.len() {
+        let item = output[i]
+        if ResponseJsonText(item, "type")? != "function_call" { continue }
+        let call = DecodeResponseOutputShapeFunctionToolCall(item)?
+        if call.callId.trim().is_empty() { fail .InvalidResponse }
+        let parsed: Option<std.json.Value> = if RegisteredToolIsStrict(inputTools, call.name, call.namespaceValue)? {
+            let value = std.json.decode<std.json.Value>(call.arguments) ?? fail SdkError.InvalidResponse
+            .Some(value)
+        } else { .None }
+        result.push(ParsedResponseToolArguments { outputIndex: i, callId: call.callId.clone(), name: call.name.clone(), namespaceValue: call.namespaceValue.clone(), rawArguments: call.arguments.clone(), parsed, rawItem: item.clone() })
+    }
+    result
+}
+
+pub fn ParseRegisteredResponseFunctionCall<T: std.Json>(item: std.json.Value, inputTools: Vec<std.json.Value>, expectedName: str, expectedNamespace: Option<str> = .None) -> Option<ParsedResponseFunctionCall<T>> fails { SdkError } {
+    ValidateResponseFormatName(expectedName)?
+    let call = DecodeResponseOutputShapeFunctionToolCall(item)?
+    if call.name != expectedName || call.namespaceValue != expectedNamespace { return .None }
+    if !RegisteredToolIsStrict(inputTools, call.name, call.namespaceValue)? { return .None }
+    .Some(ParseResponseFunctionCall<T>(item, expectedName, expectedNamespace)?)
+}
+
+pub fn ParseStructuredResponseWithTools<T: std.Json>(response: std.json.Value, inputTools: Vec<std.json.Value>) -> ParsedResponseWithTools<T> fails { SdkError } {
+    ParsedResponseWithTools<T> { response: ParseStructuredResponse<T>(response)?, functionArguments: ParseRegisteredResponseToolArguments(response, inputTools)? }
+}
+
+pub fn CreateStructuredResponseWithToolsOf<T: std.Json + OpenAIJsonSchema>(config: SdkConfig, params: ResponseCreateParams, name: str, description: Option<str> = .None, verbosity: Option<str> = .None, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> ParsedResponseWithTools<T> needs { http.Client } fails { SdkError } {
+    let request = PrepareStructuredResponseOf<T>(params, name, description, verbosity, limits)?
+    let raw = CreateResponseRaw(config, EncodeResponseCreateParams(request)?)?
+    ParseStructuredResponseWithTools<T>(raw, request.tools ?? [])?
+}
+
+pub fn ResponseSnapshotState.ParseFinalWithTools<T: std.Json>(state: ResponseSnapshotState, inputTools: Vec<std.json.Value>) -> ParsedResponseWithTools<T> fails { SdkError } {
+    if state.IsFailed() || !(state.terminal is .Some(ResponseStreamResult.Completed)) { fail .InvalidResponse }
+    ParseStructuredResponseWithTools<T>(state.finalResponse ?? fail SdkError.InvalidResponse, inputTools)?
+}

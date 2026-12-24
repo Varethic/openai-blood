@@ -31,6 +31,66 @@ priv fn AgentCharWidth(word: str, i: u64) -> u64 {
     let b = word.byte(i)
     if b < 128 { 1 } else if b < 224 { 2 } else if b < 240 { 3 } else { 4 }
 }
+priv fn AgentCodepoint(word: str, at: u64) -> u32 {
+    let width=AgentCharWidth(word,at)
+    let b=word.byte(at).to_u32()
+    if width==1 { return b }
+    let value=if width==2 {b & 31u32} else if width==3 {b & 15u32} else {b & 7u32}
+    for i in 1..width {value=(value << 6u32) | (word.byte(at+i).to_u32() & 63u32)}
+    value
+}
+// Python POSIX glob/fnmatch bracket-classes, including literal '[' and ']',
+// negation, Unicode scalar ranges, and malformed '[' treated literally.
+priv fn AgentClassMatch(pattern: str,start: u64,scalar: u32) -> Option<(u64,bool)> {
+    let begin=start+1
+    let negate=begin<pattern.len() && pattern.byte(begin)==33
+    if negate { begin+=1 }
+    let end=begin
+    if end<pattern.len() && pattern.byte(end)==93 { end+=1 }
+    while end<pattern.len() && pattern.byte(end)!=93 {end+=AgentCharWidth(pattern,end)}
+    if end>=pattern.len() { return .None }
+    let pos=begin
+    let hit=false
+    while pos<end {
+        let first=AgentCodepoint(pattern,pos)
+        let next=pos+AgentCharWidth(pattern,pos)
+        if next+1<end && pattern.byte(next)==45 {
+            let last=AgentCodepoint(pattern,next+1)
+            if first<=last && scalar>=first && scalar<=last {hit=true}
+            pos=next+1+AgentCharWidth(pattern,next+1)
+        } else {
+            if scalar==first {hit=true}
+            pos=next
+        }
+    }
+    .Some((end+1,hit!=negate))
+}
+// Reject reversed ranges in include patterns before walking. Python versions
+// can normalize malformed negated ranges into unexpectedly broad classes;
+// explicit source selection must not become broader because of malformed input.
+priv fn AgentSafeClassRanges(pattern: str) -> bool {
+    let at:u64=0
+    while at<pattern.len() {
+        if pattern.byte(at)!=91 {at+=AgentCharWidth(pattern,at);continue}
+        let begin=at+1
+        if begin<pattern.len() && pattern.byte(begin)==33 {begin+=1}
+        let end=begin
+        if end<pattern.len() && pattern.byte(end)==93 {end+=1}
+        while end<pattern.len() && pattern.byte(end)!=93 {end+=AgentCharWidth(pattern,end)}
+        if end>=pattern.len() {at+=1;continue}
+        let pos=begin
+        while pos<end {
+            let first=AgentCodepoint(pattern,pos)
+            let next=pos+AgentCharWidth(pattern,pos)
+            if next+1<end && pattern.byte(next)==45 {
+                if first>AgentCodepoint(pattern,next+1) {return false}
+                pos=next+1+AgentCharWidth(pattern,next+1)
+            } else {pos=next}
+        }
+        at=end+1
+    }
+    true
+}
 priv fn AgentSegmentMatches(pattern: str, name: str) -> bool {
     let p: u64 = 0
     let n: u64 = 0
@@ -41,6 +101,12 @@ priv fn AgentSegmentMatches(pattern: str, name: str) -> bool {
             p += 1; star = .Some(p); cursor = n
         } else if p < pattern.len() && pattern.byte(p) == 63 {
             p += 1; n += AgentCharWidth(name, n)
+        } else if p<pattern.len() && pattern.byte(p)==91 && AgentClassMatch(pattern,p,AgentCodepoint(name,n)) is .Some((next,matched)) {
+            if matched {p=next;n+=AgentCharWidth(name,n)}
+            else if star is .Some(retry) {
+                if cursor>=name.len() {return false}
+                cursor+=AgentCharWidth(name,cursor);n=cursor;p=retry
+            } else {return false}
         } else if p < pattern.len() && pattern.byte(p) == name.byte(n) {
             p += 1; n += 1
         } else if star is .Some(retry) {
@@ -68,19 +134,22 @@ priv fn AgentGlobMatch(parts: Vec<str>, relative: str) -> (bool, bool) {
     let deeper = for i in 0..parts.len() { if state[i] { break true } } else { false }
     (state[parts.len()], deeper)
 }
-priv fn AgentValidateDirArgs(destination: str, include: Vec<str>, limits: AgentDirectoryLimits) -> Vec<Vec<str>> fails { AgentDirectoryError } {
+priv fn AgentValidateDirectoryLimits(limits: AgentDirectoryLimits) fails { AgentDirectoryError } {
     if limits.maxFiles == 0 || limits.maxFiles > 4096 || limits.maxFileBytes == 0 || limits.maxTotalBytes == 0 ||
        limits.maxTotalBytes > 67108864 || limits.maxFileBytes > limits.maxTotalBytes || limits.maxDepth == 0 ||
        limits.maxDepth > 32 || limits.maxEntries == 0 || limits.maxEntries > 65536 { fail .InvalidSelection }
+}
+priv fn AgentValidateDirArgs(destination: str, include: Vec<str>, limits: AgentDirectoryLimits) -> Vec<Vec<str>> fails { AgentDirectoryError } {
+    AgentValidateDirectoryLimits(limits)?
     ValidateAgentFileDestination("${destination}/a") ?? fail AgentDirectoryError.InvalidSelection
     if include.is_empty() || include.len() > 32 { fail .InvalidSelection }
     let result: Vec<Vec<str>> = []
     for pattern in include {
-        if pattern.starts_with("/") || pattern.len() > 512 || pattern.contains("[") || pattern.contains("]") { fail .InvalidSelection }
+        if pattern.starts_with("/") || pattern.len() > 512 { fail .InvalidSelection }
         let parts = pattern.split("/")
         if parts.len() > 64 { fail .InvalidSelection }
         for part in parts {
-            if !SafeAgentPart(part) || AgentPrivateName(part) || (part.contains("**") && part != "**") { fail .InvalidSelection }
+            if !SafeAgentPart(part) || AgentPrivateName(part) || !AgentSafeClassRanges(part) || (part.contains("**") && part != "**") { fail .InvalidSelection }
         }
         result.push(parts)
     }

@@ -1,0 +1,127 @@
+namespace openai
+
+@derive(std.Json)
+priv struct ToolLookupArguments {pub city:str}
+impl OpenAIJsonSchema for ToolLookupArguments {
+    fn Schema() -> std.json.Value fails {SdkError} {
+        OpenAIJsonObject([OpenAIJsonFieldOf<str>("city")?])?
+    }
+}
+
+@derive(std.Json)
+priv struct ToolLookupOutput {pub result:str}
+
+priv fn ToolBindingFixture() -> CommonTypedChatCompletion fails {std.json.Bad} {
+    std.json.decode<CommonTypedChatCompletion>(r##"{"id":"chat_fixture","created":1,"model":"fixture","object":"chat.completion","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":null,"refusal":"fixture refusal","audio":{"id":"audio_fixture","data":"QUJD","expires_at":5,"transcript":"fixture"},"tool_calls":[{"id":"call_lookup","type":"function","function":{"name":"lookup","arguments":"{\"city\":\"Bangkok\"}"}},{"id":"call_other","type":"function","function":{"name":"other","arguments":"opaque"}},{"id":"call_custom","type":"custom","custom":{"name":"render","input":"fixture input"}}]}}]}"##)?
+}
+
+priv fn ToolBindingParsed() -> TypedChatParsedCompletion<ToolLookupOutput> fails {std.json.Bad,TypedChatParseError} {
+    ParseTypedChatCompletion<ToolLookupOutput>(ToolBindingFixture()?,TypedChatParsePolicy {strictToolNames:["lookup"]})?
+}
+
+test "ChatTypedToolBinding schema exact name native arguments and no automatic tool invocation" {
+    let binding=NewTypedChatFunctionBinding<ToolLookupArguments>("lookup",.Some("Fixture lookup"))?
+    assert binding.Name()=="lookup"
+    let definition=std.json.encode(binding.Definition())
+    assert definition.contains(r#""strict":true"#) && definition.contains(r#""required":["city"]"#)
+    let parsed=ToolBindingParsed()?
+    assert parsed.choices[0].functionCalls.len()==2
+    let calls=binding.FindCalls(parsed)?
+    assert calls.len()==1 && calls[0].choiceIndex==0 && calls[0].id=="call_lookup"
+    assert calls[0].arguments.city=="Bangkok"
+    assert binding.Decode(parsed.choices[0].functionCalls[1],0)? is .None
+    let output=calls[0].ResultJson(ToolLookupOutput {result:"fixture only"})?
+    assert output.id=="call_lookup" && output.content==r#"{"result":"fixture only"}"#
+    let wire=std.json.encode(output.Message()?)
+    assert wire.contains(r#""role":"tool""#) && wire.contains(r#""tool_call_id":"call_lookup""#)
+    let unparsed=parsed.choices[0].functionCalls[0].clone()
+    unparsed.parsedArguments=.None
+    assert try {let _=binding.Decode(unparsed,0)?;false} catch {ChatToolBindingError.UnparsedArguments=>true,_=>?}
+    let malformed=parsed.choices[0].functionCalls[0].clone()
+    malformed.call.function.arguments=r#"{"city":42}"#
+    assert try {let _=binding.Decode(malformed,0)?;false} catch {ChatToolBindingError.InvalidArguments=>true,_=>?}
+    assert try {let _=ChatToolResult.Text("", "fixture")?;false} catch {ChatToolBindingError.InvalidCallId=>true,_=>?}
+}
+
+test "ChatTypedToolBinding completed event requires exact current snapshot and call ID" {
+    let binding=NewTypedChatFunctionBinding<ToolLookupArguments>("lookup")?
+    let state=NewTypedChatParsedStream<ToolLookupOutput>(TypedChatParsePolicy {strictToolNames:["lookup"]})?
+    let first=std.json.decode<CommonTypedChatCompletionChunk>(r##"{"id":"chat_fixture","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_lookup","type":"function","function":{"name":"lookup","arguments":"{\"city\":"}}]},"finish_reason":null}]}"##)?
+    let deltas=state.Accept(first)?
+    let before=state.Snapshot()?
+    for event in deltas {assert binding.DecodeEvent(event,before)? is .None}
+    let final=std.json.decode<CommonTypedChatCompletionChunk>(r##"{"id":"chat_fixture","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\"Bangkok\"}"}}]},"finish_reason":"tool_calls"}]}"##)?
+    let events=state.Accept(final)?
+    let snapshot=state.Snapshot()?
+    let matches:u64=0
+    for event in events {
+        if binding.DecodeEvent(event,snapshot)? is .Some(call) {
+            assert call.id=="call_lookup" && call.arguments.city=="Bangkok"
+            assert try {let _=binding.DecodeEvent(event,before)?;false} catch {ChatToolBindingError.InconsistentSnapshot=>true,_=>?}
+            matches+=1
+        }
+    }
+    assert matches==1
+}
+
+test "ChatTypedToolBinding assistant tool continuation wires modern call and audio reference" {
+    let choice=ToolBindingFixture()?.choices[0]
+    let results:Vec<ChatToolResult>=[ChatToolResult.Text("call_custom","rendered")?,ChatToolResult.Text("call_lookup","lookup result")?,ChatToolResult.Text("call_other","other result")?]
+    let turn=BuildChatToolContinuation(choice,results)?
+    assert turn.len()==4
+    let assistant=std.json.Value.parse(std.json.encode(turn[0]))?
+    assert assistant.get("role")? is .Str {value:"assistant"}
+    assert assistant.get("content")? is .Null
+    assert assistant.get("refusal")? is .Str {value:"fixture refusal"}
+    assert std.json.encode(assistant.get("audio")?)==r#"{"id":"audio_fixture"}"#
+    assert std.json.encode(assistant.get("tool_calls")?).contains("fixture input")
+    for i in 1..turn.len(){
+        let message=std.json.Value.parse(std.json.encode(turn[i]))?
+        let expected=if i==1{"call_lookup"}else if i==2{"call_other"}else{"call_custom"}
+        assert message.get("tool_call_id")? is .Str {value} && value==expected
+    }
+    assert try {let _=BuildChatToolContinuation(choice,[results[0].clone()])?;false} catch {ChatToolBindingError.MissingResult=>true,_=>?}
+    assert try {let _=BuildChatToolContinuation(choice,[results[0].clone(),results[0].clone(),results[1].clone()])?;false} catch {ChatToolBindingError.DuplicateResult=>true,_=>?}
+    assert try {let _=BuildChatToolContinuation(choice,[ChatToolResult.Text("unknown","x")?])?;false} catch {ChatToolBindingError.UnknownResult=>true,_=>?}
+    let duplicate=choice.clone()
+    let .Some(calls)=duplicate.message.toolCalls else {fail SdkError.InvalidResponse}
+    let repeated=calls[0].clone()
+    calls.push(repeated)
+    duplicate.message.toolCalls=.Some(calls)
+    assert try {let _=BuildChatToolContinuation(duplicate,results)?;false} catch {ChatToolBindingError.DuplicateCallId=>true,_=>?}
+}
+
+test "ChatTypedToolBinding deprecated function continuation distinct from modern tool result" {
+    let choice=std.json.decode<CommonTypedChatCompletionChoice>(r##"{"index":0,"finish_reason":"function_call","message":{"role":"assistant","function_call":{"name":"legacy","arguments":"{}"}}}"##)?
+    let turn=BuildLegacyChatFunctionContinuation(choice,.Null)?
+    assert turn.len()==2
+    let result=std.json.Value.parse(std.json.encode(turn[1]))?
+    assert result.get("role")? is .Str {value:"function"}
+    assert result.get("name")? is .Str {value:"legacy"}
+    assert result.get("content")? is .Null
+    assert try {let _=BuildChatToolContinuation(choice,[])?;false} catch {ChatToolBindingError.MixedLegacyToolCalls=>true,_=>?}
+}
+
+test "ChatTypedToolBinding next actual prepared Chat turn sends correct caller results" {
+    let binding=NewTypedChatFunctionBinding<ToolLookupArguments>("lookup")?
+    let initial=ToolBindingParsed()?
+    let .Some(call)=binding.Decode(initial.choices[0].functionCalls[0],0)? else {fail SdkError.InvalidResponse}
+    let results:Vec<ChatToolResult>=[call.ResultText("fixture lookup result")?,ChatToolResult.Text("call_other","fixture other result")?,ChatToolResult.Text("call_custom","fixture custom result")?]
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"hello"}]}"#)?
+    for message in BuildChatToolContinuation(initial.choices[0].choice,results)?{params.messages.push(message.clone())}
+    let response=r#"{"id":"next","created":2,"object":"chat.completion","model":"fixture","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"done"}}]}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,response))
+    provide {http.Client.Stub(move stub)} {
+        let result=CreateTypedChatCompletion(SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"},params)?
+        assert result.id=="next"
+        let request=http.ClientStubCtrl.requests()[0]
+        let .Json {data}=request.body else {fail SdkError.InvalidRequest}
+        let body=std.json.Value.parse(data)?
+        let items=std.json.decode<Vec<std.json.Value>>(std.json.encode(body.get("messages")?))?
+        assert items.len()==5
+        assert items[1].get("role")? is .Str {value:"assistant"}
+        assert items[2].get("tool_call_id")? is .Str {value:"call_lookup"}
+        assert items[2].get("content")? is .Str {value:"fixture lookup result"}
+        assert items[4].get("tool_call_id")? is .Str {value:"call_custom"}
+    }
+}

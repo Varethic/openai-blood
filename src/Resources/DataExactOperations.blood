@@ -69,7 +69,9 @@ pub fn PrepareExactListFineTuningJobs(input:DataExactJobListParams) -> DataOpera
     let path:str = "/fine_tuning/jobs"
     let encoded = std.json.encode(input)
     let query = ExactDataQuery(encoded,[])?
-    NewDataOperation<DataExactClientFineTuningJobsListPage>(http.Method.Get,path,query,.None,[],"client.fine_tuning.jobs.list")?
+    let op = NewDataOperation<DataExactClientFineTuningJobsListPage>(http.Method.Get,path,query,.None,[],"client.fine_tuning.jobs.list")?
+    if !(input.metadata is .Missing) { op.replaceQueryRoots = ["metadata"] }
+    op
 }
 
 pub fn ExactListFineTuningJobs(config:SdkConfig, input:DataExactJobListParams) -> DataExactClientFineTuningJobsListPage needs {http.Client} fails {SdkError} {

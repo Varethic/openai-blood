@@ -14,7 +14,7 @@ root=Path(__file__).resolve().parents[2]
 tools=root/"tools"
 sys.path.insert(0,str(tools))
 from GenerateExactDataModels import Load,ModelGenerator
-from GenerateExactDataRoutes import Render
+from GenerateExactDataRoutes import Render, QueryPairs
 from AuditExactDataModels import Audit
 
 class TestExactModelGenerator(unittest.TestCase):
@@ -60,6 +60,11 @@ class TestExactModelGenerator(unittest.TestCase):
         self.assertIn("pub metadata: DataOptionalField<Map<str,str>> = .Missing",text)
         self.assertIn("pub outputExpiresAfter: Option<",text)
         self.assertIn("outputExpiresAfter:ExactReadOptional<",text)
+
+    def TestMetadataQueryNullAndEmptyMapSerializeToNoPairs(self):
+        self.assertEqual(QueryPairs({"metadata":None,"limit":5}),[("limit","5")])
+        self.assertEqual(QueryPairs({"metadata":{},"limit":5}),[("limit","5")])
+        self.assertEqual(QueryPairs({"metadata":{"a":"", "z":"value"},"limit":5}),[("limit","5"),("metadata[a]",""),("metadata[z]","value")])
 
     def TestExactRouteWrappersDoNotAcceptContradictoryDuplicatedPathIds(self):
         out=Render(root)

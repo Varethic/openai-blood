@@ -1,0 +1,21 @@
+namespace openai
+
+test "Agent file preflight rejects ancestor conflicts and reused idempotency key before sending any upload" {
+    let config=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+    let shared=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1",defaultHeaders:[QueryParam {name:"iDeMpOtEnCy-KeY",value:"fixture"}]}
+    let a=AgentFileSelection {destination:"/workspace/in/a",file:MediaFile {filename:"a",data:[1u8]}}
+    let conflict=AgentFileSelection {destination:"/workspace/in/a/b",file:MediaFile {filename:"b",data:[2u8]}}
+    let sibling=AgentFileSelection {destination:"/workspace/in/a-name",file:MediaFile {filename:"sibling",data:[3u8]}}
+    let different=AgentFileSelection {destination:"/workspace/in/other/b",file:MediaFile {filename:"b",data:[4u8]}}
+    ValidateAgentFileBatchDestinations(config,[a.destination.clone(),different.destination.clone()])?
+    ValidateAgentFileBatchDestinations(shared,[a.destination.clone()])?
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        assert try {let _=BetaAgentsEnvironmentsFilesPrepare(config,[a.clone(),sibling.clone(),conflict.clone()])?;false}
+               catch {AgentFileError.InvalidSelection=>true,other=>fail other}
+        assert try {let _=BetaAgentsEnvironmentsFilesPrepare(config,[conflict.clone(),sibling.clone(),a.clone()])?;false}
+               catch {AgentFileError.InvalidSelection=>true,other=>fail other}
+        assert try {let _=BetaAgentsEnvironmentsFilesPrepare(shared,[a.clone(),different.clone()])?;false}
+               catch {AgentFileError.InvalidSelection=>true,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

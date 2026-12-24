@@ -1,0 +1,62 @@
+namespace openai
+
+/// Retry only an explicitly observed recoverable socket close. The callback sees caller
+/// metadata, never an authorization header; version/deployment/origin stay protected.
+pub fn AzureConnection.ReconnectAdaptedRealtimeWithProvider(connection:AzureConnection,initial:AzureRealtimeOptions,closeCode:u16,reconnect:SocketReconnectOptions,adapter:SocketAdapterOptions,onReconnect:|SocketReconnectEvent|->SocketReconnectDecision)->AdaptedSocket
+    needs {AzureCredentialProvider,TrustedSocketTransport,std.sys.Clock,std.sys.Random}
+    fails {AdaptedReconnectError} {
+    if !IsRecoverableSocketClose(closeCode) {fail .NotRecoverable {code:closeCode}}
+    if reconnect.maxAttempts==0 {fail .Exhausted {attempts:0}}
+    try {CheckSocketAdapterOptions(adapter)?;let _=SocketReconnectDelay(reconnect,1,0u8)?}
+    catch {_=>fail AdaptedReconnectError.InvalidOptions}
+    let options=initial.clone()
+    for index in 0..reconnect.maxAttempts {
+        let attempt:u32=index+1
+        let random=std.sys.Random.bytes(1) ?? fail AdaptedReconnectError.RandomUnavailable
+        if random.len()!=1 {fail .RandomUnavailable}
+        let delay=try {SocketReconnectDelay(reconnect,attempt,random[0])?} catch {_=>fail AdaptedReconnectError.InvalidOptions}
+        match onReconnect(SocketReconnectEvent {
+            attempt,maxAttempts:reconnect.maxAttempts,delayMs:delay,closeCode,query:options.query.clone(),headers:options.headers.clone(),
+        }) {
+            .Abort=>fail AdaptedReconnectError.Aborted,
+            .Continue=>(),
+            .Replace {query,headers}=>{
+                if query is .Some(items) {options.query=items.clone()}
+                if headers is .Some(items) {options.headers=items.clone()}
+            },
+        }
+        let (url,headers)=try {PrepareAzureAdaptedDestination(connection,options,adapter)?}
+        catch {SocketAdapterError.InvalidOptions=>fail AdaptedReconnectError.InvalidOptions,_=>fail AdaptedReconnectError.InvalidUpgrade {error:.InvalidUpgrade}}
+        if delay>0 {std.sys.Clock.sleep(std.time.Duration {ns:delay.to_i64()*1000000i64})}
+        // Resolve just before the actual attempt: never reuse a previously issued token.
+        let upgrade=try {
+            let credential=AzureCredentialProvider.resolve(connection.origin)?
+            let handshake=AzureUpgrade(url,credential,headers)?
+            BuildSocketAdapterUpgrade(handshake.url,handshake.headers)?
+        } catch {_=>fail AdaptedReconnectError.InvalidUpgrade {error:.InvalidUpgrade}}
+        try {
+            let socket=OpenSocketAdapterUpgrade(upgrade,adapter)?
+            return move socket
+        } catch {
+            SocketAdapterError.TlsVerification=>fail AdaptedReconnectError.VerificationFailed,
+            SocketAdapterError.Transport|SocketAdapterError.Timeout=>if attempt==reconnect.maxAttempts {fail AdaptedReconnectError.Exhausted {attempts:attempt}},
+            other=>fail AdaptedReconnectError.InvalidUpgrade {error:other},
+        }
+    }
+    fail .Exhausted {attempts:reconnect.maxAttempts}
+}
+
+priv layer AzureFixedSocketPrincipal(expectedOrigin:str,credential:AzureCredential):AzureCredentialProvider {
+    fn resolve(origin:str)->AzureCredential fails {SdkError} {
+        if origin!=expectedOrigin {fail .InvalidConfig}
+        credential.clone()
+    }
+}
+pub fn AzureClient.ReconnectAdaptedRealtime(client:AzureClient,initial:AzureRealtimeOptions,closeCode:u16,reconnect:SocketReconnectOptions,adapter:SocketAdapterOptions,onReconnect:|SocketReconnectEvent|->SocketReconnectDecision)->AdaptedSocket
+    needs {TrustedSocketTransport,std.sys.Clock,std.sys.Random}
+    fails {AdaptedReconnectError} {
+    provide {AzureFixedSocketPrincipal(client.connection.origin,client.credential)} {
+        let socket=client.connection.ReconnectAdaptedRealtimeWithProvider(initial,closeCode,reconnect,adapter,onReconnect)?
+        return move socket
+    }
+}

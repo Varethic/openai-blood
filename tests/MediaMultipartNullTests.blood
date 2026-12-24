@@ -1,0 +1,34 @@
+namespace openai
+
+test "PinnedMultipartFlattenOmitsNullIncludingNestedArrayItemsButRetainsEmptyStringsAndFalse" {
+    let input=std.json.Value.parse(r#"{"absent":null,"empty":"","nested":{"absent":null,"empty":""},"items":[null,"",false,3],"last":true}"#)?
+    let parts=MediaFormFields<std.json.Value>(input)?
+    assert parts.len()==6
+    let expected:Vec<MediaPart>=[.Field {name:"empty",value:""},.Field {name:"nested[empty]",value:""},.Field {name:"items[]",value:""},.Field {name:"items[]",value:"false"},.Field {name:"items[]",value:"3"},.Field {name:"last",value:"true"}]
+    let actual=EncodeMediaMultipart(parts)?
+    let canonical=EncodeMediaMultipart(expected)?
+    assert actual.data==canonical.data && actual.contentType==canonical.contentType
+    assert !MediaContainsBytes(actual.data,"absent")
+}
+test "PinnedMultipartNullOverrideRemovesOldFormFieldWithoutReplacingItWithEmptyAndKeepsFile" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let file=MediaFile {filename:"sample.wav",data:[0,255,1],contentType:"audio/wav"}
+    let plan=PrepareCreateTranscription(file,TranscriptionRequest {model:"fixture",language:.Some("en")})?
+    let opts=MediaCallOptions {extraBody:.Some(std.json.Value.parse(r#"{"language":null,"prompt":"","future":{"drop":null,"keep":false}}"#)?)}
+    let response=BuildMediaCall(cfg,plan,opts)?
+    let .Bytes {data}=response.body else {assert false;return}
+    assert MediaContainsBytes(data,"filename=\"sample.wav\"") && MediaContainsBytes(data,"name=\"prompt\"\r\n\r\n\r\n")
+    assert MediaContainsBytes(data,"name=\"future[keep]\"\r\n\r\nfalse")
+    assert !MediaContainsBytes(data,"name=\"language\"") && !MediaContainsBytes(data,"future[drop]")
+    let original=PrepareMediaRequest<std.json.Value>(plan,opts)?
+    assert EqualMediaBody(original.body,response.body)
+}
+test "PinnedMultipartNullOmissionDoesNotDropExplicitJsonNull" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let opts=MediaCallOptions {extraBody:.Some(std.json.Value.parse(r#"{"background":null,"future":null}"#)?)}
+    let plan=PrepareGenerateImages(ImageGenerationRequest {prompt:"fixture",background:.Some("auto")})?
+    let built=BuildMediaCall(cfg,plan,opts)?
+    let .Json {data}=built.body else {assert false;return}
+    let body=std.json.Value.parse(data)?
+    assert body.get("background")?.is_null() && body.get("future")?.is_null()
+}

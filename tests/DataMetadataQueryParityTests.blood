@@ -1,0 +1,116 @@
+namespace dataquery
+
+priv fn MetaConfig() -> openai.SdkConfig {
+    openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1",defaultQuery:[
+        openai.QueryParam {name:"metadata[old]",value:"stale"},
+        openai.QueryParam {name:"metadata.sibling",value:"stale"},
+        openai.QueryParam {name:"metadata",value:"invalid-root"},
+        openai.QueryParam {name:"after",value:"cursor"},
+    ]}
+}
+
+priv fn MetaMap() -> Map<str,str> {
+    let values:Map<str,str>=Map.new()
+    values.insert("new","a b")
+    values
+}
+
+priv fn MetaStub() -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"data":[],"has_more":false}"#))
+}
+
+test "TypedMetadataNullEmptyAndReplacementClearAllInheritedRootMembers" {
+    let cfg=MetaConfig()
+    let catalog=openai.LoadPinnedDataContracts()?
+    let strict=openai.DataContractOptions {rejectUnknownFields:true}
+    let nil=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {limit:.Some(5),metadata:.Null})?
+    let empty=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {limit:.Some(5),metadata:.Value(Map.new())})?
+    let replacement=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {limit:.Some(5),metadata:.Value(MetaMap())})?
+    let missing=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {limit:.Some(5)})?
+    provide {http.Client.Stub(MetaStub())} {
+        let rejected:Option<openai.DataModelRecord<openai.DataExactClientFineTuningJobsListPage>>=try missing.SendVerifiedRecord(cfg,catalog,strict)
+        assert rejected is .None
+        assert http.ClientStubCtrl.request_count()==0
+        let _=nil.SendVerifiedRecord(cfg,catalog,strict)?
+        let _=empty.SendVerifiedRecord(cfg,catalog,strict)?
+        let _=replacement.SendVerifiedRecord(cfg,catalog,strict)?
+        let _=openai.ExactListFineTuningJobs(cfg,openai.DataExactJobListParams {metadata:.Null})?
+        let got=http.ClientStubCtrl.requests()
+        assert got.len()==4
+        assert got[0].url=="https://example.test/v1/fine_tuning/jobs?after=cursor&limit=5"
+        assert got[1].url==got[0].url
+        assert got[2].url=="https://example.test/v1/fine_tuning/jobs?after=cursor&limit=5&metadata%5Bnew%5D=a%20b"
+        assert got[3].url=="https://example.test/v1/fine_tuning/jobs?after=cursor"
+        assert cfg.defaultQuery.len()==4 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "LegacyFineTuningMetadataMapReplacesRootAndLegacyOmissionInherits" {
+    let cfg=MetaConfig()
+    let empty:Map<str,str>=Map.new()
+    provide {http.Client.Stub(MetaStub())} {
+        let _=openai.ListFineTuningJobs(cfg,openai.ListFineTuningJobsQuery {metadata:.Some(move empty)})?
+        let _=openai.ListFineTuningJobs(cfg,openai.ListFineTuningJobsQuery {metadata:.Some(MetaMap())})?
+        let _=openai.ListFineTuningJobs(cfg,openai.ListFineTuningJobsQuery {})?
+        let got=http.ClientStubCtrl.requests()
+        assert got.len()==3
+        assert got[0].url=="https://example.test/v1/fine_tuning/jobs?after=cursor"
+        assert got[1].url=="https://example.test/v1/fine_tuning/jobs?after=cursor&metadata%5Bnew%5D=a%20b"
+        assert got[2].url=="https://example.test/v1/fine_tuning/jobs?metadata%5Bold%5D=stale&metadata.sibling=stale&metadata=invalid-root&after=cursor"
+    }
+}
+
+test "MetadataRootReplacementSurvivesPreparedOptionsRawAndOpen" {
+    let cfg=MetaConfig()
+    let op=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {metadata:.Null})?
+    let updated=op.WithOptions(openai.DataRequestOptions {query:[openai.QueryParam {name:"limit",value:"7"}]})?
+    let expected="https://example.test/v1/fine_tuning/jobs?after=cursor&limit=7"
+    provide {http.Client.Stub(MetaStub())} {
+        let raw=updated.SendRaw(cfg)?
+        assert raw.response.status==200
+        let _=updated.AsPrepared().Send(cfg)?
+        let opened=updated.Open(cfg)?
+        let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+        assert status==200
+        http.Client.close_body_quiet(move handle)
+        let got=http.ClientStubCtrl.requests()
+        assert got.len()==3 && got[0].url==expected && got[1].url==expected && got[2].url==expected
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactFineTuningCursorContinuationRetainsTypedMetadataRootReplacement" {
+    let cfg=MetaConfig()
+    let catalog=openai.LoadPinnedDataContracts()?
+    let pager=openai.PaginateExactFineTuningJobs(openai.DataExactJobListParams {metadata:.Null,limit:.Some(5)})?
+    let first=r#"{"data":[{"created_at":1,"hyperparameters":{},"id":"next","model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":[],"seed":1,"status":"validating_files","training_file":"fixture"}],"has_more":true}"#
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/fine_tuning/jobs?after=cursor&limit=5"},200,first))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/fine_tuning/jobs?limit=5&after=next"},200,r#"{"data":[],"has_more":false}"#))
+    provide {http.Client.Stub(move stub)} {
+        let .Some(page)=pager.NextPage(cfg,catalog)? else {assert false;return}
+        assert page.model.data[0].id=="next"
+        let .Some(second)=pager.NextPage(cfg,catalog)? else {assert false;return}
+        assert second.model.data.is_empty()
+        assert pager.NextPage(cfg,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "VerifiedPreparedNativeTypedNullPermitsDeliberateRawOverride" {
+    let cfg=MetaConfig()
+    let catalog=openai.LoadPinnedDataContracts()?
+    let base=openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {metadata:.Null})?.PrepareVerified(openai.DataVerificationOptions {contract:openai.DataContractOptions {rejectUnknownFields:true}})
+    let explicit=base.WithOptions(openai.RequestOptions {query:[openai.QueryParam {name:"metadata",value:"null"}]})?
+    let replacement=explicit.WithStructuredQuery(std.json.decode<std.json.Value>(r#"{"metadata":{"new":"a b"}}"#)?)?
+    provide {http.Client.Stub(MetaStub())} {
+        let _=base.Send(cfg,catalog)?
+        let _=explicit.Send(cfg,catalog)?
+        let _=replacement.Send(cfg,catalog)?
+        let got=http.ClientStubCtrl.requests()
+        assert got.len()==3
+        assert got[0].url=="https://example.test/v1/fine_tuning/jobs?after=cursor"
+        assert got[1].url=="https://example.test/v1/fine_tuning/jobs?after=cursor&metadata=null"
+        assert got[2].url=="https://example.test/v1/fine_tuning/jobs?after=cursor&metadata%5Bnew%5D=a%20b"
+    }
+}

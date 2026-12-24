@@ -19,6 +19,8 @@ def Snake(value):
 def QueryPairs(inputValue):
     pairs=[]
     for name,value in sorted(inputValue.items()):
+        if value is None:
+            continue
         if name=="metadata" and isinstance(value,dict):
             pairs.extend((f"metadata[{key}]",text)for key,text in sorted(value.items()))
         elif isinstance(value,str):
@@ -108,6 +110,10 @@ def Render(root):
         directName="Exact"+suffix
         args=", ".join(signature)
         transport=f'    NewDataOperation<{responseType}>(http.Method.{verb},path,{query},{requestBody},{headers},"{operation}")?'
+        if operation=="client.fine_tuning.jobs.list":
+            if not requestRule or "metadata" not in fields or not gen.Nullable(fields["metadata"][1]):
+                raise ValueError("Pinned fine-tuning metadata query shape changed")
+            transport=transport.replace("    NewDataOperation","    let op = NewDataOperation",1)+'\n    if !(input.metadata is .Missing) { op.replaceQueryRoots = ["metadata"] }\n    op'
         source.append(f"pub fn {newName}({args}) -> DataOperation<{responseType}> fails {{SdkError}} {{\n"
                       +"\n".join(segmentLines+[f'    let path:str = "{path}"']+extra+[transport])+"\n}\n")
         directArgs="config:SdkConfig"+(", "+args if args else "")

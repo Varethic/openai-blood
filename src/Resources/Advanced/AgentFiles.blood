@@ -33,14 +33,35 @@ pub fn ValidateAgentFileDestination(path: str) fails { AgentFileError } {
     for i in 0..path.len() { if path.byte(i) < 32 || path.byte(i) == 127 { fail .InvalidSelection } }
 }
 
+// Validate the complete upload batch before issuing any request. In particular,
+// one file cannot also be a parent directory of another, and the source helper
+// forbids one shared Idempotency-Key across multiple file uploads.
+pub fn ValidateAgentFileBatchDestinations(config: SdkConfig,destinations: Vec<str>) fails { AgentFileError } {
+    if destinations.len()>1 {
+        for header in config.defaultHeaders {
+            if std.text.ascii_lower_str(header.name)=="idempotency-key" { fail .InvalidSelection }
+        }
+    }
+    let seen:Set<str>=Set.new()
+    for path in destinations {
+        ValidateAgentFileDestination(path)?
+        if !seen.insert(path.clone()) { fail .InvalidSelection }
+    }
+    for path in destinations {
+        let parts=path.split("/")
+        let parent="/workspace"
+        for i in 2..parts.len()-1 {
+            parent.push("/")
+            parent.push(parts[i])
+            if seen.contains(parent) { fail AgentFileError.InvalidSelection }
+        }
+    }
+}
 pub fn BetaAgentsEnvironmentsFilesPrepare(config: SdkConfig, selections: Vec<AgentFileSelection>) -> PreparedAgentFiles
     needs { http.Client } fails { AgentFileError } {
-    let seen: Map<str, bool> = Map.new()
-    for selected in selections {
-        ValidateAgentFileDestination(selected.destination)?
-        if seen.contains(selected.destination) { fail .InvalidSelection }
-        seen.insert(selected.destination.clone(), true)
-    }
+    let destinations:Vec<str>=[]
+    for selected in selections {destinations.push(selected.destination.clone())}
+    ValidateAgentFileBatchDestinations(config,destinations)?
     let result = PreparedAgentFiles {}
     for selected in selections {
         let upload = try { CreateFile(config, selected.file.clone(), "user_data")? }

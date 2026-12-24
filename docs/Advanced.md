@@ -149,14 +149,30 @@ returned file IDs for cleanup. On partial upload failure the error contains
 already prepared IDs. The caller must wire filesystem and native OS services;
 ordinary SDK consumers do not need them.
 
-Patterns support literal components, `*`, `?` (one Unicode scalar) and `**`
-(recursive components). No absolute includes, dot/traversal components,
-bracket classes, hidden entries, or common credential files. Selection
+Patterns support literal components, `*`, `?` (one Unicode scalar), `**`
+(recursive components), and POSIX bracket classes such as `[a-z]`, `[!ab]`
+and `[[]` (a literal left bracket). Reversed ranges are rejected rather
+than allowing an ambiguous malformed class to broaden file selection.
+No absolute includes, dot/traversal
+components, hidden entries, or common credential files. Selection
 never crosses filesystem devices or reads symlinks, hardlinks or special files.
 Directory/file/total-byte, recursion and entry limits fail closed. Matches are
 deduplicated in lexical traversal order, independent of include order. Common
 secret names are filtered, not a guarantee that arbitrary files contain no
 secrets. Preview and review the selection before authorizing any upload.
+For explicit source-path mappings, `SelectAgentLocalFiles` snapshots the
+caller-named absolute POSIX paths without interpreting them as globs.
+`BetaAgentsEnvironmentsFilesPreparePaths` uploads the full checked snapshot
+and `BetaAgentsEnvironmentsFilesUploadPath` uploads and stages a single file.
+These path helpers reject symlink ancestors and leaves, hidden/credential
+leaf names, known credential and repository metadata ancestors, hardlinks
+and special files, and enforce per-file and aggregate limits. Benign hidden
+storage ancestors are allowed only because the full source path is explicit;
+nothing is discovered below them. They intentionally do not follow system path aliases that may be
+symlinks. Use the explicit bytes APIs for other platforms or an already
+approved application-owned source. All upload batches reject duplicate
+and parent/child destination conflicts and one shared Idempotency-Key
+across multiple file uploads before any request.
 The Linux descriptor tests can run outside the SDK, without API credentials:
 
 ```console

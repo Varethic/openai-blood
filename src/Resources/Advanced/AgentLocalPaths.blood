@@ -1,0 +1,86 @@
+namespace openai
+
+// Caller-declared explicit file paths, not a filesystem search or implicit upload.
+pub struct AgentLocalPathSelection { pub destination: str, pub sourcePath: str }
+
+priv fn AgentLocalPrivateAncestor(name:str) -> bool {
+    let value=std.text.ascii_lower_str(name)
+    if !value.starts_with(".") {return AgentPrivateName(value)}
+    // The full path is explicit, so a benign hidden storage ancestor (for
+    // example a platform-created temporary directory) need not be excluded.
+    // Known credential/configuration and repository metadata trees still are.
+    value==".ssh" || value==".aws" || value==".azure" || value==".kube" || value==".gnupg" ||
+    value==".git" || value==".env" || value==".secrets" || value==".credentials" ||
+    value==".codex" || value==".config" || value==".password-store" || value==".docker" ||
+    value==".managed-agents" || value.starts_with(".managed-agents-")
+}
+priv fn AgentLocalPathComponents(path: str) -> Vec<str> fails { AgentDirectoryError } {
+    if !path.starts_with("/") || path.len()>4096 { fail .InvalidSelection }
+    let parts=path.split("/")
+    if parts.len()<2 || parts.len()>65 { fail .InvalidSelection }
+    for i in 1..parts.len() {
+        if !SafeAgentPart(parts[i]) {fail AgentDirectoryError.InvalidSelection}
+        let privateName=if i==parts.len()-1 {AgentPrivateName(parts[i])} else {AgentLocalPrivateAncestor(parts[i])}
+        if privateName {fail AgentDirectoryError.InvalidSelection}
+    }
+    parts
+}
+
+// Traverse only the explicitly named components using pinned directory descriptors.
+// Unlike the general source Python path helper, this rejects symlink ancestors as
+// well as leaves and excludes common secret names. No globs are interpreted here.
+priv fn AgentLocalSnapshot(dir: std.os.DirFd,parts: Vec<str>,at:u64,maxBytes:u64) -> MediaFile
+    needs {std.os.Libc,std.sys.Fs} fails {AgentDirectoryError} {
+    let name=parts[at]
+    let captured=dir.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW) ?? fail AgentDirectoryError.LocalIo
+    if at==parts.len()-1 {
+        let data=AgentReadPinned(dir,name,captured,maxBytes)?
+        MediaFile {filename:name.clone(),data:move data,contentType:InferMediaContentType(name)}
+    } else {
+        let meta=std.sys.stat_meta(captured)
+        if meta.kind!=.Dir || meta.file_id() is .None { fail .UnsafeEntry }
+        let child=dir.open_dir_at_nofollow(name) ?? fail AgentDirectoryError.UnsafeEntry
+        defer std.os.DirFd.close_quiet(move child)
+        let pinned=std.sys.stat_meta(child.fstatat(".",std.os.AT_SYMLINK_NOFOLLOW) ?? fail AgentDirectoryError.LocalIo)
+        if pinned.file_id()!=meta.file_id() { fail .ChangedDuringRead }
+        AgentLocalSnapshot(child,parts,at+1,maxBytes)?
+    }
+}
+
+pub fn SelectAgentLocalFiles(config: SdkConfig,selections: Vec<AgentLocalPathSelection>,limits:AgentDirectoryLimits=AgentDirectoryLimits {})
+    -> Vec<AgentFileSelection> needs {std.os.Libc,std.sys.Fs} fails {AgentDirectoryError} {
+    AgentValidateDirectoryLimits(limits)?
+    if selections.len()>limits.maxFiles { fail .LimitExceeded }
+    let destinations:Vec<str>=[]
+    let sources:Vec<Vec<str>>=[]
+    for item in selections {
+        destinations.push(item.destination.clone())
+        sources.push(AgentLocalPathComponents(item.sourcePath)?)
+    }
+    try { ValidateAgentFileBatchDestinations(config,destinations)? } catch { _ => fail AgentDirectoryError.InvalidSelection }
+    if selections.is_empty() { return [] }
+    let root=std.os.DirFd.open_dir_nofollow("/") ?? fail AgentDirectoryError.LocalIo
+    defer std.os.DirFd.close_quiet(move root)
+    let total:u64=0
+    let result:Vec<AgentFileSelection>=[]
+    for i in 0..selections.len() {
+        let file=AgentLocalSnapshot(root,sources[i],1,std.num.min<u64>(limits.maxFileBytes,limits.maxTotalBytes-total))?
+        total+=file.data.len()
+        result.push(AgentFileSelection {destination:selections[i].destination.clone(),file:move file})
+    }
+    result
+}
+
+pub fn BetaAgentsEnvironmentsFilesPreparePaths(config:SdkConfig,selections:Vec<AgentLocalPathSelection>,limits:AgentDirectoryLimits=AgentDirectoryLimits {})
+    -> PreparedAgentFiles needs {std.os.Libc,std.sys.Fs,http.Client} fails {AgentDirectoryError} {
+    let selected=SelectAgentLocalFiles(config,selections,limits)?
+    try {BetaAgentsEnvironmentsFilesPrepare(config,selected)?} catch {e=>fail AgentDirectoryError.Upload {error:e}}
+}
+
+pub fn BetaAgentsEnvironmentsFilesUploadPath(config:SdkConfig,environmentId:str,selection:AgentLocalPathSelection,limits:AgentDirectoryLimits=AgentDirectoryLimits {})
+    -> StagedAgentFile needs {std.os.Libc,std.sys.Fs,http.Client} fails {AgentDirectoryError} {
+    let _=EncodePathSegment(environmentId) ?? fail AgentDirectoryError.InvalidSelection
+    let files=SelectAgentLocalFiles(config,[selection.clone()],limits)?
+    if files.len()!=1 {fail .InvalidSelection}
+    try {BetaAgentsEnvironmentsFilesUpload(config,environmentId,files[0])?} catch {e=>fail AgentDirectoryError.Upload {error:e}}
+}

@@ -219,8 +219,10 @@ priv fn NormalizeTypedEmbedding(value: EmbeddingResponse) -> EmbeddingResponse f
     let data: Vec<Embedding> = []
     if value.data.is_empty() { fail .InvalidResponse }
     for item in value.data {
+        // The implicit post-parser preserves valid empty numeric/base64 elements.
+        let values:Vec<f64>=if IsEmptyEmbeddingWire(item.embedding) {[]} else {item.embedding.GetFloats()?}
         data.push(Embedding {
-            embedding: .Floats { values: item.embedding.GetFloats()? },
+            embedding: .Floats { values },
             index:item.index, objectType:item.objectType.clone(),
         })
     }

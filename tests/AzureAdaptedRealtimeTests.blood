@@ -1,0 +1,198 @@
+namespace openai
+
+priv struct AzureSocketTraceState {
+    pub opens:u64=0
+    pub closes:u64=0
+    pub aborts:u64=0
+    pub generation:u32=0
+    pub active:bool=false
+    pub urls:Vec<str>=[]
+    pub headers:Vec<(str,str)>=[]
+    pub frames:Vec<http.WsMessage>=[]
+    pub receiveAt:u64=0
+    pub resolved:u64=0
+}
+priv shareable service AzureSocketTrace {
+    fn snapshot()->AzureSocketTraceState;
+}
+priv layer AzureSocketTransportFixture(failures:Vec<SocketAdapterError>):TrustedSocketTransport,AzureCredentialProvider,AzureSocketTrace {
+    let mint:SocketAdapterMint=SocketAdapterMint.New()
+    let state:std.sync.Shared<std.sync.Mutex<AzureSocketTraceState>>=std.sync.Shared.new_mutex<AzureSocketTraceState>(AzureSocketTraceState {})
+    fn resolve(origin:str)->AzureCredential fails {SdkError} {
+        if origin!="https://example.openai.azure.com" {fail .InvalidConfig}
+        let n=state.with_mutex(|mut st:AzureSocketTraceState|->u64 {st.resolved+=1;st.resolved})
+        .Entra {token:"fixture-token-$n"}
+    }
+    fn Open(plan:SocketAdapterUpgrade,options:SocketAdapterOptions)->SocketAdapterHandle fails {SocketAdapterError} {
+        let generation=std.sync.Shared.with_mutex<AzureSocketTraceState,Result<u32,SocketAdapterError>>(state,|mut st:AzureSocketTraceState|->Result<u32,SocketAdapterError> {
+            st.opens+=1
+            st.urls.push(plan.Url())
+            st.headers=plan.Headers()
+            if st.opens<=failures.len() {return .Err(failures[st.opens-1])}
+            if st.active || options.connectTimeoutMs==0 {return .Err(.InvalidHandle)}
+            st.generation+=1
+            st.active=true
+            .Ok(st.generation)
+        })?
+        SocketAdapterHandle.Mint(mint,0,generation)
+    }
+    fn Send(mut handle:SocketAdapterHandle,frame:http.WsMessage,deadline:u64)->SocketWriteDisposition fails {SocketAdapterError} {
+        let (slot,generation)=SocketAdapterHandle.Parts(mint,handle) ?? fail SocketAdapterError.InvalidHandle
+        std.sync.Shared.with_mutex<AzureSocketTraceState,Result<SocketWriteDisposition,SocketAdapterError>>(state,|mut st:AzureSocketTraceState|->Result<SocketWriteDisposition,SocketAdapterError> {
+            if slot!=0 || !st.active || generation!=st.generation || deadline==0 {return .Err(.InvalidHandle)}
+            st.frames.push(frame.clone())
+            .Ok(.Written)
+        })?
+    }
+    fn Receive(mut handle:SocketAdapterHandle,deadline:u64)->SocketRead fails {SocketAdapterError} {
+        let (slot,generation)=SocketAdapterHandle.Parts(mint,handle) ?? fail SocketAdapterError.InvalidHandle
+        std.sync.Shared.with_mutex<AzureSocketTraceState,Result<SocketRead,SocketAdapterError>>(state,|mut st:AzureSocketTraceState|->Result<SocketRead,SocketAdapterError> {
+            if slot!=0 || !st.active || generation!=st.generation || deadline==0 {return .Err(.InvalidHandle)}
+            st.receiveAt+=1
+            if st.receiveAt==1 {return .Ok(.Message {data:.Text(r#"{"type":"session.created","session":{"id":"fixture"}}"#)})}
+            .Ok(.Closed {code:1000,reason:"fixture done"})
+        })?
+    }
+    fn Close(move handle:SocketAdapterHandle,code:u16,reason:str,timeoutMs:u64) fails {SocketAdapterError} {
+        let (slot,generation)=SocketAdapterHandle.Unpack(mint,move handle) ?? fail SocketAdapterError.InvalidHandle
+        std.sync.Shared.with_mutex<AzureSocketTraceState,Result<(),SocketAdapterError>>(state,|mut st:AzureSocketTraceState|->Result<(),SocketAdapterError> {
+            if slot!=0 || !st.active || generation!=st.generation || code<1000 || reason.len()>123 || timeoutMs>60000 {return .Err(.InvalidHandle)}
+            st.active=false
+            st.closes+=1
+            .Ok(())
+        })?
+    }
+    fn Abort(move handle:SocketAdapterHandle) {
+        if SocketAdapterHandle.Unpack(mint,move handle) is .Some((slot,generation)) {
+            state.with_mutex(|mut st:AzureSocketTraceState| {if slot==0 && st.active && generation==st.generation {st.active=false;st.aborts+=1}})
+        }
+    }
+    fn snapshot()->AzureSocketTraceState {state.with_mutex(|mut st:AzureSocketTraceState|->AzureSocketTraceState {st.clone()})}
+}
+priv fn AdaptedAzureSettings()->AzureSettings {
+    AzureSettings {
+        location:.Resource {endpoint:"https://example.openai.azure.com",deployment:.Some("pinned deploy")},
+        apiVersion:"preview",
+        defaults:AzureDefaults {defaultQuery:[QueryParam {name:"locale",value:"en"}],defaultHeaders:[QueryParam {name:"X-Client-Request-Id",value:"fixture"}]},
+    }
+}
+test "AzureAdaptedRealtimeStaticKeyUsesExactOriginVersionDeploymentAndFrameLifecycle" {
+    let client=NewAzureClient(AdaptedAzureSettings(),.ApiKey {value:"fixture-key"})?
+    let options=AzureRealtimeOptions {model:"ignored",query:[QueryParam {name:"locale",value:"th"}],headers:[QueryParam {name:"X-Client-Request-Id",value:"explicit"}]}
+    provide {AzureSocketTransportFixture([])} {
+        {
+            let socket=client.ConnectAdaptedRealtime(options)?
+            defer socket.Close() ?? ()
+            let opened=AzureSocketTrace.snapshot()
+            assert opened.opens==1 && opened.resolved==0 && opened.active
+            assert opened.urls==["wss://example.openai.azure.com/openai/realtime?locale=th&api-version=preview&deployment=pinned%20deploy"]
+            assert opened.headers.contains(("api-key","fixture-key"))
+            let found=false
+            for (name,value) in opened.headers {let key=std.text.ascii_lower_str(name);assert key!="authorization";if key=="x-client-request-id" {found=value=="explicit"}}
+            assert found
+            let event=std.json.Value.parse(r#"{"type":"session.update","session":{}}"#)?
+            assert socket.SendEvent(event,1000)?==.Written
+            assert socket.ReceiveEvent(1000)? is .Event {data} && data.get("type")? is .Str {value:"session.created"}
+            assert socket.ReceiveEvent(1000)? is .Closed {code:1000,..}
+            assert socket.State()==.Closed
+        }
+        let finished=AzureSocketTrace.snapshot()
+        assert !finished.active && finished.closes==1 && finished.frames.len()==1
+    }
+}
+test "AzureAdaptedRealtimeRotatingProviderUsesExactlyOneEntraPrincipalPerConnection" {
+    let connection=ResolveAzure(AdaptedAzureSettings())?
+    provide {AzureSocketTransportFixture([])} {
+        {
+            let socket=connection.ConnectAdaptedRealtimeWithProvider(AzureRealtimeOptions {model:"ignored"})?
+            defer socket.Abort()
+            let trace=AzureSocketTrace.snapshot()
+            assert trace.resolved==1 && trace.opens==1 && trace.headers.contains(("Authorization","Bearer fixture-token-1"))
+            for (key,_) in trace.headers {assert std.text.ascii_lower_str(key)!="api-key"}
+        }
+        {
+            let socket=connection.ConnectAdaptedRealtimeWithProvider(AzureRealtimeOptions {model:"ignored"})?
+            defer socket.Abort()
+            let trace=AzureSocketTrace.snapshot()
+            assert trace.resolved==2 && trace.opens==2 && trace.headers.contains(("Authorization","Bearer fixture-token-2"))
+        }
+        let final=AzureSocketTrace.snapshot()
+        assert !final.active && final.aborts==2
+    }
+}
+test "AzureAdaptedRealtimeInvalidDestinationsAndOptionsNeverConsultIssuerOrTransport" {
+    let connection=ResolveAzure(AdaptedAzureSettings())?
+    provide {AzureSocketTransportFixture([])} {
+        let cross=AzureRealtimeOptions {model:"ignored",websocketBaseUrl:.Some("wss://other.example/openai")}
+        assert try {let socket=connection.ConnectAdaptedRealtimeWithProvider(cross)?;socket.Abort();false}
+               catch {SdkError.InvalidConfig|SdkError.InvalidRequest=>true,other=>fail other}
+        let invalid=AzureRealtimeOptions {model:"ignored",headers:[QueryParam {name:"Authorization",value:"fixture"}]}
+        assert try {let socket=connection.ConnectAdaptedRealtimeWithProvider(invalid)?;socket.Abort();false}
+               catch {SdkError.InvalidConfig|SdkError.InvalidRequest=>true,other=>fail other}
+        assert try {let socket=connection.ConnectAdaptedRealtimeWithProvider(AzureRealtimeOptions {model:"ignored"},SocketAdapterOptions {maxSendBytes:0})?;socket.Abort();false}
+               catch {SocketAdapterError.InvalidOptions=>true,other=>fail other}
+        let private=ResolveAzure(AzureSettings {location:.BaseUrl {url:"https://127.0.0.1/openai"},apiVersion:"preview",trustedCustomOrigin:.Some("https://127.0.0.1")})?
+        assert try {let socket=private.ConnectAdaptedRealtimeWithProvider(AzureRealtimeOptions {model:"ignored"})?;socket.Abort();false}
+               catch {SocketAdapterError.InvalidUpgrade=>true,other=>fail other}
+        let trace=AzureSocketTrace.snapshot()
+        assert trace.resolved==0 && trace.opens==0 && !trace.active
+    }
+}
+test "AzureAdaptedRealtimeTLSVerificationFailureDoesNotRetryOrUseAnotherCredential" {
+    let connection=ResolveAzure(AdaptedAzureSettings())?
+    provide {AzureSocketTransportFixture([.TlsVerification])} {
+        assert try {let socket=connection.ConnectAdaptedRealtimeWithProvider(AzureRealtimeOptions {model:"ignored"})?;socket.Abort();false}
+               catch {SocketAdapterError.TlsVerification=>true,other=>fail other}
+        let trace=AzureSocketTrace.snapshot()
+        assert trace.resolved==1 && trace.opens==1 && !trace.active && trace.frames.is_empty()
+    }
+}
+
+test "AzureAdaptedRealtimeReconnectResolvesFreshPrincipalAndReplacesOnlySafeMetadata" {
+    let conn=ResolveAzure(AdaptedAzureSettings())?
+    provide {AzureSocketTransportFixture([.Transport,.Timeout]),std.sim.SimTapeStore,std.sim.SimClockStore,std.sim.SimClock,std.sim.SimRandom} {
+        let policy=SocketReconnectOptions {maxAttempts:3,initialDelayMs:0,maxDelayMs:0}
+        {
+            let socket=conn.ReconnectAdaptedRealtimeWithProvider(AzureRealtimeOptions {model:"ignored"},1012,policy,SocketAdapterOptions {},|event:SocketReconnectEvent|->SocketReconnectDecision {
+                if event.attempt==2 {.Replace {query:.Some([QueryParam {name:"locale",value:"th"},QueryParam {name:"deployment",value:"ignored-override"}]),headers:.Some([QueryParam {name:"X-Client-Request-Id",value:"retry"}])}} else {.Continue}
+            })?
+            defer socket.Abort()
+            let trace=AzureSocketTrace.snapshot()
+            assert trace.opens==3 && trace.resolved==3 && trace.urls.len()==3
+            assert trace.urls[0].contains("locale=en") && trace.urls[1].contains("locale=th") && trace.urls[2]==trace.urls[1]
+            assert trace.urls[2].ends_with("deployment=pinned%20deploy") && trace.headers.contains(("Authorization","Bearer fixture-token-3"))
+            assert trace.frames.is_empty()
+        }
+        assert AzureSocketTrace.snapshot().aborts==1 && !AzureSocketTrace.snapshot().active
+    }
+}
+test "AzureAdaptedRealtimeReconnectAbortsUnsafeOrNormalCloseBeforeCredentialAndDoesNotRetryTLSFailure" {
+    let conn=ResolveAzure(AdaptedAzureSettings())?
+    let policy=SocketReconnectOptions {maxAttempts:3,initialDelayMs:0,maxDelayMs:0}
+    let options=AzureRealtimeOptions {model:"ignored"}
+    provide {AzureSocketTransportFixture([.TlsVerification]),std.sim.SimTapeStore,std.sim.SimClockStore,std.sim.SimClock,std.sim.SimRandom} {
+        assert try {let socket=conn.ReconnectAdaptedRealtimeWithProvider(options,1000,policy,SocketAdapterOptions {},|_|.Continue)?;socket.Abort();false}
+               catch {AdaptedReconnectError.NotRecoverable {code:1000}=>true,other=>fail other}
+        assert try {let socket=conn.ReconnectAdaptedRealtimeWithProvider(options,1012,policy,SocketAdapterOptions {},|_|.Abort)?;socket.Abort();false}
+               catch {AdaptedReconnectError.Aborted=>true,other=>fail other}
+        assert try {let socket=conn.ReconnectAdaptedRealtimeWithProvider(options,1012,policy,SocketAdapterOptions {},|_|.Replace {query:.Some([QueryParam {name:"token",value:"bad"}]),headers:.None})?;socket.Abort();false}
+               catch {AdaptedReconnectError.InvalidUpgrade {..}=>true,other=>fail other}
+        assert AzureSocketTrace.snapshot().opens==0 && AzureSocketTrace.snapshot().resolved==0
+        assert try {let socket=conn.ReconnectAdaptedRealtimeWithProvider(options,1012,policy,SocketAdapterOptions {},|_|.Continue)?;socket.Abort();false}
+               catch {AdaptedReconnectError.VerificationFailed=>true,other=>fail other}
+        assert AzureSocketTrace.snapshot().opens==1 && AzureSocketTrace.snapshot().resolved==1
+    }
+}
+test "AzureAdaptedRealtimeStaticReconnectSelectsSameExplicitPrincipalWithoutExternalIssuer" {
+    let client=NewAzureClient(AdaptedAzureSettings(),.ApiKey {value:"fixture-static"})?
+    let policy=SocketReconnectOptions {maxAttempts:2,initialDelayMs:0,maxDelayMs:0}
+    provide {AzureSocketTransportFixture([.Transport]),std.sim.SimTapeStore,std.sim.SimClockStore,std.sim.SimClock,std.sim.SimRandom} {
+        {
+            let socket=client.ReconnectAdaptedRealtime(AzureRealtimeOptions {model:"ignored"},1012,policy,SocketAdapterOptions {},|_|.Continue)?
+            defer socket.Abort()
+            let trace=AzureSocketTrace.snapshot()
+            assert trace.opens==2 && trace.resolved==0 && trace.headers.contains(("api-key","fixture-static")) && trace.frames.is_empty()
+        }
+        assert AzureSocketTrace.snapshot().aborts==1
+    }
+}

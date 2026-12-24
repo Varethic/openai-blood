@@ -1,0 +1,14 @@
+namespace openai
+
+/// Return an exact source-declared webhook variant only after validating and authenticating its original UTF-8 bytes.
+pub fn WebhooksUnwrapTypedBytesAt(payload: [u8], headers: WebhookHeaders, secret: str, now: u64, tolerance: u64 = 300) -> AdvWebhooksUnwrapWebhookEventKind fails { WebhookError } {
+    WebhooksVerifySignatureBytesAt(payload, headers, secret, now, tolerance)?
+    let event = try { std.json.decode_bytes<AdvWebhooksUnwrapWebhookEvent>(payload)? } catch { _ => fail WebhookError.InvalidPayload }
+    try { event.Kind()? } catch { _ => fail WebhookError.InvalidPayload }
+}
+
+pub fn WebhooksUnwrapTypedBytes(payload: [u8], headers: WebhookHeaders, secret: str, tolerance: u64 = 300) -> AdvWebhooksUnwrapWebhookEventKind needs { std.sys.Clock } fails { WebhookError } {
+    let seconds = std.sys.Clock.wall().ns / 1_000_000_000i64
+    if seconds < 0 { fail .InvalidTimestamp }
+    WebhooksUnwrapTypedBytesAt(payload, headers, secret, seconds.to_u64(), tolerance)?
+}

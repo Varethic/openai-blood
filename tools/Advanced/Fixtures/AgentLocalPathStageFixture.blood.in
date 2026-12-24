@@ -1,0 +1,38 @@
+namespace fixture
+
+test "Agent directory explicit upload path stages snapshotted bytes and retains uploaded id on staging failure" {
+    provide {std.sys.SystemEnv,std.sys.SystemFs,std.os.Libc} {
+        let temp=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move temp)
+        let path="${temp.path()}/fixture.txt"
+        std.sys.Fs.write(path,[1u8,2u8,3u8])?
+        let selection=openai.AgentLocalPathSelection {destination:"/workspace/in/fixture.txt",sourcePath:path}
+        let config=openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+        let upload=r#"{"id":"file-fixture","object":"file","bytes":3,"created_at":1,"filename":"fixture.txt","purpose":"user_data","status":"processed"}"#
+        let staged=r#"{"environment_id":"env","object":"environment.file","path":"/workspace/in/fixture.txt","size_bytes":3}"#
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/files"},200,upload))
+            .with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/environments/env/files"},200,staged))
+        provide {http.Client.Stub(move routes)} {
+            let result=openai.BetaAgentsEnvironmentsFilesUploadPath(config,"env",selection)?
+            assert result.uploadedFileId=="file-fixture" && result.file.path==selection.destination && result.file.sizeBytes==3
+            assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+            let requests=http.ClientStubCtrl.requests()
+            let .Json {data}=requests[1].body else {fail openai.SdkError.InvalidRequest}
+            let wire=std.json.Value.parse(data)?
+            assert wire.get("file_id")?.encode()=="\"file-fixture\"" && wire.get("path")?.encode()=="\"/workspace/in/fixture.txt\""
+        }
+        let rejected=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/files"},200,upload))
+            .with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/environments/env/files"},409,"conflict"))
+        provide {http.Client.Stub(move rejected)} {
+            assert try {let _=openai.BetaAgentsEnvironmentsFilesUploadPath(config,"env",selection)?;false}
+                   catch {openai.AgentDirectoryError.Upload {error:openai.AgentFileError.StagingFailed {uploadedFileId,error}}=>uploadedFileId=="file-fixture" && error is openai.SdkError.HttpStatus {status:409},other=>fail other}
+            assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        }
+        let nonexistent=openai.AgentLocalPathSelection {destination:"/workspace/in/missing.txt",sourcePath:"${temp.path()}/missing.txt"}
+        provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+            assert try {let _=openai.BetaAgentsEnvironmentsFilesUploadPath(config,"",nonexistent)?;false}
+                   catch {openai.AgentDirectoryError.InvalidSelection=>true,other=>fail other}
+            assert http.ClientStubCtrl.request_count()==0
+        }
+    }
+}

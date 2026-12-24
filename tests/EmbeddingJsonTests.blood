@@ -38,19 +38,23 @@ test "EmbeddingStdJsonCodecRoundTripsTypedResponsesAndNestedOffsets" {
     assert nestedDecoded.response.data[1].embedding.GetFloats()? == [1.0,-2.0]
 }
 
-test "EmbeddingStdJsonCodecRejectsInvalidVectorsAndMarkers" {
+test "EmbeddingStdJsonCodecRejectsInvalidVectorsAndMarkersButAcceptsEmptyWireShapes" {
     let null = try std.json.decode<EmbeddingVector>("null")
     let malformed = try std.json.decode<EmbeddingVector>(r#""@@@""#)
     let wrongLength = try std.json.decode<EmbeddingVector>(r#""AA==""#)
     let infinity = try std.json.decode<EmbeddingVector>(r#""AACAfw==""#)
-    let empty = try std.json.decode<EmbeddingVector>("[]")
+    let empty = std.json.decode<EmbeddingVector>("[]")?
+    let emptyEncoded = std.json.decode<EmbeddingVector>(r#""""#)?
     let marker = try std.json.decode<EmbeddingResponse>(r#"{"object":"wrong","model":"test","data":[],"usage":{"prompt_tokens":1,"total_tokens":1}}"#)
     let item = try std.json.decode<EmbeddingResponse>(r#"{"object":"list","model":"test","data":[{"object":"wrong","index":0,"embedding":[1]}],"usage":{"prompt_tokens":1,"total_tokens":1}}"#)
     assert null is .Err(std.json.Bad { .. })
     assert malformed is .Err(std.json.Bad { .. })
     assert wrongLength is .Err(std.json.Bad { .. })
     assert infinity is .Err(std.json.Bad { .. })
-    assert empty is .Err(std.json.Bad { .. })
+    assert std.json.encode(empty) == "[]"
+    assert std.json.encode(emptyEncoded) == r#""""#
+    assert (try empty.GetFloats()) is .Err(SdkError.InvalidResponse)
+    assert (try emptyEncoded.GetFloats()) is .Err(SdkError.InvalidResponse)
     assert marker is .Err(std.json.Bad { .. })
     assert item is .Err(std.json.Bad { .. })
 }

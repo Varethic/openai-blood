@@ -1,0 +1,43 @@
+namespace openai
+
+priv fn CursorParityPage(itemId: str, lastId: str, more: bool) -> str {
+    let flag = if more { "true" } else { "false" }
+    "{\"object\":\"list\",\"data\":[{\"id\":\"$itemId\",\"type\":\"message\"}],\"first_id\":\"$itemId\",\"last_id\":\"$lastId\",\"has_more\":$flag}"
+}
+
+test "ResponseCursorParityStableAndBetaUseFinalItemNotPageLastId" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let first = CursorParityPage("item_actual", "page_marker", true)
+        let second = CursorParityPage("item_final", "unused_marker", false)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/responses/resp_fixture/input_items" }, 200, first)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/responses/resp_fixture/input_items?after=item_actual" }, 200, second)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/responses/resp_fixture/input_items?beta=true" }, 200, first)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/responses/resp_fixture/input_items?beta=true&after=item_actual" }, 200, second)
+        let stable = VisitResponseItems(config, .Response { responseId: "resp_fixture" }, ResponseItemListParams {}, 2, |item: std.json.Value| -> bool { let _ = item; true })?
+        let beta = VisitResponseItems(config, .BetaResponse { responseId: "resp_fixture" }, ResponseItemListParams {}, 2, |item: std.json.Value| -> bool { let _ = item; true })?
+        assert stable.stop is .Complete && beta.stop is .Complete
+        assert stable.items == 2 && beta.items == 2 && http.ClientStubCtrl.request_count() == 4
+        let limited = VisitResponseItems(config, .Response { responseId: "resp_fixture" }, ResponseItemListParams {}, 1, |item: std.json.Value| -> bool { let _ = item; true })?
+        assert limited.stop is .Limit && limited.resumeAfter == .Some("item_actual")
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "ResponseCursorParityConversationUsesPageLastIdAndStableRejectsMissingItemId" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let first = CursorParityPage("item_actual", "page_marker", true)
+        let second = CursorParityPage("item_final", "unused_marker", false)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/conversations/conv_fixture/items" }, 200, first)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/conversations/conv_fixture/items?after=page_marker" }, 200, second)
+        let conv = VisitResponseItems(config, .Conversation { conversationId: "conv_fixture" }, ResponseItemListParams {}, 2, |item: std.json.Value| -> bool { let _ = item; true })?
+        assert conv.stop is .Complete && conv.items == 2
+        let limited = VisitResponseItems(config, .Conversation { conversationId: "conv_fixture" }, ResponseItemListParams {}, 1, |item: std.json.Value| -> bool { let _ = item; true })?
+        assert limited.resumeAfter == .Some("page_marker")
+        http.ClientStubCtrl.on_get("/v1/responses/resp_fixture/input_items", 200, r#"{"object":"list","data":[{"type":"message"}],"last_id":"page_marker","has_more":true}"#)
+        let invalid = try VisitResponseItems(config, .Response { responseId: "resp_fixture" }, ResponseItemListParams {}, 2, |item: std.json.Value| -> bool { let _ = item; true })
+        assert invalid is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.request_count() == 4 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}

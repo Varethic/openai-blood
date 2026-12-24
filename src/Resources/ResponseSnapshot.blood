@@ -1,0 +1,390 @@
+namespace openai
+
+@derive(Copy)
+pub struct ResponseSnapshotLimits {
+    pub maxEvents:u64=100000
+    pub maxItems:u64=4096
+    pub maxPartsPerItem:u64=256
+    pub maxSnapshotBytes:u64=16777216
+    pub maxEventBytes:u64=1048576
+}
+
+pub struct ResponseSnapshotItem {
+    pub outputIndex:u64
+    pub raw:std.json.Value
+    pub done:bool
+    priv bytes:u64
+}
+
+pub struct ResponseSnapshotState {
+    priv limits:ResponseSnapshotLimits
+    priv head:Option<std.json.Value>=.None
+    priv headBytes:u64=0
+    priv items:Vec<ResponseSnapshotItem>=[]
+    priv indices:Map<u64,u64>=Map.new()
+    priv identities:Map<str,u64>=Map.new()
+    priv failed:bool=false
+    priv itemBytes:u64=0
+    pub responseId:Option<str>=.None
+    pub eventCount:u64=0
+    pub lastSequence:Option<u64>=.None
+    pub terminal:Option<ResponseStreamResult>=.None
+    pub finalResponse:Option<std.json.Value>=.None
+    pub errorEvent:Option<std.json.Value>=.None
+}
+
+@derive(std.Eq)
+priv struct ResponseOutputIdentity {
+    pub wireType:str
+    pub id:Option<str>
+    pub callId:Option<str>
+}
+
+pub fn NewResponseSnapshot(limits:ResponseSnapshotLimits=ResponseSnapshotLimits{}) -> ResponseSnapshotState fails {SdkError} {
+    if limits.maxEvents==0 || limits.maxEvents>1000000 || limits.maxItems==0 || limits.maxItems>16384 ||
+        limits.maxPartsPerItem==0 || limits.maxPartsPerItem>8192 || limits.maxSnapshotBytes==0 ||
+        limits.maxSnapshotBytes>67108864 || limits.maxEventBytes==0 || limits.maxEventBytes>16777216 {fail .InvalidRequest}
+    ResponseSnapshotState {limits}
+}
+
+priv fn SnapshotGet(value:std.json.Value,key:str) -> Option<std.json.Value> {
+    if value.get_view(key) is .Some(found) {return .Some(found.to_owned())}
+    .None
+}
+
+priv fn SnapshotRequire(value:std.json.Value,key:str) -> std.json.Value fails {SdkError} {
+    SnapshotGet(value,key) ?? fail SdkError.InvalidResponse
+}
+
+priv fn SnapshotOptionalId(value:std.json.Value,key:str) -> Option<str> fails {SdkError} {
+    if SnapshotGet(value,key) is .Some(found) {
+        if found is .Null {return .None}
+        let text=found.as_str() ?? fail SdkError.InvalidResponse
+        if text.trim().is_empty() {fail .InvalidResponse}
+        return .Some(text)
+    }
+    .None
+}
+
+priv fn SnapshotIndex(value:std.json.Value,key:str) -> u64 fails {SdkError} {
+    DecodeTypedResponseValue<u64>(SnapshotRequire(value,key)?)?
+}
+
+priv fn SnapshotSet(value:std.json.Value,key:str,next:std.json.Value) -> std.json.Value fails {SdkError} {
+    let .Object {keys,values}=value else {fail .InvalidResponse}
+    let out=std.json.object()
+    let found=false
+    for i in 0..keys.len() {
+        if keys[i]==key {
+            if found {fail .InvalidResponse}
+            out.push(keys[i],next)
+            found=true
+        } else {out.push(keys[i],values[i])}
+    }
+    if !found {out.push(key,next)}
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn SnapshotArray(value:std.json.Value) -> Vec<std.json.Value> fails {SdkError} {
+    let .List {items}=value else {fail .InvalidResponse}
+    let result:Vec<std.json.Value>=[]
+    for i in 0..items.len() {result.push(items.get(i).clone())}
+    result
+}
+
+priv fn SnapshotOutput(response:std.json.Value) -> Option<Vec<std.json.Value>> fails {SdkError} {
+    if SnapshotGet(response,"output") is .Some(value) && !(value is .Null) {return .Some(SnapshotArray(value)?)}
+    .None
+}
+
+priv fn SnapshotIdentity(item:std.json.Value) -> ResponseOutputIdentity fails {SdkError} {
+    let wireType=ResponseJsonText(item,"type")?
+    if wireType.is_empty() {fail .InvalidResponse}
+    let id=SnapshotOptionalId(item,"id")?
+    let callId=SnapshotOptionalId(item,"call_id")?
+    let callIdentified=wireType=="function_call" || wireType=="custom_tool_call" || wireType=="shell_call" || wireType=="shell_call_output"
+    if callIdentified && callId.is_none() {fail .InvalidResponse}
+    ResponseOutputIdentity {wireType,id:if callIdentified {.None} else {id},callId}
+}
+
+priv fn SnapshotCompatible(previous:std.json.Value,replacement:std.json.Value) -> bool fails {SdkError} {
+    if SnapshotIdentity(previous)?!=SnapshotIdentity(replacement)? {return false}
+    let previousId=SnapshotOptionalId(previous,"id")?
+    let replacementId=SnapshotOptionalId(replacement,"id")?
+    let kind=ResponseJsonText(previous,"type")?
+    previousId==replacementId || (previousId.is_none() && (kind=="function_call" || kind=="custom_tool_call"))
+}
+
+priv fn SnapshotIdentityKey(item:std.json.Value) -> str fails {SdkError} {
+    let identity=SnapshotIdentity(item)?
+    std.json.encode<Vec<Option<str>>>([.Some(identity.wireType),identity.id,identity.callId])
+}
+
+priv fn SnapshotFindIndex(state:ResponseSnapshotState,index:u64) -> Option<u64> {
+    state.indices.lookup(index)
+}
+
+priv fn SnapshotCheckParts(item:std.json.Value,limits:ResponseSnapshotLimits) fails {SdkError} {
+    if ResponseJsonText(item,"type")?=="message" {
+        let content=SnapshotRequire(item,"content")?
+        if !content.is_array() || content.len()>limits.maxPartsPerItem {fail .InvalidResponse}
+    }
+}
+
+priv fn SnapshotStore(mut state:ResponseSnapshotState,index:u64,item:std.json.Value,done:bool) fails {SdkError} {
+    SnapshotCheckParts(item,state.limits)?
+    let identity=SnapshotIdentityKey(item)?
+    let slot=SnapshotFindIndex(state,index)
+    if state.identities.lookup(identity) is .Some(position) && slot!=.Some(position) {fail .InvalidResponse}
+    let size=std.json.encode(item).len()
+    let previous=if slot is .Some(i) {state.items[i].bytes} else {0}
+    let base=state.itemBytes-previous
+    let count=state.items.len()+(if slot.is_none() {1} else {0})
+    if count>state.limits.maxItems {fail .InvalidResponse}
+    let overhead=state.headBytes+(if count>0 {count-1} else {0})
+    if overhead+base>state.limits.maxSnapshotBytes || size>state.limits.maxSnapshotBytes-overhead-base {fail .InvalidResponse}
+    let replacement=ResponseSnapshotItem {outputIndex:index,raw:item.clone(),done,bytes:size}
+    if slot is .Some(i) {
+        // Every valid replacement keeps its pinned output identity key.
+        if SnapshotIdentityKey(state.items[i].raw)?!=identity {fail .InvalidResponse}
+        state.items[i]=replacement
+    } else {
+        let position=state.items.len()
+        state.indices.insert(index,position)
+        state.identities.insert(identity,position)
+        state.items.push(replacement)
+    }
+    state.itemBytes=base+size
+}
+
+priv fn SnapshotValidateList(items:Vec<std.json.Value>,limits:ResponseSnapshotLimits) fails {SdkError} {
+    if items.len()>limits.maxItems {fail .InvalidResponse}
+    let seen:Set<str>=Set.new()
+    for item in items {
+        SnapshotCheckParts(item,limits)?
+        let key=SnapshotIdentityKey(item)?
+        if !seen.insert_str_view(key) {fail .InvalidResponse}
+    }
+}
+
+priv fn SnapshotCompare(left:ResponseSnapshotItem,right:ResponseSnapshotItem) -> Ordering {
+    if left.outputIndex<right.outputIndex {return .Less}
+    if left.outputIndex>right.outputIndex {return .Greater}
+    .Equal
+}
+
+pub fn ResponseSnapshotState.GetItems(state:ResponseSnapshotState) -> Vec<ResponseSnapshotItem> {
+    let result=state.items.clone()
+    result.sort_by(SnapshotCompare)
+    result
+}
+
+pub fn ResponseSnapshotState.GetItem(state:ResponseSnapshotState,outputIndex:u64) -> Option<ResponseSnapshotItem> {
+    if SnapshotFindIndex(state,outputIndex) is .Some(i) {return .Some(state.items[i].clone())}
+    .None
+}
+
+priv fn SnapshotItemsValue(state:ResponseSnapshotState,completedOnly:bool) -> std.json.Value fails {SdkError} {
+    let raw:Vec<std.json.Value>=[]
+    for item in state.GetItems() {
+        if !completedOnly || item.done {raw.push(item.raw.clone())}
+    }
+    EncodeTypedResponseValue(raw)?
+}
+
+pub fn ResponseSnapshotState.GetCurrentResponse(state:ResponseSnapshotState) -> std.json.Value fails {SdkError} {
+    if state.failed {fail .InvalidResponse}
+    if state.finalResponse is .Some(value) {return value.clone()}
+    let head=state.head ?? fail SdkError.InvalidResponse
+    let full=SnapshotSet(head,"output",SnapshotItemsValue(state,false)?)?
+    if std.json.encode(full).len()>state.limits.maxSnapshotBytes {fail .InvalidResponse}
+    full
+}
+
+priv fn SnapshotInitial(mut state:ResponseSnapshotState,response:std.json.Value) fails {SdkError} {
+    if ResponseJsonText(response,"object")?!="response" {fail .InvalidResponse}
+    let id=ResponseJsonText(response,"id")?
+    if id.trim().is_empty() {fail .InvalidResponse}
+    let items=(SnapshotOutput(response)?) ?? []
+    SnapshotValidateList(items,state.limits)?
+    let head=SnapshotSet(response,"output",EncodeTypedResponseValue<Vec<std.json.Value>>([])?)?
+    let size=std.json.encode(head).len()
+    if size>state.limits.maxSnapshotBytes {fail .InvalidResponse}
+    state.head=.Some(head)
+    state.headBytes=size
+    state.responseId=.Some(id)
+    for i in 0..items.len() {SnapshotStore(mut state,i,items[i],false)?}
+}
+
+priv fn SnapshotLifecycle(mut state:ResponseSnapshotState,response:std.json.Value) fails {SdkError} {
+    let id=ResponseJsonText(response,"id")?
+    if ResponseJsonText(response,"object")?!="response" || state.responseId!=.Some(id) {fail .InvalidResponse}
+    let replacements=(SnapshotOutput(response)?) ?? []
+    SnapshotValidateList(replacements,state.limits)?
+    for replacement in replacements {
+        let identity=SnapshotIdentityKey(replacement)?
+        if state.identities.lookup(identity) is .Some(position) {
+            let entry=state.items[position].clone()
+            if entry.done {
+                if !SnapshotCompatible(entry.raw,replacement)? {fail .InvalidResponse}
+                SnapshotStore(mut state,entry.outputIndex,replacement,true)?
+            }
+        }
+    }
+}
+
+priv fn SnapshotCheckEventItem(item:std.json.Value,event:std.json.Value) fails {SdkError} {
+    let seen=SnapshotOptionalId(event,"item_id")?
+    if seen.is_some() {
+        let id=SnapshotOptionalId(item,"id")?
+        if id.is_some() && seen!=id {fail .InvalidResponse}
+    }
+}
+
+priv fn SnapshotContent(mut state:ResponseSnapshotState,event:ResponseStreamEvent) fails {SdkError} {
+    let index=SnapshotIndex(event.payload,"output_index")?
+    let entry=state.GetItem(index) ?? fail SdkError.InvalidResponse
+    if entry.done {fail .InvalidResponse}
+    SnapshotCheckEventItem(entry.raw,event.payload)?
+    if ResponseJsonText(entry.raw,"type")?!="message" {fail .InvalidResponse}
+    let parts=SnapshotArray(SnapshotRequire(entry.raw,"content")?)?
+    let contentIndex=SnapshotIndex(event.payload,"content_index")?
+    if event.wireType=="response.content_part.added" {
+        if contentIndex!=parts.len() || parts.len()>=state.limits.maxPartsPerItem {fail .InvalidResponse}
+        let part=SnapshotRequire(event.payload,"part")?
+        let _=ResponseJsonText(part,"type")?
+        parts.push(part)
+    } else {
+        if contentIndex>=parts.len() {fail .InvalidResponse}
+        let part=parts[contentIndex]
+        if event.wireType=="response.content_part.done" {
+            let replacement=SnapshotRequire(event.payload,"part")?
+            if ResponseJsonText(part,"type")?!=ResponseJsonText(replacement,"type")? {fail .InvalidResponse}
+            parts[contentIndex]=replacement
+        } else {
+            let isText=event.kind is .TextDelta || event.kind is .TextDone
+            let kind=if isText {"output_text"} else {"refusal"}
+            let field=if isText {"text"} else {"refusal"}
+            if ResponseJsonText(part,"type")?!=kind {fail .InvalidResponse}
+            let text=if event.kind is .TextDelta || event.kind is .RefusalDelta {
+                let value=ResponseJsonText(part,field)?
+                value.push(ResponseJsonText(event.payload,"delta")?)
+                value
+            } else {ResponseJsonText(event.payload,field)?}
+            let updated=SnapshotSet(part,field,.Str {value:text})?
+            if event.kind is .TextDone && SnapshotGet(event.payload,"logprobs") is .Some(logprobs) {updated=SnapshotSet(updated,"logprobs",logprobs)?}
+            parts[contentIndex]=updated
+        }
+    }
+    SnapshotStore(mut state,index,SnapshotSet(entry.raw,"content",EncodeTypedResponseValue(parts)?)?,false)?
+}
+
+priv fn SnapshotFunction(mut state:ResponseSnapshotState,event:ResponseStreamEvent) fails {SdkError} {
+    let index=SnapshotIndex(event.payload,"output_index")?
+    let entry=state.GetItem(index) ?? fail SdkError.InvalidResponse
+    if entry.done || ResponseJsonText(entry.raw,"type")?!="function_call" {fail .InvalidResponse}
+    SnapshotCheckEventItem(entry.raw,event.payload)?
+    let args=if event.kind is .FunctionArgumentsDelta {
+        let value=ResponseJsonText(entry.raw,"arguments")?
+        value.push(ResponseJsonText(event.payload,"delta")?)
+        value
+    } else {ResponseJsonText(event.payload,"arguments")?}
+    SnapshotStore(mut state,index,SnapshotSet(entry.raw,"arguments",.Str{value:args})?,false)?
+}
+
+priv fn SnapshotFinal(mut state:ResponseSnapshotState,event:ResponseStreamEvent) fails {SdkError} {
+    let response=SnapshotRequire(event.payload,"response")?
+    let id=ResponseJsonText(response,"id")?
+    if ResponseJsonText(response,"object")?!="response" || state.responseId!=.Some(id) {fail .InvalidResponse}
+    let output=SnapshotOutput(response)?
+    let final=output ?? []
+    SnapshotValidateList(final,state.limits)?
+    if event.kind is .Completed {
+        let finalItems:Map<str,std.json.Value>=Map.new()
+        for item in final {finalItems.insert(SnapshotIdentityKey(item)?,item.clone())}
+        for entry in state.items {
+            let identity=SnapshotIdentityKey(entry.raw)?
+            if finalItems.lookup(identity) is .Some(item) {
+                if !SnapshotCompatible(entry.raw,item)? {fail .InvalidResponse}
+            } else if !entry.done {fail .InvalidResponse}
+        }
+    }
+    let full=if output.is_none() {SnapshotSet(response,"output",SnapshotItemsValue(state,event.kind is .Completed)?)?} else {response.clone()}
+    if std.json.encode(full).len()>state.limits.maxSnapshotBytes {fail .InvalidResponse}
+    state.finalResponse=.Some(full)
+    state.terminal=.Some(if event.kind is .Completed {ResponseStreamResult.Completed} else if event.kind is .Failed {ResponseStreamResult.Failed} else {ResponseStreamResult.Incomplete})
+}
+
+// This state follows the pinned Python full-response snapshot lifecycle, as
+// opposed to the earlier permissive delta accumulator for resumed streams.
+// A failure invalidates this state; discard it rather than continue parsing.
+priv fn AcceptResponseSnapshotEvent(mut state:ResponseSnapshotState,event:ResponseStreamEvent) fails {SdkError} {
+    if state.terminal.is_some() || state.eventCount>=state.limits.maxEvents || std.json.encode(event.payload).len()>state.limits.maxEventBytes {fail .InvalidResponse}
+    if ResponseJsonText(event.payload,"type")?!=event.wireType || ClassifyResponseEvent(event.wireType)!=event.kind {fail .InvalidResponse}
+    if event.sequenceNumber is .Some(sequence) && state.lastSequence is .Some(last) && sequence<=last {fail .InvalidResponse}
+    if state.head.is_none() {
+        if !(event.kind is .Created) {fail .InvalidResponse}
+        SnapshotInitial(mut state,SnapshotRequire(event.payload,"response")?)?
+    } else if event.kind is .Created || event.kind is .Queued || event.kind is .InProgress {
+        SnapshotLifecycle(mut state,SnapshotRequire(event.payload,"response")?)?
+    } else if event.kind is .OutputItemAdded || event.kind is .OutputItemDone {
+        let item=SnapshotGet(event.payload,"item")
+        if event.kind is .OutputItemAdded && (item.is_none() || item is .Some(std.json.Value.Null)) {
+            // Pinned streams can emit empty added events, retaining index gaps.
+        } else {
+            let raw=item ?? fail SdkError.InvalidResponse
+            let index=SnapshotIndex(event.payload,"output_index")?
+            if state.GetItem(index) is .Some(previous) {
+                if event.kind is .OutputItemAdded || !SnapshotCompatible(previous.raw,raw)? {fail .InvalidResponse}
+            }
+            SnapshotStore(mut state,index,raw,event.kind is .OutputItemDone)?
+        }
+    } else if event.wireType=="response.content_part.added" || event.wireType=="response.content_part.done" ||
+        event.kind is .TextDelta || event.kind is .TextDone || event.kind is .RefusalDelta || event.kind is .RefusalDone {
+        SnapshotContent(mut state,event)?
+    } else if event.kind is .FunctionArgumentsDelta || event.kind is .FunctionArgumentsDone {
+        SnapshotFunction(mut state,event)?
+    } else if event.kind is .Completed || event.kind is .Failed || event.kind is .Incomplete {
+        SnapshotFinal(mut state,event)?
+    } else if event.kind is .Error {
+        state.errorEvent=.Some(event.payload.clone())
+        state.terminal=.Some(.Error)
+    }
+    if event.sequenceNumber.is_some() {state.lastSequence=event.sequenceNumber}
+    state.eventCount+=1
+}
+
+pub fn ApplyResponseSnapshotEvent(mut state:ResponseSnapshotState,event:ResponseStreamEvent) fails {SdkError} {
+    if state.failed {fail .InvalidResponse}
+    state.failed=true
+    AcceptResponseSnapshotEvent(mut state,event)?
+    state.failed=false
+}
+
+pub fn ResponseSnapshotState.IsFailed(state:ResponseSnapshotState) -> bool {state.failed}
+
+pub fn ResponseSnapshotState.ParseFinal<T:std.Json>(state:ResponseSnapshotState) -> StructuredResponseResult<T> fails {SdkError} {
+    if state.failed || !(state.terminal is .Some(ResponseStreamResult.Completed)) {fail .InvalidResponse}
+    ParseStructuredResponse<T>(state.finalResponse ?? fail SdkError.InvalidResponse)?
+}
+
+pub struct CollectedResponseSnapshot {
+    pub result:ResponseStreamResult
+    pub snapshot:ResponseSnapshotState
+}
+
+pub fn CollectResponseSnapshot(config:SdkConfig,body:str,onEvent:|ResponseStreamEvent,ResponseSnapshotState|->bool,
+    options:ResponsePreparedOptions=ResponsePreparedOptions{},limits:ResponseSnapshotLimits=ResponseSnapshotLimits{}) -> CollectedResponseSnapshot needs {http.Client} fails {SdkError} {
+    let snapshot=NewResponseSnapshot(limits)?
+    let issue:Option<SdkError>=.None
+    // Full-response snapshot collection starts at response.created; use the
+    // permissive managed reader for a resumed partial stream instead.
+    let call=PrepareResponseOperation(config,.CreateStream {body:body.clone()},options)?
+    let result=StreamPreparedResponses(call,|event:ResponseStreamEvent|->bool {
+        let applied=try ApplyResponseSnapshotEvent(mut snapshot,event)
+        if applied is .Err(error) {issue=.Some(error);return false}
+        onEvent(event,snapshot)
+    })?
+    if issue is .Some(error) {fail error}
+    CollectedResponseSnapshot {result,snapshot}
+}

@@ -1,0 +1,139 @@
+namespace openai
+
+@derive(Copy)
+pub struct SdkSseLimits {
+    pub maxLineBytes:u64=16777216
+    pub maxEventBytes:u64=33554432
+    pub maxMetadataBytes:u64=8192
+}
+@derive(Copy,std.Eq)
+pub enum SdkSseError {
+    InvalidLimits, InvalidOffset, LineLimit, EventLimit, MetadataLimit, EventCountLimit, InvalidUtf8, Closed, Incomplete,
+}
+pub struct BoundedSdkSseParser {
+    priv limits:SdkSseLimits
+    priv line:std.bytes.Bytes=std.bytes.Bytes.new()
+    priv data:std.bytes.Bytes=std.bytes.Bytes.new()
+    priv eventName:str=""
+    priv lastId:str=""
+    priv retry:Option<u64>=.None
+    priv firstLine:bool=true
+    priv pendingLf:bool=false
+    priv hasData:bool=false
+    priv closed:bool=false
+}
+pub fn NewBoundedSdkSseParser(limits:SdkSseLimits=SdkSseLimits {})->BoundedSdkSseParser fails {SdkSseError} {
+    if limits.maxLineBytes==0 || limits.maxLineBytes>67108864 || limits.maxEventBytes==0 || limits.maxEventBytes>67108864 ||
+       limits.maxMetadataBytes==0 || limits.maxMetadataBytes>1048576 {fail .InvalidLimits}
+    BoundedSdkSseParser {limits}
+}
+pub fn BoundedSdkSseParser.Abort(mut parser:BoundedSdkSseParser) {
+    parser.line=std.bytes.Bytes.new()
+    parser.data=std.bytes.Bytes.new()
+    parser.eventName=""
+    parser.lastId=""
+    parser.retry=.None
+    parser.closed=true
+}
+priv fn ReadSdkSseUtf8(data:[u8])->str fails {SdkSseError} {
+    try {std.text.from_utf8_slice(data)?} catch {_=>fail SdkSseError.InvalidUtf8}
+}
+priv fn ResetSdkSseEvent(mut parser:BoundedSdkSseParser) {
+    parser.data.clear()
+    parser.eventName=""
+    parser.retry=.None
+    parser.hasData=false
+}
+priv fn DispatchSdkSseEvent(mut parser:BoundedSdkSseParser)->Option<http.SseEvent> fails {SdkSseError} {
+    if !parser.hasData {
+        ResetSdkSseEvent(mut parser)
+        return .None
+    }
+    // The returned data owns the payload; no large event-data copy is required.
+    let bytes=std.mem.replace(mut parser.data,std.bytes.Bytes.new())
+    let text=try {bytes.into_str()?} catch {_=>fail SdkSseError.InvalidUtf8}
+    let event=http.SseEvent {
+        event:if parser.eventName.is_empty() {"message"} else {parser.eventName.clone()},
+        data:move text,id:parser.lastId.clone(),retry:parser.retry,
+    }
+    ResetSdkSseEvent(mut parser)
+    .Some(move event)
+}
+priv fn SdkSseLine(mut parser:BoundedSdkSseParser,line:[u8])->Option<http.SseEvent> fails {SdkSseError} {
+    let start:u64=0
+    if parser.firstLine && line.len()>=3 && line[0]==239 && line[1]==187 && line[2]==191 {start=3}
+    parser.firstLine=false
+    if start==line.len() {return DispatchSdkSseEvent(mut parser)?}
+    // Validate even ignored fields, so invalid UTF-8 cannot be hidden in a comment or metadata.
+    try {std.bytes.validate_utf8(line[start..line.len()])?} catch {_=>fail SdkSseError.InvalidUtf8}
+    if line[start]==58 {return .None}
+    let colon=for index in start..line.len() {if line[index]==58 {break index}} else {line.len()}
+    let name=ReadSdkSseUtf8(line[start..colon])?
+    let offset=if colon==line.len() {colon} else if colon+1<line.len() && line[colon+1]==32 {colon+2} else {colon+1}
+    let value=line[offset..line.len()]
+    match name {
+        "data"=>{
+            let extra=value.len()+(if parser.hasData {1u64} else {0u64})
+            if extra>parser.limits.maxEventBytes-parser.data.len() {fail .EventLimit}
+            if parser.hasData {parser.data.push_byte(10)}
+            parser.data.push_bytes(value)
+            parser.hasData=true
+        },
+        "event"|"id"=>{
+            if value.len()>parser.limits.maxMetadataBytes {fail .MetadataLimit}
+            if name=="event" {
+                parser.eventName=ReadSdkSseUtf8(value)?
+            } else {
+                let nul=for byte in value {if byte==0 {break true}} else {false}
+                if !nul {parser.lastId=ReadSdkSseUtf8(value)?}
+            }
+        },
+        "retry"=>{
+            if value.len()>parser.limits.maxMetadataBytes {fail .MetadataLimit}
+            let digits=if value.is_empty() {false} else {for byte in value {if byte<48 || byte>57 {break false}} else {true}}
+            if digits {
+                let text=ReadSdkSseUtf8(value)?
+                let parsed:Option<u64>=try std.num.parse_u64(text)
+                if parsed.is_some() {parser.retry=parsed}
+            }
+        },
+        _=>(),
+    }
+    .None
+}
+// Advance an offset into a network chunk and return at most one complete event.
+// Any malformed frame closes the parser instead of interpreting its tail as a new event.
+pub fn BoundedSdkSseParser.Step(mut parser:BoundedSdkSseParser,input:[u8],mut offset:u64)->Option<http.SseEvent> fails {SdkSseError} {
+    if parser.closed {fail .Closed}
+    if offset>input.len() {parser.Abort();fail .InvalidOffset}
+    while offset<input.len() {
+        if parser.pendingLf {
+            parser.pendingLf=false
+            if input[offset]==10 {offset+=1;continue}
+        }
+        let ending=std.bytes.find_byte2(input,offset,input.len(),'\r','\n')
+        let count=ending-offset
+        if count>parser.limits.maxLineBytes-parser.line.len() {
+            parser.Abort()
+            fail .LineLimit
+        }
+        if count>0 {parser.line.push_bytes(input[offset..ending])}
+        offset=ending
+        if offset==input.len() {return .None}
+        parser.pendingLf=input[offset]==13
+        offset+=1
+        let line=std.mem.replace(mut parser.line,std.bytes.Bytes.new())
+        let ready=try {SdkSseLine(mut parser,line.view_of())?} catch {error=>{parser.Abort();fail error}}
+        line.clear()
+        parser.line=move line
+        match move ready {.None=>(),.Some(event)=>return .Some(move event)}
+    }
+    .None
+}
+// No implicit event is dispatched at EOF; strict callers can reject a partial final frame.
+pub fn BoundedSdkSseParser.Finish(mut parser:BoundedSdkSseParser) fails {SdkSseError} {
+    if parser.closed {fail .Closed}
+    let incomplete=parser.line.len()>0 || parser.hasData || !parser.eventName.is_empty()
+    parser.Abort()
+    if incomplete {fail .Incomplete}
+}

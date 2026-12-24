@@ -12,7 +12,8 @@ priv fn FlattenMediaFields(value: std.json.Value, name: str, depth: u64, mut par
         .List { items } => {
             for i in 0..items.len() { FlattenMediaFields(items[i], "${name}[]", depth + 1, mut parts)? }
         }
-        .Null => { parts.push(.Field { name: name.clone(), value: "" }) }
+        // Pinned Python multipart Querystring.stringify_items omits None entirely.
+        .Null => (),
         .Str { value: s } => { parts.push(.Field { name: name.clone(), value: s.clone() }) }
         _ => { parts.push(.Field { name: name.clone(), value: std.json.encode(value) }) }
     }

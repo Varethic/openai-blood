@@ -1,0 +1,168 @@
+namespace openai
+
+/// Pull-oriented SSE reader: HTTP failure is separate from framing, schema,
+/// server event and terminal-marker failures. Raw event data is explicit.
+pub enum ChatPullError {
+    Request { error:PreparedFailure },
+    Reader { error:AdvancedEventReaderError },
+    InvalidPlan,
+    InvalidChunk,
+    RemoteEvent { data:std.json.Value },
+    MissingDone,
+    AlreadyFailed,
+}
+
+impl std.Show for ChatPullError {
+    fn show(x:Self,mut s:str) {
+        match x {
+            .Request {error}=>error.show(mut s),
+            .Reader {..}=>s.push("Chat stream framing or transport error"),
+            .InvalidPlan=>s.push("Invalid Chat streaming request"),
+            .InvalidChunk=>s.push("Invalid Chat stream chunk"),
+            .RemoteEvent {..}=>s.push("Remote Chat stream error"),
+            .MissingDone=>s.push("Incomplete Chat stream"),
+            .AlreadyFailed=>s.push("Chat stream has failed"),
+        }
+    }
+}
+
+@derive(Copy,std.Eq)
+pub enum ChatPullState { Active, Done, Failed }
+
+pub struct TypedChatPullChunk {
+    pub chunk:CommonTypedChatCompletionChunk
+    pub raw:std.json.Value
+    pub eventType:str
+    pub eventId:Option<str>
+}
+
+pub linear struct TypedChatChunkReader {
+    priv reader:AdvancedEventReader
+    priv state:ChatPullState=.Active
+}
+
+/// Only a streaming chat completion plan can be opened here. Preserve all
+/// other explicitly configured request fields, including query and timeout.
+priv fn CheckedChatPullPlan(op:PreparedRequest<CommonTypedChatCompletionChunk>) -> PreparedRequest<CommonTypedChatCompletionChunk> fails {ChatPullError} {
+    if op.method!=http.Method.Post || op.path!="/chat/completions" {fail .InvalidPlan}
+    let .Json {data}=op.body else {fail .InvalidPlan}
+    let body=try {std.json.Value.parse(data)?} catch {_=>fail ChatPullError.InvalidPlan}
+    let streaming=try {body.get("stream")?} catch {_=>fail ChatPullError.InvalidPlan}
+    if !(streaming is .Bool {value:true}) {fail .InvalidPlan}
+    // The explicit SSE reader requires SSE regardless of an accidental
+    // caller header override. All non-Accept options remain unchanged.
+    try {op.WithOptions(RequestOptions {headers:[QueryParam {name:"Accept",value:"text/event-stream"}]})?} catch {_=>fail ChatPullError.InvalidPlan}
+}
+
+pub fn OpenPreparedTypedChatPullStream(op:PreparedRequest<CommonTypedChatCompletionChunk>,config:SdkConfig,options:AdvancedEventReaderOptions=AdvancedEventReaderOptions {}) -> TypedChatChunkReader needs {http.Client} fails {ChatPullError} {
+    try {CheckAdvancedEventLimits(options)?} catch {e=>fail ChatPullError.Reader {error:e}}
+    let prepared=CheckedChatPullPlan(op)?
+    let opened=try {prepared.OpenDetailed(config)?} catch {e=>fail ChatPullError.Request {error:e}}
+    let reader=try {AdvancedEventReader.Open(move opened,options)?} catch {e=>fail ChatPullError.Reader {error:e}}
+    TypedChatChunkReader {reader:move reader}
+}
+
+pub fn OpenTypedChatPullStream(config:SdkConfig,params:CommonTypedCompletionCreateParamsStreaming,options:AdvancedEventReaderOptions=AdvancedEventReaderOptions {}) -> TypedChatChunkReader needs {http.Client} fails {ChatPullError} {
+    OpenPreparedTypedChatPullStream(PrepareTypedChatStream(params),config,options)?
+}
+
+pub fn TypedChatChunkReader.State(stream:TypedChatChunkReader) -> ChatPullState {stream.state}
+pub fn TypedChatChunkReader.Bytes(stream:TypedChatChunkReader) -> u64 {stream.reader.Bytes()}
+pub fn TypedChatChunkReader.Chunks(stream:TypedChatChunkReader) -> u64 {stream.reader.Events()}
+
+/// Explicit ownership: close after completion, early stop or failure. Close
+/// releases the local HTTP body; it does not guarantee server-side cancellation.
+pub fn TypedChatChunkReader.Close(move stream:TypedChatChunkReader) needs {http.Client} {
+    let TypedChatChunkReader {reader,..}=move stream
+    reader.Close()
+}
+
+/// Return a single parsed SSE data item, without reading ahead into another
+/// event. Unlike generic SSE, Chat requires a literal [DONE] before EOF.
+pub fn TypedChatChunkReader.NextEnvelope(mut stream:TypedChatChunkReader) -> Option<TypedChatPullChunk> needs {http.Client} fails {ChatPullError} {
+    if stream.state==.Failed {fail .AlreadyFailed}
+    if stream.state==.Done {return .None}
+    stream.state=.Failed
+    let next=try {stream.reader.Next()?} catch {e=>fail ChatPullError.Reader {error:e}}
+    let .Some(event)=next else {
+        if stream.reader.State()!=.Done {fail .MissingDone}
+        stream.state=.Done
+        return .None
+    }
+    let errorField=try event.data.get("error")
+    let hasError=match errorField {
+        .Ok(.Null)=>false,
+        .Ok(_)=>true,
+        .Err(_)=>false,
+    }
+    if event.eventType=="error" || hasError {fail .RemoteEvent {data:event.data.clone()}}
+    let chunk=try {std.json.decode<CommonTypedChatCompletionChunk>(std.json.encode(event.data))?} catch {_=>fail ChatPullError.InvalidChunk}
+    stream.state=.Active
+    .Some(TypedChatPullChunk {chunk,raw:event.data.clone(),eventType:event.eventType.clone(),eventId:event.eventId.clone()})
+}
+
+pub fn TypedChatChunkReader.Next(mut stream:TypedChatChunkReader) -> Option<CommonTypedChatCompletionChunk> needs {http.Client} fails {ChatPullError} {
+    match stream.NextEnvelope()? {
+        .None=>.None,
+        .Some(event)=>.Some(event.chunk),
+    }
+}
+
+/// A pull version of the structured callback helper. It computes the same
+/// validated accumulator events and retains only the unread events of its
+/// current chunk. A final result is available only after [DONE].
+pub linear struct TypedChatParsedPullReader<T> {
+    priv reader:TypedChatChunkReader
+    priv accumulator:TypedChatParsedStreamState<T>
+    priv pending:Vec<TypedChatParsedStreamEvent<T>>=[]
+    priv state:ChatPullState=.Active
+}
+
+pub fn TypedChatParsedStreamPlan.OpenPull<T:std.Json>(plan:TypedChatParsedStreamPlan<T>,config:SdkConfig,readerOptions:AdvancedEventReaderOptions=AdvancedEventReaderOptions {},limits:TypedChatStreamLimits=TypedChatStreamLimits {}) -> TypedChatParsedPullReader<T> needs {http.Client} fails {ChatPullError,TypedChatParseError} {
+    let accumulator=NewTypedChatParsedStream<T>(plan.policy,limits)?
+    let reader=OpenPreparedTypedChatPullStream(plan.request,config,readerOptions)?
+    TypedChatParsedPullReader<T> {reader:move reader,accumulator:move accumulator}
+}
+
+pub fn TypedChatParsedPullReader.Close<T>(move stream:TypedChatParsedPullReader<T>) needs {http.Client} {
+    let TypedChatParsedPullReader {reader,..}=move stream
+    reader.Close()
+}
+
+pub fn TypedChatParsedPullReader.State<T>(stream:TypedChatParsedPullReader<T>) -> ChatPullState {stream.state}
+pub fn TypedChatParsedPullReader.Bytes<T>(stream:TypedChatParsedPullReader<T>) -> u64 {stream.reader.Bytes()}
+pub fn TypedChatParsedPullReader.Chunks<T>(stream:TypedChatParsedPullReader<T>) -> u64 {stream.reader.Chunks()}
+
+pub fn TypedChatParsedPullReader.Snapshot<T>(stream:TypedChatParsedPullReader<T>) -> TypedChatStreamSnapshot fails {ChatPullError,SdkError,TypedChatParseError} {
+    if stream.state==.Failed {fail .AlreadyFailed}
+    stream.accumulator.Snapshot()?
+}
+
+pub fn TypedChatParsedPullReader.Next<T:std.Json>(mut stream:TypedChatParsedPullReader<T>) -> Option<TypedChatParsedStreamEvent<T>> needs {http.Client} fails {ChatPullError,SdkError,TypedChatParseError} {
+    if stream.state==.Failed {fail .AlreadyFailed}
+    if stream.state==.Done {return .None}
+    loop {
+        if !stream.pending.is_empty() {return try stream.pending.pop()}
+        stream.state=.Failed
+        let .Some(chunk)=stream.reader.Next()? else {
+            stream.state=.Done
+            return .None
+        }
+        stream.pending=stream.accumulator.Accept(chunk)?
+        stream.pending.reverse()
+        stream.state=.Active
+    }
+}
+
+pub fn TypedChatParsedPullReader.Final<T:std.Json>(stream:TypedChatParsedPullReader<T>) -> TypedChatParsedCompletion<T> fails {ChatPullError,SdkError,TypedChatParseError} {
+    if stream.state==.Failed {fail .AlreadyFailed}
+    if stream.state!=.Done {fail .MissingDone}
+    stream.accumulator.Finish()?
+}
+
+/// Drain unread events to completion and return the parsed aggregate.
+/// A truncated stream may never become Final, even if its choices had a finish reason.
+pub fn TypedChatParsedPullReader.GetFinalCompletion<T:std.Json>(mut stream:TypedChatParsedPullReader<T>) -> TypedChatParsedCompletion<T> needs {http.Client} fails {ChatPullError,SdkError,TypedChatParseError} {
+    loop {if stream.Next()? is .None {break}}
+    stream.Final()?
+}

@@ -1,0 +1,26 @@
+namespace openai
+
+test "PinnedMediaSchemaRejectsDuplicateJsonBeforeKnownFieldSelection" {
+    let duplicate=std.json.Value.parse(r#"{"prompt":"first","prompt":"second"}"#)?
+    let invalid=try ValidatePinnedMediaRequest(.ImageGenerate,duplicate)
+    if invalid is .Err(error) {assert error.problem==.WrongShape && error.path=="/prompt"} else {assert false}
+    let nested=std.json.Value.parse(r#"{"prompt":"fixture","future":{"x":1,"x":2}}"#)?
+    let unknown=try ValidatePinnedMediaRequest(.ImageGenerate,nested)
+    if unknown is .Err(error) {assert error.problem==.WrongShape && error.path=="/future/x"} else {assert false}
+}
+test "PinnedMediaSchemaBoundsUnknownTreesWithoutDiscardingValidFutureExtensions" {
+    let nested=std.json.Value.parse(r#"{"prompt":"fixture","future":{"a":{"b":[1,2,3]}}}"#)?
+    ValidatePinnedMediaRequest(.ImageGenerate,nested)?
+    let deep=try ValidatePinnedMediaRequest(.ImageGenerate,nested,[],PinnedMediaValidationOptions {maxDepth:2})
+    if deep is .Err(error) {assert error.problem==.Bounds && error.path.starts_with("/future/")} else {assert false}
+    let wide=try ValidatePinnedMediaRequest(.ImageGenerate,nested,[],PinnedMediaValidationOptions {maxNodes:4})
+    if wide is .Err(error) {assert error.problem==.Bounds} else {assert false}
+}
+test "PinnedMediaResponseRejectsDuplicateDynamicDictionaryAndUnknownRawProperty" {
+    let headers=std.json.Value.parse(r#"{"code":"fixture","message":"fixture","headers":{"retry-after":"1","retry-after":"2"}}"#)?
+    let invalid=try ValidatePinnedMediaResponse(.VideoCreateError,headers)
+    if invalid is .Err(error) {assert error.problem==.WrongShape && error.path=="/headers/retry-after"} else {assert false}
+    let extension=std.json.Value.parse(r#"{"created":1,"unknown":{"a":1,"a":2}}"#)?
+    let duplicate=try ValidatePinnedMediaResponse(.ImagesResponse,extension)
+    if duplicate is .Err(error) {assert error.problem==.WrongShape && error.path=="/unknown/a"} else {assert false}
+}

@@ -1,0 +1,82 @@
+namespace openai
+
+priv fn EmbeddingBehaviorConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn EmbeddingBehaviorParams() -> CommonTypedEmbeddingCreateParams fails {std.json.Bad} {
+    std.json.decode<CommonTypedEmbeddingCreateParams>(r#"{"input":["a","b","c","d"],"model":"fixture"}"#)?
+}
+priv fn EmbeddingBehaviorStub(body:str) -> http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/embeddings"},200,body))
+}
+
+test "CommonWireBehavior implicit embedding preserves empty numeric and valid empty base64 elements" {
+    let body=r#"{"object":"list","model":"fixture","usage":{"prompt_tokens":3,"total_tokens":3},"data":[{"object":"embedding","index":0,"embedding":[]},{"object":"embedding","index":1,"embedding":""},{"object":"embedding","index":2,"embedding":"AACAPwAAAMA="},{"object":"embedding","index":3,"embedding":[0.5]}]}"#
+    provide {http.Client.Stub(EmbeddingBehaviorStub(body))} {
+        let plan=PrepareTypedEmbedding(EmbeddingBehaviorParams()?)
+        let normal=plan.Send(EmbeddingBehaviorConfig())?
+        assert std.json.encode(normal.data[0].embedding)=="[]" && std.json.encode(normal.data[1].embedding)=="[]"
+        assert normal.data[2].embedding.GetFloats()?==[1.0,-2.0]
+        assert normal.data[3].embedding.GetFloats()?==[0.5]
+        assert (try normal.data[0].embedding.GetFloats()) is .Err(SdkError.InvalidResponse)
+        let envelope=plan.SendJsonEnvelopeDetailed(EmbeddingBehaviorConfig())?
+        assert std.json.encode(envelope.record.model.data[1].embedding)=="[]"
+        assert envelope.originalText==body
+        assert envelope.originalText.contains(r#""embedding":"""#)
+        let strict=ToTypedEmbeddingFloats(normal)?
+        assert strict.data[0].embedding.is_empty() && strict.data[1].embedding.is_empty()
+        let explicit=EmbeddingBehaviorParams()?
+        explicit.encodingFormat=.Some(.Base64)
+        let unchanged=PrepareTypedEmbedding(explicit).Send(EmbeddingBehaviorConfig())?
+        assert std.json.encode(unchanged.data[1].embedding)==r#""""#
+        assert std.json.encode(unchanged.data[2].embedding)==r#""AACAPwAAAMA=""#
+    }
+}
+
+test "CommonWireBehavior empty embedding response and malformed base64 still reject implicit normalization" {
+    let noData=r#"{"object":"list","model":"fixture","usage":{"prompt_tokens":0,"total_tokens":0},"data":[]}"#
+    provide {http.Client.Stub(EmbeddingBehaviorStub(noData))} {
+        assert (try PrepareTypedEmbedding(EmbeddingBehaviorParams()?).Send(EmbeddingBehaviorConfig())) is .Err(SdkError.InvalidResponse)
+        let explicit=EmbeddingBehaviorParams()?
+        explicit.encodingFormat=.Some(.Float)
+        assert PrepareTypedEmbedding(explicit).Send(EmbeddingBehaviorConfig())?.data.is_empty()
+    }
+    let malformed=r#"{"object":"list","model":"fixture","usage":{"prompt_tokens":1,"total_tokens":1},"data":[{"object":"embedding","index":0,"embedding":"not-valid-base64"}]}"#
+    provide {http.Client.Stub(EmbeddingBehaviorStub(malformed))} {
+        assert (try PrepareTypedEmbedding(EmbeddingBehaviorParams()?).Send(EmbeddingBehaviorConfig())) is .Err(SdkError.InvalidResponse)
+    }
+}
+
+@derive(std.Json)
+priv struct ToolFragmentAnswer {pub ignored:str}
+
+test "CommonWireBehavior indexed duplicate tool delta ID name and arguments concatenate across chunks" {
+    let state=NewTypedChatParsedStream<ToolFragmentAnswer>(TypedChatParsePolicy {strictToolNames:["lookup"]})?
+    let first=std.json.decode<CommonTypedChatCompletionChunk>(r##"{"id":"chat_fixture","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"call_","type":"function","function":{"name":"lo","arguments":"{\"city\":"}},{"index":0,"id":"part","function":{"name":"okup","arguments":"\"Bang"}}]},"finish_reason":null}]}"##)?
+    let _=state.Accept(first)?
+    let before=state.Snapshot()?
+    assert before.choices[0].tools.len()==1
+    assert before.choices[0].tools[0].id==.Some("call_part") && before.choices[0].tools[0].name==.Some("lookup")
+    let second=std.json.decode<CommonTypedChatCompletionChunk>(r##"{"id":"chat_fixture","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"_final","function":{"arguments":"kok\"}"}}]},"finish_reason":"tool_calls"}]}"##)?
+    let events=state.Accept(second)?
+    let completed:u64=0
+    for event in events {
+        if event is .FunctionArgumentsDone {name,parsedArguments:.Some(args),..} {
+            assert name=="lookup" && args.get("city")? is .Str {value:"Bangkok"}
+            completed+=1
+        }
+    }
+    assert completed==1
+    let result=state.Finish()?
+    assert result.choices[0].functionCalls.len()==1
+    let call=result.choices[0].functionCalls[0]
+    assert call.call.id=="call_part_final" && call.call.function.name=="lookup"
+    assert call.call.function.arguments==r#"{"city":"Bangkok"}"#
+}
+
+test "CommonWireBehavior fragmented tool still requires final nonempty ID and stable completion identity" {
+    let state=NewChatStreamAccumulator()
+    let first=DecodeChatCompletionChunk(r#"{"id":"chat_fixture","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","tool_calls":[{"index":0,"id":"","type":"function","function":{"name":"lookup","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}"#)?
+    state.PushChunk(first)?
+    assert (try state.GetCompletion()) is .Err(SdkError.InvalidResponse)
+    let other=DecodeChatCompletionChunk(r#"{"id":"different","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[]}"#)?
+    assert (try state.PushChunk(other)) is .Err(SdkError.InvalidResponse)
+}

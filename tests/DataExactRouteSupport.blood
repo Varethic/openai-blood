@@ -68,7 +68,7 @@ test "ExactOptionalNonNullAndRequiredNullableCannotBeConfused" {
 }
 
 test "ExactFineTuningMetadataNullQueryAndOmittedQueryAreDistinct" {
-    let cfg = openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"}
+    let cfg = openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1",defaultQuery:[openai.QueryParam {name:"metadata[old]",value:"stale"}]}
     let request = std.json.decode<openai.DataExactJobListParams>(r#"{"metadata":null,"limit":5}"#)?
     let catalog = openai.LoadPinnedDataContracts()?
     let op = openai.PrepareExactListFineTuningJobs(request)?
@@ -76,9 +76,9 @@ test "ExactFineTuningMetadataNullQueryAndOmittedQueryAreDistinct" {
     provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
         let result = op.SendVerifiedRecord(cfg,catalog)?
         assert result.model.hasMore is .Null
-        assert http.ClientStubCtrl.requests()[0].url == "https://example.test/v1/fine_tuning/jobs?limit=5&metadata=null"
+        assert http.ClientStubCtrl.requests()[0].url == "https://example.test/v1/fine_tuning/jobs?limit=5"
         let second = openai.PrepareExactListFineTuningJobs(openai.DataExactJobListParams {limit:.Some(5)})?
         let _ = second.SendVerifiedRecord(cfg,catalog)?
-        assert http.ClientStubCtrl.requests()[1].url == "https://example.test/v1/fine_tuning/jobs?limit=5"
+        assert http.ClientStubCtrl.requests()[1].url == "https://example.test/v1/fine_tuning/jobs?metadata%5Bold%5D=stale&limit=5"
     }
 }

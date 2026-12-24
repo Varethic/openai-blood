@@ -1,0 +1,14 @@
+namespace openai
+
+/// Static schema dispatch using the explicit shared Blood trait, not Python reflection.
+/// The application remains responsible for validating arguments and invoking a tool.
+pub fn NewAgentFunctionToolFor<T: OpenAIJsonSchema>(name:str,description:str,options:AgentFunctionToolOptions=AgentFunctionToolOptions {})
+    -> AgentFunctionTool fails {SdkError,AgentFunctionToolError} {
+    AgentFunctionTool.New(name,description,OpenAIJsonSchemaOf<T>()?,options)?
+}
+
+/// Attach strict normalized output schema for an explicitly schema-enabled local type.
+pub fn WithStrictAgentOutputType<T: OpenAIJsonSchema>(request:BetaAgentsSessionsCreateRequest,limits:ResponseSchemaLimits=ResponseSchemaLimits {})
+    -> BetaAgentsSessionsCreateRequest fails {SdkError} {
+    WithStrictAgentOutputSchema(request,OpenAIJsonSchemaOf<T>()?,limits)?
+}

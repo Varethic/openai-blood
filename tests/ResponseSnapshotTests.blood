@@ -1,0 +1,158 @@
+namespace openai
+
+@derive(std.Json)
+priv struct SnapshotFixtureAnswer {pub value:i64}
+
+priv fn SnapshotFixtureEvent(body:str) -> ResponseStreamEvent fails {SdkError} {
+    DecodeResponseStreamEvent(http.SseEvent{data:body.clone()})?
+}
+
+priv fn SnapshotFixtureAccept(mut state:ResponseSnapshotState,body:str) fails {SdkError} {
+    ApplyResponseSnapshotEvent(mut state,SnapshotFixtureEvent(body)?)?
+}
+
+priv fn SnapshotFixtureCreated() -> str {
+    r#"{"type":"response.created","sequence_number":1,"response":{"id":"resp_fixture","object":"response","model":"example","output":null,"future_header":true}}"#
+}
+
+priv fn SnapshotFixtureMessage(index:u64,id:str,phase:str) -> str {
+    let item=std.json.object()
+    item.push("type",.Str{value:"message"})
+    item.push("id",.Str{value:id.clone()})
+    item.push("phase",.Str{value:phase.clone()})
+    item.push("role",.Str{value:"assistant"})
+    item.push("content", std.json.decode<std.json.Value>("[]") ?? std.json.Value.Null)
+    let raw=std.json.ObjectBuilder.finish(move item)
+    let event=std.json.object()
+    event.push("type",.Str{value:"response.output_item.added"})
+    event.push("output_index",std.json.decode<std.json.Value>(std.json.encode(index)) ?? std.json.Value.Null)
+    event.push("item",raw)
+    std.json.encode(std.json.ObjectBuilder.finish(move event))
+}
+
+test "ResponseSnapshotReconstructsSortedCompletedItemsAndPhaseAwareStructuredText" {
+    let state=NewResponseSnapshot()?
+    SnapshotFixtureAccept(mut state,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.added","sequence_number":2,"output_index":0,"item":null}"#)?
+    SnapshotFixtureAccept(mut state,SnapshotFixtureMessage(5,"msg_fixture","final_answer"))?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.content_part.added","output_index":5,"content_index":0,"item_id":"msg_fixture","part":{"type":"output_text","text":"","annotations":[]}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_text.delta","sequence_number":3,"output_index":5,"content_index":0,"item_id":"msg_fixture","delta":"{\"value\":"}"#)?
+    let during=state.GetItem(5) ?? fail SdkError.InvalidResponse
+    assert during.raw.get("content")?.at_view(0).is_some()
+    assert GetRawResponseOutputText(state.GetCurrentResponse()?)?=="{\"value\":"
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_text.done","sequence_number":4,"output_index":5,"content_index":0,"item_id":"msg_fixture","text":"{\"value\":7}"}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.content_part.done","output_index":5,"content_index":0,"item_id":"msg_fixture","part":{"type":"output_text","text":"{\"value\":7}","annotations":[{"future":"annotation"}]}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.done","sequence_number":5,"output_index":5,"item":{"type":"message","id":"msg_fixture","role":"assistant","phase":"final_answer","status":"completed","content":[{"type":"output_text","text":"{\"value\":7}","annotations":[{"future":"annotation"}]}]}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.added","sequence_number":6,"output_index":2,"item":{"type":"function_call","name":"lookup","call_id":"call_fixture","id":null,"arguments":""}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.function_call_arguments.delta","output_index":2,"item_id":"new_id","delta":"{\"value\":"}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.function_call_arguments.done","output_index":2,"item_id":"new_id","arguments":"{\"value\":4}"}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.done","sequence_number":7,"output_index":2,"item":{"type":"function_call","name":"lookup","call_id":"call_fixture","id":"new_id","arguments":"{\"value\":4}","status":"completed"}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.done","sequence_number":8,"output_index":1,"item":{"type":"message","id":"commentary_fixture","role":"assistant","phase":"commentary","status":"completed","content":[{"type":"output_text","text":"not JSON","annotations":[]}]}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.completed","sequence_number":9,"response":{"id":"resp_fixture","object":"response","model":"example","status":"completed","future_final":true}}"#)?
+    assert state.terminal==.Some(ResponseStreamResult.Completed)
+    let items=state.GetItems()
+    assert items.len()==3 && items[0].outputIndex==1 && items[1].outputIndex==2 && items[2].outputIndex==5
+    let final=state.finalResponse ?? fail SdkError.InvalidResponse
+    assert final.get("output")?.len()==3 && final.get("future_final")?.as_bool()==.Some(true)
+    let parsed=state.ParseFinal<SnapshotFixtureAnswer>()?
+    assert parsed.parsedText.len()==1 && parsed.parsedText[0].value.value==7 && parsed.parsedText[0].outputIndex==2
+    assert FindParsedResponseFunctionCalls<SnapshotFixtureAnswer>(final,"lookup")?[0].arguments.value==4
+}
+
+test "ResponseSnapshotUpdatesCompletedItemsFromLifecycleAndAcceptsCompatibleFinal" {
+    let state=NewResponseSnapshot()?
+    SnapshotFixtureAccept(mut state,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.done","output_index":3,"item":{"type":"function_call","name":"lookup","call_id":"call_fixture","id":null,"arguments":"{}","status":"completed"}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.in_progress","response":{"id":"resp_fixture","object":"response","output":[{"type":"function_call","name":"lookup","call_id":"call_fixture","id":"new_id","arguments":"{}","status":"completed","future":true}]}}"#)?
+    let completed=state.GetItem(3) ?? fail SdkError.InvalidResponse
+    assert completed.raw.get("id")?.as_str()==.Some("new_id") && completed.raw.get("future")?.as_bool()==.Some(true)
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.added","output_index":4,"item":{"type":"message","id":"msg_final","content":[],"role":"assistant"}}"#)?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.completed","response":{"id":"resp_fixture","object":"response","output":[{"type":"message","id":"msg_final","content":[],"role":"assistant","status":"completed"}]}}"#)?
+    assert state.terminal==.Some(ResponseStreamResult.Completed)
+    assert state.GetCurrentResponse()?.get("output")?.len()==1
+}
+
+test "ResponseSnapshotFailedOrIncompleteRetainsPartialAndRejectsFinalParse" {
+    for kind in ["response.failed","response.incomplete"] {
+        let state=NewResponseSnapshot()?
+        SnapshotFixtureAccept(mut state,SnapshotFixtureCreated())?
+        SnapshotFixtureAccept(mut state,SnapshotFixtureMessage(3,"msg_partial","final_answer"))?
+        SnapshotFixtureAccept(mut state,r#"{"type":"response.content_part.added","output_index":3,"content_index":0,"part":{"type":"output_text","text":"partial","annotations":[]}}"#)?
+        let body="{\"type\":\"$kind\",\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\"}}"
+        SnapshotFixtureAccept(mut state,body)?
+        assert state.terminal==.Some(if kind=="response.failed" {ResponseStreamResult.Failed} else {ResponseStreamResult.Incomplete})
+        assert GetRawResponseOutputText(state.GetCurrentResponse()?)?=="partial"
+        assert (try state.ParseFinal<SnapshotFixtureAnswer>()) is .Err(SdkError.InvalidResponse)
+    }
+}
+
+test "ResponseSnapshotRejectsBadInitialDuplicateIndexIdentityAndUnfinishedTerminal" {
+    let first=NewResponseSnapshot()?
+    assert (try SnapshotFixtureAccept(mut first,SnapshotFixtureMessage(2,"msg_missing","final_answer"))) is .Err(SdkError.InvalidResponse)
+    assert first.IsFailed()
+    assert (try SnapshotFixtureAccept(mut first,SnapshotFixtureCreated())) is .Err(SdkError.InvalidResponse)
+    let duplicate=NewResponseSnapshot()?
+    SnapshotFixtureAccept(mut duplicate,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut duplicate,SnapshotFixtureMessage(1,"msg_fixture","final_answer"))?
+    assert (try SnapshotFixtureAccept(mut duplicate,SnapshotFixtureMessage(1,"other","final_answer"))) is .Err(SdkError.InvalidResponse)
+    let identity=NewResponseSnapshot()?
+    SnapshotFixtureAccept(mut identity,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut identity,SnapshotFixtureMessage(1,"msg_fixture","final_answer"))?
+    assert (try SnapshotFixtureAccept(mut identity,SnapshotFixtureMessage(2,"msg_fixture","final_answer"))) is .Err(SdkError.InvalidResponse)
+    let unfinished=NewResponseSnapshot()?
+    SnapshotFixtureAccept(mut unfinished,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut unfinished,SnapshotFixtureMessage(5,"msg_fixture","final_answer"))?
+    assert (try SnapshotFixtureAccept(mut unfinished,r#"{"type":"response.completed","response":{"id":"resp_fixture","object":"response"}}"#)) is .Err(SdkError.InvalidResponse)
+    let wrongId=NewResponseSnapshot()?
+    SnapshotFixtureAccept(mut wrongId,SnapshotFixtureCreated())?
+    assert (try SnapshotFixtureAccept(mut wrongId,r#"{"type":"response.in_progress","response":{"id":"other","object":"response"}}"#)) is .Err(SdkError.InvalidResponse)
+}
+
+test "ResponseSnapshotRejectsIncompatibleFinalCallIdentityAndBoundedOverflow" {
+    let state=NewResponseSnapshot()?
+    SnapshotFixtureAccept(mut state,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut state,r#"{"type":"response.output_item.done","output_index":1,"item":{"type":"function_call","call_id":"call_fixture","id":"old_id","name":"lookup","arguments":"{}"}}"#)?
+    assert (try SnapshotFixtureAccept(mut state,r#"{"type":"response.completed","response":{"id":"resp_fixture","object":"response","output":[{"type":"function_call","call_id":"call_fixture","id":"different_id","name":"lookup","arguments":"{}"}]}}"#)) is .Err(SdkError.InvalidResponse)
+    let bounded=NewResponseSnapshot(ResponseSnapshotLimits{maxEvents:2})?
+    SnapshotFixtureAccept(mut bounded,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut bounded,SnapshotFixtureMessage(2,"msg_fixture","final_answer"))?
+    assert (try SnapshotFixtureAccept(mut bounded,r#"{"type":"response.future"}"#)) is .Err(SdkError.InvalidResponse)
+    let indices=NewResponseSnapshot(ResponseSnapshotLimits{maxItems:1,maxPartsPerItem:1})?
+    SnapshotFixtureAccept(mut indices,SnapshotFixtureCreated())?
+    SnapshotFixtureAccept(mut indices,SnapshotFixtureMessage(2,"msg_fixture","final_answer"))?
+    SnapshotFixtureAccept(mut indices,r#"{"type":"response.content_part.added","output_index":2,"content_index":0,"part":{"type":"output_text","text":"","annotations":[]}}"#)?
+    assert (try SnapshotFixtureAccept(mut indices,r#"{"type":"response.content_part.added","output_index":2,"content_index":1,"part":{"type":"output_text","text":"","annotations":[]}}"#)) is .Err(SdkError.InvalidResponse)
+    let bytes=NewResponseSnapshot(ResponseSnapshotLimits{maxSnapshotBytes:128})?
+    SnapshotFixtureAccept(mut bytes,SnapshotFixtureCreated())?
+    assert (try SnapshotFixtureAccept(mut bytes,SnapshotFixtureMessage(1,"msg_fixture","final_answer"))) is .Err(SdkError.InvalidResponse)
+    assert (try NewResponseSnapshot(ResponseSnapshotLimits{maxItems:0})) is .Err(SdkError.InvalidRequest)
+}
+
+priv fn SnapshotSse(body:str) -> http.StubRoute {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream") ?? ()
+    http.StubRoute.ok(.Post,.Target{target:"/v1/responses"},200,move headers,std.bytes.of_str(body))
+}
+
+test "ResponseSnapshotActualFragmentedSseCloseAndUnknownFields" {
+    let body=std.text.join(["data: " ,SnapshotFixtureCreated() ,"\n\n" ,
+        "data: " ,SnapshotFixtureMessage(2,"msg_fixture","final_answer") ,"\n\n" ,
+        "data: {\"type\":\"response.output_item.done\",\"output_index\":2,\"item\":{\"type\":\"message\",\"id\":\"msg_fixture\",\"content\":[{\"type\":\"output_text\",\"text\":\"hello 🌍\",\"annotations\":[]}],\"role\":\"assistant\",\"status\":\"completed\"}}\n\n" ,
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"future\":true}}\n\n"],"")
+    let stub=http.ClientStubConfig.empty().with_route(SnapshotSse(body)).with_chunk_size(1)
+    provide {http.Client.Stub(move stub)} {
+        let config=SdkConfig{baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        let observed:u64=0
+        let collected=CollectResponseSnapshot(config,r#"{"stream":true}"#,|event:ResponseStreamEvent,state:ResponseSnapshotState|->bool {
+            let _=event
+            if state.responseId==.Some("resp_fixture") {observed+=1}
+            true
+        })?
+        assert collected.result is .Completed && observed==4
+        assert GetRawResponseOutputText(collected.snapshot.GetCurrentResponse()?)?=="hello 🌍"
+        assert collected.snapshot.GetCurrentResponse()?.get("future")?.as_bool()==.Some(true)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let stopped=CollectResponseSnapshot(config,r#"{"stream":true}"#,|event:ResponseStreamEvent,state:ResponseSnapshotState|->bool {let _=event;let _=state;false})?
+        assert stopped.result is .Cancelled && stopped.snapshot.eventCount==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

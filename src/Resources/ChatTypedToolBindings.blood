@@ -1,0 +1,183 @@
+namespace openai
+
+// A caller-declared schema and decoder for a single named tool; no execution.
+pub struct TypedChatFunctionBinding<T> {
+    priv name:str
+    priv definition:CommonTypedChatCompletionToolUnionParam
+}
+
+@derive(Copy,std.Eq)
+pub enum ChatToolBindingError {
+    InvalidCallId, UnparsedArguments, InvalidArguments, InconsistentSnapshot,
+    NoToolCalls, MixedLegacyToolCalls, DuplicateCallId, DuplicateResult,
+    MissingResult, UnknownResult, InvalidLegacyCall,
+}
+
+pub struct BoundChatFunctionCall<T> {
+    pub choiceIndex:i64
+    pub id:str
+    pub name:str
+    pub arguments:T
+}
+
+pub struct ChatToolResult {
+    pub id:str
+    pub content:str
+}
+
+pub fn NewTypedChatFunctionBinding<T:std.Json + OpenAIJsonSchema>(name:str,description:Option<str>=.None) -> TypedChatFunctionBinding<T> fails {SdkError} {
+    TypedChatFunctionBinding<T> {name:name.clone(),definition:BuildTypedChatFunctionTool<T>(name,description)?}
+}
+
+pub fn TypedChatFunctionBinding.Name<T>(binding:TypedChatFunctionBinding<T>) -> str {binding.name.clone()}
+pub fn TypedChatFunctionBinding.Definition<T>(binding:TypedChatFunctionBinding<T>) -> CommonTypedChatCompletionToolUnionParam {binding.definition.clone()}
+
+priv fn CheckChatCallId(id:str) fails {ChatToolBindingError} {
+    if id.trim().is_empty() || id.len()>4096{fail .InvalidCallId}
+    for i in 0..id.len(){if id.byte(i)<32 || id.byte(i)==127{fail .InvalidCallId}}
+}
+
+priv fn DecodeBoundChatFunction<T:std.Json>(choiceIndex:i64,id:str,name:str,arguments:str,parsed:Option<std.json.Value>) -> BoundChatFunctionCall<T> fails {ChatToolBindingError} {
+    CheckChatCallId(id)?
+    if parsed.is_none(){fail .UnparsedArguments}
+    let value=try {std.json.decode<T>(arguments)?} catch {_=>fail ChatToolBindingError.InvalidArguments}
+    BoundChatFunctionCall<T> {choiceIndex,id:id.clone(),name:name.clone(),arguments:move value}
+}
+
+// Other tools return None. Matching tools must be parsed and decode as T.
+pub fn TypedChatFunctionBinding.Decode<T:std.Json>(binding:TypedChatFunctionBinding<T>,entry:TypedChatParsedFunctionCall,choiceIndex:i64) -> Option<BoundChatFunctionCall<T>> fails {ChatToolBindingError} {
+    let call=entry.call
+    if call.function.name!=binding.name{return .None}
+    .Some(DecodeBoundChatFunction<T>(choiceIndex,call.id,call.function.name,call.function.arguments,entry.parsedArguments)?)
+}
+
+pub fn TypedChatFunctionBinding.FindCalls<T:std.Json,U>(binding:TypedChatFunctionBinding<T>,completion:TypedChatParsedCompletion<U>) -> Vec<BoundChatFunctionCall<T>> fails {ChatToolBindingError} {
+    let result:Vec<BoundChatFunctionCall<T>>=[]
+    for choice in completion.choices {
+        for entry in choice.functionCalls {
+            if binding.Decode(entry,choice.choice.index)? is .Some(value){result.push(move value)}
+        }
+    }
+    result
+}
+
+// Completed argument events have no ID: bind only the matching current snapshot.
+pub fn TypedChatFunctionBinding.DecodeEvent<T:std.Json,U>(binding:TypedChatFunctionBinding<T>,event:TypedChatParsedStreamEvent<U>,snapshot:TypedChatStreamSnapshot) -> Option<BoundChatFunctionCall<T>> fails {ChatToolBindingError} {
+    let .FunctionArgumentsDone {choiceIndex,toolIndex,name,arguments,parsedArguments}=event else {return .None}
+    if name!=binding.name{return .None}
+    for choice in snapshot.choices {
+        if choice.index!=choiceIndex{continue}
+        for tool in choice.tools {
+            if tool.index!=toolIndex{continue}
+            if tool.name!=.Some(name.clone()) || tool.arguments!=.Some(arguments.clone()) || tool.kind==.Some(.Custom){fail .InconsistentSnapshot}
+            let .Some(id)=tool.id else {fail .InconsistentSnapshot}
+            return .Some(DecodeBoundChatFunction<T>(choiceIndex.to_i64(),id,name,arguments,parsedArguments)?)
+        }
+    }
+    fail .InconsistentSnapshot
+}
+
+pub fn ChatToolResult.Text(id:str,content:str) -> ChatToolResult fails {ChatToolBindingError} {
+    CheckChatCallId(id)?
+    ChatToolResult {id:id.clone(),content:content.clone()}
+}
+
+pub fn ChatToolResult.Json<T:std.Json>(id:str,value:T) -> ChatToolResult fails {ChatToolBindingError} {
+    ChatToolResult.Text(id,std.json.encode(value))?
+}
+
+pub fn BoundChatFunctionCall.ResultText<T>(call:BoundChatFunctionCall<T>,content:str) -> ChatToolResult fails {ChatToolBindingError} {
+    ChatToolResult.Text(call.id,content)?
+}
+
+pub fn BoundChatFunctionCall.ResultJson<T,U:std.Json>(call:BoundChatFunctionCall<T>,value:U) -> ChatToolResult fails {ChatToolBindingError} {
+    ChatToolResult.Json(call.id,value)?
+}
+
+pub fn ChatToolResult.Message(result:ChatToolResult) -> CommonTypedChatCompletionMessageParam fails {ChatToolBindingError} {
+    CheckChatCallId(result.id)?
+    .ChatCompletionToolMessageParam(CommonTypedChatCompletionToolMessageParam {
+        role:.Tool,toolCallId:result.id.clone(),content:.Str(result.content.clone()),
+    })
+}
+
+priv fn ChatInputToolCall(call:CommonTypedChatCompletionMessageToolCallUnion) -> CommonTypedChatCompletionMessageToolCallUnionParam fails {ChatToolBindingError} {
+    match call {
+        .ChatCompletionMessageFunctionToolCall(value)=>{
+            CheckChatCallId(value.id)?
+            .ChatCompletionMessageFunctionToolCallParam(CommonTypedChatCompletionMessageFunctionToolCallParam {
+                id:value.id.clone(),wireType:.Function,function:CommonTypedChatCompletionMessageFunctionToolCallParamFunction {
+                    name:value.function.name.clone(),arguments:value.function.arguments.clone(),
+                },
+            })
+        },
+        .ChatCompletionMessageCustomToolCall(value)=>{
+            CheckChatCallId(value.id)?
+            .ChatCompletionMessageCustomToolCallParam(CommonTypedChatCompletionMessageCustomToolCallParam {
+                id:value.id.clone(),wireType:.Custom,custom:CommonTypedChatCompletionMessageCustomToolCallParamCustom {
+                    name:value.custom.name.clone(),input:value.custom.input.clone(),
+                },
+            })
+        },
+    }
+}
+
+// Only request-side fields; omit returned annotations/audio bytes/transcript.
+pub fn ChatAssistantMessageAsInput(message:CommonTypedChatCompletionMessage) -> CommonTypedChatCompletionMessageParam fails {ChatToolBindingError} {
+    let result=CommonTypedChatCompletionAssistantMessageParam {role:.Assistant}
+    if message.content is .Some(content){result.content=.Value(.Str(content.clone()))}else{result.content=.Null}
+    if message.refusal is .Some(refusal){result.refusal=.Value(refusal.clone())}
+    if message.audio is .Some(audio){result.audio=.Value(CommonTypedChatCompletionAssistantMessageParamAudio {id:audio.id.clone()})}
+    if message.functionCall is .Some(call){result.functionCall=.Value(CommonTypedChatCompletionAssistantMessageParamFunctionCall {name:call.name.clone(),arguments:call.arguments.clone()})}
+    if message.toolCalls is .Some(calls) {
+        let input:Vec<CommonTypedChatCompletionMessageToolCallUnionParam>=[]
+        for call in calls{input.push(ChatInputToolCall(call)?)}
+        result.toolCalls=.Some(input)
+    }
+    .ChatCompletionAssistantMessageParam(result)
+}
+
+priv fn ChatCompletedCallId(call:CommonTypedChatCompletionMessageToolCallUnion) -> str {
+    match call {
+        .ChatCompletionMessageFunctionToolCall(value)=>value.id.clone(),
+        .ChatCompletionMessageCustomToolCall(value)=>value.id.clone(),
+    }
+}
+
+// Exactly one explicit result per modern call, in service-provided call order.
+pub fn BuildChatToolContinuation(choice:CommonTypedChatCompletionChoice,results:Vec<ChatToolResult>) -> Vec<CommonTypedChatCompletionMessageParam> fails {ChatToolBindingError} {
+    if choice.message.functionCall.is_some(){fail .MixedLegacyToolCalls}
+    let .Some(calls)=choice.message.toolCalls else {fail .NoToolCalls}
+    if calls.is_empty(){fail .NoToolCalls}
+    let ids:Vec<str>=[]
+    let known:Set<str>=Set.new()
+    for call in calls {
+        let id=ChatCompletedCallId(call)
+        CheckChatCallId(id)?
+        if !known.insert(id.clone()){fail .DuplicateCallId}
+        ids.push(id)
+    }
+    let supplied:Map<str,str>=Map.new()
+    for result in results {
+        CheckChatCallId(result.id)?
+        if !known.contains(result.id){fail .UnknownResult}
+        if supplied.lookup(result.id).is_some(){fail .DuplicateResult}
+        supplied.insert(result.id.clone(),result.content.clone())
+    }
+    if supplied.len()!=ids.len(){fail .MissingResult}
+    let continuation:Vec<CommonTypedChatCompletionMessageParam>=[ChatAssistantMessageAsInput(choice.message)?]
+    for id in ids {
+        let .Some(content)=supplied.lookup(id) else {fail .MissingResult}
+        continuation.push(ChatToolResult.Text(id,content)?.Message()?)
+    }
+    continuation
+}
+
+// Deprecated function_call responses use the function name, not a modern ID.
+pub fn BuildLegacyChatFunctionContinuation(choice:CommonTypedChatCompletionChoice,content:DataRequiredNullable<str>) -> Vec<CommonTypedChatCompletionMessageParam> fails {ChatToolBindingError} {
+    if choice.message.toolCalls.is_some(){fail .MixedLegacyToolCalls}
+    let .Some(call)=choice.message.functionCall else {fail .InvalidLegacyCall}
+    if call.name.trim().is_empty(){fail .InvalidLegacyCall}
+    [ChatAssistantMessageAsInput(choice.message)?,
+        .ChatCompletionFunctionMessageParam(CommonTypedChatCompletionFunctionMessageParam {role:.Function,name:call.name.clone(),content:content.clone()})]
+}

@@ -1,0 +1,172 @@
+namespace workloadtest
+
+@derive(std.Json)
+priv struct WorkloadFixtureModel {pub id:str}
+priv fn Identity(mode:openai.WorkloadIdentityMode=.Jwt)->openai.WorkloadIdentitySettings {
+    openai.WorkloadIdentitySettings {mode,identityProviderId:"identity-fixture",serviceAccountId:"account-fixture",refreshBufferMs:1200,refreshWaitMs:500}
+}
+priv fn GetWorkloadModel()->openai.PreparedRequest<WorkloadFixtureModel>{
+    openai.PreparedRequest<WorkloadFixtureModel> {method:.Get,path:"/models"}
+}
+priv shareable service WorkloadSubjectCtrl {fn calls()->u64;}
+priv layer StubWorkloadSubject:openai.WorkloadSubjectTokenProvider,WorkloadSubjectCtrl {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn subject_token(mode:openai.WorkloadIdentityMode)->str fails {openai.SdkError} {
+        if mode==.X509{fail .InvalidConfig}
+        count.with_mutex(|mut n:u64| {n+=1})
+        "fixture.jwt.assertion"
+    }
+    fn calls()->u64{count.with_mutex(|mut n:u64|->u64{n})}
+}
+test "WorkloadIdentityExactSubjectAndX509ExchangeWire" {
+    let request=openai.BuildWorkloadExchangeRequest(Identity(),.Some("fixture.jwt.assertion"))?
+    assert request.url==openai.WorkloadTokenExchangeUrl && request.method==.Post
+    assert request.timeout.total_ms==10_000 && request.max_response_bytes==1_048_576 && !request.headers.contains("Authorization")
+    let .Json {data}=request.body else{assert false;return}
+    let json=std.json.decode<std.json.Value>(data)?
+    assert json.get_view("grant_type").is_some() && data.contains("urn:ietf:params:oauth:grant-type:token-exchange")
+    assert data.contains(r#""subject_token":"fixture.jwt.assertion""#) && data.contains("urn:ietf:params:oauth:token-type:jwt")
+    assert data.contains(r#""identity_provider_id":"identity-fixture""#) && data.contains(r#""service_account_id":"account-fixture""#)
+    let id=openai.BuildWorkloadExchangeRequest(Identity(.IdToken),.Some("fixture.id"))?
+    assert id.body is .Json {data} && data.contains("urn:ietf:params:oauth:token-type:id_token")
+    let x509=openai.BuildWorkloadExchangeRequest(Identity(.X509),.None)?
+    assert x509.url==openai.X509TokenExchangeUrl
+    assert x509.body is .Json {data} && data.contains("urn:openai:params:oauth:token-type:x509") && !data.contains(r#""subject_token":"#)
+    assert (try openai.BuildWorkloadExchangeRequest(Identity(.X509),.Some("forbidden"))) is .Err(.InvalidConfig)
+    assert (try openai.BuildWorkloadExchangeRequest(Identity(),.Some("bad token"))) is .Err(.SubjectUnavailable)
+}
+test "WorkloadIdentityClientBindsOnlyOfficialOpenAIAuthScopes" {
+    let client=openai.NewWorkloadIdentityClient(Identity(),openai.SdkClientOptions {dataResidency:.Some(.EU)})?
+    assert client.Origin()=="https://eu.api.openai.com"
+    assert (try openai.NewWorkloadIdentityClient(Identity(),openai.SdkClientOptions {baseUrl:.Some("https://not-openai.test/v1")})) is .Err(.InvalidConfig)
+    assert (try openai.NewWorkloadIdentityClient(Identity(),openai.SdkClientOptions {baseUrl:.Some("https://api.openai.com:8443/v1")})) is .Err(.InvalidConfig)
+    assert (try openai.NewWorkloadIdentityClient(Identity(),openai.SdkClientOptions {baseUrl:.Some("https://api.openai.com/v2")})) is .Err(.InvalidConfig)
+    assert (try openai.NewWorkloadIdentityClient(Identity(),openai.SdkClientOptions {apiKey:.Some("not-allowed")})) is .Err(.InvalidConfig)
+    let mtls=openai.NewWorkloadIdentityClient(Identity(.X509),openai.SdkClientOptions {dataResidency:.Some(.US)})?
+    assert mtls.Origin()=="https://mtls-us.api.openai.com"
+    assert (try openai.NewWorkloadIdentityClient(Identity(.X509),openai.SdkClientOptions {dataResidency:.Some(.JP)})) is .Err(.InvalidConfig)
+    assert (try openai.NewWorkloadIdentityClient(Identity(.X509),openai.SdkClientOptions {baseUrl:.Some("https://api.openai.com/v1")})) is .Err(.InvalidConfig)
+}
+priv fn FixtureReply(status:u16,text:str)->http.ClientResponse {
+    http.ClientResponse {status,headers:http.ClientHeaders.new(),body:std.bytes.of_str(text)}
+}
+test "WorkloadIdentityRejectsMalformedOrUnusableExchangeWithoutLeakingBody" {
+    for code in [400u16,401u16,403u16] {
+        assert (try openai.DecodeWorkloadExchange(FixtureReply(code,"fixture sensitive text"))) is .Err(.OAuthStatus {statusCode}) && statusCode==code
+    }
+    assert (try openai.DecodeWorkloadExchange(FixtureReply(302,""))) is .Err(.HttpStatus {statusCode:302})
+    for bad in ["{}",r#"{"access_token":"a"}"#,r#"{"access_token":"a","expires_in":0}"#,r#"{"access_token":"a","expires_in":-1}"#,r#"{"access_token":"a","expires_in":604801}"#,r#"{"access_token":"a b","expires_in":10}"#,r#"{"access_token":"=","expires_in":10}"#,r#"{"access_token":"a==x","expires_in":10}"#] {
+        assert (try openai.DecodeWorkloadExchange(FixtureReply(200,bad))) is .Err(.InvalidResponse)
+    }
+    let good=openai.DecodeWorkloadExchange(FixtureReply(200,r#"{"access_token":"fixture-access","expires_in":2.5}"#))?
+    assert good.expiresAfterMs==2500 && good.value=="fixture-access" && "$good"=="Workload access token ([redacted])"
+}
+priv shareable service ExchangeFixtureCtrl {
+    fn calls()->u64;
+    fn lastMtls()->bool;
+}
+priv layer RotatingExchange:openai.WorkloadExchangeTransport,ExchangeFixtureCtrl {
+    let callsState:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    let mtlsState:std.sync.Shared<std.sync.Mutex<bool>>=std.sync.Shared.new_mutex(false)
+    fn exchange(request:http.ClientRequest,mutualTls:bool)->http.ClientResponse fails {openai.WorkloadExchangeFailure} {
+        if request.method!=.Post || request.url!=(if mutualTls{openai.X509TokenExchangeUrl}else{openai.WorkloadTokenExchangeUrl})||request.headers.contains("Authorization"){fail .InvalidConfig}
+        let .Json {data}=request.body else{fail .InvalidConfig}
+        if mutualTls && data.contains(r#""subject_token":"#){fail .InvalidConfig}
+        if !mutualTls && !data.contains(r#""subject_token":"fixture.jwt.assertion""#){fail .InvalidConfig}
+        let i=callsState.with_mutex(|mut n:u64|->u64{n+=1;n})
+        mtlsState.with_mutex(|mut b:bool|{b=mutualTls})
+        FixtureReply(200,"{\"access_token\":\"fixture-$i\",\"expires_in\":4}")
+    }
+    fn calls()->u64{callsState.with_mutex(|mut n:u64|->u64{n})}
+    fn lastMtls()->bool{mtlsState.with_mutex(|mut b:bool|->bool{b})}
+}
+test "WorkloadIdentityCacheMonotonicRefreshAndGenerationInvalidation" {
+    let settings=Identity()
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    provide {std.sim.SimClockStore,std.sim.SimClock,StubWorkloadSubject,RotatingExchange,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
+        let first=openai.SdkCredentialProvider.resolve(client.Origin(),.Bearer)?
+        let same=openai.SdkCredentialProvider.resolve(client.Origin(),.Bearer)?
+        assert first.value=="fixture-1" && same.generation==first.generation && ExchangeFixtureCtrl.calls()==1
+        std.sim.ClockCtrl.advance(2_700_000_000)
+        assert openai.SdkCredentialProvider.resolve(client.Origin(),.Bearer)?.value=="fixture-1"
+        std.sim.ClockCtrl.advance(200_000_000)
+        let refreshed=openai.SdkCredentialProvider.resolve(client.Origin(),.Bearer)?
+        assert refreshed.value=="fixture-2" && refreshed.generation!=first.generation
+        openai.SdkCredentialProvider.invalidate(client.Origin(),.Bearer,first.generation)
+        assert openai.SdkCredentialProvider.resolve(client.Origin(),.Bearer)?.value=="fixture-2" && ExchangeFixtureCtrl.calls()==2
+        openai.SdkCredentialProvider.invalidate(client.Origin(),.Bearer,refreshed.generation)
+        assert openai.SdkCredentialProvider.resolve(client.Origin(),.Bearer)?.value=="fixture-3"
+        assert (try openai.SdkCredentialProvider.resolve("https://not-openai.test",.Bearer)) is .Err(.InvalidConfig)
+        assert (try openai.SdkCredentialProvider.resolve(client.Origin(),.Admin)) is .Err(.InvalidConfig)
+        assert ExchangeFixtureCtrl.calls()==3 && WorkloadSubjectCtrl.calls()==3
+    }
+}
+priv layer WorkloadApiSequence:http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(request:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let i=http.ClientStubCtrl.request_count()
+        let status=if i==0{401u16}else{200u16}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status,body:std.bytes.of_str(r#"{"id":"fixture"}"#)}))
+        http.Client.open(request)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+test "WorkloadIdentityProviderActual401SafeRefreshAndScope" {
+    let settings=Identity()
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),WorkloadApiSequence,std.sim.SimClockStore,std.sim.SimClock,StubWorkloadSubject,RotatingExchange,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
+        assert client.Send(GetWorkloadModel())?.id=="fixture"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[0].headers.get("Authorization")==.Some("Bearer fixture-1") && requests[1].headers.get("Authorization")==.Some("Bearer fixture-2")
+        assert ExchangeFixtureCtrl.calls()==2 && WorkloadSubjectCtrl.calls()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "WorkloadIdentityX509RequiresExplicitMutualTlsAuthorityNoSubject" {
+    let settings=Identity(.X509)
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    provide {std.sim.SimClockStore,std.sim.SimClock,openai.NoWorkloadSubjectToken,RotatingExchange,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
+        let cred=openai.SdkCredentialProvider.resolve(client.Origin(),.Bearer)?
+        assert cred.value=="fixture-1" && ExchangeFixtureCtrl.lastMtls() && ExchangeFixtureCtrl.calls()==1
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),openai.NoWorkloadSubjectToken,openai.SubjectWorkloadHttpExchange} {
+        assert (try openai.ExchangeWorkloadToken(settings)) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+test "WorkloadIdentitySubjectAdapterDispatchesPinnedExchangeOnly" {
+    let route=http.StubRoute.text(.Post,.Url {url:openai.WorkloadTokenExchangeUrl},200,r#"{"access_token":"fixture-access","expires_in":100}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),openai.SubjectWorkloadHttpExchange,StubWorkloadSubject} {
+        assert openai.ExchangeWorkloadToken(Identity(.IdToken))?.value=="fixture-access"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==1 && requests[0].url==openai.WorkloadTokenExchangeUrl && WorkloadSubjectCtrl.calls()==1
+        assert requests[0].body is .Json {data} && data.contains("urn:ietf:params:oauth:token-type:id_token")
+        assert (try openai.WorkloadExchangeTransport.exchange(http.ClientRequest.post("https://evil.test/token"),false)) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==1
+    }
+}
+priv layer SlowWorkloadExchange:openai.WorkloadExchangeTransport,ExchangeFixtureCtrl needs {std.sys.Clock} {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn exchange(_request:http.ClientRequest,_mutualTls:bool)->http.ClientResponse fails {openai.WorkloadExchangeFailure} {
+        count.with_mutex(|mut n:u64|{n+=1})
+        std.sys.Clock.sleep(std.time.Duration {ns:50_000_000})
+        FixtureReply(200,r#"{"access_token":"fixture-shared","expires_in":60}"#)
+    }
+    fn calls()->u64{count.with_mutex(|mut n:u64|->u64{n})}
+    fn lastMtls()->bool{false}
+}
+test "WorkloadIdentityConcurrentProviderRequestsShareOneRefresh" {
+    let settings=Identity()
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    let tasks:Vec<openai.SdkProviderTask<WorkloadFixtureModel>>=[]
+    for _ in 0..8u64 {tasks.push(openai.SdkProviderTask<WorkloadFixtureModel> {operation:GetWorkloadModel()})}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"id":"fixture"}"#))),StubWorkloadSubject,SlowWorkloadExchange,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
+        let result=openai.RunSdkProviderTasks(client,tasks,openai.ConcurrentRequestOptions {maxConcurrency:4})?
+        assert result.len()==8
+        for value in result {assert value is .Succeeded(model) && model.id=="fixture"}
+        assert ExchangeFixtureCtrl.calls()==1 && WorkloadSubjectCtrl.calls()==1
+        assert http.ClientStubCtrl.request_count()==8 && http.ClientStubCtrl.open_body_count()==0
+        for request in http.ClientStubCtrl.requests(){assert request.headers.get("Authorization")==.Some("Bearer fixture-shared")}
+    }
+}

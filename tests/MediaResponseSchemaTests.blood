@@ -1,0 +1,351 @@
+namespace openai
+
+priv fn PinnedResponseFixture(text:str)->std.json.Value fails {SdkError} {DecodeMediaJson<std.json.Value>(text)?}
+priv fn PinnedResponseValid(kind:PinnedMediaResponseKind,text:str) fails {SdkError,PinnedMediaResponseError} {ValidatePinnedMediaResponse(kind,PinnedResponseFixture(text)?)?}
+priv fn PinnedResponseReject(kind:PinnedMediaResponseKind,text:str) -> PinnedMediaResponseError fails {SdkError} {
+    let decoded=PinnedResponseFixture(text)?
+    let result=try ValidatePinnedMediaResponse(kind,decoded)
+    if result is .Err(error) {return error}
+    assert false
+    PinnedMediaResponseError {path:"/",problem:.WrongShape}
+}
+
+test "PinnedMediaResponseAudioModelRoot" {
+    PinnedResponseValid(.AudioModel,r#""whisper-1""#)?
+    let err=PinnedResponseReject(.AudioModel,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseAudioResponseFormatRoot" {
+    PinnedResponseValid(.AudioResponseFormat,r#""diarized_json""#)?
+    let err=PinnedResponseReject(.AudioResponseFormat,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseContentProvenanceCheckRoot" {
+    PinnedResponseValid(.ContentProvenanceCheck,r#"{"created_at":1,"object":"content_provenance_check","results":[{"outcome":"detected","type":"c2pa","validation_state":"valid"},{"outcome":"not_detected","type":"synthid"}]}"#)?
+    let err=PinnedResponseReject(.ContentProvenanceCheck,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseFileContentRoot" {
+    PinnedResponseValid(.FileContent,r#""arbitrary text""#)?
+    let err=PinnedResponseReject(.FileContent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseFileDeletedRoot" {
+    PinnedResponseValid(.FileDeleted,r#"{"id":"f","deleted":true,"object":"file"}"#)?
+    let err=PinnedResponseReject(.FileDeleted,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseFileObjectRoot" {
+    PinnedResponseValid(.FileObject,r#"{"id":"f","bytes":2,"created_at":1,"filename":"fixture.txt","object":"file","purpose":"assistants_output","status":"uploaded"}"#)?
+    let err=PinnedResponseReject(.FileObject,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseFilePurposeRoot" {
+    PinnedResponseValid(.FilePurpose,r#""evals""#)?
+    let err=PinnedResponseReject(.FilePurpose,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageRoot" {
+    PinnedResponseValid(.Image,r#"{}"#)?
+    let err=PinnedResponseReject(.Image,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageEditCompletedEventRoot" {
+    PinnedResponseValid(.ImageEditCompletedEvent,r#"{"b64_json":"eA==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"future-provider-size","type":"image_edit.completed","usage":{"input_tokens":1,"input_tokens_details":{"image_tokens":1,"text_tokens":0},"output_tokens":2,"total_tokens":3}}"#)?
+    let err=PinnedResponseReject(.ImageEditCompletedEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageEditPartialImageEventRoot" {
+    PinnedResponseValid(.ImageEditPartialImageEvent,r#"{"b64_json":"eA==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"future-provider-size","type":"image_edit.partial_image","partial_image_index":0}"#)?
+    let err=PinnedResponseReject(.ImageEditPartialImageEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageEditStreamEventRoot" {
+    PinnedResponseValid(.ImageEditStreamEvent,r#"{"b64_json":"eA==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"future-provider-size","type":"image_edit.completed","usage":{"input_tokens":1,"input_tokens_details":{"image_tokens":1,"text_tokens":0},"output_tokens":2,"total_tokens":3}}"#)?
+    let err=PinnedResponseReject(.ImageEditStreamEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageGenCompletedEventRoot" {
+    PinnedResponseValid(.ImageGenCompletedEvent,r#"{"b64_json":"eA==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"future-provider-size","type":"image_generation.completed","usage":{"input_tokens":1,"input_tokens_details":{"image_tokens":1,"text_tokens":0},"output_tokens":2,"total_tokens":3}}"#)?
+    let err=PinnedResponseReject(.ImageGenCompletedEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageGenPartialImageEventRoot" {
+    PinnedResponseValid(.ImageGenPartialImageEvent,r#"{"b64_json":"eA==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"future-provider-size","type":"image_generation.partial_image","partial_image_index":1}"#)?
+    let err=PinnedResponseReject(.ImageGenPartialImageEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageGenStreamEventRoot" {
+    PinnedResponseValid(.ImageGenStreamEvent,r#"{"b64_json":"eA==","background":"auto","created_at":1,"output_format":"png","quality":"auto","size":"future-provider-size","type":"image_generation.partial_image","partial_image_index":1}"#)?
+    let err=PinnedResponseReject(.ImageGenStreamEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImageModelRoot" {
+    PinnedResponseValid(.ImageModel,r#""gpt-image-2""#)?
+    let err=PinnedResponseReject(.ImageModel,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseImagesResponseRoot" {
+    PinnedResponseValid(.ImagesResponse,r#"{"created":1,"background":"opaque","data":[{"url":"https://fixture.invalid/image"}]}"#)?
+    let err=PinnedResponseReject(.ImagesResponse,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseUploadRoot" {
+    PinnedResponseValid(.Upload,r#"{"id":"up","bytes":2,"created_at":1,"expires_at":2,"filename":"fixture.txt","object":"upload","purpose":"custom-provider-purpose","status":"pending","file":{"id":"f","bytes":2,"created_at":1,"filename":"fixture.txt","object":"file","purpose":"assistants_output","status":"uploaded"}}"#)?
+    let err=PinnedResponseReject(.Upload,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoRoot" {
+    PinnedResponseValid(.Video,r#"{"id":"vid","created_at":1,"model":"new-provider-model","object":"video","progress":20,"seconds":"custom-duration","size":"720x1280","status":"queued"}"#)?
+    let err=PinnedResponseReject(.Video,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoCreateCharacterResponseRoot" {
+    PinnedResponseValid(.VideoCreateCharacterResponse,r#"{"created_at":1,"name":null}"#)?
+    let err=PinnedResponseReject(.VideoCreateCharacterResponse,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoCreateErrorRoot" {
+    PinnedResponseValid(.VideoCreateError,r#"{"code":"provider-error","message":"fixture","headers":{"x-id":"fixture"},"misalignment":{"error_type":"future-classification","steer":{"message":"fixture"}}}"#)?
+    let err=PinnedResponseReject(.VideoCreateError,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoDeleteResponseRoot" {
+    PinnedResponseValid(.VideoDeleteResponse,r#"{"id":"vid","deleted":true,"object":"video.deleted"}"#)?
+    let err=PinnedResponseReject(.VideoDeleteResponse,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoGetCharacterResponseRoot" {
+    PinnedResponseValid(.VideoGetCharacterResponse,r#"{"created_at":2,"id":"character"}"#)?
+    let err=PinnedResponseReject(.VideoGetCharacterResponse,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoModelRoot" {
+    PinnedResponseValid(.VideoModel,r#""custom-provider-model""#)?
+    let err=PinnedResponseReject(.VideoModel,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoSecondsRoot" {
+    PinnedResponseValid(.VideoSeconds,r#""12""#)?
+    let err=PinnedResponseReject(.VideoSeconds,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVideoSizeRoot" {
+    PinnedResponseValid(.VideoSize,r#""1792x1024""#)?
+    let err=PinnedResponseReject(.VideoSize,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseSpeechModelRoot" {
+    PinnedResponseValid(.SpeechModel,r#""gpt-4o-mini-tts""#)?
+    let err=PinnedResponseReject(.SpeechModel,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionRoot" {
+    PinnedResponseValid(.Transcription,r#"{"text":"fixture","usage":{"type":"duration","seconds":2.5},"logprobs":[{"bytes":[1.5,2]}]}"#)?
+    let err=PinnedResponseReject(.Transcription,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionCreateResponseRoot" {
+    PinnedResponseValid(.TranscriptionCreateResponse,r#"{"text":"fixture"}"#)?
+    let err=PinnedResponseReject(.TranscriptionCreateResponse,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionDiarizedRoot" {
+    PinnedResponseValid(.TranscriptionDiarized,r#"{"duration":1.5,"segments":[{"id":"s","end":1.5,"speaker":"A","start":0,"text":"fixture","type":"transcript.text.segment"}],"task":"transcribe","text":"fixture"}"#)?
+    let err=PinnedResponseReject(.TranscriptionDiarized,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionDiarizedSegmentRoot" {
+    PinnedResponseValid(.TranscriptionDiarizedSegment,r#"{"id":"s","end":1.5,"speaker":"A","start":0,"text":"fixture","type":"transcript.text.segment"}"#)?
+    let err=PinnedResponseReject(.TranscriptionDiarizedSegment,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionIncludeRoot" {
+    PinnedResponseValid(.TranscriptionInclude,r#""logprobs""#)?
+    let err=PinnedResponseReject(.TranscriptionInclude,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionLanguageRoot" {
+    PinnedResponseValid(.TranscriptionLanguage,r#"{"code":"en"}"#)?
+    let err=PinnedResponseReject(.TranscriptionLanguage,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionSegmentRoot" {
+    PinnedResponseValid(.TranscriptionSegment,r#"{"id":1,"avg_logprob":-1.2,"compression_ratio":2,"end":1.5,"no_speech_prob":0.2,"seek":1,"start":0,"temperature":0.4,"text":"fixture","tokens":[1,2]}"#)?
+    let err=PinnedResponseReject(.TranscriptionSegment,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionStreamEventRoot" {
+    PinnedResponseValid(.TranscriptionStreamEvent,r#"{"id":"s","end":1.5,"speaker":"A","start":0,"text":"fixture","type":"transcript.text.segment"}"#)?
+    let err=PinnedResponseReject(.TranscriptionStreamEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionTextDeltaEventRoot" {
+    PinnedResponseValid(.TranscriptionTextDeltaEvent,r#"{"delta":"fixture","type":"transcript.text.delta"}"#)?
+    let err=PinnedResponseReject(.TranscriptionTextDeltaEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionTextDoneEventRoot" {
+    PinnedResponseValid(.TranscriptionTextDoneEvent,r#"{"text":"fixture","type":"transcript.text.done"}"#)?
+    let err=PinnedResponseReject(.TranscriptionTextDoneEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionTextSegmentEventRoot" {
+    PinnedResponseValid(.TranscriptionTextSegmentEvent,r#"{"id":"s","end":1.5,"speaker":"A","start":0,"text":"fixture","type":"transcript.text.segment"}"#)?
+    let err=PinnedResponseReject(.TranscriptionTextSegmentEvent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionVerboseRoot" {
+    PinnedResponseValid(.TranscriptionVerbose,r#"{"duration":1.5,"language":"english","text":"fixture"}"#)?
+    let err=PinnedResponseReject(.TranscriptionVerbose,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranscriptionWordRoot" {
+    PinnedResponseValid(.TranscriptionWord,r#"{"end":1.5,"start":0,"word":"fixture"}"#)?
+    let err=PinnedResponseReject(.TranscriptionWord,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranslationRoot" {
+    PinnedResponseValid(.Translation,r#"{"text":"fixture"}"#)?
+    let err=PinnedResponseReject(.Translation,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranslationCreateResponseRoot" {
+    PinnedResponseValid(.TranslationCreateResponse,r#"{"text":"fixture"}"#)?
+    let err=PinnedResponseReject(.TranslationCreateResponse,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseTranslationVerboseRoot" {
+    PinnedResponseValid(.TranslationVerbose,r#"{"duration":1.5,"language":"english","text":"fixture"}"#)?
+    let err=PinnedResponseReject(.TranslationVerbose,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVoiceRoot" {
+    PinnedResponseValid(.Voice,r#"{"id":"v","created_at":1,"name":"fixture","object":"audio.voice","type":"prompt"}"#)?
+    let err=PinnedResponseReject(.Voice,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVoiceConsentRoot" {
+    PinnedResponseValid(.VoiceConsent,r#"{"id":"c","created_at":1,"language":"en","name":"fixture","object":"audio.voice_consent"}"#)?
+    let err=PinnedResponseReject(.VoiceConsent,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVoiceConsentDeletedRoot" {
+    PinnedResponseValid(.VoiceConsentDeleted,r#"{"id":"c","deleted":true,"object":"audio.voice_consent"}"#)?
+    let err=PinnedResponseReject(.VoiceConsentDeleted,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseVoiceDeletedRoot" {
+    PinnedResponseValid(.VoiceDeleted,r#"{"id":"v","deleted":true,"object":"audio.voice.deleted"}"#)?
+    let err=PinnedResponseReject(.VoiceDeleted,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaResponseUploadPartRoot" {
+    PinnedResponseValid(.UploadPart,r#"{"id":"p","created_at":1,"object":"upload.part","upload_id":"up"}"#)?
+    let err=PinnedResponseReject(.UploadPart,"null")?
+    assert err.problem==.WrongShape
+}
+
+test "PinnedMediaProvenanceRejectsWrongBranchRequirednessAndNull" {
+    let noValidation=PinnedResponseReject(.ContentProvenanceCheck,r#"{"object":"content_provenance_check","created_at":1,"results":[{"type":"c2pa","outcome":"detected"}]}"#)?
+    assert noValidation.problem==.MissingField && noValidation.path=="/results/0/validation_state"
+    let badTag=PinnedResponseReject(.ContentProvenanceCheck,r#"{"object":"content_provenance_check","created_at":1,"results":[{"type":"future","outcome":"not_detected"}]}"#)?
+    assert badTag.problem==.WrongShape || badTag.problem==.MissingField
+    let badNull=PinnedResponseReject(.ContentProvenanceCheck,r#"{"object":"content_provenance_check","created_at":1,"results":null}"#)?
+    assert badNull.path=="/results"
+}
+test "PinnedMediaDictionaryValuesAndEscapedProblemPathsUseExactWireTypes" {
+    PinnedResponseValid(.VideoCreateError,r#"{"code":"example","message":"fixture","headers":{"retry-after":"1","x/test":"value","~vendor":"ok"},"misalignment":{"error_type":"future-kind","review_target":null,"steer":{"message":"fixture"}}}"#)?
+    let bad=PinnedResponseReject(.VideoCreateError,r#"{"code":"example","message":"fixture","headers":{"x/~bad":13}}"#)?
+    assert bad.path=="/headers/x~1~0bad" && bad.problem==.WrongShape
+    let deep=PinnedResponseReject(.VideoCreateError,r#"{"code":"example","message":"fixture","misalignment":{"steer":{}}}"#)?
+    assert deep.path=="/misalignment/steer/message" && deep.problem==.MissingField
+}
+test "PinnedMediaAudioByteNumbersAndTaggedUsageDifferByCanonicalResponseContext" {
+    PinnedResponseValid(.Transcription,r#"{"text":"fixture","logprobs":[{"bytes":[1.5,2]}],"usage":{"type":"duration","seconds":1.25}}"#)?
+    let bad=PinnedResponseReject(.TranscriptionTextDoneEvent,r#"{"text":"fixture","type":"transcript.text.done","logprobs":[{"bytes":[1.5,2]}]}"#)?
+    assert bad.path=="/logprobs/0/bytes/0"
+    let wrong=PinnedResponseReject(.TranscriptionTextDoneEvent,r#"{"text":"fixture","type":"transcript.text.done","usage":{"type":"duration","seconds":1.25}}"#)?
+    assert wrong.problem==.WrongShape || wrong.problem==.MissingField
+    let verbose=PinnedResponseReject(.TranscriptionVerbose,r#"{"text":"fixture","language":"en","duration":2,"usage":{"type":"tokens","input_tokens":1,"output_tokens":1,"total_tokens":2}}"#)?
+    assert verbose.problem==.WrongShape || verbose.problem==.MissingField
+}
+test "PinnedMediaImageLiteralsAndNestedUsageStayClosedWhereSourceIsClosed" {
+    let bad=PinnedResponseReject(.ImagesResponse,r#"{"created":1,"background":"auto","data":[]}"#)?
+    assert bad.path=="/background"
+    let invalidUsage=PinnedResponseReject(.ImagesResponse,r#"{"created":1,"usage":{"input_tokens":1,"input_tokens_details":{"image_tokens":1.5,"text_tokens":0},"output_tokens":1,"total_tokens":2}}"#)?
+    assert invalidUsage.path=="/usage/input_tokens_details/image_tokens"
+    let wrong=PinnedResponseReject(.ImageGenStreamEvent,r#"{"type":"image_generation.completed","b64_json":"fixture","background":"auto","created_at":1,"output_format":"png","quality":"high","size":"provider-size"}"#)?
+    assert wrong.problem==.MissingField || wrong.problem==.WrongShape
+}
+test "PinnedMediaRawResponsePreservesUnknownNullAndTypedReadMetadata" {
+    let text=r#"{"id":"f","bytes":1,"created_at":1,"filename":"fixture.txt","object":"file","purpose":"assistants","status":"processed","expires_at":null,"provider_extension":true}"#
+    let exact=DecodePinnedMediaResponse<ExactMediaFileObject>(.FileObject,text)?
+    assert exact.typed.id=="f" && exact.Presence([MediaPropertyPath.Key {name:"expires_at"}]) is .Null
+    if exact.Presence([MediaPropertyPath.Key {name:"provider_extension"}]) is .Present {value} {assert value.as_bool()==.Some(true)} else {assert false}
+    let denied=try ValidatePinnedMediaResponse(.FileObject,exact.raw,PinnedMediaValidationOptions {rejectUnknownFields:true})
+    if denied is .Err(error) {assert error.problem==.UnknownField && error.path=="/provider_extension"} else {assert false}
+    let plan=PrepareRetrieveFile("f")?
+    let config=SdkConfig {apiKey:"fixture"}
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,text)))} {
+        let got=ReadPinnedMediaResponse<ExactMediaFileObject>(config,plan,.FileObject)?
+        assert got.value.typed.id=="f" && got.response.body==std.bytes.of_str(text) && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "PinnedMediaResponseChecksActualRawShapeBeforePermissiveTypedDefaultAndBounds" {
+    let bad=try {let _=DecodePinnedMediaResponse<std.json.Value>(.VideoCreateError,r#"{"code":"fixture","message":null}"#)?;false}
+    catch {PinnedMediaResponseError {path,problem}=>path=="/message" && problem==.WrongShape,other=>fail other}
+    assert bad
+    let nested=PinnedResponseFixture(r#"{"code":"fixture","message":"example","headers":{"x":"value"},"misalignment":{"steer":{"message":"nested"}}}"#)?
+    let invalid=try ValidatePinnedMediaResponse(.VideoCreateError,nested,PinnedMediaValidationOptions {maxDepth:1})
+    if invalid is .Err(error) {assert error.problem==.Bounds} else {assert false}
+    let dictionary=PinnedResponseFixture(r#"{"code":"fixture","message":"example","headers":{"x":"value","y":"other"}}"#)?
+    let bounded=try ValidatePinnedMediaResponse(.VideoCreateError,dictionary,PinnedMediaValidationOptions {maxNodes:3})
+    if bounded is .Err(error) {assert error.problem==.Bounds} else {assert false}
+}

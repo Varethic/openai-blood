@@ -1,0 +1,38 @@
+namespace openai
+
+priv fn WebhookBytesFixture() -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(" \n")
+    bytes.push_str(r#"{"id":"evt_bytes","object":"event","type":"response.completed","created_at":1712345678,"data":{"id":"resp_bytes","text":""#)
+    loop {
+        if bytes.len() == 65535 { break }
+        bytes.push_byte(97)
+    }
+    bytes.push_str("🌟\"}}")
+    bytes.into_vec()
+}
+
+priv fn WebhookBytesHeaders() -> WebhookHeaders {
+    WebhookHeaders { id:"evt_bytes", timestamp:"1712345678", signature:"v1,not-the-signature v1,SPT6C0QykespOjBS2MgTBgyUzWSxY2v0m4SkfPnCKYw=" }
+}
+
+test "Webhook byte payload verifies original Unicode bytes across 64KiB and unwraps exact variant" {
+    let body = WebhookBytesFixture()
+    let h = WebhookBytesHeaders()
+    assert body.len()==65542
+    WebhooksVerifySignatureBytesAt(body.view_of(),h,"fixture-binary-secret",1712345678)?
+    let raw = WebhooksUnwrapBytesAt(body.view_of(),h,"whsec_Zml4dHVyZS1iaW5hcnktc2VjcmV0",1712345978)?
+    assert raw.id=="evt_bytes"
+    assert raw.data.get("id")?.encode()=="\"resp_bytes\""
+    let e = WebhooksUnwrapTypedBytesAt(body.view_of(),h,"fixture-binary-secret",1712345678)?
+    let .ResponseCompleted { value } = e else { fail WebhookError.InvalidPayload }
+    assert value.data.id=="resp_bytes"
+}
+
+test "Webhook byte payload rejects invalid UTF8 and altered valid bytes before event decode" {
+    let h=WebhookBytesHeaders()
+    let malformed:Vec<u8>=[255]
+    assert try { WebhooksVerifySignatureBytesAt(malformed.view_of(),h,"fixture-binary-secret",1712345678)?; false } catch { WebhookError.InvalidPayload=>true,other=>fail other }
+    let altered:Vec<u8>=[123,125]
+    assert try { let _=WebhooksUnwrapBytesAt(altered.view_of(),h,"fixture-binary-secret",1712345678)?; false } catch { WebhookError.SignatureMismatch=>true,other=>fail other }
+}

@@ -91,3 +91,23 @@ test "Azure media rejects attempts to introduce auth or Host via ordinary media 
         assert rejected
     }
 }
+
+test "Azure media custom headers are checked against the actual client policy not the inert renderer" {
+    let regular=NewAzureClient(AzureMediaSettings(),.ApiKey {value:"fixture"})?
+    let settings=AzureMediaSettings()
+    settings.defaults.allowCustomHeaders=true
+    let custom=NewAzureClient(settings,.ApiKey {value:"fixture"})?
+    let plan=PrepareCreateTranscription(AzureMediaFile(),TranscriptionRequest {model:"fixture-deployment"})?
+    let options=MediaCallOptions {extraHeaders:[QueryParam {name:"X-Provider-Trace",value:"synthetic-extension"}],extraBody:.Some(std.json.decode<std.json.Value>(r#"{"model":"effective-deployment"}"#)?)}
+    let request=PrepareAzureMedia<ExactMediaAudioTranscription>(plan,options)?
+    assert (try request.Build(regular)) is .Err(SdkError.InvalidRequest)
+    let built=request.Build(custom)?
+    assert built.url.contains("/deployments/effective-deployment/audio/transcriptions?") && built.headers.get("X-Provider-Trace")==.Some("synthetic-extension")
+    assert built.headers.get("api-key")==.Some("fixture") && !built.headers.contains("authorization")
+    let original=BuildMediaCall(SdkConfig {apiKey:"fixture",allowCustomHeaders:true},plan,options)?
+    assert EqualMediaBody(built.body,original.body) && built.headers.get("Content-Type")==original.headers.get("Content-Type")
+    for name in ["authorization","api-key","Host","Content-Type","Content-Length","Transfer-Encoding","X-Forwarded-Host"] {
+        let invalid=MediaCallOptions {extraHeaders:[QueryParam {name:name.clone(),value:"fixture"}]}
+        assert (try PrepareAzureMedia<ExactMediaAudioTranscription>(plan,invalid)) is .Err(SdkError.InvalidRequest)
+    }
+}

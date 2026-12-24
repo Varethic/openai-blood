@@ -30,14 +30,7 @@ priv fn AzureFormModel(plan: MediaPlan, options: MediaCallOptions) -> Option<str
 /// its origin is not copied to the result, and neither it nor an API key is stored in this plan.
 pub fn PrepareAzureMedia<T>(plan: MediaPlan, options: MediaCallOptions = MediaCallOptions {}) -> AzureMediaRequest<T> fails { SdkError } {
     let modelHint = AzureFormModel(plan, options)?
-    let rendered = BuildMediaCall(SdkConfig { baseUrl: "https://media-plan.invalid", apiKey: "local-render-only" }, plan, options)?
-    let headers: Vec<QueryParam> = [QueryParam { name: "Accept", value: plan.accept.clone() }]
-    for h in options.extraHeaders { headers.push(h.clone()) }
-    let operation = PreparedRequest<T> {
-        method: plan.method, path: plan.path.clone(), query: ExtraMediaQuery(plan.query, options.extraQuery),
-        body: move rendered.body, contentType: rendered.headers.get("Content-Type"), headers: move headers,
-        timeout: options.timeout, maxResponseBytes: options.maxResponseBytes,
-    }
+    let operation = PrepareMediaRequest<T>(plan,options)?
     AzureMediaRequest<T> { operation: move operation, modelHint }
 }
 

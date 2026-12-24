@@ -1,0 +1,217 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum WorkloadIdentityMode { Jwt, IdToken, X509 }
+
+pub struct WorkloadIdentitySettings {
+    pub mode:WorkloadIdentityMode
+    pub identityProviderId:str
+    pub serviceAccountId:str
+    pub refreshBufferMs:u64=1_200_000
+    pub refreshWaitMs:u64=10_000
+}
+impl std.Show for WorkloadIdentitySettings {
+    fn show(_settings:Self,mut out:str){out.push("Workload identity settings ([redacted])")}
+}
+pub const WorkloadTokenExchangeUrl:str="https://auth.openai.com/oauth/token"
+pub const X509TokenExchangeUrl:str="https://mtls.auth.openai.com/oauth/token"
+
+@derive(std.Eq,Copy)
+pub enum WorkloadExchangeFailure {
+    InvalidConfig, SubjectUnavailable, InvalidResponse, Timeout, Transport,
+    OAuthStatus {statusCode:u16}, HttpStatus {statusCode:u16},
+}
+pub struct WorkloadAccessToken {
+    pub value:str
+    pub expiresAfterMs:u64
+}
+impl std.Show for WorkloadAccessToken {
+    fn show(_token:Self,mut out:str){out.push("Workload access token ([redacted])")}
+}
+
+// The caller explicitly supplies the external subject assertion and trusted single-hop exchange.
+pub shareable service WorkloadSubjectTokenProvider {
+    fn subject_token(mode:WorkloadIdentityMode)->str fails {SdkError};
+}
+pub shareable service WorkloadExchangeTransport {
+    fn exchange(request:http.ClientRequest,mutualTls:bool)->http.ClientResponse fails {WorkloadExchangeFailure};
+}
+priv fn CheckWorkloadSettings(settings:WorkloadIdentitySettings) fails {WorkloadExchangeFailure} {
+    if settings.refreshBufferMs>86_400_000 || settings.refreshWaitMs==0 || settings.refreshWaitMs>60_000{fail .InvalidConfig}
+    for value in [settings.identityProviderId.clone(),settings.serviceAccountId.clone()] {
+        if value.is_empty() || value.len()>512 || !ValidSigningToken(value){fail .InvalidConfig}
+    }
+}
+priv fn WorkloadBearerSyntax(token:str)->bool {
+    if token.is_empty() || token.len()>65_536 {return false}
+    let padding=false
+    for b in std.bytes.of_str(token) {
+        if b==61{padding=true;continue}
+        if padding{return false}
+        if !((b>=65&&b<=90)||(b>=97&&b<=122)||(b>=48&&b<=57)||b==46||b==95||b==126||b==43||b==47||b==45){return false}
+    }
+    token.byte(0)!=61
+}
+priv fn WorkloadApiOrigin(mode:WorkloadIdentityMode,origin:str)->bool {
+    if mode==.X509{
+        return origin=="https://mtls.api.openai.com" || origin=="https://mtls-us.api.openai.com" || origin=="https://mtls-eu.api.openai.com"
+    }
+    for residency in [DataResidency.Global,.US,.EU,.AE,.AU,.IN,.JP] {
+        let base=DataResidencyBaseUrl(residency)
+        if base[..base.len()-3]==origin{return true}
+    }
+    false
+}
+
+// The exchange request contains sensitive assertions; never log it.
+pub fn BuildWorkloadExchangeRequest(settings:WorkloadIdentitySettings,subject:Option<str>)->http.ClientRequest fails {WorkloadExchangeFailure} {
+    CheckWorkloadSettings(settings)?
+    let tokenType=match settings.mode {
+        .Jwt=>"urn:ietf:params:oauth:token-type:jwt",
+        .IdToken=>"urn:ietf:params:oauth:token-type:id_token",
+        .X509=>"urn:openai:params:oauth:token-type:x509",
+    }
+    let fields=std.json.object()
+    fields.push("grant_type",.Str {value:"urn:ietf:params:oauth:grant-type:token-exchange"})
+    fields.push("subject_token_type",.Str {value:tokenType})
+    fields.push("identity_provider_id",.Str {value:settings.identityProviderId.clone()})
+    fields.push("service_account_id",.Str {value:settings.serviceAccountId.clone()})
+    if settings.mode==.X509 {
+        if subject.is_some(){fail .InvalidConfig}
+    } else {
+        let .Some(assertion)=subject else{fail .SubjectUnavailable}
+        if !WorkloadBearerSyntax(assertion){fail .SubjectUnavailable}
+        fields.push("subject_token",.Str {value:assertion.clone()})
+    }
+    let url=if settings.mode==.X509{X509TokenExchangeUrl}else{WorkloadTokenExchangeUrl}
+    let req=http.ClientRequest.post(url).with_json_body(std.json.ObjectBuilder.finish(move fields).encode()).with_timeout(http.ClientTimeout {connect_ms:10_000,headers_ms:10_000,total_ms:10_000,idle_ms:10_000}).with_max_response_bytes(1_048_576)
+    try {req.with_header("Accept","application/json")?} catch {_=>fail WorkloadExchangeFailure.InvalidConfig}
+}
+@derive(std.Json)
+priv struct WorkloadResponseWire {
+    @std.Json(rename:"access_token")
+    pub token:str
+    @std.Json(rename:"expires_in")
+    pub expiresIn:f64
+}
+pub fn DecodeWorkloadExchange(response:http.ClientResponse)->WorkloadAccessToken fails {WorkloadExchangeFailure} {
+    if response.status==400 || response.status==401 || response.status==403{fail .OAuthStatus {statusCode:response.status}}
+    if !response.is_ok(){fail .HttpStatus {statusCode:response.status}}
+    if response.body.len()>1_048_576 {fail .InvalidResponse}
+    let decoded=try {std.json.decode_bytes<WorkloadResponseWire>(response.body.view_of())?} catch {_=>fail WorkloadExchangeFailure.InvalidResponse}
+    if !WorkloadBearerSyntax(decoded.token) || !std.f64.is_finite(decoded.expiresIn) || decoded.expiresIn<=0.0 || decoded.expiresIn>604_800.0{fail .InvalidResponse}
+    let lifetime=(decoded.expiresIn*1000.0).to_u64()
+    if lifetime==0{fail .InvalidResponse}
+    WorkloadAccessToken {value:decoded.token.clone(),expiresAfterMs:lifetime}
+}
+pub fn ExchangeWorkloadToken(settings:WorkloadIdentitySettings)->WorkloadAccessToken needs {WorkloadExchangeTransport,WorkloadSubjectTokenProvider} fails {WorkloadExchangeFailure} {
+    CheckWorkloadSettings(settings)?
+    let subject:Option<str>=if settings.mode==.X509{.None}else{.Some(try {WorkloadSubjectTokenProvider.subject_token(settings.mode)?} catch {_=>fail WorkloadExchangeFailure.SubjectUnavailable})}
+    let request=BuildWorkloadExchangeRequest(settings,subject)?
+    let response=WorkloadExchangeTransport.exchange(request,settings.mode==.X509)?
+    DecodeWorkloadExchange(response)?
+}
+pub fn NewWorkloadIdentityClient(settings:WorkloadIdentitySettings,options:SdkClientOptions=SdkClientOptions {})->SdkProviderClient fails {SdkError} {
+    try {CheckWorkloadSettings(settings)?} catch {_=>fail SdkError.InvalidConfig}
+    let configured=options.clone()
+    if settings.mode==.X509 {
+        if configured.baseUrl.is_none() {
+            let residency=configured.dataResidency ?? .Global
+            let base=match residency {
+                .Global=>"https://mtls.api.openai.com/v1",
+                .US=>"https://mtls-us.api.openai.com/v1",
+                .EU=>"https://mtls-eu.api.openai.com/v1",
+                _=>fail SdkError.InvalidConfig,
+            }
+            configured.baseUrl=.Some(base)
+            configured.dataResidency=.None
+        }
+    }
+    let client=NewSdkProviderClient(configured,true)?
+    if !WorkloadApiOrigin(settings.mode,client.Origin()) || PageBasePrefix(client.client.configuration)?!="/v1"{fail .InvalidConfig}
+    client
+}
+priv struct WorkloadCacheEntry {
+    pub value:str
+    pub generation:str
+    pub expiresAt:u64
+    pub refreshAt:u64
+}
+priv struct WorkloadCache {
+    pub current:Option<WorkloadCacheEntry>=.None
+    pub refreshing:bool=false
+    pub nextGeneration:u64=1
+}
+priv enum WorkloadCacheDecision { Cached(SdkProvidedCredential), Refresh, Wait }
+priv fn ChooseWorkloadCache(mut cache:WorkloadCache,now:u64)->WorkloadCacheDecision {
+    if cache.current is .Some(entry) {
+        if now<entry.refreshAt && now<entry.expiresAt {
+            return .Cached(SdkProvidedCredential {value:entry.value.clone(),generation:.Some(entry.generation.clone())})
+        }
+    }
+    if cache.refreshing{return .Wait}
+    cache.refreshing=true
+    .Refresh
+}
+priv fn FinishWorkloadCache(mut cache:WorkloadCache,now:u64,token:WorkloadAccessToken,bufferMs:u64)->SdkProvidedCredential {
+    let generation="workload-${cache.nextGeneration}"
+    cache.nextGeneration=cache.nextGeneration.saturating_add(1)
+    let buffer=std.num.min<u64>(bufferMs,token.expiresAfterMs/2)
+    let expires=now.saturating_add(token.expiresAfterMs*1_000_000)
+    let refresh=now.saturating_add((token.expiresAfterMs-buffer)*1_000_000)
+    cache.current=.Some(WorkloadCacheEntry {value:token.value.clone(),generation:generation.clone(),expiresAt:expires,refreshAt:refresh})
+    cache.refreshing=false
+    SdkProvidedCredential {value:token.value.clone(),generation:.Some(generation.clone())}
+}
+// Scope-bound single-refresh cache; no lock is held across external credential or HTTP effects.
+pub layer CachedWorkloadIdentityProvider(settings:WorkloadIdentitySettings,allowedOrigin:str):SdkCredentialProvider needs {std.sys.Clock,WorkloadExchangeTransport,WorkloadSubjectTokenProvider} {
+    let state:std.sync.Shared<std.sync.Mutex<WorkloadCache>>=std.sync.Shared.new_mutex(WorkloadCache {})
+    fn resolve(origin:str,scope:SdkCredentialScope)->SdkProvidedCredential fails {SdkError} {
+        if scope!=.Bearer || origin!=allowedOrigin || !WorkloadApiOrigin(settings.mode,origin){fail .InvalidConfig}
+        try {CheckWorkloadSettings(settings)?} catch {_=>fail SdkError.InvalidConfig}
+        let deadline=std.sys.Clock.now().saturating_add(settings.refreshWaitMs*1_000_000)
+        loop {
+            let now=std.sys.Clock.now()
+            let decision=state.with_mutex(|mut cache:WorkloadCache|->WorkloadCacheDecision{ChooseWorkloadCache(mut cache,now)})
+            match decision {
+                .Cached(credential)=>return credential.clone(),
+                .Refresh=>{
+                    let token=try {ExchangeWorkloadToken(settings)?} catch {
+                        _=>{
+                            state.with_mutex(|mut cache:WorkloadCache|{cache.refreshing=false})
+                            fail SdkError.InvalidConfig
+                        },
+                    }
+                    let refreshedAt=std.sys.Clock.now()
+                    return state.with_mutex(|mut cache:WorkloadCache|->SdkProvidedCredential{FinishWorkloadCache(mut cache,refreshedAt,token,settings.refreshBufferMs)})
+                },
+                .Wait=>{
+                    if now>=deadline{fail .InvalidConfig}
+                    let remaining=deadline-now
+                    std.sys.Clock.sleep(std.time.Duration {ns:std.num.min<u64>(remaining,10_000_000).to_i64()})
+                },
+            }
+        }
+    }
+    fn invalidate(origin:str,scope:SdkCredentialScope,generation:Option<str>) {
+        if origin!=allowedOrigin || scope!=.Bearer{return}
+        let .Some(used)=generation else{return}
+        state.with_mutex(|mut cache:WorkloadCache|{
+            if cache.current is .Some(entry){if entry.generation==used{cache.current=.None}}
+        })
+    }
+}
+// The explicit ordinary HTTP adapter can never supply a client certificate.
+pub layer SubjectWorkloadHttpExchange:WorkloadExchangeTransport needs {http.Client} {
+    fn exchange(request:http.ClientRequest,mutualTls:bool)->http.ClientResponse fails {WorkloadExchangeFailure} {
+        if mutualTls || request.url!=WorkloadTokenExchangeUrl || request.method!=.Post {fail .InvalidConfig}
+        for name in ["Authorization","Cookie","Proxy-Authorization","api-key","x-api-key"] {if request.headers.contains(name){fail .InvalidConfig}}
+        try {http.Client.execute(request)?} catch {e=>match PreparedTransportFailure(e) {
+            .Timeout {..}=>fail WorkloadExchangeFailure.Timeout,
+            _=>fail WorkloadExchangeFailure.Transport,
+        }}
+    }
+}
+pub layer NoWorkloadSubjectToken:WorkloadSubjectTokenProvider {
+    fn subject_token(_mode:WorkloadIdentityMode)->str fails {SdkError}{fail .InvalidConfig}
+}

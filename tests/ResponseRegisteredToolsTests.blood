@@ -1,0 +1,62 @@
+namespace openai
+
+@derive(std.Json, Copy)
+priv struct RegisteredFixtureArgs { pub answer: i64 }
+impl OpenAIJsonSchema for RegisteredFixtureArgs {
+    fn Schema() -> std.json.Value fails { SdkError } { std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"answer":{"type":"integer"}}}"#) ?? fail SdkError.InvalidRequest }
+}
+
+priv fn RegisteredFixtureTools() -> Vec<std.json.Value> fails { SdkError } {
+    std.json.decode<Vec<std.json.Value>>(r#"[{"type":"namespace","name":"math","tools":[{"type":"function","name":"lookup","strict":true}]},{"type":"function","name":"deferred","strict":true},{"type":"function","name":"nonstrict","strict":false},{"type":"function","name":"lookup","strict":false},{"type":"namespace","name":"shadow","tools":[]},{"type":"function","name":"shadow","strict":true}]"#) ?? fail SdkError.InvalidRequest
+}
+
+priv fn RegisteredFixtureResponse() -> std.json.Value fails { SdkError } {
+    std.json.decode<std.json.Value>(r#"{"id":"resp_fixture","object":"response","model":"example","output":[{"type":"function_call","id":"item1","call_id":"call1","name":"lookup","namespace":"math","arguments":"{\"answer\":42}"},{"type":"function_call","id":"item2","call_id":"call2","name":"deferred","namespace":"deferred","arguments":"{\"answer\":7}"},{"type":"function_call","id":"item3","call_id":"call3","name":"nonstrict","arguments":"not json"},{"type":"function_call","id":"item4","call_id":"call4","name":"unknown","arguments":"not json"},{"type":"function_call","id":"item5","call_id":"call5","name":"shadow","namespace":"shadow","arguments":"not json"},{"type":"message","id":"msg_fixture","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":"{\"answer\":99}","annotations":[]}]}]}"#) ?? fail SdkError.InvalidRequest
+}
+
+test "ResponseRegisteredToolsNamespaceDeferredLookupAndStrictOnly" {
+    let tools = RegisteredFixtureTools()?
+    let response = RegisteredFixtureResponse()?
+    let parsed = ParseStructuredResponseWithTools<RegisteredFixtureArgs>(response, tools)?
+    assert parsed.response.parsedText.len() == 1 && parsed.response.parsedText[0].value.answer == 99
+    let arguments = parsed.functionArguments
+    assert arguments.len() == 5 && arguments[0].outputIndex == 0 && arguments[0].callId == "call1"
+    assert (arguments[0].parsed ?? fail SdkError.InvalidResponse).get("answer")?.as_i64() == .Some(42)
+    assert (arguments[1].parsed ?? fail SdkError.InvalidResponse).get("answer")?.as_i64() == .Some(7)
+    assert arguments[2].parsed.is_none() && arguments[3].parsed.is_none() && arguments[4].parsed.is_none()
+    assert arguments[2].rawArguments == "not json" && arguments[4].namespaceValue == .Some("shadow")
+    assert FindRegisteredResponseFunctionTool(tools, "lookup", .Some("other"))?.is_none()
+    assert FindRegisteredResponseFunctionTool(tools, "shadow", .Some("shadow"))?.is_none()
+    let typed = ParseRegisteredResponseFunctionCall<RegisteredFixtureArgs>(arguments[0].rawItem, tools, "lookup", .Some("math"))? ?? fail SdkError.InvalidResponse
+    assert typed.arguments.answer == 42
+    assert ParseRegisteredResponseFunctionCall<RegisteredFixtureArgs>(arguments[2].rawItem, tools, "nonstrict")?.is_none()
+    assert ParseRegisteredResponseFunctionCall<RegisteredFixtureArgs>(arguments[0].rawItem, tools, "lookup", .Some("other"))?.is_none()
+}
+
+test "ResponseRegisteredToolsMalformedStrictFailsButUnknownRetainsRaw" {
+    let tools = RegisteredFixtureTools()?
+    let bad = std.json.decode<std.json.Value>(r#"{"object":"response","output":[{"type":"function_call","id":"item","call_id":"call","name":"deferred","namespace":"deferred","arguments":"not JSON"}]}"#)?
+    assert (try ParseRegisteredResponseToolArguments(bad, tools)) is .Err(SdkError.InvalidResponse)
+    let unregistered = ParseRegisteredResponseToolArguments(bad, [])?
+    assert unregistered.len() == 1 && unregistered[0].parsed.is_none() && unregistered[0].rawArguments == "not JSON"
+    let nonstrict = std.json.decode<Vec<std.json.Value>>(r#"[{"type":"function","name":"deferred","strict":null}]"#)?
+    assert ParseRegisteredResponseToolArguments(bad, nonstrict)?[0].parsed.is_none()
+    let malformed = std.json.decode<Vec<std.json.Value>>(r#"[{"type":"function","name":"deferred","strict":"true"}]"#)?
+    assert (try ParseRegisteredResponseToolArguments(bad, malformed)) is .Err(SdkError.InvalidRequest)
+}
+
+test "ResponseRegisteredToolsActualStructuredHttpUsesInputRegistration" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let config = SdkConfig { baseUrl: "https://example.test/v1", apiKey: "fixture" }
+        let tools = RegisteredFixtureTools()?
+        http.ClientStubCtrl.on_post("/v1/responses", 200, std.json.encode(RegisteredFixtureResponse()?))
+        let result = CreateStructuredResponseWithToolsOf<RegisteredFixtureArgs>(config, ResponseCreateParams { model: .Some("example"), tools: .Some(tools) }, "answer")?
+        assert result.response.parsedText[0].value.answer == 99 && result.functionArguments[0].parsed.is_some() && result.functionArguments[4].parsed.is_none()
+        let requests = http.ClientStubCtrl.requests()
+        assert requests.len() == 1
+        if requests[0].body is .Json { data } {
+            let body = std.json.decode<std.json.Value>(data)?
+            assert body.get("tools")?.len() == 6 && body.get("text")?.get("format")?.get("strict")?.as_bool() == .Some(true)
+        } else { assert false }
+    }
+}

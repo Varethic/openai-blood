@@ -1,0 +1,53 @@
+namespace openai
+
+priv fn AppendRuntimeFixture(mut output:Vec<u8>,text:str) {
+    for byte in std.bytes.of_str(text) {output.push(byte)}
+}
+test "Blood021MultipartGrowthPreservesEveryHeaderAndBinaryByte" {
+    let data:Vec<u8>=[]
+    for index in 0..8192u64 {data.push((index%256).to_u8())}
+    let description="fixture € 日本語"
+    let file=MediaFile {filename:"fixture-音.bin",contentType:"application/octet-stream",data:data.clone(),headers:[QueryParam {name:"Content-ID",value:"fixture-part"}]}
+    let encoded=EncodeMediaMultipart([MediaPart.Field {name:"prompt",value:description.clone()},MediaPart.File {name:"file",file}])?
+    let expected:Vec<u8>=[]
+    AppendRuntimeFixture(mut expected,"--BloodSdkBoundary0\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\n$description\r\n")
+    AppendRuntimeFixture(mut expected,"--BloodSdkBoundary0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"fixture-音.bin\"\r\nContent-Type: application/octet-stream\r\nContent-ID: fixture-part\r\n\r\n")
+    for byte in data {expected.push(byte)}
+    AppendRuntimeFixture(mut expected,"\r\n--BloodSdkBoundary0--\r\n")
+    assert encoded.contentType=="multipart/form-data; boundary=BloodSdkBoundary0" && encoded.data==expected
+}
+priv shareable service RuntimeReaderProbe {fn calls()->u64;}
+priv fn RecoverRuntimeRead(mut calls:u64,maxBytes:u64)->MediaInputChunk fails {SdkError} {
+    calls+=1
+    if calls==1 {fail SdkError.Transport}
+    if maxBytes<3 {fail SdkError.InvalidRequest}
+    MediaInputChunk {data:[0,255,128],done:true}
+}
+priv layer RecoveringRuntimeReader:MediaInputReader,RuntimeReaderProbe {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(0)
+    fn read(maxBytes:u64)->MediaInputChunk fails {SdkError} {
+        // Exercise a fallible closure directly in the 0.0.21 shared mutex API.
+        std.sync.Shared.with_mutex<u64,MediaInputChunk>(count,{ (mut calls:u64) -> MediaInputChunk => RecoverRuntimeRead(mut calls,maxBytes)? })
+    }
+    fn calls()->u64 {count.with_mutex(|mut n:u64|->u64 {n})}
+}
+test "Blood021FallibleSharedMutexReaderReleasesLockAfterError" {
+    provide {RecoveringRuntimeReader} {
+        let options=MediaInputOptions {maxBytes:3,readSize:3}
+        assert (try MediaFileFromReader("fixture.bin",options)) is .Err(SdkError.Transport)
+        assert RuntimeReaderProbe.calls()==1
+        let file=MediaFileFromReader("fixture.bin",options)?
+        assert file.data==[0,255,128] && RuntimeReaderProbe.calls()==2
+    }
+}
+test "Blood021DescriptorReadAndDownloadKeepBorrowedDescriptorUsable" {
+    let bytes:Vec<u8>=[0,255,128,1,2,3]
+    provide {std.sys.MemFs} {
+        std.sys.Fs.write("/source.bin",bytes)?
+        let fd=std.sys.Fs.open("/source.bin",.ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move fd)
+        let file=MediaFileFromDescriptor(fd,"fixture.bin",1,.Some(4),MediaInputOptions {readSize:2,maxBytes:4})?
+        assert file.data==[255,128,1,2]
+        assert std.sys.Fs.stat_fd(fd)?.len==6 && std.sys.Fs.read_exact_at(fd,4,2)?==[2,3]
+    }
+}

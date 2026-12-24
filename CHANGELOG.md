@@ -4,6 +4,25 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.16.0] - 2026-12-24
+
+### Added
+- Explicit Vertex and AWS Bedrock client routing, origin-bound rotating bearer credentials, canonical runtime/mantle region/partition resolution, opt-in SigV4 signing with independent HMAC vectors and re-signing of permitted retries. Explicit OpenAI workload JWT/ID/X.509 exchange plans, scoped redacted token cache and generation-aware single refresh. X.509 requires injected trusted mTLS exchange and HTTP providers; no automatic credential discovery, certificate provision, or live service claim. The example environment file contains empty placeholders only.
+- Source-matched Advanced operation validation for all 318 Advanced named routes (412 JSON roots, 2,980 nodes), prepared request body and route matching, bounded original response bytes, checked typed/raw/open results and explicit JSON/binary/SSE distinctions. Add guarded local path/directory/glob staging, destination ancestor/shared-idempotency preflight, explicit Agent native schema traits and original-byte webhook verification/typed unwrap.
+- Managed Responses stream state, GET-only continuation and partial resume without replay, strict snapshot reconstruction, caller-defined typed answer schemas, partial function arguments and matching registered strict namespace tools. Add typed Chat pull/event readers, exact terminal and close handling, lazy typed item iteration, explicit typed tool binding/continuation, and deeper Common actual native codec source auditing.
+- Pinned media response shape validation (47 canonical exports/aliases and nested rules), complete bounded duplicate-key/unknown subtree checking, typed lazy file/video/voice-consent item cursors, injected Azure Realtime socket/reconnect with fresh origin-bound credentials, shared Azure media prepared bridge, configurable bounded SSE parser and checked typed/raw media events supporting large image/audio payloads.
+- Exact Data vector upload/attachment/polling with partial IDs on interruption; verified typed prepared transport observes effective defaults, omit/replace and query options; audited source discriminator mappings, 41 native tagged unions, and inherited metadata-root handling.
+
+### Fixed
+- Match pinned metadata query semantics: omission retains inherited root members, explicit null/empty removes them, a map replaces the complete inherited root; explicitly supplied raw extension query values remain available. Multipart null is omitted rather than sent as an empty field; JSON null and explicit empty strings remain distinct.
+- Stable/beta Responses input-list continuation uses the final item ID, whereas Conversation pages use opaque last_id. Media paging preserves the separate pinned cursor conventions. Azure media custom headers obey the actual configured opt-in and protected names remain rejected.
+- Preserve valid empty embedding vectors in implicit-format normalization as pinned; strict GetFloats still rejects an empty vector and malformed/non-finite values remain invalid. Concatenate indexed Chat tool ID fragments like source deltas while retaining strict stream integrity.
+
+### Verification
+- Blood 0.0.21 Linux x86-64, Clang 19.1.7, unchanged four-package lock d714cc98afc9a8f564d93ba513e6a2f5039cf8b11949074715b9b223da5a6da0: 7,272/7,272 exact native choices all freshly executed, zero failed/skipped/refused; independent external consumer 23/23 native fresh; full typecheck/lint exit 0 (159 SDK +28 dependency advice; no warnings/errors). A resource-killed overlapping check was not counted; the isolated complete check passed.
+- The source-qualified type index remains 1,216 direct +36 alternate = all 1,252 references (zero unreconciled), 429/429 named REST methods (427 distinct routes) and 30/30 helper names. Actual Common native source audit checks 463 fields, 320 literal values, 31 unions/75 arms and nine controlled mutation cases. Data discriminator audit (29 aliases/41 unions), 46 exact prepared and direct native route plans, 23 request/47 response media schema roots, six request and six response Python generator tests and 318 Advanced route contracts (109 actual request and 288 result/page item DTO projections, four upstream defaults) all passed. The additional isolated native operation verifier passed 4,921 source-derived checks. Runtime baseline: 230/230 resolved across 39 scopes, 26 additions with all prior 204 fingerprints intact, zero drift.
+- On the verified portable Windows compiler and LLVM setup, three new public Common consumer fixtures (pull stream, lazy cursor and typed tool) passed natively in an isolated prior SDK workspace with the reviewed Common overlay. Full Windows native regression suite, audited native TLS/WSS, live cloud provider service behavior, Python reflection/coercion and complete async/context-manager parity remain unverified. No real credentials, live calls, CI, dependency or global toolchain changes.
+
 ## [0.15.1] - 2026-12-24
 
 ### Changed

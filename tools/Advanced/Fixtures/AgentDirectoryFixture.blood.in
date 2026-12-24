@@ -47,3 +47,44 @@ test "Agent directory rejects symlinks, escapes, empty selection and size overfl
         assert try { let _ = openai.SelectAgentDirectory(root, "/workspace/in", ["a.txt"], openai.AgentDirectoryLimits { maxFileBytes: 1 })?; false } catch { openai.AgentDirectoryError.LimitExceeded => true, other => fail other }
     }
 }
+
+test "Agent directory bracket patterns and explicitly named pinned paths select only authorized fixture contents" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.os.Libc } {
+        let temp=std.test.TempDir.new()?
+        defer std.test.TempDir.close_quiet(move temp)
+        let base=temp.path()
+        let root="${base}/fixture"
+        std.sys.Fs.make_dir_all("${root}/src")?
+        std.sys.Fs.write("${root}/src/a1.txt",[1u8])?
+        std.sys.Fs.write("${root}/src/bน.txt",[2u8,255u8])?
+        std.sys.Fs.write("${root}/src/z1.txt",[3u8])?
+        std.sys.Fs.write("${root}/src/[literal].txt",[4u8])?
+        std.sys.Fs.write("${root}/.env",[5u8])?
+        std.os.symlink("${root}/src","${root}/linked")?
+        let preview=openai.SelectAgentDirectory(root,"/workspace/in",["src/[a-b]?.txt","src/[[]literal[]].txt"])?
+        assert preview.len()==3
+        assert try {let _=openai.SelectAgentDirectory(root,"/workspace/in",["src/[!z-a].txt"])?;false}
+               catch {openai.AgentDirectoryError.InvalidSelection=>true,other=>fail other}
+        let config=openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+        let explicit:Vec<openai.AgentLocalPathSelection>=[
+            openai.AgentLocalPathSelection {destination:"/workspace/input/a.txt",sourcePath:"${root}/src/a1.txt"},
+            openai.AgentLocalPathSelection {destination:"/workspace/input/b.txt",sourcePath:"${root}/src/bน.txt"},
+        ]
+        let snapshots=openai.SelectAgentLocalFiles(config,explicit)?
+        assert snapshots.len()==2 && snapshots[0].file.data==[1u8] && snapshots[1].file.data==[2u8,255u8]
+        assert snapshots[1].file.filename=="bน.txt" && snapshots[1].file.contentType.starts_with("text/plain")
+        let link=openai.AgentLocalPathSelection {destination:"/workspace/input/link.txt",sourcePath:"${root}/linked/a1.txt"}
+        assert try {let _=openai.SelectAgentLocalFiles(config,[link])?;false}
+               catch {openai.AgentDirectoryError.UnsafeEntry=>true,other=>fail other}
+        let secret=openai.AgentLocalPathSelection {destination:"/workspace/input/secret.txt",sourcePath:"${root}/.env"}
+        assert try {let _=openai.SelectAgentLocalFiles(config,[secret])?;false}
+               catch {openai.AgentDirectoryError.InvalidSelection=>true,other=>fail other}
+        assert try {let _=openai.SelectAgentLocalFiles(config,explicit,openai.AgentDirectoryLimits {maxTotalBytes:2,maxFileBytes:2})?;false}
+               catch {openai.AgentDirectoryError.LimitExceeded=>true,other=>fail other}
+        let upload=http.StubRoute.text(.Post,.Target {target:"/v1/files"},200,r#"{"id":"fixture-id","bytes":1,"created_at":1,"filename":"a1.txt","object":"file","purpose":"user_data","status":"processed"}"#)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move upload))} {
+            let prepared=openai.BetaAgentsEnvironmentsFilesPreparePaths(config,[explicit[0].clone()])?
+            assert prepared.files.len()==1 && prepared.files[0].path=="/workspace/input/a.txt" && prepared.uploadedFileIds==["fixture-id"]
+        }
+    }
+}

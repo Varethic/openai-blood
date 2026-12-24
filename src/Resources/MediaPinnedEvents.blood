@@ -1,0 +1,97 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+pub enum PinnedMediaEventFamily { GeneratedImage, EditedImage, Transcription }
+pub struct PinnedMediaStreamOptions {
+    pub read:MediaReadOptions=MediaReadOptions {}
+    pub sse:SdkSseLimits=SdkSseLimits {}
+    pub validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {}
+    pub maxEvents:u64=10000
+}
+pub struct PinnedMediaStreamEvent<T> {
+    pub frame:http.SseEvent
+    pub value:ExactMediaValue<T>
+}
+pub struct PinnedMediaStreamReport {
+    pub finish:MediaEventFinish
+    pub eventsRead:u64
+    pub bytesRead:u64
+    pub status:u16
+    pub headers:http.ClientHeaders
+}
+priv fn MediaEventShape(family:PinnedMediaEventFamily)->PinnedMediaResponseKind {
+    match family {.GeneratedImage=>.ImageGenStreamEvent,.EditedImage=>.ImageEditStreamEvent,.Transcription=>.TranscriptionStreamEvent}
+}
+priv fn MediaEventTerminal(family:PinnedMediaEventFamily)->str {
+    match family {.GeneratedImage=>"image_generation.completed",.EditedImage=>"image_edit.completed",.Transcription=>"transcript.text.done"}
+}
+priv fn CheckPinnedMediaStreamOptions(options:PinnedMediaStreamOptions) fails {PreparedFailure,SdkSseError} {
+    CheckDetailedMediaRead(options.read)?
+    let _=NewBoundedSdkSseParser(options.sse)?
+    if options.maxEvents==0 || options.maxEvents>1_000_000 || options.validation.maxDepth==0 || options.validation.maxDepth>64 ||
+       options.validation.maxNodes==0 || options.validation.maxNodes>1_000_000 {fail PreparedFailure.InvalidRequest}
+}
+priv fn PinnedMediaStreamCancelled(cancel:Option<std.tasks.CancelToken>)->bool needs {std.tasks.Tasks} {
+    std.tasks.scope_cancelled() || DetailedMediaCancelled(cancel)
+}
+// Consume an owned SSE body with bounded larger-frame parsing and canonical wire validation.
+pub fn ConsumePinnedMediaEvents<T:std.Json>(move opened:http.OpenedResponse,family:PinnedMediaEventFamily,onEvent:PinnedMediaStreamEvent<T> -> bool,options:PinnedMediaStreamOptions=PinnedMediaStreamOptions {},cancel:Option<std.tasks.CancelToken>=.None)
+    -> PinnedMediaStreamReport needs {http.Client,std.tasks.Tasks}
+    fails {PreparedFailure,PinnedMediaResponseError,SdkSseError} {
+    if !opened.is_ok() {
+        let _=BufferDetailedMediaBody(move opened,options.read,cancel)?
+        fail PreparedFailure.InvalidRequest
+    }
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    CheckPinnedMediaStreamOptions(options)?
+    let content=std.text.ascii_lower_str(headers.get("Content-Type") ?? "").split(";")
+    if content.is_empty() || content[0].trim()!="text/event-stream" {fail DetailedMediaReadInvalid(status,headers)}
+    let parser=NewBoundedSdkSseParser(options.sse)?
+    let read:u64=0
+    let events:u64=0
+    loop {
+        if PinnedMediaStreamCancelled(cancel) {fail PreparedFailure.Cancelled}
+        let chunk=ReadDetailedMediaChunk(mut handle,status,headers,options.read,read)?
+        if PinnedMediaStreamCancelled(cancel) {fail PreparedFailure.Cancelled}
+        read+=chunk.data.len()
+        let offset:u64=0
+        loop {
+            if PinnedMediaStreamCancelled(cancel) {fail PreparedFailure.Cancelled}
+            let next=parser.Step(chunk.data.view_of(),mut offset)?
+            let .Some(frame)=move next else {break}
+            if events>=options.maxEvents {fail SdkSseError.EventCountLimit}
+            let raw=try {std.json.decode<std.json.Value>(frame.data)?} catch {_=>fail DetailedMediaReadInvalid(status,headers)}
+            let tag:Option<str>=if raw.get_view("type") is .Some(v) {v.as_str()} else {.None}
+            let hasError=if raw.get_view("error") is .Some(error) {!error.is_null()} else {false}
+            if frame.event=="error" || tag==.Some("error") || hasError {
+                fail PreparedFailure.InvalidResponse {statusCode:status,requestId:headers.get("x-request-id"),body:.Json {value:raw.clone()}}
+            }
+            ValidatePinnedMediaResponse(MediaEventShape(family),raw,options.validation)?
+            let kind=(tag ?? fail DetailedMediaReadInvalid(status,headers)).clone()
+            if frame.event!="message" && frame.event!=kind {fail DetailedMediaReadInvalid(status,headers)}
+            let typed=try {std.json.decode<T>(frame.data)?}
+                      catch {_=>fail PreparedFailure.InvalidResponse {statusCode:status,requestId:headers.get("x-request-id"),body:.Json {value:raw.clone()}}}
+            events+=1
+            if !onEvent(PinnedMediaStreamEvent<T> {frame:move frame,value:ExactMediaValue<T> {typed:move typed,raw:move raw}}) {
+                return PinnedMediaStreamReport {finish:.Cancelled,eventsRead:events,bytesRead:read,status,headers:move headers}
+            }
+            if kind==MediaEventTerminal(family) {
+                return PinnedMediaStreamReport {finish:.Completed,eventsRead:events,bytesRead:read,status,headers:move headers}
+            }
+        }
+        if chunk.done {parser.Finish()?;fail DetailedMediaReadInvalid(status,headers)}
+    }
+}
+// A checked plan must already be one of the stream-capable operations with effective stream=true.
+pub fn PinnedMediaCall.StreamPinned<T:std.Json>(call:PinnedMediaCall,config:SdkConfig,family:PinnedMediaEventFamily,onEvent:PinnedMediaStreamEvent<T> -> bool,options:PinnedMediaStreamOptions=PinnedMediaStreamOptions {},cancel:Option<std.tasks.CancelToken>=.None)
+    -> PinnedMediaStreamReport needs {http.Client,std.tasks.Tasks}
+    fails {PreparedFailure,PinnedMediaRequestError,PinnedMediaResponseError,SdkSseError} {
+    let compatible=match family {.GeneratedImage=>call.kind==PinnedMediaRequestKind.ImageGenerate,.EditedImage=>call.kind==PinnedMediaRequestKind.ImageEdit,.Transcription=>call.kind==PinnedMediaRequestKind.AudioTranscription}
+    if !compatible || call.plan.accept!="text/event-stream" {fail PreparedFailure.InvalidRequest}
+    let bounded=options.clone()
+    if call.options.maxResponseBytes is .Some(limit) {bounded.read.maxBytes=std.num.min<u64>(bounded.read.maxBytes,limit)}
+    CheckPinnedMediaStreamOptions(bounded)?
+    if PinnedMediaStreamCancelled(cancel) {fail PreparedFailure.Cancelled}
+    ConsumePinnedMediaEvents<T>(call.Open(config)?,family,onEvent,bounded,cancel)?
+}

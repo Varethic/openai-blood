@@ -13,6 +13,14 @@ priv fn BadEmbeddingJson(at: u64, expected: str, found: std.json.Token) -> std.j
     std.json.Bad { at, expected: expected.clone(), found }
 }
 
+// The wire type permits empty arrays or valid empty base64; GetFloats remains strict.
+priv fn IsEmptyEmbeddingWire(vector:EmbeddingVector) -> bool {
+    match vector {
+        .Floats(values)=>values.is_empty(),
+        .Base64(encoded)=>encoded.is_empty(),
+    }
+}
+
 priv fn ReadEmbeddingVectorJson(bytes: [u8], mut at: u64, depth: u64) -> EmbeddingVector fails { std.json.Bad } {
     let start = at
     let raw = std.json.raw_value_at(bytes, mut at, depth)?
@@ -22,8 +30,10 @@ priv fn ReadEmbeddingVectorJson(bytes: [u8], mut at: u64, depth: u64) -> Embeddi
     } else {
         .Floats { values: std.json.decode<Vec<f64>>(raw)? }
     }
-    let _ = try { vector.GetFloats()? } catch {
-        _ => fail BadEmbeddingJson(start, "finite numeric array or base64 float32 vector", .Other)
+    if !IsEmptyEmbeddingWire(vector) {
+        let _ = try { vector.GetFloats()? } catch {
+            _ => fail BadEmbeddingJson(start, "finite numeric array or base64 float32 vector", .Other)
+        }
     }
     vector
 }

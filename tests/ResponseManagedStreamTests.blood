@@ -1,0 +1,143 @@
+namespace openai
+
+priv fn ManagedFixtureConfig() -> SdkConfig {SdkConfig{baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+priv fn ManagedFixtureRoute(method:http.Method,target:str,body:str) -> http.StubRoute {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream; charset=utf-8") ?? ()
+    http.StubRoute.ok(method,.Target{target:target.clone()},200,move headers,std.bytes.of_str(body))
+}
+
+priv fn ManagedFixtureFirst() -> str {
+    std.text.join(["data: {\"type\":\"response.created\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\"}}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"sequence_number\":2,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"delta\":\"hello \"}\n\n"],"")
+}
+
+priv fn ManagedFixtureTail(sequence:u64=3) -> str {
+    std.text.join(["data: {\"type\":\"response.output_text.delta\",\"sequence_number\":$sequence,\"item_id\":\"msg_fixture\",\"output_index\":0,\"content_index\":0,\"delta\":\"🌍\"}\n\n",
+        "data: {\"type\":\"response.completed\",\"sequence_number\":4,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\",\"model\":\"example\",\"output\":[]}}\n\n"],"")
+}
+
+priv fn ManagedFixtureRetrieve() -> ResponsePreparedOperation {.RetrieveStream{responseId:"resp_fixture",params:ResponseRetrieveParams{}}}
+
+test "ResponseManagedReaderNextFinishAndEarlyClose" {
+    let body=std.text.join([ManagedFixtureFirst(),ManagedFixtureTail()],"")
+    let stub=http.ClientStubConfig.empty().with_route(ManagedFixtureRoute(.Post,"/v1/responses",body)).with_chunk_size(1)
+    provide {http.Client.Stub(move stub)} {
+        let stream=OpenManagedResponse(ManagedFixtureConfig(),.CreateStream{body:r#"{"stream":true}"#})?
+        let first=try stream.Next()
+        let snapshot=stream.GetAccumulator()
+        let result=stream.Finish()
+        assert first is .Ok(.Some(event)) && event.kind is .Created
+        assert snapshot.eventCount==1 && result.result is .Completed && result.failure.is_none()
+        assert result.responseId==.Some("resp_fixture") && result.accumulator.GetCollectedText()=="hello 🌍"
+        assert http.ClientStubCtrl.open_body_count()==0
+        let other=OpenManagedResponse(ManagedFixtureConfig(),.CreateStream{body:r#"{"stream":true}"#})?
+        let stopped=other.FinishWith(|event:ResponseStreamEvent|->bool {let _=event;false})
+        assert stopped.result is .Cancelled && stopped.failure.is_none() && stopped.accumulator.eventCount==1
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseManagedExplicitGetResumePreservesPartialAndNeverPosts" {
+    let stub=http.ClientStubConfig.empty()
+        .with_route(ManagedFixtureRoute(.Get,"/v1/responses/resp_fixture?stream=true",ManagedFixtureFirst()))
+        .with_route(ManagedFixtureRoute(.Get,"/v1/responses/resp_fixture?starting_after=2&stream=true",ManagedFixtureTail()))
+        .with_chunk_size(1)
+    provide {http.Client.Stub(move stub)} {
+        let notified:u64=0
+        let result=CollectRetrievedResponseWithResume(ManagedFixtureConfig(),"resp_fixture",ResponseRetrieveParams{},ResponsePreparedOptions{},
+            ResponseCollectionLimits{},ResponseResumeOptions{maxAttempts:2},|notice:ResponseResumeNotice|->bool {
+                assert notice.failure is .PrematureEnd && notice.lastSequence==.Some(2) && notice.eventCount==2 && notice.nextAttempt==2
+                notified+=1
+                true
+            })?
+        assert result.attempts==2 && notified==1 && result.result is .Completed && result.failure.is_none()
+        assert result.accumulator.eventCount==4 && result.accumulator.lastSequence==.Some(4) && result.accumulator.GetCollectedText()=="hello 🌍"
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[0].method==http.Method.Get && requests[1].method==http.Method.Get
+        assert requests[1].url.contains("starting_after=2") && requests[1].headers.get("Accept")==.Some("text/event-stream")
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseManagedRetryOptOutAndOpeningFailureRetainProgress" {
+    let stub=http.ClientStubConfig.empty().with_route(ManagedFixtureRoute(.Get,"/v1/responses/resp_fixture?stream=true",ManagedFixtureFirst()))
+    provide {http.Client.Stub(move stub)} {
+        let denied=CollectRetrievedResponseWithResume(ManagedFixtureConfig(),"resp_fixture",ResponseRetrieveParams{},ResponsePreparedOptions{},
+            ResponseCollectionLimits{},ResponseResumeOptions{maxAttempts:3},|notice:ResponseResumeNotice|->bool {let _=notice;false})?
+        assert denied.failure is .Some(ResponseManagedFailure.PrematureEnd) && denied.attempts==1
+        assert denied.accumulator.GetCollectedText()=="hello " && http.ClientStubCtrl.open_body_count()==0
+        http.ClientStubCtrl.on(.Get,.Target{target:"/v1/responses/resp_fixture?starting_after=2&stream=true"},503,"fixture")
+        let missing=CollectRetrievedResponseWithResume(ManagedFixtureConfig(),"resp_fixture",ResponseRetrieveParams{},ResponsePreparedOptions{},
+            ResponseCollectionLimits{},ResponseResumeOptions{maxAttempts:3},|notice:ResponseResumeNotice|->bool {let _=notice;true})?
+        assert missing.failure is .Some(ResponseManagedFailure.OpenRequest{error:SdkError.HttpStatus{status:503}})
+        assert missing.attempts==2 && missing.accumulator.eventCount==2 && missing.accumulator.GetCollectedText()=="hello "
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseManagedMissingSequenceDuplicateAndDoneDoNotReplay" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let url="/v1/responses/resp_fixture?stream=true"
+        let config=ManagedFixtureConfig()
+        http.ClientStubCtrl.add_route(ManagedFixtureRoute(.Get,url,std.text.join([ManagedFixtureFirst(),"data: {\"type\":\"response.future\"}\n\n"],"")))
+        let count:u64=0
+        let unsafe=CollectRetrievedResponseWithResume(config,"resp_fixture",ResponseRetrieveParams{},ResponsePreparedOptions{},ResponseCollectionLimits{},
+            ResponseResumeOptions{maxAttempts:3},|notice:ResponseResumeNotice|->bool {let _=notice;count+=1;true})?
+        assert !unsafe.resumeSafe && unsafe.attempts==1 && count==0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(ManagedFixtureRoute(.Get,url,std.text.join([ManagedFixtureFirst(),"data: [DONE]\n\n"],"")))
+        let done=CollectRetrievedResponseWithResume(config,"resp_fixture",ResponseRetrieveParams{},ResponsePreparedOptions{},ResponseCollectionLimits{},
+            ResponseResumeOptions{maxAttempts:3},|notice:ResponseResumeNotice|->bool {let _=notice;count+=1;true})?
+        assert done.failure is .Some(ResponseManagedFailure.InvalidEvent) && done.attempts==1 && count==0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(ManagedFixtureRoute(.Get,url,ManagedFixtureFirst()))
+        http.ClientStubCtrl.add_route(ManagedFixtureRoute(.Get,"/v1/responses/resp_fixture?starting_after=2&stream=true",ManagedFixtureTail(2)))
+        let duplicate=CollectRetrievedResponseWithResume(config,"resp_fixture",ResponseRetrieveParams{},ResponsePreparedOptions{},ResponseCollectionLimits{},
+            ResponseResumeOptions{maxAttempts:3},|notice:ResponseResumeNotice|->bool {let _=notice;count+=1;true})?
+        assert duplicate.failure is .Some(ResponseManagedFailure.InvalidResponse{error:SdkError.InvalidResponse}) && duplicate.attempts==2 && count==1
+        assert duplicate.accumulator.GetCollectedText()=="hello " && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseManagedIdentityAndReaderLimitsFailWithoutLeaking" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let config=ManagedFixtureConfig()
+        http.ClientStubCtrl.add_route(ManagedFixtureRoute(.Get,"/v1/responses/resp_fixture?stream=true","data: {\"type\":\"response.created\",\"response\":{\"id\":\"other\",\"object\":\"response\"}}\n\n"))
+        let wrong=OpenManagedResponse(config,ManagedFixtureRetrieve())?.Finish()
+        assert wrong.failure is .Some(ResponseManagedFailure.InvalidResponse{error:SdkError.InvalidResponse})
+        assert http.ClientStubCtrl.open_body_count()==0
+        let before=http.ClientStubCtrl.request_count()
+        let invalid=try OpenManagedResponse(config,ManagedFixtureRetrieve(),ResponsePreparedOptions{},ResponseCollectionLimits{},AdvancedEventReaderOptions{maxEvents:0})
+        match move invalid {.Err(error)=>{assert error is .InvalidRequest},.Ok(stream)=>{let _=stream.Close();assert false}}
+        assert http.ClientStubCtrl.request_count()==before && http.ClientStubCtrl.open_body_count()==0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(ManagedFixtureRoute(.Get,"/v1/responses/resp_fixture?stream=true",std.text.join([ManagedFixtureFirst(),ManagedFixtureTail()],"")))
+        let limited=OpenManagedResponse(config,ManagedFixtureRetrieve(),ResponsePreparedOptions{},ResponseCollectionLimits{},AdvancedEventReaderOptions{maxBytes:32})?.Finish()
+        assert limited.failure is .Some(ResponseManagedFailure.Reader{error:AdvancedEventReaderError.LimitExceeded})
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseManagedBatchDispatchCancellationAndOrder" {
+    let token=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move token)
+    let stub=http.ClientStubConfig.empty().with_route(ManagedFixtureRoute(.Get,"/v1/responses/resp_fixture?stream=true",std.text.join([ManagedFixtureFirst(),ManagedFixtureTail()],"")))
+    provide {http.Client.Stub(move stub),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let operations:Vec<ResponseManagedRequest>=[ResponseManagedRequest{operation:ManagedFixtureRetrieve()},ResponseManagedRequest{operation:ManagedFixtureRetrieve()}]
+        let good=CollectManagedResponses(ManagedFixtureConfig(),operations,ConcurrentRequestOptions{maxConcurrency:2})?
+        assert good.len()==2 && good[0] is .Finished(first) && first.result is .Completed && good[1] is .Finished(second) && second.result is .Completed
+        assert http.ClientStubCtrl.open_body_count()==0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Get,.Target{target:"/v1/responses/resp_fixture?stream=true"},500,"fail")
+        let count=http.ClientStubCtrl.request_count()
+        let failure=CollectManagedResponses(ManagedFixtureConfig(),operations,ConcurrentRequestOptions{maxConcurrency:1,stopAfterFailure:true})?
+        assert failure[0] is .Failed(SdkError.HttpStatus{status:500}) && failure[1] is .NotStarted(RequestNotStarted.EarlierFailure)
+        assert http.ClientStubCtrl.request_count()==count+1
+        token.cancel()
+        let cancelled=CollectManagedResponses(ManagedFixtureConfig(),operations,ConcurrentRequestOptions{maxConcurrency:1},.Some(token.token()))?
+        assert cancelled[0] is .NotStarted(RequestNotStarted.Cancelled) && cancelled[1] is .NotStarted(RequestNotStarted.Cancelled)
+        assert http.ClientStubCtrl.request_count()==count+1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

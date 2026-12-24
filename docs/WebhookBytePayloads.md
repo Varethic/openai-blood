@@ -1,0 +1,7 @@
+# Webhook verification of raw UTF-8 bytes
+
+When an HTTP server exposes a raw request body as bytes rather than a string, use `WebhooksVerifySignatureBytesAt` or the wall-clock convenience `WebhooksVerifySignatureBytes`. These functions validate UTF-8 before signing the exact caller-provided bytes, with the received webhook identifier and timestamp. They do not stringify, normalize Unicode, trim whitespace or parse a JSON body before signature verification. The existing string verification API is unchanged.
+
+`WebhooksUnwrapBytesAt` / `WebhooksUnwrapBytes` return the verified generic event envelope. `WebhooksUnwrapTypedBytesAt` / `WebhooksUnwrapTypedBytes` return the pinned event discriminant and typed variant. Decoding occurs only after verification. Invalid UTF-8 fails as InvalidPayload. Use explicit time for deterministic tests or the clock variants in a caller-owned event receiver. The default replay tolerance is 300 seconds; this is a timestamp check, not an event-id replay cache. Caller code must enforce any application-specific deduplication and replay policy.
+
+The SDK retains its strict decimal nonnegative timestamp and base64 parsing contracts; it does not mimic permissive Python text coercions. Never log webhook secrets or payloads. No fixture secret should be used by a real provider. Blood's cryptography remains unaudited/pre-alpha; these APIs have offline fixture verification, not a production security certification.

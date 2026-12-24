@@ -1,0 +1,211 @@
+namespace openai
+
+@derive(Copy)
+pub enum ResponseManagedFailure {
+    Transport,
+    PrematureEnd,
+    InvalidEvent,
+    Reader {error: AdvancedEventReaderError},
+    InvalidResponse {error: SdkError},
+    OpenRequest {error: SdkError},
+}
+
+pub struct ResponseManagedResult {
+    pub result: ResponseStreamResult
+    pub accumulator: ResponseStreamAccumulator
+    pub failure: Option<ResponseManagedFailure> = .None
+    pub responseId: Option<str> = .None
+    pub resumeSafe: bool = true
+    pub attempts: u64 = 1
+}
+
+// Linear ownership prevents an unfinished SSE body from being silently dropped.
+pub linear struct ResponseManagedStream {
+    priv reader: AdvancedEventReader
+    priv accumulator: ResponseStreamAccumulator
+    priv failure: Option<ResponseManagedFailure> = .None
+    priv responseId: Option<str> = .None
+    priv resumeSafe: bool = true
+}
+
+priv fn ResponseReaderOpenError(error:AdvancedEventReaderError) -> SdkError {
+    match error {
+        .InvalidLimit => .InvalidRequest,
+        .Transport => .Transport,
+        .HttpStatus {status} => .HttpStatus {status},
+        _ => .InvalidResponse,
+    }
+}
+
+priv fn OpenManagedResponseFromState(config:SdkConfig,operation:ResponsePreparedOperation,options:ResponsePreparedOptions,
+    accumulator:ResponseStreamAccumulator,resumeSafe:bool,readerOptions:AdvancedEventReaderOptions) -> ResponseManagedStream needs {http.Client} fails {SdkError} {
+    let expected:Option<str>=match operation {
+        .CreateStream {..} => .None,
+        .RetrieveStream {responseId,..} => .Some(responseId.clone()),
+        _ => fail SdkError.InvalidRequest,
+    }
+    try {CheckAdvancedEventLimits(readerOptions)?} catch {_=>fail SdkError.InvalidRequest}
+    let call=PrepareResponseOperation(config,operation,options)?
+    let opened=call.Open()?
+    let reader=try {AdvancedEventReader.Open(move opened,readerOptions)?} catch {error=>fail ResponseReaderOpenError(error)}
+    ResponseManagedStream {reader:move reader,accumulator:accumulator.clone(),responseId:expected,resumeSafe}
+}
+
+pub fn OpenManagedResponse(config:SdkConfig,operation:ResponsePreparedOperation,options:ResponsePreparedOptions=ResponsePreparedOptions{},
+    limits:ResponseCollectionLimits=ResponseCollectionLimits{},readerOptions:AdvancedEventReaderOptions=AdvancedEventReaderOptions{}) -> ResponseManagedStream needs {http.Client} fails {SdkError} {
+    let accumulator=NewResponseStreamAccumulator(limits)?
+    if operation is .RetrieveStream {params,..} {accumulator.lastSequence=params.startingAfter}
+    OpenManagedResponseFromState(config,operation,options,accumulator,true,readerOptions)?
+}
+
+priv fn ResponseManagedIdentity(event:ResponseStreamEvent,expected:Option<str>) -> Option<str> fails {SdkError} {
+    if event.kind is .Created || event.kind is .Queued || event.kind is .InProgress ||
+        event.kind is .Completed || event.kind is .Failed || event.kind is .Incomplete {
+        let response=try {event.payload.get("response")?} catch {NotFound {}=>fail SdkError.InvalidResponse}
+        let id=ResponseJsonText(response,"id")?
+        if id.trim().is_empty() || ResponseJsonText(response,"object")?!="response" || (expected.is_some() && expected!=.Some(id.clone())) {fail .InvalidResponse}
+        return .Some(id)
+    }
+    expected.clone()
+}
+
+pub fn ResponseManagedStream.Next(mut stream:ResponseManagedStream) -> Option<ResponseStreamEvent> needs {http.Client} fails {SdkError} {
+    if stream.accumulator.terminal.is_some() {return .None}
+    if stream.failure.is_some() {fail .InvalidResponse}
+    let frame=try {stream.reader.Next()?} catch {
+        error=>{
+            stream.failure=.Some(if error is .Transport {ResponseManagedFailure.Transport} else {ResponseManagedFailure.Reader {error}})
+            fail ResponseReaderOpenError(error)
+        },
+    }
+    let .Some(wire)=frame else {
+        if stream.reader.State() is .EndOfStream {stream.failure=.Some(.PrematureEnd)}
+        else {stream.failure=.Some(.InvalidEvent)}
+        fail .InvalidResponse
+    }
+    let event=try {DecodeResponseStreamEvent(http.SseEvent {event:wire.eventType.clone(),data:std.json.encode(wire.data)})?} catch {
+        error=>{stream.failure=.Some(.InvalidResponse {error});fail error},
+    }
+    try {
+        let id=ResponseManagedIdentity(event,stream.responseId)?
+        ApplyResponseStreamEvent(mut stream.accumulator,event)?
+        stream.responseId=id
+    } catch {
+        error=>{stream.failure=.Some(.InvalidResponse {error});fail error},
+    }
+    if event.sequenceNumber.is_none() {stream.resumeSafe=false}
+    .Some(event)
+}
+
+pub fn ResponseManagedStream.GetAccumulator(stream:ResponseManagedStream) -> ResponseStreamAccumulator {stream.accumulator.clone()}
+
+pub fn ResponseManagedStream.Close(move stream:ResponseManagedStream) -> ResponseManagedResult needs {http.Client} {
+    let ResponseManagedStream {reader,accumulator,failure,responseId,resumeSafe}=move stream
+    reader.Close()
+    ResponseManagedResult {result:accumulator.terminal ?? .Cancelled,accumulator:move accumulator,failure,responseId,resumeSafe}
+}
+
+pub fn ResponseManagedStream.FinishWith(move stream:ResponseManagedStream,onEvent:|ResponseStreamEvent|->bool) -> ResponseManagedResult needs {http.Client} {
+    loop {
+        let next=try stream.Next()
+        match next {
+            .Ok(.Some(event)) => {if !onEvent(event) {break}},
+            .Ok(.None) => break,
+            .Err(_) => break,
+        }
+    }
+    stream.Close()
+}
+
+pub fn ResponseManagedStream.Finish(move stream:ResponseManagedStream) -> ResponseManagedResult needs {http.Client} {
+    stream.FinishWith(|event:ResponseStreamEvent|->bool {let _=event;true})
+}
+
+@derive(Copy)
+pub struct ResponseResumeOptions {
+    // Total number of allowed GET attempts, including the initial open.
+    pub maxAttempts:u64=1
+    pub reader:AdvancedEventReaderOptions=AdvancedEventReaderOptions{}
+}
+
+pub struct ResponseResumeNotice {
+    pub nextAttempt:u64
+    pub lastSequence:Option<u64>
+    pub eventCount:u64
+    pub failure:ResponseManagedFailure
+}
+
+priv fn ResponseCanResume(result:ResponseManagedResult) -> bool {
+    result.resumeSafe && (result.failure is .Some(ResponseManagedFailure.Transport) || result.failure is .Some(ResponseManagedFailure.PrematureEnd))
+}
+
+// Explicit opt-in GET-only resume for an already known response ID. A POST
+// is never retried; no missing or duplicate sequence may be silently replayed.
+// An opening failure after an interruption retains the accumulated result.
+pub fn CollectRetrievedResponseWithResume(config:SdkConfig,responseId:str,params:ResponseRetrieveParams,
+    options:ResponsePreparedOptions,limits:ResponseCollectionLimits,retry:ResponseResumeOptions,
+    onRetry:|ResponseResumeNotice|->bool) -> ResponseManagedResult needs {http.Client} fails {SdkError} {
+    if retry.maxAttempts==0 || retry.maxAttempts>32 {fail .InvalidRequest}
+    for query in config.defaultQuery {if query.name=="starting_after" {fail .InvalidRequest}}
+    let accumulator=NewResponseStreamAccumulator(limits)?
+    accumulator.lastSequence=params.startingAfter
+    let query=params.clone()
+    for attempt in 1..(retry.maxAttempts+1) {
+        let op=ResponsePreparedOperation.RetrieveStream {responseId:responseId.clone(),params:query.clone()}
+        let opened=try OpenManagedResponseFromState(config,op,options,accumulator,true,retry.reader)
+        let stream=match move opened {
+            .Ok(value) => move value,
+            .Err(error) => {
+                if attempt==1 {fail error}
+                return ResponseManagedResult {result:.Cancelled,accumulator:accumulator.clone(),failure:.Some(.OpenRequest {error}),
+                    responseId:.Some(responseId.clone()),resumeSafe:false,attempts:attempt}
+            },
+        }
+        let result=stream.Finish()
+        result.attempts=attempt
+        if attempt==retry.maxAttempts || !ResponseCanResume(result) {return result}
+        let last=result.accumulator.lastSequence
+        if result.accumulator.eventCount>0 && last.is_none() {return result}
+        let failure=result.failure ?? fail SdkError.InvalidResponse
+        if !onRetry(ResponseResumeNotice {nextAttempt:attempt+1,lastSequence:last,eventCount:result.accumulator.eventCount,failure}) {return result}
+        query.startingAfter=last
+        accumulator=result.accumulator.clone()
+    }
+    fail .Transport
+}
+
+pub struct ResponseManagedRequest {
+    pub operation:ResponsePreparedOperation
+    pub options:ResponsePreparedOptions=ResponsePreparedOptions{}
+    pub limits:ResponseCollectionLimits=ResponseCollectionLimits{}
+    pub reader:AdvancedEventReaderOptions=AdvancedEventReaderOptions{}
+}
+
+pub enum ResponseManagedOutcome {
+    Finished(ResponseManagedResult),
+    Failed(SdkError),
+    NotStarted(RequestNotStarted),
+}
+
+// Each started stream is read and closed entirely inside its own bounded
+// task. Cancellation stops undispatched work, never replays a live request.
+pub fn CollectManagedResponses(config:SdkConfig,requests:Vec<ResponseManagedRequest>,
+    options:ConcurrentRequestOptions=ConcurrentRequestOptions{},cancel:Option<std.tasks.CancelToken>=.None) -> Vec<ResponseManagedOutcome>
+    needs {http.Client,std.tasks.Tasks} fails {SdkError} {
+    if options.maxConcurrency==0 || options.maxConcurrency>256 {fail .InvalidRequest}
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<ResponseManagedOutcome>(requests.len(),options.maxConcurrency,|i:u64|->ResponseManagedOutcome {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) {return .NotStarted(reason)}
+        let item=requests[i]
+        let opened=try OpenManagedResponse(config,item.operation,item.options,item.limits,item.reader)
+        match move opened {
+            .Err(error) => {if options.stopAfterFailure {failure.cancel()}; .Failed(error)},
+            .Ok(stream) => {
+                let result=stream.Finish()
+                if options.stopAfterFailure && (result.failure.is_some() || result.result != .Completed) {failure.cancel()}
+                .Finished(result)
+            },
+        }
+    })
+}

@@ -1,0 +1,133 @@
+namespace openai
+
+priv fn PinnedEventStub(data:Vec<u8>,chunk:u64=16384,content:str="text/event-stream")->http.ClientStubConfig {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type",content) ?? ()
+    headers.set("x-request-id","fixture-sse") ?? ()
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Any,200,move headers,data.clone())).with_chunk_size(chunk)
+}
+priv fn PinnedImagePartialLarge()->Vec<u8> {
+    let bytes=std.bytes.Bytes.with_capacity(1101000)
+    bytes.push_str("data: {\"type\":\"image_generation.partial_image\",\"b64_json\":\"")
+    for _ in 0..1_100_000u64 {bytes.push_byte(65)}
+    bytes.push_str("\",\"background\":\"auto\",\"created_at\":1,\"output_format\":\"png\",\"partial_image_index\":0,\"quality\":\"high\",\"size\":\"1024x1024\"}\r\n\r\n")
+    bytes.push_str("data: {\"type\":\"image_generation.completed\",\"b64_json\":\"eA==\",\"background\":\"auto\",\"created_at\":1,\"output_format\":\"png\",\"quality\":\"high\",\"size\":\"1024x1024\",\"usage\":{\"input_tokens\":1,\"input_tokens_details\":{\"image_tokens\":1,\"text_tokens\":0},\"output_tokens\":1,\"total_tokens\":2}}\n\n")
+    std.bytes.Bytes.into_vec(move bytes)
+}
+priv fn PinnedTranscriptionCall()->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    PrepareCheckedCreateTranscription(MediaFile {filename:"fixture.wav",data:[1,2,3],contentType:"audio/wav"},TranscriptionRequest {model:"fixture",stream:.Some(true)})?
+}
+priv fn PinnedAudioEvents()->str {
+    "id: fixture-id\r\nevent: transcript.text.delta\r\ndata: {\"type\":\"transcript.text.delta\",\r\ndata: \"delta\":\"€😊\",\"future\":true}\r\n\r\ndata: {\"type\":\"transcript.text.done\",\"text\":\"€😊\"}\r\n\r\n"
+}
+test "PinnedMediaLargeImageSseReallyDecodesBeyondNativeLineCapAndPreservesTerminal" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=PrepareCheckedGenerateImages(ImageGenerationRequest {prompt:"fixture",stream:.Some(true)})?
+    let lengths:Vec<u64>=[]
+    let frameLengths:Vec<u64>=[]
+    let completionCount:u64=0
+    provide {http.Client.Stub(PinnedEventStub(PinnedImagePartialLarge(),8192)),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let report=call.StreamPinned<ExactMediaGeneratedImageEvent>(cfg,.GeneratedImage,|event:PinnedMediaStreamEvent<ExactMediaGeneratedImageEvent>|->bool {
+            if event.value.raw.get_view("b64_json") is .Some(value) {if value.as_str() is .Some(b64) {lengths.push(b64.len())}}
+            frameLengths.push(event.frame.data.len())
+            if event.value.typed is .Completed {..} {completionCount+=1}
+            true
+        })?
+        assert report.finish is .Completed && report.eventsRead==2 && report.status==200 && report.headers.get("x-request-id")==.Some("fixture-sse")
+        assert lengths==[1_100_000u64,4u64] && frameLengths[0]>1048576 && completionCount==1
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        assert http.ClientStubCtrl.requests()[0].headers.get("Accept")==.Some("text/event-stream")
+    }
+}
+test "PinnedMediaSseSplitUnicodeMultilineRawExtensionsFrameMetadataAndTypedEvents" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=PinnedTranscriptionCall()?
+    let input:Vec<u8>=[239,187,191]
+    for byte in std.bytes.of_str(PinnedAudioEvents()) {input.push(byte)}
+    provide {http.Client.Stub(PinnedEventStub(input,1)),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let texts:Vec<str>=[]
+        let future=false
+        let ids:Vec<str>=[]
+        let report=call.StreamPinned<ExactMediaTranscriptionEvent>(cfg,.Transcription,|event:PinnedMediaStreamEvent<ExactMediaTranscriptionEvent>|->bool {
+            ids.push(event.frame.id.clone())
+            if event.value.raw.get_view("delta") is .Some(value) {if value.as_str() is .Some(delta) {texts.push(delta.clone())}}
+            if event.value.raw.get_view("text") is .Some(value) {if value.as_str() is .Some(text) {texts.push(text.clone())}}
+            if event.value.raw.get_view("future") is .Some(value) {future=value.as_bool()==.Some(true)}
+            true
+        })?
+        assert report.eventsRead==2 && report.finish is .Completed && ids==["fixture-id","fixture-id"]
+        assert texts==["€😊","€😊"] && future && report.bytesRead==input.len()-1
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "PinnedMediaSseRejectsWrongEventTagDuplicatesAndEofWithoutTerminal" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=PinnedTranscriptionCall()?
+    let count:u64=0
+    provide {http.Client.Stub(PinnedEventStub(std.bytes.of_str("event: wrong\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\"fixture\"}\n\n"))),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true})?;false}
+               catch {PreparedFailure.InvalidResponse {statusCode:200,..}=>true,other=>fail other}
+        assert count==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(PinnedEventStub(std.bytes.of_str("data: {\"type\":\"transcript.text.delta\",\"delta\":\"one\",\"delta\":\"two\"}\n\n"))),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true})?;false}
+               catch {PinnedMediaResponseError {path,problem}=>path=="/delta" && problem==.WrongShape,other=>fail other}
+        assert count==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(PinnedEventStub(std.bytes.of_str("data: {\"type\":\"transcript.text.delta\",\"delta\":\"fixture\"}\n\n"))),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true})?;false}
+               catch {PreparedFailure.InvalidResponse {statusCode:200,..}=>true,other=>fail other}
+        assert count==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "PinnedMediaSseReadEventCountAndFrameBoundsCloseWithoutFurtherDelivery" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=PinnedTranscriptionCall()?
+    let count:u64=0
+    provide {http.Client.Stub(PinnedEventStub(std.bytes.of_str(PinnedAudioEvents()))),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true},PinnedMediaStreamOptions {maxEvents:1})?;false}
+               catch {SdkSseError.EventCountLimit=>true,other=>fail other}
+        assert count==1 && http.ClientStubCtrl.open_body_count()==0
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true},PinnedMediaStreamOptions {sse:SdkSseLimits {maxEventBytes:8}})?;false}
+               catch {SdkSseError.EventLimit=>true,other=>fail other}
+        assert count==1 && http.ClientStubCtrl.open_body_count()==0
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true},PinnedMediaStreamOptions {read:MediaReadOptions {maxBytes:8}})?;false}
+               catch {PreparedFailure.ResponseTooLarge {limit:8,..}=>true,other=>fail other}
+        assert count==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "PinnedMediaSsePreCancellationCallbackStopAndActiveTokenHaveDistinctCheckedOutcomes" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=PinnedTranscriptionCall()?
+    let pre=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move pre)
+    pre.cancel()
+    let active=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move active)
+    let observed:u64=0
+    provide {http.Client.Stub(PinnedEventStub(std.bytes.of_str(PinnedAudioEvents()))),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {observed+=1;true},PinnedMediaStreamOptions {},.Some(pre.token()))?;false}
+               catch {PreparedFailure.Cancelled=>true,other=>fail other}
+        assert observed==0 && http.ClientStubCtrl.request_count()==0
+        let stopped=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {observed+=1;false})?
+        assert stopped.finish is .Cancelled && observed==1 && stopped.eventsRead==1 && http.ClientStubCtrl.open_body_count()==0
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {observed+=1;active.cancel();true},PinnedMediaStreamOptions {},.Some(active.token()))?;false}
+               catch {PreparedFailure.Cancelled=>true,other=>fail other}
+        assert observed==2 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "PinnedMediaSseRejectsWrongContentTypeAndExposesServerErrorEventOnlyByExplicitInspection" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=PinnedTranscriptionCall()?
+    let count:u64=0
+    provide {http.Client.Stub(PinnedEventStub(std.bytes.of_str(PinnedAudioEvents()),16,"application/json")),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true})?;false}
+               catch {PreparedFailure.InvalidResponse {statusCode:200,..}=>true,other=>fail other}
+        assert count==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(PinnedEventStub(std.bytes.of_str("event: error\ndata: {\"error\":{\"message\":\"fixture failure\"}}\n\n"))),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let failed=try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_| {count+=1;true})?;false}
+            catch {PreparedFailure.InvalidResponse {statusCode:200,requestId:.Some("fixture-sse"),body:.Json {value}}=>value.get("error")?.get("message")?.as_str()==.Some("fixture failure"),other=>fail other}
+        assert failed && count==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

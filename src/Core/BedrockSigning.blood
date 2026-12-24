@@ -1,0 +1,264 @@
+namespace openai
+
+pub struct BedrockSigningScope {
+    pub origin:str
+    pub awsRegion:str
+    pub endpoint:BedrockEndpoint
+    pub service:str
+}
+
+pub struct BedrockSignatureHeaders {
+    pub authorization:str
+    pub amzDate:str
+    pub contentSha256:str
+    pub sessionToken:Option<str>=.None
+}
+impl std.Show for BedrockSignatureHeaders {
+    fn show(_headers:Self,mut out:str){out.push("Bedrock signature ([redacted])")}
+}
+
+pub shareable service BedrockSigningAuthority {
+    fn sign(request:http.ClientRequest,scope:BedrockSigningScope)->BedrockSignatureHeaders fails {SdkError};
+}
+
+pub struct BedrockAwsCredentials {
+    pub accessKeyId:str
+    pub secretAccessKey:str
+    pub sessionToken:Option<str>=.None
+}
+impl std.Show for BedrockAwsCredentials {
+    fn show(_credentials:Self,mut out:str){out.push("AWS credentials ([redacted])")}
+}
+pub shareable service BedrockAwsCredentialProvider {
+    fn resolve(scope:BedrockSigningScope)->BedrockAwsCredentials fails {SdkError};
+}
+
+pub fn CloudProviderClient.SigningScope(client:CloudProviderClient)->BedrockSigningScope fails {SdkError} {
+    if client.provider!=.Bedrock || client.authMode!=.SigV4 {fail .InvalidConfig}
+    let .Some(awsRegion)=client.awsRegion else {fail .InvalidConfig}
+    let .Some(endpoint)=client.endpoint else {fail .InvalidConfig}
+    BedrockSigningScope {origin:client.Origin(),awsRegion:awsRegion.clone(),endpoint,service:if endpoint==.Runtime{"bedrock"}else{"bedrock-mantle"}}
+}
+priv fn BedrockPayloadHash(body:http.ClientBody)->str {
+    let digest=match body {
+        .Empty=>std.crypto.sha256([]),
+        .Text {data} | .Json {data}=>std.crypto.sha256(std.bytes.of_str(data)),
+        .Bytes {data}=>std.crypto.sha256(data.view_of()),
+    }
+    std.enc.hex_str(digest)
+}
+
+priv fn CheckAmzTimestamp(value:str) fails {SdkError} {
+    if value.len()!=16 || value.byte(8)!=84 || value.byte(15)!=90 {fail .InvalidConfig}
+    for i in 0..16u64 {if i==8||i==15{continue};let b=value.byte(i);if b<48||b>57{fail .InvalidConfig}}
+    let iso="${value[..4]}-${value[4..6]}-${value[6..8]}T${value[9..11]}:${value[11..13]}:${value[13..15]}Z"
+    let _=try {std.time.parse_rfc3339(iso)?} catch {_=>fail SdkError.InvalidConfig}
+}
+priv fn AmzTwoDigits(number:u8)->str {
+    let out=std.bytes.Bytes.new();out.push_byte(48+number/10);out.push_byte(48+number%10);out.to_str() ?? "00"
+}
+
+pub fn AwsSigV4Timestamp(timestamp:std.time.Timestamp)->str fails {SdkError} {
+    let dt=std.time.utc(timestamp)
+    if dt.date.year<1 || dt.date.year>9999{fail .InvalidConfig}
+    let year=dt.date.year.to_u32()
+    let out=std.bytes.Bytes.new()
+    out.push_byte(48+(year/1000%10).to_u8());out.push_byte(48+(year/100%10).to_u8());out.push_byte(48+(year/10%10).to_u8());out.push_byte(48+(year%10).to_u8())
+    let first=out.to_str() ?? "0000"
+    "$first${AmzTwoDigits(dt.date.month)}${AmzTwoDigits(dt.date.day)}T${AmzTwoDigits(dt.time.hour)}${AmzTwoDigits(dt.time.minute)}${AmzTwoDigits(dt.time.second)}Z"
+}
+
+priv fn ValidateSigningScope(scope:BedrockSigningScope,request:http.ClientRequest) fails {SdkError} {
+    if !ValidBedrockRegion(scope.awsRegion) || (scope.endpoint==.Runtime && scope.service!="bedrock") || (scope.endpoint==.Mantle && scope.service!="bedrock-mantle") {fail .InvalidConfig}
+    if CanonicalSdkOrigin(request.url)?!=scope.origin || request.url.contains("#") || request.url.contains("\\") {fail .InvalidRequest}
+    if request.method==.Trace || request.method==.Connect {fail .InvalidRequest}
+    for reserved in ["Authorization","X-Amz-Date","X-Amz-Content-SHA256","X-Amz-Security-Token"] {if request.headers.contains(reserved){fail .InvalidRequest}}
+    if request.headers.contains("Host") {if request.headers.get("Host")!=.Some(scope.origin[8..scope.origin.len()].clone()){fail .InvalidRequest}}
+}
+priv fn ValidSigningToken(value:str)->bool {
+    if value.is_empty() || value.len()>16_384{return false}
+    for i in 0..value.len(){let b=value.byte(i);if b<=32||b>=127{return false}}
+    true
+}
+priv fn NormalizeAwsHeader(raw:Vec<u8>)->str fails {SdkError} {
+    let out=std.bytes.Bytes.new()
+    let blank=false
+    for b in raw {
+        if b==32 || b==9 {if !out.is_empty(){blank=true};continue}
+        if b<32 || b>=127{fail .InvalidRequest}
+        if blank {out.push_byte(32);blank=false}
+        out.push_byte(b)
+    }
+    try {out.to_str()?} catch {_=>fail SdkError.InvalidRequest}
+}
+priv fn StableAwsHeader(name:str)->bool {
+    for excluded in ["authorization","connection","user-agent","expect","transfer-encoding","x-amzn-trace-id","keep-alive","te","trailer","upgrade","proxy-authorization","proxy-authenticate","content-length"] {if excluded==name{return false}}
+    true
+}
+priv fn AwsCanonicalHeaders(request:http.ClientRequest,scope:BedrockSigningScope,date:str,payloadHash:str,session:Option<str>)->(str,str) fails {SdkError} {
+    let values:Map<str,str>=Map.new()
+    for entry in request.headers.entries() {
+        let name=std.text.ascii_lower_str(entry.name)
+        if !StableAwsHeader(name){continue}
+        let value=NormalizeAwsHeader(entry.value)?
+        if values.lookup(name) is .Some(prior){values.insert(name.clone(),"$prior,$value")}else{values.insert(name.clone(),move value)}
+    }
+    values.insert("host",scope.origin[8..scope.origin.len()].clone())
+    values.insert("x-amz-date",date.clone())
+    values.insert("x-amz-content-sha256",payloadHash.clone())
+    if session is .Some(token){values.insert("x-amz-security-token",token.clone())}
+    let names:Vec<str>=[]
+    for key in values.keys_view(){names.push(key.clone())}
+    names.sort_by(|a,b| std.text.cmp(a,b))
+    let canonical:str="";let signed:str=""
+    for i in 0..names.len() {
+        let name=names[i]
+        let .Some(value)=values.lookup(name) else {fail .InvalidRequest}
+        canonical.push("$name:$value\n")
+        if i>0{signed.push(";")}
+        signed.push(name)
+    }
+    (canonical,signed)
+}
+priv fn AwsCanonicalPath(path:str)->str fails {SdkError} {
+    ValidateRelativePath(path)?
+    let normalized:str=""
+    for segment in path.split("/") {
+        if segment.is_empty(){continue}
+        normalized.push("/")
+        normalized.push(EncodeQueryComponent(segment)?)
+    }
+    if normalized.is_empty() {return "/"}
+    if path.ends_with("/"){normalized.push("/")}
+    normalized
+}
+priv fn AwsCanonicalQuery(raw:str)->str fails {SdkError} {
+    let pairs=PageQueryFromTarget(raw.replace("+","%2B"))?
+    let encoded:Vec<QueryParam>=[]
+    for pair in pairs{encoded.push(QueryParam {name:EncodeQueryComponent(pair.name)?,value:EncodeQueryComponent(pair.value)?})}
+    encoded.sort_by(|a,b| if a.name==b.name {std.text.cmp(a.value,b.value)} else {std.text.cmp(a.name,b.name)})
+    let out:str=""
+    for i in 0..encoded.len(){if i>0{out.push("&")};out.push("${encoded[i].name}=${encoded[i].value}")}
+    out
+}
+priv fn AwsHmac(key:[u8],message:str)->[u8;32] {
+    let hmac=std.crypto.HmacSha256.new(key)
+    hmac.update(message)
+    hmac.finish()
+}
+
+// Native buffered SigV4 per https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html.
+pub fn SignBedrockRequest(request:http.ClientRequest,scope:BedrockSigningScope,credentials:BedrockAwsCredentials,amzDate:str)->BedrockSignatureHeaders fails {SdkError} {
+    ValidateSigningScope(scope,request)?;CheckAmzTimestamp(amzDate)?
+    if credentials.accessKeyId.is_empty() || credentials.accessKeyId.len()>128 || !ValidSigningToken(credentials.secretAccessKey){fail .InvalidConfig}
+    for i in 0..credentials.accessKeyId.len(){if !CloudAlphaNum(credentials.accessKeyId.byte(i)){fail .InvalidConfig}}
+    if credentials.sessionToken is .Some(token){if !ValidSigningToken(token){fail .InvalidConfig}}
+    let parsed=try {http.parse_url(request.url)?} catch {_=>fail SdkError.InvalidRequest}
+    let target=parsed.target.clone();let at:Option<u64>=try target.find("?")
+    let path=if at is .Some(n){target[..n].clone()}else{target.clone()}
+    let query=if at is .Some(n){AwsCanonicalQuery(target[n+1..target.len()])?}else{""}
+    let payload=BedrockPayloadHash(request.body)
+    let (canonicalHeaders,signedHeaders)=AwsCanonicalHeaders(request,scope,amzDate,payload,credentials.sessionToken)?
+    let canonical="${http.method_name(request.method)}\n${AwsCanonicalPath(path)?}\n$query\n$canonicalHeaders\n$signedHeaders\n$payload"
+    let day=amzDate[..8].clone()
+    let credentialScope="$day/${scope.awsRegion}/${scope.service}/aws4_request"
+    let toSign="AWS4-HMAC-SHA256\n$amzDate\n$credentialScope\n${std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(canonical)))}"
+    let key=std.bytes.of_str("AWS4${credentials.secretAccessKey}")
+    let dateKey=AwsHmac(key.view_of(),day);std.mem.volatile_zero_slice(mut key)
+    let regionalKey=AwsHmac(dateKey,scope.awsRegion);std.mem.volatile_zero_slice(mut dateKey)
+    let serviceKey=AwsHmac(regionalKey,scope.service);std.mem.volatile_zero_slice(mut regionalKey)
+    let signingKey=AwsHmac(serviceKey,"aws4_request");std.mem.volatile_zero_slice(mut serviceKey)
+    let digest=AwsHmac(signingKey,toSign);std.mem.volatile_zero_slice(mut signingKey)
+    let signature=std.enc.hex_str(digest)
+    BedrockSignatureHeaders {authorization:"AWS4-HMAC-SHA256 Credential=${credentials.accessKeyId}/$credentialScope, SignedHeaders=$signedHeaders, Signature=$signature",amzDate:amzDate.clone(),contentSha256:payload,sessionToken:credentials.sessionToken.clone()}
+}
+
+pub layer NativeBedrockSigningAuthority:BedrockSigningAuthority needs {BedrockAwsCredentialProvider,std.sys.Clock} {
+    fn sign(request:http.ClientRequest,scope:BedrockSigningScope)->BedrockSignatureHeaders fails {SdkError} {
+        let credentials=BedrockAwsCredentialProvider.resolve(scope)?
+        SignBedrockRequest(request,scope,credentials,AwsSigV4Timestamp(std.sys.Clock.wall())?)?
+    }
+}
+priv fn ValidateBedrockSignature(headers:BedrockSignatureHeaders,scope:BedrockSigningScope,request:http.ClientRequest) fails {SdkError} {
+    CheckAmzTimestamp(headers.amzDate)?
+    if headers.contentSha256!=BedrockPayloadHash(request.body){fail .InvalidConfig}
+    let parts=headers.authorization.split(", ")
+    let lead="AWS4-HMAC-SHA256 Credential="
+    if parts.len()!=3 || !parts[0].starts_with(lead) || !parts[1].starts_with("SignedHeaders=") || !parts[2].starts_with("Signature="){fail .InvalidConfig}
+    let credentialText=parts[0][lead.len()..parts[0].len()].clone()
+    let credentials=credentialText.split("/")
+    if credentials.len()!=5 || credentials[0].is_empty() || credentials[1]!=headers.amzDate[..8] || credentials[2]!=scope.awsRegion || credentials[3]!=scope.service || credentials[4]!="aws4_request" {fail .InvalidConfig}
+    let signedText=parts[1][14..parts[1].len()].clone()
+    let names=signedText.split(";")
+    let seen:Set<str>=Set.new()
+    let prior:str=""
+    for name in names {
+        if name.is_empty() || name!=std.text.ascii_lower_str(name) || std.text.cmp(prior,name)==.Greater || !seen.insert_str_view(name) {fail .InvalidConfig}
+        if name!="host" && name!="x-amz-date" && name!="x-amz-content-sha256" && name!="x-amz-security-token" && !request.headers.contains(name){fail .InvalidConfig}
+        if !StableAwsHeader(name){fail .InvalidConfig}
+        prior=name.clone()
+    }
+    if !seen.contains_str("host") || !seen.contains_str("x-amz-date") || !seen.contains_str("x-amz-content-sha256"){fail .InvalidConfig}
+    if headers.sessionToken is .Some(token){if !ValidSigningToken(token) || !seen.contains_str("x-amz-security-token"){fail .InvalidConfig}}
+    else if seen.contains_str("x-amz-security-token"){fail .InvalidConfig}
+    let signature=parts[2][10..parts[2].len()]
+    if signature.len()!=64 {fail .InvalidConfig}
+    for i in 0..signature.len(){let b=signature.byte(i);if !((b>=48&&b<=57)||(b>=97&&b<=102)){fail .InvalidConfig}}
+}
+priv fn ApplyBedrockSignature(move request:http.ClientRequest,scope:BedrockSigningScope,signature:BedrockSignatureHeaders)->http.ClientRequest fails {SdkError} {
+    ValidateSigningScope(scope,request)?;ValidateBedrockSignature(signature,scope,request)?
+    let signed=try {
+        request.with_header("Host",scope.origin[8..scope.origin.len()])?.with_header("X-Amz-Date",signature.amzDate)?.with_header("X-Amz-Content-SHA256",signature.contentSha256)?.with_header("Authorization",signature.authorization)?
+    } catch {_=>fail SdkError.InvalidConfig}
+    if signature.sessionToken is .Some(token){signed=try {signed.with_header("X-Amz-Security-Token",token)?} catch {_=>fail SdkError.InvalidConfig}}
+    signed
+}
+priv fn PrepareBedrockSignedRetry<T>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions)->(http.ClientRequest,OpenAIRetryPolicy,u64,bool,BedrockSigningScope) needs {std.sys.Clock} fails {PreparedFailure} {
+    VerifyCloudCall(op,options)?
+    let scope=try {client.SigningScope()?} catch {_=>fail PreparedFailure.InvalidConfig}
+    let (request,policy,deadline,retryCount)=PrepareClientRetry(client.inner.client,op,options)?
+    if request.headers.get("Authorization")!=.Some("Bearer $ProviderRoutingPlaceholder"){fail .InvalidConfig}
+    request.headers.remove("Authorization")
+    try {ValidateSigningScope(scope,request)?} catch {_=>fail PreparedFailure.InvalidRequest}
+    (move request,policy,deadline,retryCount,scope)
+}
+priv fn OpenBedrockSignedAttempts(request:http.ClientRequest,scope:BedrockSigningScope,policy:OpenAIRetryPolicy,deadline:u64,retryCount:bool)->http.OpenedResponse needs {http.Client,std.sys.Clock,BedrockSigningAuthority} fails {PreparedFailure} {
+    let mayReplay=ProviderMayReplay(request,policy)
+    let retries:u64=0;let rng=std.rand.seeded(policy.jitterSeed ?? std.sys.Clock.now())
+    loop {
+        let remaining=RetryRemainingNs(deadline)
+        if remaining==0{fail .Timeout {phase:.Total}}
+        let attempt=BoundRetryRequest(request,remaining)
+        if retryCount {attempt=try {attempt.with_header("X-Stainless-Retry-Count","$retries")?} catch {_=>fail PreparedFailure.InvalidRequest}}
+        let signature=try {BedrockSigningAuthority.sign(attempt,scope)?} catch {_=>fail PreparedFailure.InvalidConfig}
+        let afterSign=RetryRemainingNs(deadline)
+        if afterSign==0 {fail .Timeout {phase:.Total}}
+        let signed=try {ApplyBedrockSignature(move attempt,scope,signature)?} catch {_=>fail PreparedFailure.InvalidConfig}
+        let bounded=BoundRetryRequest(signed,afterSign)
+        let opened=try {http.Client.open(bounded)?} catch {error=>{
+            if mayReplay && TransportMayRetry(error){if NextRetryDelay(policy,retries,.Absent,deadline,mut rng) is .Some(ns){SleepForRetry(ns);retries+=1;continue}}
+            fail PreparedTransportFailure(error)
+        }}
+        if opened.is_ok() || !mayReplay || retries>=policy.maxRetries || !StatusMayRetry(opened.status,opened.headers){return move opened}
+        if NextRetryDelay(policy,retries,StatusRetryHint(opened.headers,policy),deadline,mut rng) is .Some(ns){http.OpenedResponse.close_quiet(move opened);SleepForRetry(ns);retries+=1;continue}
+        return move opened
+    }
+}
+pub fn CloudProviderClient.SendSignedRaw<T>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {})->http.ClientResponse needs {http.Client,std.sys.Clock,BedrockSigningAuthority} fails {PreparedFailure} {
+    let (request,policy,deadline,retryCount,scope)=PrepareBedrockSignedRetry(client,op,options)?
+    let opened=OpenBedrockSignedAttempts(request,scope,policy,deadline,retryCount)?
+    let response=BufferRetryResponse(request,move opened,deadline)?
+    if !response.is_ok(){fail .Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    response
+}
+pub fn CloudProviderClient.SendSigned<T:std.Json>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {})->T needs {http.Client,std.sys.Clock,BedrockSigningAuthority} fails {PreparedFailure} {
+    let decoded=ParseResponseWithMetadata<T>(client.SendSignedRaw(op,options)?)?;decoded.value
+}
+pub fn CloudProviderClient.OpenSigned<T>(client:CloudProviderClient,op:PreparedRequest<T>,options:SdkCallOptions=SdkCallOptions {})->http.OpenedResponse needs {http.Client,std.sys.Clock,BedrockSigningAuthority} fails {PreparedFailure} {
+    let (request,policy,deadline,retryCount,scope)=PrepareBedrockSignedRetry(client,op,options)?
+    let opened=OpenBedrockSignedAttempts(request,scope,policy,deadline,retryCount)?
+    if opened.is_ok(){return move opened}
+    let limited=request.clone().with_max_response_bytes(std.num.min<u64>(request.max_response_bytes,65_536))
+    let raw=BufferRetryResponse(limited,move opened,deadline)?
+    fail .Status {error:PreparedStatus(raw.status,raw.headers,raw.body)}
+}

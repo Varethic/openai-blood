@@ -11,7 +11,7 @@ let op = PrepareAzureMedia<AudioTranscription>(plan)?
 let text = op.Send(client)?.text
 ```
 
-- Pass `MediaCallOptions` as the second argument to `PrepareAzureMedia`; the same JSON/multipart encoders and option rules are used as in [ordinary media calls](MediaRequests.md).
+- Pass `MediaCallOptions` as the second argument to `PrepareAzureMedia`; the same JSON/multipart encoders and credential-free prepared bridge are used as in [ordinary media calls](MediaRequests.md). Safe custom header names are allowed in the plan structure, but sending/building requires the actual Azure client to opt in with `AzureDefaults.allowCustomHeaders`. Protected authentication and framing names are refused during preparation regardless of any later configuration.
 - A fixed Azure resource deployment takes precedence. Otherwise the adapter reads the effective JSON model or the original typed multipart model field, including overrides. It never scans file contents to choose a destination.
 - Use `SendRaw` for buffered binary/text, or `Open` for a linear response body; always close the body. For rotating credentials, use the corresponding `BuildWithProvider`, `SendWithProvider`, `SendRawWithProvider`, or `OpenWithProvider` with a validated `AzureConnection`.
 - The plan contains the request body, potentially including user-provided media. Treat it as private; it contains no Azure credentials until a caller explicitly builds or sends a request.

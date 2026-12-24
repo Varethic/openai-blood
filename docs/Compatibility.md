@@ -17,12 +17,12 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 1. Review the official release notes, UPGRADE.md and api-diff.txt where provided, and reread the release's Blood skill. Compare compiler/stdlib, each public symbol above, package API changes, test discovery, and wire-format behavior.
 2. In a separate development branch, install the checksum-verified toolchain and run `blood toolchain use <version>` and `blood pkg lock`. Inspect the diff for changed package revisions and capability grants before accepting it. Do not copy a newer lock into an older SDK without running the checks.
-3. Run `blood test --list --all-reaching`, `blood test --all-reaching`, `blood check`, `blood lint`, and a separate consumer smoke test. Track the number discovered as well as passes; do not waive regressions or approve a new upstream advisory without review.
+3. Run the exact-name native sharding gate in `tools/TestNativeShards.py` (see [CONTRIBUTING](../CONTRIBUTING.md)), `blood check`, `blood lint`, and separate public consumer smokes. Unfiltered all-reaching discovery can exhaust memory on the full SDK, and is not a substitute for complete explicit-choice accounting. Track discovered declarations, passed, fresh/cached and any refused/skipped; do not waive regressions or new warnings.
 4. Update implementation and regression tests for changed APIs. Record the exact tested version, OS/toolchain, outstanding limits and outcome before claiming support. Keep local changes reviewable. Do not publish, deploy or advance the production branch. Follow explicitly authorized verified development-branch release rules; never push unverified changes.
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 7,054/7,054 native SDK tests (all fresh, exact-name discovery/execution shards), 14/14 independent consumer tests, and type checking passed. Lint exited 0 with 155 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 7,272/7,272 native SDK tests (all fresh, exact-name discovery/execution shards), 23/23 independent consumer tests, and type checking passed. Lint exited 0 with 159 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -162,3 +162,21 @@ and public-consumer gates pass. The dependency lock SHA-256 is
 d714cc98afc9a8f564d93ba513e6a2f5039cf8b11949074715b9b223da5a6da0.
 Preserve the distinction between compiler/VM availability, actual native
 Windows verification, audited transport security and live service behavior.
+
+
+### v0.16.0 cloud providers and deeper checked contract behavior
+
+The refreshed runtime baseline resolves 230 actual compiler symbols across
+39 source review groups (26 additions; all 204 earlier signature and
+definition fingerprints unchanged on the exact 0.0.21 lock). Review explicit
+Vertex and Bedrock routing/SigV4, caller-supplied workload identity and mTLS
+authority, original-byte webhooks, prepared JSON operation contracts, bounded
+SSE limits, linear streams, native task cancellation, and verified data/media
+paging and multipart omission. The joint exact-name native gate executed
+7,272/7,272 tests fresh, the independent public consumer 23/23, and the
+operation validation verifier executed 4,921 additional source-derived
+assertions. Three additional public Common consumer tests passed on native
+Windows after applying a reviewed Common source overlay to the previously
+verified SDK workspace, not a full v0.16 Windows gate. No live service,
+real credentials, native TLS/WSS assurance or interpreter-specific Python
+behavior equivalence is established.

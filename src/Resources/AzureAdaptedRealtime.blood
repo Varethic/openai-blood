@@ -1,0 +1,27 @@
+namespace openai
+
+/// Use a caller-authorized verifying WebSocket provider instead of the native Blood TLS dial.
+pub fn AzureRealtimeHandshake.ConnectAdapted(plan:AzureRealtimeHandshake,options:SocketAdapterOptions=SocketAdapterOptions {})->AdaptedSocket needs {TrustedSocketTransport} fails {SocketAdapterError} {
+    let upgrade=BuildSocketAdapterUpgrade(plan.url,plan.headers)?
+    OpenSocketAdapterUpgrade(upgrade,options)?
+}
+pub fn AzureClient.ConnectAdaptedRealtime(client:AzureClient,options:AzureRealtimeOptions,adapter:SocketAdapterOptions=SocketAdapterOptions {})->AdaptedSocket needs {TrustedSocketTransport} fails {SdkError,SocketAdapterError} {
+    let plan=client.RealtimeHandshake(options)?
+    plan.ConnectAdapted(adapter)?
+}
+// Validate destination, caller headers and adapter bounds before asking a provider for a key.
+priv fn PrepareAzureAdaptedDestination(connection:AzureConnection,options:AzureRealtimeOptions,adapter:SocketAdapterOptions)->(str,Vec<(str,str)>) fails {SdkError,SocketAdapterError} {
+    let url=connection.RealtimeUrl(options)?
+    let headers=AzureRealtimeHeaders(connection,options)?
+    CheckSocketAdapterOptions(adapter)?
+    // The synthetic structural-validation principal never reaches the transport or an issuer.
+    let preview=AzureUpgrade(url,.ApiKey {value:"validate-only"},headers)?
+    let _=BuildSocketAdapterUpgrade(preview.url,preview.headers)?
+    (move url,move headers)
+}
+pub fn AzureConnection.ConnectAdaptedRealtimeWithProvider(connection:AzureConnection,options:AzureRealtimeOptions,adapter:SocketAdapterOptions=SocketAdapterOptions {})->AdaptedSocket needs {AzureCredentialProvider,TrustedSocketTransport} fails {SdkError,SocketAdapterError} {
+    let (url,headers)=PrepareAzureAdaptedDestination(connection,options,adapter)?
+    let credential=AzureCredentialProvider.resolve(connection.origin)?
+    let plan=AzureUpgrade(url,credential,headers)?
+    plan.ConnectAdapted(adapter)?
+}

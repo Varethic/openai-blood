@@ -1,0 +1,180 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PullAnswer {priv answer:str}
+
+priv fn PullParams() -> CommonTypedCompletionCreateParamsStreaming fails {std.json.Bad} {
+    std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"Hi"}],"stream":true}"#)?
+}
+
+priv fn PullChatData(choices:str) -> str {
+    "{\"id\":\"chat_fixture\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"fixture\",\"choices\":$choices,\"provider_extra\":7}"
+}
+priv fn PullChatFrame(choices:str) -> str {"data: ${PullChatData(choices)}\n\n"}
+priv fn PullChatStub(text:str,media:str="text/event-stream; charset=utf-8",chunk:u64=3,status:u16=200) -> http.ClientStubConfig {
+    let headers=http.ClientHeaders.new()
+    headers.append("Content-Type",media)??()
+    let route=http.StubRoute.ok(.Post,.Target {target:"/v1/chat/completions"},status,move headers,std.bytes.of_str(text))
+    http.ClientStubConfig {routes:[move route],chunk_size:chunk}
+}
+priv fn PullChatConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+test "ChatPullChunkReader split UTF8 metadata raw value and exact DONE" {
+    let first=PullChatData(r#"[{"index":0,"delta":{"role":"assistant","content":"ภาษาไทย"},"finish_reason":null}]"#)
+    let last=PullChatData(r#"[{"index":0,"delta":{"content":"!"},"finish_reason":"stop"}]"#)
+    let stub=PullChatStub(": heartbeat\r\nevent: message\r\nid: first\r\ndata: $first\r\n\r\ndata: $last\n\ndata: [DONE]\n\n","text/event-stream; charset=utf-8",1)
+    provide {http.Client.Stub(move stub)} {
+        {
+            let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?)?
+            defer reader.Close()
+            let .Some(item)=reader.NextEnvelope()? else {fail SdkError.InvalidResponse}
+            assert item.chunk.choices[0].delta.content==.Some("ภาษาไทย")
+            assert item.eventType=="message" && item.eventId==.Some("first")
+            assert std.json.encode(item.raw.get("provider_extra")?)=="7"
+            assert reader.State()==.Active && reader.Chunks()==1
+            let .Some(chunk)=reader.Next()? else {fail SdkError.InvalidResponse}
+            assert chunk.choices[0].finishReason==.Some(.Stop)
+            assert reader.Next()? is .None && reader.State()==.Done && reader.Chunks()==2
+            let bytes=reader.Bytes()
+            assert reader.Next()? is .None && reader.Bytes()==bytes
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+        assert http.ClientStubCtrl.requests()[0].headers.get("Accept")==.Some("text/event-stream")
+    }
+}
+
+test "ChatPullChunkReader distinct truncated malformed and poisoned states" {
+    let stub=PullChatStub(PullChatFrame(r#"[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]"#))
+    provide {http.Client.Stub(move stub)} {
+        {
+            let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?)?
+            defer reader.Close()
+            assert reader.Next()? is .Some(_)
+            assert try {let _=reader.Next()?;false} catch {ChatPullError.MissingDone=>true,_=>?}
+            assert reader.State()==.Failed
+            assert try {let _=reader.Next()?;false} catch {ChatPullError.AlreadyFailed=>true,_=>?}
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    let invalid=PullChatStub("data: {}\n\ndata: [DONE]\n\n")
+    provide {http.Client.Stub(move invalid)} {
+        {
+            let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?)?
+            defer reader.Close()
+            assert try {let _=reader.Next()?;false} catch {ChatPullError.InvalidChunk=>true,_=>?}
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    let malformed=PullChatStub("data: not-json\n\n")
+    provide {http.Client.Stub(move malformed)} {
+        {
+            let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?)?
+            defer reader.Close()
+            assert try {let _=reader.Next()?;false} catch {ChatPullError.Reader {error:.InvalidEvent}=>true,_=>?}
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ChatPullChunkReader rejects bad plan and limits before HTTP and closes failed open" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let op=PrepareTypedChatStream(PullParams()?)
+        let bad=op.clone()
+        bad.body=.Json {data:r#"{"stream":false}"#}
+        assert try {let reader=OpenPreparedTypedChatPullStream(bad,PullChatConfig())?;reader.Close();false} catch {ChatPullError.InvalidPlan=>true,_=>?}
+        assert try {let reader=OpenPreparedTypedChatPullStream(op,PullChatConfig(),AdvancedEventReaderOptions {maxEvents:0})?;reader.Close();false} catch {ChatPullError.Reader {error:.InvalidLimit}=>true,_=>?}
+        assert http.ClientStubCtrl.requests().is_empty()
+    }
+    let wrong=PullChatStub("{}","application/json")
+    provide {http.Client.Stub(move wrong)} {
+        assert try {let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?)?;reader.Close();false} catch {ChatPullError.Reader {error:.InvalidMediaType}=>true,_=>?}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    let status=PullChatStub(r#"{"error":{"message":"fixture only","code":"too_many"}}"#,"application/json",3,429)
+    provide {http.Client.Stub(move status)} {
+        assert try {let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?)?;reader.Close();false} catch {
+            ChatPullError.Request {error:.Status {error}}=>error.statusCode==429 && error.kind==.RateLimit && error.code==.Some("too_many"),_=>?
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ChatPullChunkReader explicit remote error and framing budgets" {
+    let stub=PullChatStub("event: error\ndata: {\"error\":{\"message\":\"fixture only\"}}\n\n")
+    provide {http.Client.Stub(move stub)} {
+        {
+            let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?)?
+            defer reader.Close()
+            assert try {let _=reader.Next()?;false} catch {ChatPullError.RemoteEvent {data}=>data.get("error")?.get("message")? is .Str {value:"fixture only"},_=>?}
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    let frame=PullChatFrame("[]")
+    let body="${frame}${frame}data: [DONE]\n\n"
+    let limited=PullChatStub(body)
+    provide {http.Client.Stub(move limited)} {
+        {
+            let reader=OpenTypedChatPullStream(PullChatConfig(),PullParams()?,AdvancedEventReaderOptions {maxEvents:1})?
+            defer reader.Close()
+            assert reader.Next()? is .Some(_)
+            assert try {let _=reader.Next()?;false} catch {ChatPullError.Reader {error:.LimitExceeded}=>true,_=>?}
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn PullParsedPlan() -> TypedChatParsedStreamPlan<PullAnswer> fails {std.json.Bad,SdkError,TypedChatParseError} {
+    let format=ChatStrictResponseSchema {name:"Answer",schema:std.json.Value.parse(r#"{"type":"object","properties":{"answer":{"type":"string"}}}"#)?}
+    PrepareParsedTypedChatStream<PullAnswer>(PullParams()?,.Some(format))?
+}
+
+test "ChatParsedPullReader returns stable ordered events and snapshots without read ahead" {
+    let first=PullChatFrame(r##"[{"index":0,"delta":{"role":"assistant","content":"{\"answer\":"},"finish_reason":null}]"##)
+    let last=PullChatFrame(r##"[{"index":0,"delta":{"content":"\"ok\"}"},"finish_reason":"stop"}]"##)
+    let stub=PullChatStub("${first}${last}data: [DONE]\n\n","text/event-stream; charset=utf-8",1)
+    provide {http.Client.Stub(move stub)} {
+        {
+            let reader=PullParsedPlan()?.OpenPull(PullChatConfig())?
+            defer reader.Close()
+            assert try {let _=reader.Final()?;false} catch {ChatPullError.MissingDone=>true,_=>?}
+            assert reader.Next()? is .Some(.Chunk {..})
+            let observed=reader.Bytes()
+            assert reader.Chunks()==1 && reader.Snapshot()?.choices[0].content==.Some(r#"{"answer":"#)
+            assert reader.Next()? is .Some(.ContentDelta {..})
+            assert reader.Bytes()==observed && reader.Chunks()==1
+            assert reader.Next()? is .Some(.Chunk {..})
+            assert reader.Next()? is .Some(.ContentDelta {..})
+            let .Some(.ContentDone {parsed:.Some(value),..})=reader.Next()? else {fail SdkError.InvalidResponse}
+            assert value.answer=="ok"
+            let final=reader.GetFinalCompletion()?
+            assert reader.State()==.Done && final.choices[0].parsed is .Some(_)
+            assert reader.Next()? is .None
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+        assert http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.stream")
+    }
+}
+
+test "ChatParsedPullReader drain detects truncation and early close releases handle" {
+    let chunk=PullChatFrame(r##"[{"index":0,"delta":{"role":"assistant","content":"{\"answer\":\"ok\"}"},"finish_reason":"stop"}]"##)
+    let truncated=PullChatStub(chunk)
+    provide {http.Client.Stub(move truncated)} {
+        {
+            let reader=PullParsedPlan()?.OpenPull(PullChatConfig())?
+            defer reader.Close()
+            assert try {let _=reader.GetFinalCompletion()?;false} catch {ChatPullError.MissingDone=>true,_=>?}
+            assert reader.State()==.Failed
+            assert try {let _=reader.Final()?;false} catch {ChatPullError.AlreadyFailed=>true,_=>?}
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    let complete=PullChatStub("${chunk}data: [DONE]\n\n")
+    provide {http.Client.Stub(move complete)} {
+        {
+            let reader=PullParsedPlan()?.OpenPull(PullChatConfig())?
+            defer reader.Close()
+            assert reader.Next()? is .Some(_)
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}

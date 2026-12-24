@@ -57,10 +57,12 @@ let visited = openai.VisitResponseItems(
 The callback is invoked per item across successive pages. Returning false
 stops after the item already passed to the callback. The return value
 contains the pages/items visited, stop reason (`Complete`, `Callback`
-or `Limit`), and optional resume cursor. The cursor is the last consumed
-item ID on callback stop, or page last ID on page-limit stop, not the end
-of an unvisited remainder. If that item lacks an ID the result cannot
-supply an exact cursor.
+or `Limit`), and optional resume cursor. On callback stop the cursor is
+the last consumed item ID, not the end of an unvisited remainder. On
+page-limit stop, stable and beta Responses use the final item's ID;
+Conversations uses the page's `last_id`, matching the pinned runtime
+cursor classes. If a consumed callback item lacks an ID, an exact
+resume cursor cannot be supplied.
 
 The helper refuses zero page limits and repeated or empty continuation
 cursors before delivering duplicate-page callbacks. Callers choose the
@@ -70,5 +72,7 @@ The [offline collector tests](../tests/ResponseCollectionTests.blood)
 exercise fragmented SSE, ordered interleaved output, terminal raw JSON,
 argument/refusal assembly, size/order failures, linear handle cleanup,
 stable/beta retrieval/creation, conversation pagination, early callback
-stop and repeated cursors. No live API or production TLS verification
+stop and repeated cursors. The [cursor parity fixtures](../tests/ResponseCursorParityTests.blood)
+verify divergent item IDs and page markers for all three routes. No live
+API or production TLS verification
 is implied.

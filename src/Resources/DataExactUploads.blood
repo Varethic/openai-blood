@@ -1,0 +1,162 @@
+namespace openai
+
+/// Attachment options only. The file upload purpose is always `assistants` as in the pinned helper.
+pub struct ExactVectorAttachmentOptions {
+    pub attributes: DataOptionalField<Map<str,DataExactVectorStoreSearchHitAttributesValue>> = .Missing
+    pub chunkingStrategy: Option<DataExactFileChunkingStrategyParam> = .None
+}
+
+@derive(Copy,std.Eq)
+pub enum ExactUploadedFileIssue { InvalidId, UnexpectedPurpose, FileErrored }
+
+pub enum ExactVectorUploadOutcome {
+    Uploaded(DataModelRecord<ExactMediaFileObject>),
+    Rejected { record:DataModelRecord<ExactMediaFileObject>, issue:ExactUploadedFileIssue },
+    Failed(PreparedFailure),
+    NotStarted(RequestNotStarted),
+}
+
+pub struct ExactVectorUploadResult {
+    pub upload: ExactVectorUploadOutcome
+    pub attachment: Option<DataModelRecord<DataExactVectorStoreFile>> = .None
+    pub polling: Option<ExactPollResult<DataExactVectorStoreFile>> = .None
+    pub cancelledBeforeAttach: bool = false
+    pub error: Option<DataWorkflowFailure> = .None
+}
+
+pub struct ExactVectorBatchUploadResult {
+    /// One outcome per supplied file, in the input order. Existing IDs are not uploaded again.
+    pub uploads: Vec<ExactVectorUploadOutcome>
+    pub existingFileIds: Vec<str>
+    pub attachment: Option<DataModelRecord<DataExactVectorStoreFileBatch>> = .None
+    pub polling: Option<ExactPollResult<DataExactVectorStoreFileBatch>> = .None
+    pub cancelledBeforeAttach: bool = false
+    pub error: Option<DataWorkflowFailure> = .None
+}
+
+priv fn VectorAttachmentInput(fileId:str,options:ExactVectorAttachmentOptions) -> DataExactFileCreateParams {
+    DataExactFileCreateParams {fileId:fileId.clone(),attributes:options.attributes.clone(),chunkingStrategy:options.chunkingStrategy}
+}
+
+priv fn VectorBatchAttachmentInput(ids:Vec<str>,options:ExactVectorAttachmentOptions) -> DataExactFileBatchCreateParams {
+    DataExactFileBatchCreateParams {fileIds:.Some(ids.clone()),attributes:options.attributes.clone(),chunkingStrategy:options.chunkingStrategy}
+}
+
+priv fn UploadMediaOptions(verification:DataVerificationOptions) -> MediaCallOptions {
+    MediaCallOptions {timeout:verification.timeout,maxResponseBytes:verification.maxResponseBytes}
+}
+
+priv fn CheckAttachmentPreparation<T>(operation:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,verification:DataVerificationOptions) fails {DataWorkflowFailure} {
+    let prepared=ReadyVerifiedData(operation,config,catalog,verification)?
+    let _=try { BuildPreparedRequest(prepared,config)? } catch {
+        SdkError.InvalidConfig => fail DataWorkflowFailure.Transport(.InvalidConfig),
+        _ => fail DataWorkflowFailure.Transport(.InvalidRequest),
+    }
+}
+
+priv fn CheckFileAttachmentInput(vectorStoreId:str,options:ExactVectorAttachmentOptions,config:SdkConfig,catalog:DataContractCatalog,verification:DataVerificationOptions) fails {DataWorkflowFailure} {
+    // The eventual file ID is not known until the upload returns; validate the fixed attachment settings first.
+    let request=VectorAttachmentInput("pending-upload",options)
+    try { request.ValidateSemantics()? } catch { e => fail ExactIngestionRequestFailure(e) }
+    let op=try { PrepareExactCreateVectorStoreFile(vectorStoreId,request)? } catch { e=>fail ExactIngestionRequestFailure(e) }
+    CheckAttachmentPreparation(op,config,catalog,verification)?
+}
+
+priv fn CheckUploadInput(file:MediaFile) fails {DataWorkflowFailure} {
+    try { CheckMediaFile(file)? } catch { e=>fail ExactIngestionRequestFailure(e) }
+}
+
+priv fn UploadExactFile(config:SdkConfig,move file:MediaFile,verification:DataVerificationOptions) -> ExactVectorUploadOutcome needs {http.Client} {
+    let preparation=try PrepareCreateFile(move file,"assistants")
+    let plan=match move preparation {
+        .Ok(value)=>move value,
+        .Err(e)=>return .Failed(MediaBuildFailure(e)),
+    }
+    let sent=try ReadExactMediaCall<ExactMediaFileObject>(config,plan,UploadMediaOptions(verification))
+    let response=match move sent { .Ok(value)=>move value, .Err(e)=>return .Failed(move e) }
+    let record=DataModelRecord<ExactMediaFileObject> {
+        statusCode:.Some(response.response.status),requestId:response.response.headers.get("x-request-id"),
+        model:move response.value.typed,wire:DataWireNode {value:move response.value.raw},
+    }
+    if record.model.id.trim().is_empty() || (try EncodePathSegment(record.model.id)) is .Err(_) { return .Rejected {record:move record,issue:.InvalidId} }
+    if record.model.purpose != .Assistants { return .Rejected {record:move record,issue:.UnexpectedPurpose} }
+    if record.model.status == .Error { return .Rejected {record:move record,issue:.FileErrored} }
+    .Uploaded(move record)
+}
+
+/// Upload once and attach once. A useful uploaded file record remains available after an attachment failure.
+pub fn ExactUploadVectorStoreFile(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,move file:MediaFile,options:ExactVectorAttachmentOptions = ExactVectorAttachmentOptions {},verification:DataVerificationOptions = DataVerificationOptions {}) -> ExactVectorUploadResult needs {http.Client} fails {DataWorkflowFailure} {
+    CheckFileAttachmentInput(vectorStoreId,options,config,catalog,verification)?
+    CheckUploadInput(file)?
+    let upload=UploadExactFile(config,move file,verification)
+    let fileId=match upload { .Uploaded(record)=>record.model.id.clone(), _=>return ExactVectorUploadResult {upload:move upload} }
+    let prepared=try PrepareExactCreateVectorStoreFile(vectorStoreId,VectorAttachmentInput(fileId,options))
+    let operation=match move prepared {
+        .Ok(value)=>move value,
+        .Err(e)=>return ExactVectorUploadResult {upload:move upload,error:.Some(ExactIngestionRequestFailure(e))},
+    }
+    let response=try operation.SendVerifiedDetailedRecord(config,catalog,verification)
+    match move response {
+        .Err(e)=>ExactVectorUploadResult {upload:move upload,error:.Some(move e)},
+        .Ok(record)=>{
+            let failure:Option<DataWorkflowFailure>=if record.model.id!=fileId || record.model.vectorStoreId!=vectorStoreId { .Some(.InvalidIdentity) } else { .None }
+            ExactVectorUploadResult {upload:move upload,attachment:.Some(move record),error:move failure}
+        },
+    }
+}
+
+/// Upload, attach, and poll without replaying either mutation. Cancellation stops the next stage.
+pub fn ExactUploadAndPollVectorStoreFile(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,move file:MediaFile,options:ExactVectorAttachmentOptions = ExactVectorAttachmentOptions {},policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> ExactVectorUploadResult needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
+    PollVectorPolicyCheck(policy)?
+    CheckFileAttachmentInput(vectorStoreId,options,config,catalog,verification)?
+    CheckUploadInput(file)?
+    let preliminary=try { PrepareExactGetVectorStoreFile(vectorStoreId,"pending-upload")? } catch {e=>fail ExactIngestionRequestFailure(e)}
+    CheckAttachmentPreparation(preliminary,config,catalog,verification)?
+    if PollCancelled(cancel) { return ExactVectorUploadResult {upload:.NotStarted(.Cancelled),cancelledBeforeAttach:true} }
+    let upload=UploadExactFile(config,move file,verification)
+    let fileId=match upload { .Uploaded(record)=>record.model.id.clone(), _=>return ExactVectorUploadResult {upload:move upload} }
+    if PollCancelled(cancel) { return ExactVectorUploadResult {upload:move upload,cancelledBeforeAttach:true} }
+    let attached=try ExactCreateAndPollVectorStoreFile(config,catalog,vectorStoreId,VectorAttachmentInput(fileId,options),policy,verification,cancel)
+    match move attached {
+        .Err(e)=>ExactVectorUploadResult {upload:move upload,error:.Some(move e)},
+        .Ok(result)=>ExactVectorUploadResult {upload:move upload,attachment:move result.created,polling:move result.polling,cancelledBeforeAttach:result.cancelledBeforeCreate,error:move result.error},
+    }
+}
+
+/// Upload in a bounded structured task group, collect ordered outcomes, then create at most one file batch.
+/// Any rejected, failed, or cancelled upload prevents the batch mutation entirely.
+pub fn ExactUploadAndPollVectorStoreFileBatch(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,files:Vec<MediaFile>,existingFileIds:Vec<str> = [],maxConcurrency:u64=5,options:ExactVectorAttachmentOptions = ExactVectorAttachmentOptions {},policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> ExactVectorBatchUploadResult needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
+    PollVectorPolicyCheck(policy)?
+    let concurrent=ConcurrentRequestOptions {maxConcurrency,stopAfterFailure:true}
+    try { CheckConcurrentOptions(concurrent)? } catch { e=>fail DataWorkflowFailure.Transport(move e) }
+    if existingFileIds.len()>2000 { fail .Transport(.InvalidRequest) }
+    if files.len()>2000-existingFileIds.len() || existingFileIds.len()+files.len()==0 { fail .Transport(.InvalidRequest) }
+    let initial=existingFileIds.clone()
+    for i in 0..files.len() { initial.push("pending-upload") }
+    let request=VectorBatchAttachmentInput(initial,options)
+    try { request.ValidateSemantics()? } catch { e=>fail ExactIngestionRequestFailure(e) }
+    let preliminary=try { PrepareExactCreateVectorStoreFileBatch(vectorStoreId,request)? } catch { e=>fail ExactIngestionRequestFailure(e) }
+    CheckAttachmentPreparation(preliminary,config,catalog,verification)?
+    for file in files { CheckUploadInput(file)? }
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    let uploads=std.tasks.for_n_bounded<ExactVectorUploadOutcome>(files.len(),maxConcurrency,|i:u64| -> ExactVectorUploadOutcome {
+        if StopBeforeRequest(cancel,failure,concurrent) is .Some(reason) { return .NotStarted(reason) }
+        let outcome=UploadExactFile(config,files[i].clone(),verification)
+        if !(outcome is .Uploaded(_)) { failure.cancel() }
+        move outcome
+    })
+    let ids=existingFileIds.clone()
+    let allUploaded=true
+    for outcome in uploads {
+        if outcome is .Uploaded(record) { ids.push(record.model.id.clone()) }
+        else { allUploaded=false }
+    }
+    if !allUploaded { return ExactVectorBatchUploadResult {uploads:move uploads,existingFileIds:existingFileIds.clone(),cancelledBeforeAttach:PollCancelled(cancel)} }
+    if PollCancelled(cancel) { return ExactVectorBatchUploadResult {uploads:move uploads,existingFileIds:existingFileIds.clone(),cancelledBeforeAttach:true} }
+    let attached=try ExactCreateAndPollVectorStoreFileBatch(config,catalog,vectorStoreId,VectorBatchAttachmentInput(ids,options),policy,verification,cancel)
+    match move attached {
+        .Err(e)=>ExactVectorBatchUploadResult {uploads:move uploads,existingFileIds:existingFileIds.clone(),error:.Some(move e)},
+        .Ok(result)=>ExactVectorBatchUploadResult {uploads:move uploads,existingFileIds:existingFileIds.clone(),attachment:move result.created,polling:move result.polling,error:move result.error,cancelledBeforeAttach:result.cancelledBeforeCreate},
+    }
+}

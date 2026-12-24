@@ -38,6 +38,8 @@ def Main():
             'Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]\n}\n')
         src = Path(__file__).with_name("Fixtures") / "AgentDirectoryFixture.blood.in"
         shutil.copyfile(src, scratch / "fixture/Directory.blood")
+        upload = src.with_name("AgentLocalPathStageFixture.blood.in")
+        shutil.copyfile(upload, scratch / "fixture/UploadPath.blood")
         # The fixture talks to a local HTTP stub and uses private TempDir paths.
         # No API key, endpoint, .env or user's files are needed.
         subprocess.run([args.blood, "check"], cwd=scratch, check=True)

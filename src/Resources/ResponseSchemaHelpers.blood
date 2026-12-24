@@ -1,0 +1,82 @@
+namespace openai
+
+pub fn BuildTypedResponseSchema<T: OpenAIJsonSchema>(name: str, description: Option<str> = .None, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> ResponseJsonSchemaFormat fails { SdkError } {
+    ValidateResponseFormatName(name)?
+    let schema = NormalizeStrictJsonSchema(OpenAIJsonSchemaOf<T>()?, limits)?
+    ResponseJsonSchemaFormat { name: name.clone(), schema, description: description.clone(), strict: .Some(true) }
+}
+
+pub fn BuildTypedResponseFunctionTool<T: OpenAIJsonSchema>(name: str, description: Option<str> = .None, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> ResponseToolParamShapeFunctionToolParam fails { SdkError } {
+    ValidateResponseFormatName(name)?
+    let schema = NormalizeStrictJsonSchema(OpenAIJsonSchemaOf<T>()?, limits)?
+    ResponseToolParamShapeFunctionToolParam { name: name.clone(), description: description.clone(), parameters: .Some(schema), strict: .Some(true) }
+}
+
+pub fn PrepareStructuredResponseOf<T: OpenAIJsonSchema>(params: ResponseCreateParams, name: str, description: Option<str> = .None, verbosity: Option<str> = .None, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> ResponseCreateParams fails { SdkError } {
+    let result = params.clone()
+    let format = BuildTypedResponseSchema<T>(name, description, limits)?
+    result.text = .Some(EncodeResponseTextOptions(ResponseTextOptions { format: .JsonSchema { config: format }, verbosity: verbosity.clone() })?)
+    result
+}
+
+pub fn CreateStructuredResponseOf<T: std.Json + OpenAIJsonSchema>(config: SdkConfig, params: ResponseCreateParams, name: str, description: Option<str> = .None, verbosity: Option<str> = .None, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> StructuredResponseResult<T> needs { http.Client } fails { SdkError } {
+    let request = PrepareStructuredResponseOf<T>(params, name, description, verbosity, limits)?
+    ParseStructuredResponse<T>(CreateResponseRaw(config, EncodeResponseCreateParams(request)?)?)?
+}
+
+pub fn PrepareBetaStructuredResponseOf<T: OpenAIJsonSchema>(params: BetaResponseCreateParams, name: str, description: Option<str> = .None, verbosity: Option<str> = .None, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> BetaResponseCreateParams fails { SdkError } {
+    let result = params.clone()
+    result.request = PrepareStructuredResponseOf<T>(params.request, name, description, verbosity, limits)?
+    result
+}
+
+pub fn CreateBetaStructuredResponseOf<T: std.Json + OpenAIJsonSchema>(config: SdkConfig, params: BetaResponseCreateParams, name: str, betas: Vec<str>, description: Option<str> = .None, verbosity: Option<str> = .None, limits: ResponseSchemaLimits = ResponseSchemaLimits {}) -> StructuredResponseResult<T> needs { http.Client } fails { SdkError } {
+    let request = PrepareBetaStructuredResponseOf<T>(params, name, description, verbosity, limits)?
+    ParseStructuredResponse<T>(CreateBetaResponseWithParams(config, request, betas)?)?
+}
+
+// Partial JSON is an inspection aid; only a completed response can be parsed as T.
+pub fn ResponseSnapshotState.ParsePartialText(state: ResponseSnapshotState, outputIndex: u64, contentIndex: u64, limits: ChatPartialJsonLimits = ChatPartialJsonLimits {}) -> Option<ChatPartialJsonResult> fails { SdkError, ChatPartialJsonError } {
+    if state.IsFailed() { fail SdkError.InvalidResponse }
+    let .Some(item) = state.GetItem(outputIndex) else { return .None }
+    if ResponseJsonText(item.raw, "type")? != "message" || !ResponseIsFinalTextMessage(item.raw)? { return .None }
+    let parts = ResponseMessageParts(item.raw)?
+    if contentIndex >= parts.len() { return .None }
+    let part = parts[contentIndex]
+    if ResponseJsonText(part, "type")? != "output_text" { return .None }
+    .Some(ParseChatPartialJson(ResponseJsonText(part, "text")?, limits)?)
+}
+
+pub fn ResponseSnapshotState.ParsePartialArguments(state: ResponseSnapshotState, outputIndex: u64, expectedName: str, expectedNamespace: Option<str> = .None, limits: ChatPartialJsonLimits = ChatPartialJsonLimits {}) -> Option<ChatPartialJsonResult> fails { SdkError, ChatPartialJsonError } {
+    if state.IsFailed() { fail SdkError.InvalidResponse }
+    ValidateResponseFormatName(expectedName)?
+    let .Some(item) = state.GetItem(outputIndex) else { return .None }
+    if ResponseJsonText(item.raw, "type")? != "function_call" || ResponseJsonText(item.raw, "name")? != expectedName { return .None }
+    if SnapshotOptionalId(item.raw, "namespace")? != expectedNamespace { return .None }
+    .Some(ParseChatPartialJson(ResponseJsonText(item.raw, "arguments")?, limits)?)
+}
+
+pub struct CollectedStructuredResponse<T> {
+    pub result: ResponseStreamResult
+    pub snapshot: ResponseSnapshotState
+    pub parsed: Option<StructuredResponseResult<T>> = .None
+}
+
+priv fn ParseCollectedStructuredResponse<T: std.Json>(collected: CollectedResponseSnapshot) -> CollectedStructuredResponse<T> fails { SdkError } {
+    let parsed: Option<StructuredResponseResult<T>> = if collected.result is .Completed { .Some(collected.snapshot.ParseFinal<T>()?) } else { .None }
+    CollectedStructuredResponse<T> { result: collected.result, snapshot: collected.snapshot.clone(), parsed }
+}
+
+pub fn CollectStructuredResponseOf<T: std.Json + OpenAIJsonSchema>(config: SdkConfig, params: ResponseCreateParams, name: str, onEvent: |ResponseStreamEvent, ResponseSnapshotState| -> bool, description: Option<str> = .None, verbosity: Option<str> = .None, schemaLimits: ResponseSchemaLimits = ResponseSchemaLimits {}, snapshotLimits: ResponseSnapshotLimits = ResponseSnapshotLimits {}) -> CollectedStructuredResponse<T> needs { http.Client } fails { SdkError } {
+    let request = PrepareStructuredResponseOf<T>(params, name, description, verbosity, schemaLimits)?
+    request.stream = .Some(true)
+    let body = EncodeResponseCreateParams(request)?
+    ParseCollectedStructuredResponse<T>(CollectResponseSnapshot(config, body, onEvent, ResponsePreparedOptions {}, snapshotLimits)?)?
+}
+
+pub fn CollectBetaStructuredResponseOf<T: std.Json + OpenAIJsonSchema>(config: SdkConfig, params: BetaResponseCreateParams, name: str, betas: Vec<str>, onEvent: |ResponseStreamEvent, ResponseSnapshotState| -> bool, description: Option<str> = .None, verbosity: Option<str> = .None, schemaLimits: ResponseSchemaLimits = ResponseSchemaLimits {}, snapshotLimits: ResponseSnapshotLimits = ResponseSnapshotLimits {}) -> CollectedStructuredResponse<T> needs { http.Client } fails { SdkError } {
+    let request = PrepareBetaStructuredResponseOf<T>(params, name, description, verbosity, schemaLimits)?
+    request.request.stream = .Some(true)
+    let body = EncodeBetaResponseCreateParams(request)?
+    ParseCollectedStructuredResponse<T>(CollectResponseSnapshot(config, body, onEvent, ResponsePreparedOptions { dialect: .Beta, betas: betas.clone() }, snapshotLimits)?)?
+}

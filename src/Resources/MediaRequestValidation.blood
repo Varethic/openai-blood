@@ -27,6 +27,7 @@ priv enum MediaSchemaRule {
     Text, Integer, Number, Boolean, Null, Attachment,
     Literal {encoded:Vec<str>},
     Array {item:Vec<MediaSchemaRule>},
+    Dictionary {item:Vec<MediaSchemaRule>},
     Object {fields:Vec<MediaSchemaMember>},
     Alternative {choices:Vec<MediaSchemaRule>},
 }
@@ -71,6 +72,31 @@ priv fn MediaSchemaInteger(value:std.json.Value)->bool {
     false
 }
 
+// Check the entire JSON tree before branch validation. Even forward-compatible unknown
+// properties must be a bounded, unambiguous JSON tree.
+priv fn CheckMediaWireTree(value:std.json.Value,path:str,depth:u64,options:PinnedMediaValidationOptions,mut budget:u64) fails {PinnedMediaRequestError} {
+    if budget==0 || depth>options.maxDepth {fail MediaRequestError(path,.Bounds)}
+    budget-=1
+    match value {
+        .Object {keys,values}=>{
+            if keys.len()!=values.len() {fail MediaRequestError(path,.WrongShape)}
+            if keys.len()>budget {fail MediaRequestError(path,.Bounds)}
+            let seen:Set<str>=Set.new()
+            for index in 0..keys.len() {
+                let key=keys[index]
+                let child=MediaRequestChild(path,key)
+                if !seen.insert_str_view(key) {fail MediaRequestError(child,.WrongShape)}
+                CheckMediaWireTree(values[index],child,depth+1,options,mut budget)?
+            }
+        },
+        .List {items}=>{
+            if items.len()>budget {fail MediaRequestError(path,.Bounds)}
+            for index in 0..items.len() {CheckMediaWireTree(items[index],MediaRequestChild(path,"$index"),depth+1,options,mut budget)?}
+        },
+        _=>(),
+    }
+}
+
 // Exact wire-shape check; the ordinary SDK still accepts forward-compatible caller strings.
 priv fn CheckMediaSchema(rule:MediaSchemaRule,value:std.json.Value,path:str,depth:u64,attachments:Vec<str>,options:PinnedMediaValidationOptions,mut budget:u64) fails {PinnedMediaRequestError} {
     if budget==0 || depth>options.maxDepth {fail MediaRequestError(path,.Bounds)}
@@ -102,6 +128,14 @@ priv fn CheckMediaSchema(rule:MediaSchemaRule,value:std.json.Value,path:str,dept
             if item.len()!=1 {fail MediaRequestError(path,.WrongShape)}
             for index in 0..items.len() {
                 CheckMediaSchema(item[0],items[index],MediaRequestChild(path,"$index"),depth+1,[],options,mut budget)?
+            }
+        },
+        .Dictionary {item}=>{
+            let .Object {keys,values}=value else {fail MediaRequestError(path,.WrongShape)}
+            if item.len()!=1 || keys.len()!=values.len() {fail MediaRequestError(path,.WrongShape)}
+            if keys.len()>budget {fail MediaRequestError(path,.Bounds)}
+            for index in 0..keys.len() {
+                CheckMediaSchema(item[0],values[index],MediaRequestChild(path,keys[index]),depth+1,[],options,mut budget)?
             }
         },
         .Object {fields}=>{
@@ -153,7 +187,9 @@ pub fn ValidatePinnedMediaRequest(kind:PinnedMediaRequestKind,body:std.json.Valu
         if name.is_empty() {fail MediaRequestError("/",.UnexpectedAttachment)}
         if !MediaSchemaAttached(unique,name) {unique.push(name.clone())}
     }
-    let budget=options.maxNodes-attachments.len()
+    let rawBudget=options.maxNodes-attachments.len()
+    let budget=rawBudget
+    CheckMediaWireTree(body,"",0,options,mut rawBudget)?
     CheckMediaSchema(PinnedMediaRequestSchema(kind),body,"",0,unique,options,mut budget)?
 }
 pub fn ValidatePinnedMediaTyped<T:std.Json>(kind:PinnedMediaRequestKind,request:T,attachments:Vec<str> = [],options:PinnedMediaValidationOptions=PinnedMediaValidationOptions {}) fails {SdkError,PinnedMediaRequestError} {

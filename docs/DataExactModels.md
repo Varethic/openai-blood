@@ -47,7 +47,7 @@ let op = openai.PrepareExactUpdateVectorStoreFile("file-example", patch)?
 let checked = op.SendVerifiedRecord(config, contracts)?
 ```
 
-Only `{"attributes":null}` is sent as the body; the vector store ID goes in the escaped path. Fine-tuning job list metadata preserves an omitted query versus the explicit `metadata=null` query, as well as the deep-object key/value syntax.
+Only `{"attributes":null}` is sent as the body; the vector store ID goes in the escaped path. Fine-tuning job list metadata follows the pinned SDK's logical query merge. `.Missing` inherits client defaults; `.Null` and `.Value(empty map)` remove inherited metadata members and send no metadata pairs; a populated map replaces the entire inherited metadata root and sends deep-object `metadata[key]=value` pairs. A literal raw `metadata=null` query remains an explicit provider extension, not the typed null representation. See the pinned [query serializer](https://github.com/openai/openai-python/blob/3e432ed070623e8b2ea7e131d06b297ca0d36b73/src/openai/_qs.py#L65-L117), [logical default merge](https://github.com/openai/openai-python/blob/3e432ed070623e8b2ea7e131d06b297ca0d36b73/src/openai/_base_client.py#L851), [typed transform](https://github.com/openai/openai-python/blob/3e432ed070623e8b2ea7e131d06b297ca0d36b73/src/openai/_utils/_transform.py#L323), and [job-list signature](https://github.com/openai/openai-python/blob/3e432ed070623e8b2ea7e131d06b297ca0d36b73/src/openai/resources/fine_tuning/jobs/jobs.py#L251-L294).
 
 ## What this does and does not prove
 

@@ -1,0 +1,67 @@
+namespace openai
+
+priv fn CommonItemConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn CommonItemCompletion(id:str) -> str {"{\"id\":\"$id\",\"created\":1,\"model\":\"fixture\",\"object\":\"chat.completion\",\"choices\":[]}"}
+priv fn CommonItemCompletionId(item:CommonTypedChatCompletion) -> str {item.id.clone()}
+priv fn CommonItemMessageId(item:CommonTypedChatCompletionStoreMessage) -> str {item.id.clone()}
+
+test "CommonTypedCompletionItems preserve request options and do not prefetch" {
+    let a=CommonItemCompletion("chat+1")
+    let b=CommonItemCompletion("chat+2")
+    let c=CommonItemCompletion("chat+3")
+    let url="https://example.test/v1/chat/completions?limit=2&model=fixture"
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Url {url:url.clone()},200,"{\"data\":[$a,$b]}"))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"$url&after=chat%2B2"},200,"{\"data\":[$c],\"has_more\":false}"))
+    provide {http.Client.Stub(move stub)} {
+        let prepared=PrepareListTypedChatCompletions(CommonTypedCompletionListParams {limit:.Some(2),model:.Some("fixture")})?.WithOptions(RequestOptions {headers:[QueryParam {name:"X-Client-Request-Id",value:"fixture-items"}]})?
+        let items=StartTypedCommonPager(prepared).Items()
+        let zero=items.Take(CommonItemConfig(),0,CommonItemCompletionId,||{false})
+        assert zero.items.is_empty() && !zero.exhausted && http.ClientStubCtrl.requests().is_empty()
+        let .Some(one)=items.NextCompletion(CommonItemConfig())? else {fail SdkError.InvalidResponse}
+        assert one.id=="chat+1" && http.ClientStubCtrl.requests().len()==1
+        let second=items.Take(CommonItemConfig(),1,CommonItemCompletionId,||{false})
+        assert second.items.len()==1 && second.items[0].id=="chat+2"
+        assert !second.exhausted && second.error.is_none() && http.ClientStubCtrl.requests().len()==1
+        let last=items.Take(CommonItemConfig(),1,CommonItemCompletionId,||{false})
+        assert last.items[0].id=="chat+3" && !last.exhausted && http.ClientStubCtrl.requests().len()==2
+        assert items.NextCompletion(CommonItemConfig())? is .None
+        assert items.NextCompletion(CommonItemConfig())? is .None && http.ClientStubCtrl.requests().len()==2
+        for request in http.ClientStubCtrl.requests(){assert request.headers.get("X-Client-Request-Id")==.Some("fixture-items")}
+    }
+}
+
+test "CommonTypedMessageItems cancellation retains unread rows and reports partial errors" {
+    let url="https://example.test/v1/chat/completions/chat%2Bsafe/messages?limit=2"
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Url {url:url.clone()},200,r#"{"data":[{"id":"msg1","role":"assistant","content":"a"},{"id":"msg2","role":"assistant","content":"b"}],"has_more":true}"#))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"$url&after=msg2"},429,r#"{"error":{"message":"fixture"}}"#))
+    provide {http.Client.Stub(move stub)} {
+        let items=ListTypedChatCompletionMessageItems("chat+safe",CommonTypedMessageListParams {limit:.Some(2)})?
+        let cancelled=items.Take(CommonItemConfig(),5,CommonItemMessageId,||{true})
+        assert cancelled.cancelled && cancelled.items.is_empty() && http.ClientStubCtrl.requests().is_empty()
+        let calls:u64=0
+        let first=items.Take(CommonItemConfig(),5,CommonItemMessageId,||{calls+=1;calls>1})
+        assert first.cancelled && first.items.len()==1 && first.items[0].id=="msg1"
+        assert http.ClientStubCtrl.requests().len()==1
+        let partial=items.Take(CommonItemConfig(),5,CommonItemMessageId,||{false})
+        assert partial.items.len()==1 && partial.items[0].id=="msg2"
+        assert partial.error==.Some(SdkError.HttpStatus {status:429}) && !partial.exhausted
+        assert http.ClientStubCtrl.requests().len()==2
+    }
+}
+
+test "CommonTypedMessageItems empty cursor and missing has_more semantics" {
+    let url="https://example.test/v1/chat/completions/chat/messages"
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Url {url:url.clone()},200,r#"{"data":[{"id":"msg1","role":"assistant"}]}"#))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"$url?after=msg1"},200,r#"{"data":[]}"#))
+    provide {http.Client.Stub(move stub)} {
+        let items=ListTypedChatCompletionMessageItems("chat",CommonTypedMessageListParams {})?
+        let .Some(message)=items.NextMessage(CommonItemConfig())? else {fail SdkError.InvalidResponse}
+        assert message.id=="msg1"
+        let end=items.Take(CommonItemConfig(),2,CommonItemMessageId,||{false})
+        assert end.exhausted && end.items.is_empty() && end.error.is_none()
+        assert http.ClientStubCtrl.requests().len()==2
+    }
+}

@@ -13,7 +13,7 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.15.1)
+## Verified coverage (v0.16.0)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ before moving this pin.
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
 | Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,216 distinct direct mappings + 36 verified alternate representations; zero unreconciled. Complete indexed name reconciliation, not field-level equivalence. |
-| Test gates | 7,054/7,054 offline native SDK and 14/14 external consumer | No general live provider or audited native TLS/WebSocket test. |
+| Test gates | 7,272/7,272 offline native SDK and 23/23 external consumer | No general live provider or audited native TLS/WebSocket test. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable
@@ -723,24 +723,24 @@ The six pinned API indexes reference 1252 module-qualified type names across 40 
 
 | Upstream capability | Current verified Blood SDK state or remaining work |
 | --- | --- |
-| OpenAI and AsyncOpenAI resource access, client copies/with options | Partial: one Blood namespace, effect-injected methods; client-scoped options, idiomatic task APIs and complete sync/async behavioral equivalents remain open. |
-| API key, default base URL, bearer header | Typed subset in Core; explicit configuration, HTTPS path validation and headers. Environment variable discovery/rotating key providers and organization/project headers require separate coverage. |
-| Workload identity (Kubernetes, Azure, GCP, X.509), custom auth, provider routing/data residency | Open; audit official auth, provider and data-residency sources. |
-| Azure OpenAI, AWS Bedrock including legacy client and Vertex AI | Open; separate provider URL, credentials and signing contracts. |
+| OpenAI and AsyncOpenAI resource access, client copies/with options | Typed subset: reusable configured immutable client, prepared calls, per-call/header/query/body options, structured bounded tasks. Not Python hierarchical attribute/async object or manager equivalence. |
+| API key, default base URL, bearer header | Typed subset: validated configuration, protected headers, explicit environment capability, organization/project metadata, rotating origin-bound credentials; no implicit dotenv or secret discovery. |
+| Workload identity (Kubernetes, Azure, GCP, X.509), custom auth, provider routing/data residency | Typed subset: [explicit JWT/ID/X.509 workload exchange](WorkloadIdentity.md), scope-bound credential providers, monotonic refresh/cache, origin checks and injected mTLS authority; automatic cloud metadata/token/certificate discovery and native mTLS or live exchanges not verified. |
+| Azure OpenAI, AWS Bedrock including legacy client and Vertex AI | Typed subset: [Azure REST](Azure.md), [adapted Realtime](AzureAdaptedRealtime.md), [Vertex/Bedrock](CloudProviders.md), [SigV4](BedrockSigning.md), custom-origin restrictions and injected credentials/transport tested with stubs. Provider-specific feature/legacy client, automatic ADC/botocore and real service coverage remain open. |
 | JSON wire mappings, optional omission vs explicit JSON null, nested params and model serialization | Partial; exact per-model coverage pending. Preserve unknown/new fields where required rather than silently claiming all types. |
-| HTTP method, path/query encoding, extra headers/query/body, raw request and response | Core covers basic HTTP/JSON and URL validation; all customization, headers and binary responses require explicit tests. |
-| HTTP response status, connection/timeout errors, request ID, rich error subclasses, retry exhaustion | Partial; typed basic SDK errors; full diagnostic and exception semantics open. |
-| Retries, Retry-After, rate-limit deadline, observing backoff, per-request timeouts | Open; implement/test on injected transport and clock. |
-| Sync and async request/cancel/resource lifetime, context managers, close | Blood effects and task ownership should supply idiomatic equivalents; complete behavioral mapping remains open. |
-| Cursor, conversation-cursor, next-cursor, token and non-paginated page variants; manual and automatic page iteration | Partial manual cursors where implemented; reusable auto-pagination and all page variants open. |
-| HTTP streaming, SSE, chat chunk aggregation and event helpers, usage, final response | Open/partial only if an individual resource is verified; do not treat buffered JSON as streaming. |
-| Realtime/Live WebSocket, sideband/forks/translations, connection events, typed send/receive and error handling | Open; Blood has pre-alpha WebSocket/network support, but full session event semantics and audited TLS verification are required. |
-| Structured output parsing, JSON schema generation, response replay/compaction, Pydantic-equivalent helpers | Open; use Blood typed JSON/derivation where supported, not Python-specific dependencies. |
-| Tool/function call schemas, structured tool argument decode, tool results, deferred typed tools and local error observation | Open; represent tool calls without automatic execution, validate tool inputs and make side effects explicit. |
-| File, multipart and streaming uploads, upload part assembly and polling, binary download and file writes | Open/partial by individually verified operation; include byte, path and large-file limits. |
-| Vector-store/file-batch, fine-tuning and assistant/agent polling helpers, async concurrency | Open; implement only after related endpoint and terminal/error semantics are tested. |
-| Webhook signature verification, timestamp tolerance, parsed event and raw body | Open; cryptographic implementation requires a trusted audited primitive and regression vectors. |
-| Request/response logging, redaction, omitted fields, debugging and SDK version reporting | Partially documented security practice; automatic safe diagnostics and full user-agent/version behavior open. |
+| HTTP method, path/query encoding, extra headers/query/body, raw request and response | Typed subset: protected route/query encoding and explicit extra/omit/replace options, bounded typed/raw response paths and detailed errors; not all provider-specific serialization behaviors. |
+| HTTP response status, connection/timeout errors, request ID, rich error subclasses, retry exhaustion | Typed subset: detailed status/body/request metadata, transport/timeout/cancellation mapping and bounded retry exhaustion. Python exception subclass/reflection semantics distinct. |
+| Retries, Retry-After, rate-limit deadline, observing backoff, per-request timeouts | Typed subset: clock-injected retry policy, response hints, total budget and observed backoff; mutations require explicit stable idempotency/replay permission rather than unsafe automatic replay. |
+| Sync and async request/cancel/resource lifetime, context managers, close | Typed subset: native task/effect cancellation, ordered bounded concurrency and linear owned-body closure; no Python interpreter/event-loop/context-manager equivalence. |
+| Cursor, conversation-cursor, next-cursor, token and non-paginated page variants; manual and automatic page iteration | Typed subset: [protected cursors](PageCursor.md) and explicit bounded item iteration, route-specific final item ID vs opaque last_id. No automatic background prefetch; every route variant still needs semantic edge audit. |
+| HTTP streaming, SSE, chat chunk aggregation and event helpers, usage, final response | Typed subset: [Chat pull streams](ChatPullStreams.md), [managed Responses](ResponseManagedLifecycle.md), [bounded media SSE](MediaPinnedEvents.md), typed and raw event results, cancellation/close and terminal checks. Not all event/sequence and reconnect behaviors. |
+| Realtime/Live WebSocket, sideband/forks/translations, connection events, typed send/receive and error handling | Typed subset: injectable trusted socket adapters, caller-controlled lifecycle, explicit reconnect classification and Azure auth refresh, no TLS fallback or implicit replay. Native/audited production WSS and all live behaviors unverified. |
+| Structured output parsing, JSON schema generation, response replay/compaction, Pydantic-equivalent helpers | Typed subset: explicit native schema trait, bounded strict normalizer, [Responses](ResponseSchemaTraits.md), typed Chat parse, snapshot/partial JSON; automatic Python reflection/coercion not implemented. |
+| Tool/function call schemas, structured tool argument decode, tool results, deferred typed tools and local error observation | Typed subset: explicit typed [Chat tool bindings](ChatTypedToolBindings.md), registered Response function matching, strict Agent schema and explicit caller tool results. No automatic invocation or approval. |
+| File, multipart and streaming uploads, upload part assembly and polling, binary download and file writes | Typed subset: bounded sources/reader upload, multipart null omission, transfer state, binary downloads and scoped path staging. No arbitrary filesystem traversal, byte-for-byte provider storage or live long-running jobs verified. |
+| Vector-store/file-batch, fine-tuning and assistant/agent polling helpers, async concurrency | Typed subset: [verified Data workflows](DataVerifiedWorkflows.md), [exact vector uploads](DataExactUploads.md), concrete assistant/agent flows, cancellation, partial IDs, bounded tasks. Live processing semantics unverified. |
+| Webhook signature verification, timestamp tolerance, parsed event and raw body | Typed subset: verify original UTF-8 [raw bytes](WebhookBytePayloads.md), timestamp tolerance, typed event decode, independent HMAC fixtures. Native cryptographic stack not audited or production-certified. |
+| Request/response logging, redaction, omitted fields, debugging and SDK version reporting | Typed subset: explicit request/response metadata and redacted diagnostics, omission controls and protocol version headers. No automatic Python logging integration. |
 | Transport injection and test mocks | Blood HTTP service and in-memory Stub used by the current SDK; verified offline. |
 | Production trust and Windows | Blocked for native Blood TLS: pre-alpha, unaudited per [Blood 0.0.21 release](https://github.com/anomalyco/blood/releases/tag/v0.0.21). A one-off certificate-validating external adapter verified a Responses smoke, not the native TLS stack. Portable Windows compiler and minimal VM/native smokes, full isolated SDK source check and two external native codec/mock tests verified; full Windows native regression suite unverified. |
 | Release/package distribution, stable compatibility and generated API drift | Experimental package; version pin and compatibility guide exist; source-aligned release tracking and all model/version migrations remain open. |

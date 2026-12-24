@@ -168,8 +168,13 @@ pub fn VisitResponseItems(config: SdkConfig, collection: ResponseItemCollection,
         let page = FetchResponseItemPage(config, collection, query)?
         pages += 1
         let continuation: Option<str> = if page.hasMore {
-            let cursor = page.lastId ?? fail SdkError.InvalidResponse
-            if page.data.is_empty() || cursor.is_empty() || seen.contains(cursor) { fail .InvalidResponse }
+            if page.data.is_empty() { fail .InvalidResponse }
+            // Responses uses its final item's ID; Conversations uses the page's last_id.
+            let cursor = (match collection {
+                .Response { .. } | .BetaResponse { .. } => ReadResponseItemCursor(page.data[page.data.len() - 1]),
+                .Conversation { .. } => page.lastId.clone(),
+            }) ?? fail SdkError.InvalidResponse
+            if cursor.is_empty() || seen.contains(cursor) { fail .InvalidResponse }
             .Some(cursor.clone())
         } else { .None }
         for item in page.data {
