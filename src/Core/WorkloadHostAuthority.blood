@@ -1,0 +1,27 @@
+namespace openai
+
+// Explicit optional effective Host values for the configured X509 endpoint.
+// These are validated assertions, never outgoing caller-supplied HTTP headers.
+pub struct WorkloadHostAuthority {
+    pub client:Option<str>=.None
+    pub request:Option<str>=.None
+}
+
+pub fn ValidateX509WorkloadHostAuthority(client:SdkProviderClient,authority:WorkloadHostAuthority) fails {PreparedFailure} {
+    let origin=client.Origin()
+    if !WorkloadApiOrigin(.X509,origin) {fail .InvalidConfig}
+    let expected=origin[8..origin.len()].clone()
+    for selected in [authority.client.clone(),authority.request.clone()] {
+        if selected is .Some(value) {
+            let normalized=std.text.ascii_lower_str(value)
+            if normalized!=expected && normalized!="${expected}:443" {fail .InvalidRequest}
+        }
+    }
+}
+
+// The trusted credential capability is still caller-owned and must enforce
+// actual identity/TLS. This method does not expose request hook or host mutation.
+pub fn SdkProviderClient.SendX509WithAuthority<T:std.Json>(client:SdkProviderClient,op:PreparedRequest<T>,authority:WorkloadHostAuthority,options:SdkCallOptions=SdkCallOptions {})->T needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    ValidateX509WorkloadHostAuthority(client,authority)?
+    client.Send(op,.Bearer,options)?
+}

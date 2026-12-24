@@ -16,23 +16,23 @@ names, matching type names or passing a different set of native tests.
 - [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
 - [ ] Review every unreviewed declaration individually; no invented N/A.
-- [ ] Resolve separately identified source-only capabilities (55 total, 37 fully verified, 11 partial, 4 missing, 3 unverified).
+- [ ] Resolve separately identified source-only capabilities (61 total, 43 fully verified, 11 partial, 4 missing, 3 unverified).
 
-The v0.22 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,069/6,060 SDK-facing applicable or
-unknown definitions (67.145215% conservative whole-definition floor):
-6 strict equivalent, 4,063 explicit native alternate; 492 partial,
-306 missing, 127 reviewed unverified, 1,066 not reviewed. Entire
-pinned repository: 4,069/6,404 (63.538413%); 5,138/6,422 reviewed;
-18 individually justified N/A, unchanged from v0.21. Examples (236)
-and repository workflow (108) separately visible. The finite generated
-test-definition stratum has all 3,793 native alternate; the full
-applicable SDK goal remains open.
+The v0.23 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,086/6,060 SDK-facing applicable or
+unknown definitions (67.425743% conservative whole-definition floor):
+6 strict equivalent, 4,080 explicit native alternate; 669 partial,
+345 missing, 120 reviewed unverified, 840 not reviewed. Entire
+pinned repository: 4,086/6,404 (63.803873%); 5,364/6,422 reviewed;
+18 justified N/A unchanged. All 3,793 generated definitions still
+verified native alternate. Examples (236) and repository workflow
+(108) separately visible. Full applicable SDK Goal remains open.
 
-**Release gate:** exact v0.22.0 source 9,032/9,032 fresh native SDK,
-76/76 independent public, 4/4 synthetic local transport, full check/lint;
-284 prior runtime fingerprints unchanged, 287 captured in72 groups.
-Full native Windows and live/production interoperability still separate.
+**Release gate:** exact v0.23.0 source 9,062/9,062 fresh native SDK,
+82/82 independent public, 6/6 actual synthetic local transport, full
+check/lint; 287 prior runtime fingerprints unchanged, 290 captured
+in 78 source groups. No full native Windows or production/live
+interoperability claim.
 
 ## Remaining ordered work
 
@@ -43,18 +43,22 @@ Full native Windows and live/production interoperability still separate.
 2. [ ] Portable core cross-cutting client cases, exact header/query/auth,
    retry observer and error/cancellation snapshots, native task/linear
    body closure, and configuration. Review unreviewed files, including
-   X509 boundaries/security/regressions, with local synthetic fixtures.
-   Do not weaken origin/credential restrictions for language parity.
+   X509 boundaries/security/regressions are source-reviewed; matching
+   authority and caller text decoding are now tested. Remaining exact
+   cache/copy/scope/retry/transport cases need actual evidence. Do not
+   weaken origin/credential restrictions for language parity.
 3. [ ] Portable library lifecycle: Responses tool runner (strict admission,
    bounded explicit handler/receipt state, no shell or external automatic
-   execution), typed stream and WebSocket accumulator/session/overflow,
+   execution). Foreground caller policy and basic pure WS projection tested;
+   rich accumulator/session/overflow, stream and eager lanes remain open.
    Responses queues, compaction/history, stateless Responses, and Beta
    Agents native lifecycle. Hosted or external tool effects require
    separate explicit caller authority; reproduce the observable contracts
    without enabling real external tools or provider requests.
 4. [ ] AWS Bedrock and Azure/Vertex provider configurations and auth
    precedence/reconfiguration, explicit trust/signing capability and native
-   tests; ambient provider credential discovery is not assumed. Keep
+   tests. Three exact public synthetic Bedrock signer vectors verified;
+   broader auth selection/runtime/credential discovery remains open. Keep
    credential values and .env out of tests/docs/Git.
 5. [ ] Portable Live transcript grouping lifecycle, schema/transform edge
    cases, native model/reflection alternatives. Independently mark only

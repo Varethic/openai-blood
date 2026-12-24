@@ -1,0 +1,62 @@
+namespace openai
+
+// Exact public synthetic upstream fixture credentials, not real credentials.
+priv fn AssertPinnedBedrockSigning(req:http.ClientRequest,scope:BedrockSigningScope,credentials:BedrockAwsCredentials,date:str,expectedPayload:str,expectedCanonical:str,expectedAuth:str,expectedSession:Option<str>) fails {SdkError} {
+    let signed=SignBedrockRequest(req,scope,credentials,date)?
+    assert signed.contentSha256==expectedPayload && signed.amzDate==date && signed.authorization==expectedAuth && signed.sessionToken==expectedSession
+    let payload=BedrockPayloadHash(req.body)
+    let (canonicalHeaders,signedNames)=AwsCanonicalHeaders(req,scope,date,payload,credentials.sessionToken)?
+    let parsed=try {http.parse_url(req.url)?} catch {_=>fail SdkError.InvalidRequest}
+    let canonical="${http.method_name(req.method)}\n${AwsCanonicalPath(parsed.target)?}\n\n$canonicalHeaders\n$signedNames\n$payload"
+    assert std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(canonical)))==expectedCanonical
+    assert "$credentials"=="AWS credentials ([redacted])" && "$signed"=="Bedrock signature ([redacted])"
+}
+test "PinnedBedrockAllThreePublicSyntheticSigV4VectorsExactPayloadCanonicalHashAndAuthorization" {
+    {
+        let body:Vec<u8>=[123,34,109,111,100,101,108,34,58,34,103,112,116,45,52,111,34,44,34,105,110,112,117,116,34,58,34,104,101,108,108,111,34,125]
+        let req=http.ClientRequest.new(.Post,"https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses").with_bytes_body(body)
+        req=req.with_header("content-type","application/json")?
+        req=req.with_header("host","bedrock-mantle.us-east-1.api.aws")?
+        let scope=BedrockSigningScope {origin:"https://bedrock-mantle.us-east-1.api.aws",awsRegion:"us-east-1",endpoint:.Mantle,service:"bedrock-mantle"}
+        let credentials=BedrockAwsCredentials {accessKeyId:"AKIDEXAMPLE",secretAccessKey:"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",sessionToken:.Some("fixture-session-token")}
+        AssertPinnedBedrockSigning(req,scope,credentials,"20250102T030405Z","50329e51ad520f21b77bad0b01999930ff556cd1bf18434701251ba6c9f877bc","1b69b17ef7548a7bf16a6ee749acfd44b7793e04216345dddd6cfaf4c01bfde5","AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20250102/us-east-1/bedrock-mantle/aws4_request, SignedHeaders=content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=dc20c8fbe516daf0ccae7e5b7a78fc2936870413a9f1af6e1b2d44b970ce411f",.Some("fixture-session-token"))?
+    }
+    {
+        let body:Vec<u8>=[123,34,105,110,112,117,116,34,58,34,104,101,108,108,111,34,44,34,109,111,100,101,108,34,58,34,111,112,101,110,97,105,46,103,112,116,45,111,115,115,45,49,50,48,98,34,125]
+        let req=http.ClientRequest.new(.Post,"https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses").with_bytes_body(body)
+        req=req.with_header("content-length","47")?
+        req=req.with_header("content-type","application/json")?
+        req=req.with_header("host","bedrock-mantle.us-east-1.api.aws")?
+        let scope=BedrockSigningScope {origin:"https://bedrock-mantle.us-east-1.api.aws",awsRegion:"us-east-1",endpoint:.Mantle,service:"bedrock-mantle"}
+        let credentials=BedrockAwsCredentials {accessKeyId:"AKIDEXAMPLE",secretAccessKey:"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",sessionToken:.None}
+        AssertPinnedBedrockSigning(req,scope,credentials,"20260601T123456Z","9d161ca213ef31dd5b8f01f52294bcd5057bc778cf6ee7719e67b7ff43ef1022","c8da8b3104c310e27f93e2b58560f59a9397cbca97d954f50654e9305dc1c9ab","AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260601/us-east-1/bedrock-mantle/aws4_request, SignedHeaders=content-length;content-type;host;x-amz-content-sha256;x-amz-date, Signature=bba77a80c7b39301d1aa29db9bc2f2b349deb932ae2dc5f800cec17baaf0f5de",.None)?
+    }
+    {
+        let body:Vec<u8>=[123,34,105,110,112,117,116,34,58,34,104,101,108,108,111,34,44,34,109,111,100,101,108,34,58,34,111,112,101,110,97,105,46,103,112,116,45,111,115,115,45,49,50,48,98,34,125]
+        let req=http.ClientRequest.new(.Post,"https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses").with_bytes_body(body)
+        req=req.with_header("content-length","47")?
+        req=req.with_header("content-type","application/json")?
+        req=req.with_header("host","bedrock-mantle.us-east-1.api.aws")?
+        let scope=BedrockSigningScope {origin:"https://bedrock-mantle.us-east-1.api.aws",awsRegion:"us-east-1",endpoint:.Mantle,service:"bedrock-mantle"}
+        let credentials=BedrockAwsCredentials {accessKeyId:"AKIDEXAMPLE",secretAccessKey:"wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY",sessionToken:.Some("fixture-session-token")}
+        AssertPinnedBedrockSigning(req,scope,credentials,"20260601T123456Z","9d161ca213ef31dd5b8f01f52294bcd5057bc778cf6ee7719e67b7ff43ef1022","fe294f3ccfa69899816c7e59516dbfae6bf89959da4d64296aa7e0fcb1f9d130","AWS4-HMAC-SHA256 Credential=AKIDEXAMPLE/20260601/us-east-1/bedrock-mantle/aws4_request, SignedHeaders=content-length;content-type;host;x-amz-content-sha256;x-amz-date;x-amz-security-token, Signature=693a4fef0373c0929f1f71d0da29c748f6bf42e75059648ceb97d52a204fb37c",.Some("fixture-session-token"))?
+    }
+}
+
+test "PinnedBedrockExplicitBufferedContentLengthSignedOnlyWhenExactAndUnambiguous" {
+    let scope=BedrockSigningScope {origin:"https://bedrock-mantle.us-east-1.api.aws",awsRegion:"us-east-1",endpoint:.Mantle,service:"bedrock-mantle"}
+    let creds=BedrockAwsCredentials {accessKeyId:"FixtureAccess",secretAccessKey:"synthetic-fixture-only"}
+    let req=http.ClientRequest.post("https://bedrock-mantle.us-east-1.api.aws/openai/v1/responses").with_bytes_body([0u8,255u8,65u8])
+    let date="20260615T010203Z"
+    let signed=SignBedrockRequest(req.clone().with_header("Content-Length","3")?,scope,creds,date)?
+    assert signed.authorization.contains("content-length;") && signed.contentSha256==BedrockPayloadHash(req.body)
+    for value in ["2","4","03","3, 3"] {assert (try SignBedrockRequest(req.clone().with_header("Content-Length",value)?,scope,creds,date)) is .Err(SdkError.InvalidRequest)}
+    let duplicate=req.clone();duplicate.headers.append("Content-Length","3")?;duplicate.headers.append("Content-Length","3")?
+    assert (try SignBedrockRequest(duplicate,scope,creds,date)) is .Err(.InvalidRequest)
+    for bad in ["Content_Length","X_Amz_Date","Transfer-Encoding","API_KEY","X_API_KEY","PROXY_AUTHORIZATION"] {
+        let request=req.clone().with_header(bad,"3")?
+        assert (try SignBedrockRequest(request,scope,creds,date)) is .Err(.InvalidRequest)
+    }
+    let host=req.clone();host.headers.append("Host","bedrock-mantle.us-east-1.api.aws")?;host.headers.append("Host","bedrock-mantle.us-east-1.api.aws")?
+    assert (try SignBedrockRequest(host,scope,creds,date)) is .Err(.InvalidRequest)
+}

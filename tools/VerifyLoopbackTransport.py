@@ -128,6 +128,23 @@ def Main() -> None:
                         sock.sendall(bytes([136, len(close)]) + close)
                         with lock:
                             traces.append("WSS")
+                    elif target.startswith("/v1/responses?probe="):
+                        probe = target.removeprefix("/v1/responses?probe=")
+                        if headers.get("upgrade", "").lower() != "websocket" or not headers.get("sec-websocket-key"):
+                            raise ValueError("incorrect diagnostic upgrade")
+                        if probe not in ("400", "401", "403", "404", "409", "418", "422", "429", "500", "502", "504", "302", "malformed"):
+                            raise ValueError("unexpected diagnostic probe")
+                        with lock:
+                            traces.append("WSSReject:" + probe)
+                        if probe == "malformed":
+                            sock.sendall(b"HTTP/1.1 101 Switching Protocols\r\nConnection: close\r\n\r\n")
+                        else:
+                            # The native runtime exposes status, not this response body
+                            # or headers. Do not assert the unavailable information.
+                            body = b'{"error":{"message":"synthetic unavailable"}}'
+                            extra = b"Location: /forbidden-redirect\r\n" if probe == "302" else b""
+                            sock.sendall(f"HTTP/1.1 {probe} Fixture rejection\r\nX-Request-Id: local-rejection\r\n".encode()
+                                         + extra + f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n".encode() + body)
                     else:
                         raise ValueError("unexpected destination")
                 except (ValueError, EOFError, OSError, KeyError) as exc:
@@ -159,23 +176,29 @@ def Main() -> None:
                     "openai.LoopbackNativeHttpsRejectsWrongHostnameAndUntrustedRoot",
                     "openai.LoopbackNativeWssPreparedHandshakeTypedEventAndMaskedReply",
                     "openai.LoopbackNativeWssRejectsWrongHostnameBeforeUpgrade",
+                    "openai.LoopbackNativeWssDetailedExactRejectedStatusesAndNoRedirect",
+                    "openai.LoopbackNativeWssDetailedMalformedHandshakeAndWrongHostnameRedacted",
                 }
                 choices = result.get("choices", [])
                 actual = {choice["name"] for choice in choices}
                 if (report.returncode != 0 or result.get("ok") is not True or actual != expected
-                        or len(choices) != 4 or result.get("passed") != 4 or result.get("executed") != 4
+                        or len(choices) != 6 or result.get("passed") != 6 or result.get("executed") != 6
                         or any(result.get(k, 0) for k in ("refused", "skipped", "failed", "cached"))
                         or any(choice.get("engine") != "native" for choice in choices)):
                     # All inputs are synthetic; report only the fixture result metadata.
                     print(json.dumps(result, indent=2))
                     raise SystemExit("Local native test gate failed or had omitted tests")
-                print("Fresh exact loopback native test choices: 4/4; zero skip/refusal/cache/failure")
+                print("Fresh exact loopback native test choices: 6/6; zero skip/refusal/cache/failure")
             finally:
                 server.shutdown()
                 thread.join(timeout=10)
-            if problems or sorted(traces) != ["HTTPS", "HTTPS", "WSS"]:
+            expected_traces = ["HTTPS", "HTTPS", "WSS"] + [
+                "WSSReject:" + probe for probe in
+                ("400", "401", "403", "404", "409", "418", "422", "429", "500", "502", "504", "302", "malformed")
+            ]
+            if problems or sorted(traces) != sorted(expected_traces):
                 raise SystemExit(f"Loopback server evidence mismatch: valid application requests {traces}; error categories {problems}")
-            print("Verified 4 native loopback HTTPS/WSS scenarios and exactly three valid synthetic application requests; invalid peers never dispatched HTTP.")
+            print("Verified 6 native loopback HTTPS/WSS scenarios and exactly 16 valid synthetic application requests: 3 initial success flows and 13 upgrade rejections; invalid peers never dispatched HTTP.")
             print("Ephemeral local certificates only; not mTLS, live provider, or production crypto assurance.")
 
 

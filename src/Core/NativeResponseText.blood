@@ -1,0 +1,51 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum NativeResponseTextEncoding { Utf8, Latin1 }
+
+pub struct NativeTextResponse {
+    pub text:str
+    pub encoding:NativeResponseTextEncoding
+    pub metadata:ResponseMetadata
+    pub raw:Vec<u8>
+}
+impl std.Show for NativeTextResponse {
+    fn show(value:Self,mut out:str){out.push("Native text response (HTTP ${value.metadata.statusCode}, [redacted])")}
+}
+
+pub fn NativeResponseTextEncoding.Name(encoding:NativeResponseTextEncoding)->str {
+    match encoding {.Utf8=>"utf-8",.Latin1=>"latin-1"}
+}
+
+// Explicit bounded byte decoding, not header-based charset inference. Latin-1
+// maps each of the 256 octets losslessly to its Unicode scalar.
+pub fn DecodeNativeTextResponse(response:http.ClientResponse,encoding:NativeResponseTextEncoding,maxBytes:u64=1_048_576)->NativeTextResponse fails {PreparedFailure} {
+    let metadata=MakeResponseMetadata(response.status,response.headers)
+    if maxBytes==0 || maxBytes>16_777_216 {fail .InvalidConfig}
+    if response.body.len()>maxBytes {
+        fail .ResponseTooLarge {statusCode:metadata.statusCode,requestId:metadata.requestId.clone(),seen:response.body.len(),limit:maxBytes}
+    }
+    let text=try {
+        if encoding==.Utf8 {std.text.from_utf8_slice(response.body)?}
+        else {
+            let out=std.bytes.Bytes.new()
+            for offset in 0..response.body.len() {
+                let value=response.body[offset]
+                if value<128 {out.push_byte(value)}
+                else {out.push_byte(192+(value>>6));out.push_byte(128+(value&63))}
+            }
+            out.to_str()?
+        }
+    } catch {
+        _=>fail PreparedFailure.InvalidResponse {statusCode:metadata.statusCode,requestId:metadata.requestId.clone(),body:.Bytes {data:response.body.clone()}},
+    }
+    NativeTextResponse {text:move text,encoding,metadata:move metadata,raw:response.body.clone()}
+}
+
+pub fn SdkProviderClient.SendNativeText<T>(client:SdkProviderClient,op:PreparedRequest<T>,encoding:NativeResponseTextEncoding,options:SdkCallOptions=SdkCallOptions {},maxBytes:u64=1_048_576)->NativeTextResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    if maxBytes==0 || maxBytes>16_777_216 {fail .InvalidConfig}
+    let configured=options.clone()
+    let prior=options.request.maxResponseBytes ?? op.maxResponseBytes ?? maxBytes
+    configured.request.maxResponseBytes=.Some(std.num.min<u64>(prior,maxBytes))
+    DecodeNativeTextResponse(client.SendRaw(op,.Bearer,configured)?,encoding,maxBytes)?
+}

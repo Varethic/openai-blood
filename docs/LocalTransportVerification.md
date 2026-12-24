@@ -21,7 +21,7 @@ for the two fixture hostnames. Private IP permission is enabled only for the
 isolated test HTTP reactor and native WSS dialer; the SDK's real transport
 policy remains fail-closed.
 
-The four compiler-native tests verify:
+The six compiler-native tests verify:
 
 1. Valid certificate/hostname: actual SDK prepared HTTPS buffered response
    and incremental owned body handle, request ID, exact query encoding, close.
@@ -32,11 +32,20 @@ The four compiler-native tests verify:
    The server checks authorization and the Beta header, supplies a typed
    event, checks the masked client frame and consumes the close handshake.
 4. Wrong WSS hostname: failure before application upgrade.
+5. Actual native WSS rejection for the eleven pinned representative status
+   codes (400,401,403,404,409,418,422,429,500,502,504) and one redirect
+   refused without following. SDK shared detailed native mapper returns
+   HTTP status-kind classification; native runtime does not provide
+   rejection body/headers.
+6. Malformed upgrade and wrong WSS hostname through the same detailed
+   mapper, redacted typed connection/TLS failure without rejected-peer
+   application dispatch.
 
-The separate server asserts exactly two valid HTTPS application requests and
-one valid WSS upgrade. The verifier requires four unique expected native test
-choices, all freshly executed, plus zero failures/skips/refusals/cache hits.
-The first Linux Blood 0.0.21 / Clang 19.1.7 local run passed 4/4. Hostname and
+The separate server asserts exactly 16 application requests: two valid HTTPS,
+one successful WSS, and 13 rejected upgrade requests. The verifier requires
+six unique expected native choices freshly executed, zero failed/skipped/
+refused/cache. The earlier v0.22 local run passed 4/4; v0.23 Linux Blood
+0.0.21 / Clang 19.1.7 expanded run passed 6/6. Hostname and
 CA rejection in one synthetic local setup do not establish complete
 certificate-chain/security validation, client-certificate mTLS, production
 cryptographic safety, cross-platform WSS behavior, or live provider service

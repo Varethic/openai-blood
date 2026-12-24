@@ -48,79 +48,88 @@ The strict numerator excludes alternate representations; a second percentage
 includes them. Neither figure is a statistical or weighted estimate of total
 SDK parity. Reviewed fraction is audit progress, never implementation progress.
 
-## Accepted-source audit snapshot for v0.22.0
+## Accepted-source audit snapshot for v0.23.0
 
-This tested-source increment builds on published v0.21.0. Native
-PathChecked planners make all 233 Advanced empty-parameter route families
-and 32 specialized Media/Responses planners expose exact pinned field
-and diagnostic text. All 315 Advanced individual empty-ID cases and
-multiple-ID guard ordering, 17 Response and 16 Media paired negative
-fixture groups (70 individual specialized source assertions) are verified
-in direct and structured-task lanes. The 538 mapped source declarations
-retain previous route, notice and zero-dispatch evidence. The final
-88 generated-resource partial definitions now have complete native
-alternate evidence (42 Advanced deprecated path, 34 Responses/Conversations
-path, 12 Media deprecated path). No live API is required or claimed.
+The v0.22.0 checkpoint finished the finite generated-resource
+test-definition stratum (3,793/3,793 native-alternate). This release
+retains those exact results while deepening cross-cutting and specialized
+library evidence. All 30 new native test declarations and 83 selected
+regressions passed before the full integrated gate.
 
-Protected credential aliases (including the exact fourteen X.509
-spellings), separate scoped credentials and redacted detailed issuer
-response reasons gain native safety/transport-boundary assertions.
-Thirty-one previously unreviewed source X.509 definitions now have
-explicit review: 23 partial, seven missing, one unverified; no new
-complete claim for those mixed hook/constructor/cookie/identity contracts.
-The legacy Assistants helper now latches its first interval, checks six
-terminal states by three pinned delays in direct/task lanes and returns
-requires_action without automatic tool calls. Its larger source declaration
-remains partial for actual caller HTTP option overrides. All original
-language and live provider boundaries remain explicit.
+Explicit foreground function caller-policy admission checks before
+argument/effect handling, preserves immutable captured declaration and
+durable checkpoint identity, and never re-executes completed imported
+history. The selected pure nonstream precedence source declaration has
+complete native-alternate evidence; other stream/eager/hosted or context
+cases remain partial. A basic caller-fed Responses WS accumulator retains
+two exact 2,048-element sparse numeric grids and detached snapshots, raw
+terminal/presence and basic text/tool/metadata projection. This does not
+implement a native socket session, multiplexed lanes or all rich events.
 
-Reviewed 5,138/6,422 (80.01% review progress). The complete
-inventory retains examples and Python repository workflow definitions:
-6 equivalent + 4,063 alternate = **4,069/6,404 = 63.538413%**
-whole-definition evidence floor after 18 individually justified N/A.
-Strict equivalent only 0.093691%.
+Explicit buffered response parsing verifies bool/model/text, UTF-8/BOM
+and UTF-16, exact large JSON/numbers and per-reader numeric bounds.
+Three public pinned synthetic Bedrock signature vectors match exact
+canonical hashes/date/authorization; explicit buffered framing guards
+are native-tested. Explicit native WSS initial status classification and
+trusted captured response decode are separate; native runtime exposes
+status but not rejected body/headers. The synthetic local fixture checks
+eleven representative real rejected statuses, a redirect not followed,
+malformed upgrade and TLS hostname/CA boundaries. X509 exact matching
+Host assertions and explicit Latin-1 text read exercise pinned native
+mock direct/task behavior; raw Host overrides and unconfirmed origins
+remain refused.
+
+226 additional source declarations were reviewed: 116 X509 identity,
+authority, hardening, regression and transport; 88 Bedrock/Vertex/socket
+upgrade cases; 22 buffered-response cases. Former unverified accumulator
+and missing runner declarations now have specific evidence where tested.
+Only seventeen newly complete whole definitions are credited. Partial,
+missing, unverified, language-specific identity/metadata and transport
+limits are retained individually.
+
+Reviewed 5,364/6,422 (83.53% review progress). Overall
+6 equivalent + 4,080 native alternate = **4,086/6,404 = 63.803873%**
+whole-definition evidence floor after 18 justified N/A, strict 0.093691%.
 
 The [SDK-facing candidate stratum](BehaviorScopes.md) retains 6,078
-definitions; 18 justified N/A: **4,069/6,060 = 67.145215%** verified
-whole-definition floor, strict 6/6,060 = 0.099010%. Its optimistic
-non-missing ceiling 94.950495% is not a measured implementation estimate.
-**All 3,793/3,793 pinned generated-resource test declarations have
-complete native-alternate evidence, zero remaining partial in that
-finite stratum.** This does not establish all possible input cases,
-full SDK behavior, Python identity, or live API parity.
+definitions; 18 individually justified N/A: **4,086/6,060 = 67.425743%** verified
+whole-definition floor, strict 6/6,060 = 0.099010%. Optimistic non-missing
+ceiling 94.306931% is a hypothetical boundary, not estimated coverage.
+All 3,793 pinned generated-resource definitions remain complete explicit
+native alternate, not an exhaustive SDK/runtime/functionality estimate.
 
 | Scope | Total | Equivalent | Alternate | Partial | Missing | Unverified | N/A | Not reviewed |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | Generated SDK resources | 3,793 | 0 | 3,793 | 0 | 0 | 0 | 0 | 0 |
-| Specialized SDK library candidates | 1,351 | 0 | 176 | 194 | 269 | 118 | 8 | 586 |
-| Cross-cutting SDK candidates | 934 | 6 | 94 | 298 | 37 | 9 | 10 | 480 |
-| SDK-facing candidate subtotal | 6,078 | 6 | 4,063 | 492 | 306 | 127 | 18 | 1,066 |
+| Specialized SDK library candidates | 1,351 | 0 | 181 | 293 | 274 | 97 | 8 | 498 |
+| Cross-cutting SDK candidates | 934 | 6 | 106 | 376 | 71 | 23 | 10 | 342 |
+| SDK-facing candidate subtotal | 6,078 | 6 | 4,080 | 669 | 345 | 120 | 18 | 840 |
 | Example-app tests (separate scope) | 236 | 0 | 0 | 5 | 101 | 20 | 0 | 110 |
 | Python repository workflow (separate scope) | 108 | 0 | 0 | 0 | 0 | 0 | 0 | 108 |
-| All test definitions | 6,422 | 6 | 4,063 | 497 | 407 | 147 | 18 | 1,284 |
+| All test definitions | 6,422 | 6 | 4,080 | 674 | 446 | 140 | 18 | 1,058 |
 
-All 497 partial rows reference actual related native fixtures.
+All 674 partial rows reference actual related native fixtures.
 The 101 missing example app definitions remain separate from SDK-facing
-API obligations. The [machine evidence ledger](BehaviorEvidence.json)
-tracks 55 separate source-only capabilities (1 equivalent,36 alternate,
-11 partial,4 missing,3 unverified), not added to the declaration
-denominator. Its 200 referenced fixture files are byte-fingerprinted.
-See the durable [goal checklist](ParityGoal.md).
+obligations. The [machine evidence ledger](BehaviorEvidence.json) tracks
+61 source-only cases (1 equivalent,42 alternate,11 partial,4 missing,
+3 unverified), not added to the declaration denominator. Its
+207 referenced fixture files are
+byte-fingerprinted. See the durable [goal checklist](ParityGoal.md).
 
 ## Other measured dimensions
 
 At v0.16.0 the independent declaration audits identify 429/429 named HTTP methods
 (427 distinct verb/path pairs), 30/30 named helpers, and 1,252/1,252 indexed public
-type references (1,216 direct and 36 evidenced alternate). The v0.22.0 joint native Blood 0.0.21 gate passed
-9,032/9,032 fresh offline SDK fixtures and 76/76 independent native consumers. These are separate denominators; do not combine, average,
+type references (1,216 direct and 36 evidenced alternate). The v0.23.0 joint native Blood 0.0.21 gate passed
+9,062/9,062 fresh offline SDK fixtures and 82/82 independent native consumers. These are separate denominators; do not combine, average,
 or equate them to behavior parity. Source-derived field names, discriminant,
 required/nullable/default and nested schema audits, request construction, raw
 response and streaming lifecycles, transport and retry behavior, authentication
 provider and live-provider/OS verification remain distinct. No exhaustive live
 provider, production TLS/WebSocket, Python Pydantic/reflection, or event loop
 identity has been established. A separate opt-in [synthetic localhost
-transport verifier](LocalTransportVerification.md) passed 4/4 native Linux
-HTTPS/WSS tests (including wrong hostname/unknown CA rejection) with a temporary
+transport verifier](LocalTransportVerification.md) passed 6/6 native Linux
+HTTPS/WSS tests (including actual rejected upgrades and wrong hostname/unknown CA) with a temporary
 CA and fixture-only authorization. This is neither a live service nor a
 production/native TLS security certification; it does not increase the pinned
 upstream whole-case numerator.

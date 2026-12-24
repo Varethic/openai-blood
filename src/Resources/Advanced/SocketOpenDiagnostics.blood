@@ -1,0 +1,85 @@
+namespace openai
+
+/// An explicit redacted native connect outcome. The pinned Blood transport exposes
+/// the rejected status but not its HTTP headers or body; do not invent those.
+@derive(std.Eq,Copy)
+pub enum SocketOpenFailure {
+    InvalidConfig,InvalidRequest,Connection,Timeout,Cancelled,TlsVerification,
+    Status {statusCode:u16,kind:APIStatusKind},
+}
+impl std.Show for SocketOpenFailure {
+    fn show(value:Self,mut out:str){
+        match value {
+            .InvalidConfig=>out.push("Invalid socket configuration"),
+            .InvalidRequest=>out.push("Invalid socket request"),
+            .Connection=>out.push("Socket connection failed"),
+            .Timeout=>out.push("Socket connection timed out"),
+            .Cancelled=>out.push("Socket connection cancelled"),
+            .TlsVerification=>out.push("Socket TLS connection failed"),
+            .Status {statusCode,..}=>out.push("Socket upgrade rejected (HTTP $statusCode)"),
+        }
+    }
+}
+pub fn ClassifyNativeSocketOpenFailure(error:http.WsConnError)->SocketOpenFailure {
+    match error {
+        .Protocol(protocol)=>match protocol {
+            .BadUpgrade {status,..}=>if status>=400 && status<600 {.Status {statusCode:status,kind:ClassifyAPIStatus(status)}}else{.Connection},
+            .BadHeader {..}=>.InvalidRequest,
+            .BadUrl {..}=>.InvalidConfig,
+            _=>.Connection,
+        },
+        .Transport(transport)=>match transport {
+            .Timeout {..}=>.Timeout,
+            .Cancelled {..}=>.Cancelled,
+            .Tls {..}=>.TlsVerification,
+            .BadUrl {..} | .Insecure {..}=>.InvalidConfig,
+            _=>.Connection,
+        },
+    }
+}
+
+/// Same HTTPS-only, public-destination native SDK plan as ConnectSocket.
+/// Optional richer errors, never retry the initial upgrade or follow a redirect.
+/// DNS still belongs to the caller's HostLookup and is not covered by this timeout.
+pub fn ConnectSocketDetailed(config:SdkConfig,endpoint:SocketEndpoint,query:Vec<QueryParam>,extra:Vec<QueryParam>=[],timeoutMs:u64=10000)->http.WsConn
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Random,std.sys.TlsRoots,http.HostLookup}
+    fails {SocketOpenFailure} {
+    if timeoutMs==0 || timeoutMs>120000 {fail .InvalidConfig}
+    let plan=try {BuildSocketHandshakeWithHeaders(config,endpoint,query,extra)?} catch {
+        SdkError.InvalidRequest=>fail SocketOpenFailure.InvalidRequest,
+        _=>fail SocketOpenFailure.InvalidConfig,
+    }
+    ConnectSocketPlanDetailed(plan,http.WsDialConfig {connect_timeout_ms:timeoutMs})?
+}
+
+// Kept private: only SDK-selected configuration is exposed publicly. Local
+// synthetic fixtures can exercise the same mapper with isolated test roots.
+priv fn ConnectSocketPlanDetailed(plan:SocketHandshake,dial:http.WsDialConfig)->http.WsConn
+    needs {std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Random,std.sys.TlsRoots,http.HostLookup}
+    fails {SocketOpenFailure} {
+    try {http.WsConn.connect(plan.url,plan.headers,.None,dial)?}
+    catch {error=>fail ClassifyNativeSocketOpenFailure(error)}
+}
+
+pub struct TrustedSocketStatus {
+    pub error:APIStatusError
+    /// True only if this caller supplied a bounded verified response byte buffer.
+    pub capturedBody:bool
+}
+impl std.Show for TrustedSocketStatus {
+    fn show(value:Self,mut out:str){out.push("Socket upgrade rejected (HTTP ${value.error.statusCode})")}
+}
+/// Explicit adapter-side normalization after a caller-authorized transport captures
+/// a rejected upgrade's status, headers and already-decoded body (if available).
+/// No raw request, credential, URL or proxy context enters this structure.
+/// This helper does not dial, decompress, follow redirects or replay.
+pub fn DecodeTrustedSocketStatus(status:u16,headers:http.ClientHeaders,decodedBody:Option<Vec<u8>>=.None,maxBodyBytes:u64=1048576)->TrustedSocketStatus fails {SocketOpenFailure} {
+    if status<400 || status>=600 {fail .Connection}
+    if maxBodyBytes==0 || maxBodyBytes>16777216 {fail .InvalidConfig}
+    let body:Vec<u8>=[]
+    let captured=false
+    if decodedBody is .Some(value) {
+        if value.len()<=maxBodyBytes {body=value.clone();captured=true}
+    }
+    TrustedSocketStatus {error:PreparedStatus(status,headers,body),capturedBody:captured}
+}

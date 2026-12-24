@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,032/9,032 native SDK tests (all fresh, exact-name discovery/execution shards), 76/76 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,062/9,062 native SDK tests (all fresh, exact-name discovery/execution shards), 82/82 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -285,3 +285,16 @@ explicit native typed API, and protected credential alias comparison does
 not rename allowed wire headers. Complete pinned generated-definition
 evidence does not establish full Windows, production TLS/mTLS, live
 provider or broader workflow parity.
+
+### v0.23.0 native library and provider boundary fidelity
+
+Linux offline 9,062/9,062 fresh SDK and 82/82 independent consumers;
+6/6 local synthetic HTTPS/WSS, including eleven actual representative
+HTTP rejection statuses, redirect rejection and malformed handshake.
+Native WebSocket failure reports status but not rejected response
+body/headers; a trusted explicit captured-body adapter is separate.
+Check and lint exit0 (190 advice only). All 287 prior runtime
+fingerprints unchanged; three newly exercised native error enums captured
+(290 total / 78 source groups). Deterministic pinned signature vectors
+and explicit safe framing validated. No production TLS/mTLS,
+full native Windows, live provider, or full Python runtime parity claim.

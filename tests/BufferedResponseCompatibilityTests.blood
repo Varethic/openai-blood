@@ -1,0 +1,121 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PinnedRawCustomModel {
+    pub foo:str
+    pub bar:i64
+}
+priv fn CompatibleFixtureResponse(body:Vec<u8>,media:Option<str>=.None,status:u16=200)->http.ClientResponse {
+    let headers=http.ClientHeaders.new()
+    headers.set("X-Request-ID","my-req-id")??()
+    if media is .Some(value){headers.set("Content-Type",value)??()}
+    http.ClientResponse {status,headers:move headers,body:body.clone()}
+}
+priv fn PinnedCompatibilityBoolGrid()->bool fails {PreparedFailure,SdkResponseCompatibilityIssue} {
+    let values:Vec<(str,bool)>=[("false",false),("true",true),("False",false),("True",true),("TrUe",true),("FalSe",false),(" \ttrue\r\n",true),(" \tfalse\r\n",false)]
+    for (text,expected) in values {
+        let result=ParseCompatibleBooleanResponse(CompatibleFixtureResponse(std.bytes.of_str(text)))?
+        assert result.value==expected && result.metadata.requestId==.Some("my-req-id")
+    }
+    for text in ["1","yes","null","\"true\"","true false",""] {
+        assert try {let _=ParseCompatibleBooleanResponse(CompatibleFixtureResponse(std.bytes.of_str(text)))?;false} catch {SdkResponseCompatibilityIssue.InvalidBoolean=>true,other=>fail other}
+    }
+    true
+}
+@derive(Copy)
+priv enum CompatibilityFixtureFailure { Unexpected }
+priv fn PinnedCompatibilityBoolTask()->bool fails {CompatibilityFixtureFailure} {
+    try {PinnedCompatibilityBoolGrid()?} catch {_=>fail CompatibilityFixtureFailure.Unexpected}
+}
+test "PinnedCompatibleRawBooleanAllEightSourceFormsDirectAndNativeTask" {
+    assert PinnedCompatibilityBoolGrid()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let results=std.tasks.for_n_bounded<Result<bool,CompatibilityFixtureFailure>>(1,1,|_i:u64|->Result<bool,CompatibilityFixtureFailure>{try PinnedCompatibilityBoolTask()})
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+priv fn PinnedCompatibleModelGrid()->bool fails {PreparedFailure,SdkResponseCompatibilityIssue} {
+    let raw=CompatibleFixtureResponse(std.bytes.of_str(r#"{"foo":"hello!","bar":2}"#))
+    let custom=ParseCompatibleModelResponse<PinnedRawCustomModel>(raw)?
+    if custom is .Model(parsed) {
+        assert parsed.value.foo=="hello!" && parsed.value.bar==2 && parsed.metadata.requestId==.Some("my-req-id")
+        let json=std.json.encode(parsed.value)
+        assert json.contains("hello!") && !json.contains("_request_id") && !json.contains("my-req-id") && !json.contains("__exclude_fields__")
+        assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(json)??.Null,std.json.decode<std.json.Value>(r#"{"foo":"hello!","bar":2}"#)??.Null)
+    } else {assert false}
+    let loose=ParseCompatibleModelResponse<PinnedRawCustomModel>(CompatibleFixtureResponse(std.bytes.of_str("foo"),.Some("application/text")),true)?
+    if loose is .Text {value,metadata}{assert value=="foo" && metadata.requestId==.Some("my-req-id")}else{assert false}
+    assert try {let _=ParseCompatibleModelResponse<PinnedRawCustomModel>(CompatibleFixtureResponse(std.bytes.of_str("foo"),.Some("application/text")))?;false} catch {SdkResponseCompatibilityIssue.InvalidJson=>true,other=>fail other}
+    assert try {let _=ParseCompatibleModelResponse<PinnedRawCustomModel>(CompatibleFixtureResponse(std.bytes.of_str("foo"),.Some("application/json")),true)?;false} catch {SdkResponseCompatibilityIssue.InvalidJson=>true,other=>fail other}
+    true
+}
+priv fn PinnedCompatibleModelTask()->bool fails {CompatibilityFixtureFailure} {
+    try {PinnedCompatibleModelGrid()?} catch {_=>fail CompatibilityFixtureFailure.Unexpected}
+}
+test "PinnedCompatibleRawCustomNativeModelRequestIdAndExplicitNonJsonFallbackDirectAndTask" {
+    assert PinnedCompatibleModelGrid()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        let results=std.tasks.for_n_bounded<Result<bool,CompatibilityFixtureFailure>>(1,1,|_i:u64|->Result<bool,CompatibilityFixtureFailure>{try PinnedCompatibleModelTask()})
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+priv fn CompatibilityMegabyteA()->str {
+    let a:str="";for _i in 0..1024{a.push("A")}
+    let text:str="";for _j in 0..1024{text.push(a)}
+    text
+}
+priv fn CompatibilityWriteUnit(mut target:std.bytes.Bytes,value:u64,little:bool) {
+    let high=(value/256).to_u8();let low=(value%256).to_u8()
+    if little{target.push_byte(low);target.push_byte(high)}else{target.push_byte(high);target.push_byte(low)}
+}
+priv fn CompatibilityLargeFixture(encoding:str)->Vec<u8> {
+    let image=CompatibilityMegabyteA()
+    let prefix="{\"image\":\"$image\",\"text\":\"A house "
+    let suffix="\",\"values\":[1.2345,1208925819614629174706176,null]}"
+    let out=std.bytes.Bytes.new()
+    if encoding=="utf8" || encoding=="utf8bom" {
+        if encoding=="utf8bom"{out.push_byte(239);out.push_byte(187);out.push_byte(191)}
+        out.push_str(prefix);out.push_str("🏠");out.push_str(suffix)
+    } else {
+        let little=encoding=="utf16le"
+        CompatibilityWriteUnit(mut out,65279,little)
+        for b in std.bytes.of_str(prefix){CompatibilityWriteUnit(mut out,b.to_u64(),little)}
+        // Independent exact UTF-16 code-unit fixture for U+1F3E0.
+        CompatibilityWriteUnit(mut out,55356,little);CompatibilityWriteUnit(mut out,57312,little)
+        for b in std.bytes.of_str(suffix){CompatibilityWriteUnit(mut out,b.to_u64(),little)}
+    }
+    std.bytes.Bytes.into_vec(move out)
+}
+priv fn CompatibilityLargeFixtureCase(encoding:str)->bool fails {PreparedFailure,SdkResponseCompatibilityIssue} {
+    let parsed=ParseCompatibleJsonResponse(CompatibleFixtureResponse(CompatibilityLargeFixture(encoding)))?
+    assert parsed.value.get_view("image") is .Some(image) && image.as_str()==.Some(CompatibilityMegabyteA())
+    assert parsed.value.get_view("text") is .Some(text) && text.as_str()==.Some("A house 🏠")
+    let values=(parsed.value.get_view("values") ?? fail SdkResponseCompatibilityIssue.InvalidJson).to_owned()
+    assert values.len()==3
+    let precise=values.at_view(1) ?? fail SdkResponseCompatibilityIssue.InvalidJson
+    assert std.json.encode(precise.to_owned())=="1208925819614629174706176"
+    assert values.at_view(0) is .Some(value) && value.as_f64()==.Some(1.2345)
+    assert values.at_view(2) is .Some(value) && value.to_owned() is .Null
+    true
+}
+test "PinnedCompatibleLargeJsonUtf8BomUtf16BothOrdersPreservesExactBigIntegerAndUnicode" {
+    for encoding in ["utf8","utf8bom","utf16le","utf16be"] {assert CompatibilityLargeFixtureCase(encoding)?}
+}
+test "CompatibleResponseBoundedInvalidEncodingDuplicateAndPerReaderIntegerDigitLimit" {
+    let malformed:Vec<Vec<u8>>=[[255u8,254u8,0u8,216u8],[255u8,254u8,0u8,220u8],[254u8,255u8,216u8],[255u8,254u8,0u8,0u8],[239u8,187u8,191u8,255u8]]
+    for invalid in malformed {
+        assert try {let _=ParseCompatibleJsonResponse(CompatibleFixtureResponse(invalid))?;false} catch {SdkResponseCompatibilityIssue.InvalidEncoding=>true,other=>fail other}
+    }
+    assert try {let _=ParseCompatibleJsonResponse(CompatibleFixtureResponse(std.bytes.of_str(r#"{"a":1,"a":2}"#)))?;false} catch {SdkResponseCompatibilityIssue.InvalidJson=>true,other=>fail other}
+    let digits:str="";for _i in 0..641{digits.push("1")}
+    let pad:str="";let chunk:str="";for _j in 0..1024{chunk.push(" ")};for _k in 0..1024{pad.push(chunk)}
+    let decimal=ParseCompatibleJsonResponse(CompatibleFixtureResponse(std.bytes.of_str("$pad{\"amount\":1.0000000000000000001}")))?
+    let amount=decimal.value.get_view("amount") ?? fail SdkResponseCompatibilityIssue.InvalidJson
+    assert std.json.encode(amount.to_owned())=="1.0000000000000000001"
+    let full=std.bytes.of_str("$pad$digits")
+    assert try {let _=ParseCompatibleJsonResponse(CompatibleFixtureResponse(full),SdkResponseCompatibilityLimits {maxIntegerDigits:640})?;false} catch {SdkResponseCompatibilityIssue.IntegerLimit {digits,limit}=>digits==641 && limit==640,other=>fail other}
+    let valid=ParseCompatibleJsonResponse(CompatibleFixtureResponse(full))?
+    assert std.json.encode(valid.value)==digits
+    assert try {let _=ParseCompatibleJsonResponse(CompatibleFixtureResponse(full),SdkResponseCompatibilityLimits {maxWireBytes:1024})?;false} catch {SdkResponseCompatibilityIssue.Limit=>true,other=>fail other}
+    assert try {let _=ParseCompatibleJsonResponse(CompatibleFixtureResponse(std.bytes.of_str("{}"),.None,429))?;false} catch {PreparedFailure.Status {error}=>error.statusCode==429,other=>fail other}
+}

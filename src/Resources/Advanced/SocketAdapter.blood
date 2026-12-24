@@ -77,9 +77,13 @@ priv fn AdapterHeaderName(name: str) -> bool {
         let b = name.byte(i)
         if !((b>=97 && b<=122) || (b>=48 && b<=57) || b==45 || b==95) { return false }
     }
-    !(name=="host" || name=="connection" || name=="upgrade" || name=="cookie" || name=="set-cookie" ||
-      name=="content-length" || name=="transfer-encoding" || name=="proxy-authorization" ||
-      name=="proxy-connection" || name.starts_with("sec-websocket-"))
+    // Apply the same protected-name comparison as ordinary SDK requests.
+    // Actual auth header names remain exact (api_key is not an alias we send).
+    if name=="authorization" || name=="api-key" {return true}
+    let protected=ProtectedSdkHeaderName(name)
+    if protected=="authorization" || protected=="api-key" {return false}
+    if !IsCustomHeaderOverrideName(name) {return false}
+    true
 }
 pub fn BuildSocketAdapterUpgrade(url: str,headers: Vec<(str,str)>) -> SocketAdapterUpgrade fails { SocketAdapterError } {
     if !url.starts_with("wss://") || url.len()>8192 { fail .InvalidUpgrade }

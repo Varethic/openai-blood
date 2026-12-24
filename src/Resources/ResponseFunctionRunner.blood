@@ -9,21 +9,34 @@ pub struct ResponseFunctionRunLimits {
     pub maxOutputBytes:u64=65536
 }
 
+@derive(Copy,std.Eq)
+pub enum ResponseFunctionAllowedCaller { Direct, Programmatic }
+pub enum ResponseFunctionCallerPolicy {
+    DirectOnly,
+    ServiceDefaultOmitted,
+    ServiceDefaultNull,
+    Explicit { allowed:Vec<ResponseFunctionAllowedCaller> },
+}
+
 pub struct ResponseFunctionRegistration {
     pub name:str
     pub parameters:std.json.Value
     pub description:Option<str>=.None
+    // The historical default remains direct-only; a caller explicitly opts into other policies.
+    pub callerPolicy:ResponseFunctionCallerPolicy=.DirectOnly
 }
 
 pub struct ResponseFunctionInvocation {
     pub callId:str
     pub name:str
     pub arguments:std.json.Value
+    pub caller:ResponseFunctionAllowedCaller=.Direct
+    pub programCallerId:Option<str>=.None
 }
 
 @derive(Copy,std.Eq)
 pub enum ResponseFunctionRunIssue {
-    InvalidAdmission,InvalidCheckpoint,InvalidResponse,DuplicateCall,ExcludedFunction,
+    InvalidAdmission,InvalidCheckpoint,InvalidResponse,DuplicateCall,ExcludedFunction,CallerNotAllowed,
     ArgumentRejected,Limit,Cancelled,RequestFailed,RecordFailed,HandlerFailed,Sealed
 }
 
@@ -150,10 +163,27 @@ priv struct RunnerToolWire {
     pub name:str
     pub parameters:std.json.Value
     pub strict:bool=true
-    @std.Json(rename:"allowed_callers")
-    pub allowedCallers:Vec<str>=["direct"]
+    @std.Json(rename:"allowed_callers",omit_empty)
+    pub allowedCallers:Option<Option<Vec<str>>>=.Some(.Some(["direct"]))
     @std.Json(omit_empty)
     pub description:Option<str>=.None
+}
+
+priv fn RunnerCallerWire(policy:ResponseFunctionCallerPolicy)->Option<Option<Vec<str>>> fails {ResponseFunctionRunIssue} {
+    match policy {
+        .DirectOnly=>.Some(.Some(["direct"])),
+        .ServiceDefaultOmitted=>.None,
+        .ServiceDefaultNull=>.Some(.None),
+        .Explicit {allowed}=>{
+            let values:Vec<str>=[]
+            for caller in allowed {
+                let name=if caller is .Direct {"direct"} else {"programmatic"}
+                if RunnerContains(values,name) {fail .InvalidAdmission}
+                values.push(name)
+            }
+            .Some(.Some(values))
+        },
+    }
 }
 
 priv fn RunnerToolRegistry(registrations:Vec<ResponseFunctionRegistration>,limits:ResponseFunctionRunLimits) -> Vec<std.json.Value> fails {ResponseFunctionRunIssue} {
@@ -167,7 +197,7 @@ priv fn RunnerToolRegistry(registrations:Vec<ResponseFunctionRegistration>,limit
         if RunnerText(registration.parameters,"type")?!="object" {fail .InvalidAdmission}
         let schema=try {NormalizeStrictJsonSchema(registration.parameters,ResponseSchemaLimits {maxBytes:limits.maxArgumentBytes})?}
             catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
-        tools.push(RunnerEncode(RunnerToolWire {name:registration.name.clone(),parameters:schema,description:registration.description.clone()})?)
+        tools.push(RunnerEncode(RunnerToolWire {name:registration.name.clone(),parameters:schema,description:registration.description.clone(),allowedCallers:RunnerCallerWire(registration.callerPolicy)?})?)
     }
     RunnerBound(RunnerEncode(tools)?,limits.maxBytes)?
     tools
@@ -273,7 +303,29 @@ priv fn RunnerObservation(history:Vec<std.json.Value>) -> bool {
     false
 }
 
-priv fn RunnerInvocation(item:std.json.Value,names:Vec<str>,limits:ResponseFunctionRunLimits) -> ResponseFunctionInvocation fails {ResponseFunctionRunIssue} {
+priv fn RunnerCallerAllowed(tools:Vec<std.json.Value>,name:str,caller:ResponseFunctionAllowedCaller)->bool fails {ResponseFunctionRunIssue} {
+    for tool in tools {
+        if RunnerText(tool,"name")?!=name {continue}
+        let value=SnapshotGet(tool,"allowed_callers") ?? .Null
+        if value is .Null {return true}
+        let allowed=RunnerArray(value)?
+        let callerName=if caller is .Direct {"direct"} else {"programmatic"}
+        for entry in allowed {if entry.as_str()==.Some(callerName.clone()) {return true}}
+        return false
+    }
+    false
+}
+
+priv fn RunnerCaller(item:std.json.Value)->(ResponseFunctionAllowedCaller,Option<str>) fails {ResponseFunctionRunIssue} {
+    let caller=SnapshotGet(item,"caller") ?? .Null
+    if caller is .Null {return (.Direct,.None)}
+    let kind=RunnerText(caller,"type")?
+    if kind=="direct" {RunnerFields(caller,["type"])?;return (.Direct,.None)}
+    if kind=="program" {RunnerFields(caller,["type","caller_id"])?;return (.Programmatic,.Some(RunnerText(caller,"caller_id")?))}
+    fail .InvalidResponse
+}
+
+priv fn RunnerInvocation(item:std.json.Value,names:Vec<str>,tools:Vec<std.json.Value>,limits:ResponseFunctionRunLimits,enforceCaller:bool=true) -> ResponseFunctionInvocation fails {ResponseFunctionRunIssue} {
     RunnerFields(item,["type","id","call_id","name","arguments","status","namespace","caller","async"])?
     let callId=RunnerText(item,"call_id")?
     let name=RunnerText(item,"name")?
@@ -285,13 +337,12 @@ priv fn RunnerInvocation(item:std.json.Value,names:Vec<str>,limits:ResponseFunct
         if space.as_str()!=.Some(name.clone()) {fail .ExcludedFunction}
     }
     if SnapshotGet(item,"async") is .Some(flag) && flag.as_bool().is_none() {fail .InvalidResponse}
-    if SnapshotGet(item,"caller") is .Some(caller) && !(caller is .Null) {
-        RunnerFields(caller,["type"])?
-        if RunnerText(caller,"type")?!="direct" {fail .ExcludedFunction}
-    }
+    let (caller,programCallerId)=RunnerCaller(item)?
+    if enforceCaller && !RunnerCallerAllowed(tools,name,caller)? {fail .CallerNotAllowed}
+    // Only after caller policy is checked May the native argument value be decoded.
     let args=RunnerDecode(RunnerText(item,"arguments")?,limits.maxArgumentBytes)?
     if !(args is .Object {..}) {fail .ArgumentRejected}
-    ResponseFunctionInvocation {callId,name,arguments:args}
+    ResponseFunctionInvocation {callId,name,arguments:args,caller,programCallerId}
 }
 
 priv fn RunnerNativeItemId(item:std.json.Value,mut ids:Set<str>) fails {ResponseFunctionRunIssue} {
@@ -315,7 +366,8 @@ priv fn RunnerHistoryCalls(history:Vec<std.json.Value>,tools:Vec<std.json.Value>
         if kind=="message" {RunnerMessage(item,false)?}
         else if kind=="function_call" {
             if SnapshotGet(item,"id") is .Some(.Null) {fail .InvalidCheckpoint}
-            let call=RunnerInvocation(item,names,limits)?
+            // Completed resolved history has already happened: validate its native shape, not current caller admission policy.
+            let call=RunnerInvocation(item,names,tools,limits,false)?
             if RunnerContains(calls,call.callId) {fail .DuplicateCall}
             calls.push(call.callId)
         } else if kind=="function_call_output" {
@@ -324,7 +376,7 @@ priv fn RunnerHistoryCalls(history:Vec<std.json.Value>,tools:Vec<std.json.Value>
             if !RunnerContains(calls,id) || RunnerContains(returned,id) {fail .InvalidCheckpoint}
             for field in ["id","name","namespace"] {let _=RunnerOptionalText(item,field)?}
             if RunnerOptionalText(item,"status")? is .Some(status) && status!="completed" && status!="in_progress" && status!="incomplete" {fail .InvalidCheckpoint}
-            if SnapshotGet(item,"caller") is .Some(caller) && !(caller is .Null) && RunnerText(caller,"type")?!="direct" {fail .InvalidCheckpoint}
+            let _=RunnerCaller(item)?
             let output=RunnerText(item,"output")?
             if output.len()>limits.maxOutputBytes {fail .Limit}
             returned.push(id)
@@ -476,7 +528,7 @@ priv fn RunnerBatch(run:ResponseFunctionRun,response:std.json.Value,validate:|Re
             if RunnerOptionalText(item,"phase")?!=.Some("commentary") {hasFinal=true}
         }
         else if kind=="function_call" {
-            let call=RunnerInvocation(item,run.selection,run.limits)?
+            let call=RunnerInvocation(item,run.selection,run.checkpoint.tools,run.limits)?
             if RunnerContains(calls,call.callId) {fail .DuplicateCall}
             calls.push(call.callId.clone())
             if !validate(call) {fail .ArgumentRejected}

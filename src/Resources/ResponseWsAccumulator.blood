@@ -1,0 +1,496 @@
+namespace openai
+
+@derive(Copy)
+pub struct ResponseWsAccumulatorLimits {
+    pub maxEvents:u64=100000
+    pub maxItems:u64=4096
+    pub maxPartsPerItem:u64=8192
+    pub maxAnnotationsPerPart:u64=4096
+    pub maxIndexDigits:u64=64
+    pub maxEventBytes:u64=1048576
+    pub maxInputBytes:u64=67108864
+}
+@derive(Copy,std.Eq)
+pub enum ResponseWsAccumulatorIssue {
+    InvalidLimits,Limit,InvalidEvent,ForeignLane,ForeignResponse,ResetRequired,NoTerminal,Protocol,
+}
+@derive(Copy,std.Eq)
+pub enum ResponseWsObserveOutcome { Accepted,Ignored,Terminal }
+
+pub struct ResponseWsTextProjection {
+    pub contentIndex:std.json.Value
+    pub text:str
+}
+pub struct ResponseWsOutputProjection {
+    pub outputIndex:std.json.Value
+    pub itemId:Option<str>
+    pub wireType:Option<str>
+    pub name:Option<str>
+    pub callId:Option<str>
+    pub arguments:str
+    pub input:str
+    pub text:Vec<ResponseWsTextProjection>
+}
+pub struct ResponseWsSnapshot {
+    pub streamId:Option<str>
+    pub responseId:Option<str>
+    pub terminalType:Option<str>
+    pub output:Vec<ResponseWsOutputProjection>
+    pub outputText:str
+}
+priv struct WsAnnotationProjection {
+    pub index:str
+    pub raw:std.json.Value
+}
+priv struct WsPartProjection {
+    pub index:str
+    pub raw:std.json.Value
+    pub text:Option<Vec<str>>=.None
+    pub refusal:Option<Vec<str>>=.None
+    pub annotations:Vec<WsAnnotationProjection>=[]
+    pub annotationSlots:Map<str,u64>=Map.new()
+}
+priv struct WsItemProjection {
+    pub index:str
+    pub raw:std.json.Value
+    pub itemId:Option<str>=.None
+    pub wireType:Option<str>=.None
+    pub name:Option<str>=.None
+    pub callId:Option<str>=.None
+    pub retired:Set<str>=Set.new()
+    pub parts:Vec<WsPartProjection>=[]
+    pub partSlots:Map<str,u64>=Map.new()
+    pub arguments:Vec<str>=[]
+    pub input:Vec<str>=[]
+}
+pub struct ResponseWsAccumulator {
+    priv limits:ResponseWsAccumulatorLimits
+    priv bound:bool=false
+    priv streamId:Option<str>=.None
+    priv responseId:Option<str>=.None
+    priv terminalType:Option<str>=.None
+    priv failed:bool=false
+    priv protocolError:Option<std.json.Value>=.None
+    priv response:Option<std.json.Value>=.None
+    priv finalResponse:Option<std.json.Value>=.None
+    priv items:Vec<WsItemProjection>=[]
+    priv itemSlots:Map<str,u64>=Map.new()
+    priv events:u64=0
+    priv inputBytes:u64=0
+}
+
+pub fn NewResponseWsAccumulator(limits:ResponseWsAccumulatorLimits=ResponseWsAccumulatorLimits{})->ResponseWsAccumulator fails {ResponseWsAccumulatorIssue} {
+    if limits.maxEvents==0 || limits.maxEvents>1000000 || limits.maxItems==0 || limits.maxItems>16384 ||
+        limits.maxPartsPerItem==0 || limits.maxPartsPerItem>16384 || limits.maxAnnotationsPerPart==0 || limits.maxAnnotationsPerPart>16384 ||
+        limits.maxIndexDigits==0 || limits.maxIndexDigits>256 || limits.maxEventBytes==0 || limits.maxEventBytes>16777216 ||
+        limits.maxInputBytes==0 || limits.maxInputBytes>134217728 || limits.maxEventBytes>limits.maxInputBytes {fail .InvalidLimits}
+    ResponseWsAccumulator {limits}
+}
+
+priv fn WsEmptyObject()->std.json.Value {
+    let b=std.json.object()
+    std.json.ObjectBuilder.finish(move b)
+}
+priv fn WsGet(raw:std.json.Value,key:str)->Option<std.json.Value> {
+    if raw.get_view(key) is .Some(v){return .Some(v.to_owned())}
+    .None
+}
+priv fn WsRequire(raw:std.json.Value,key:str)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    WsGet(raw,key) ?? fail ResponseWsAccumulatorIssue.InvalidEvent
+}
+priv fn WsOptionalText(raw:std.json.Value,key:str)->Option<str> fails {ResponseWsAccumulatorIssue} {
+    if WsGet(raw,key) is .Some(v) && !(v is .Null) {
+        return .Some(v.as_str() ?? fail ResponseWsAccumulatorIssue.InvalidEvent)
+    }
+    .None
+}
+priv fn WsText(raw:std.json.Value,key:str)->str fails {ResponseWsAccumulatorIssue} {
+    WsRequire(raw,key)?.as_str() ?? fail ResponseWsAccumulatorIssue.InvalidEvent
+}
+priv fn WsArray(raw:std.json.Value)->Vec<std.json.Value> fails {ResponseWsAccumulatorIssue} {
+    let .List {items}=raw else {fail .InvalidEvent}
+    let out:Vec<std.json.Value>=[]
+    for i in 0..items.len(){out.push(items.get(i).clone())}
+    out
+}
+priv fn WsObjSet(raw:std.json.Value,key:str,value:std.json.Value)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let .Object {keys,values}=raw else {fail .InvalidEvent}
+    let b=std.json.object()
+    let found=false
+    for i in 0..keys.len(){
+        if keys[i]==key {if found{fail .InvalidEvent};b.push(key,value);found=true}
+        else {b.push(keys[i],values[i])}
+    }
+    if !found {b.push(key,value)}
+    std.json.ObjectBuilder.finish(move b)
+}
+priv fn WsObjOmit(raw:std.json.Value,key:str)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let .Object {keys,values}=raw else {fail .InvalidEvent}
+    let b=std.json.object()
+    for i in 0..keys.len(){if keys[i]!=key{b.push(keys[i],values[i])}}
+    std.json.ObjectBuilder.finish(move b)
+}
+priv fn WsIndex(raw:std.json.Value,key:str,limit:u64)->str fails {ResponseWsAccumulatorIssue} {
+    let .Number {value:number}=WsRequire(raw,key)? else {fail .InvalidEvent}
+    let digits=number.text.clone()
+    if digits.is_empty() || digits.len()>limit {fail .Limit}
+    if digits.len()>1 && digits.byte(0)==48{fail .InvalidEvent}
+    for b in std.bytes.of_str(digits){if b<48 || b>57{fail .InvalidEvent}}
+    digits
+}
+priv fn WsIndexValue(digits:str)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    try {std.json.Value.parse(digits)?} catch {_=>fail ResponseWsAccumulatorIssue.InvalidEvent}
+}
+priv fn WsIndexOrder(a:str,b:str)->Ordering {
+    if a.len()!=b.len(){return if a.len()<b.len(){.Less}else{.Greater}}
+    for i in 0..a.len(){if a.byte(i)!=b.byte(i){return if a.byte(i)<b.byte(i){.Less}else{.Greater}}}
+    .Equal
+}
+priv fn WsPartOrder(a:WsPartProjection,b:WsPartProjection)->Ordering {WsIndexOrder(a.index,b.index)}
+priv fn WsItemOrder(a:WsItemProjection,b:WsItemProjection)->Ordering {WsIndexOrder(a.index,b.index)}
+priv fn WsAnnotationOrder(a:WsAnnotationProjection,b:WsAnnotationProjection)->Ordering {WsIndexOrder(a.index,b.index)}
+priv fn WsJoin(parts:Vec<str>)->str {
+    let text:str=""
+    for part in parts{text.push(part)}
+    text
+}
+priv fn WsAppend(mut parts:Option<Vec<str>>,text:str,replace:bool) {
+    if replace || parts.is_none(){parts=.Some([text.clone()]);return}
+    if parts is .Some(prior){let next=prior.clone();next.push(text.clone());parts=.Some(next)}
+}
+priv fn WsValidateTree(raw:std.json.Value,depth:u64,mut nodes:u64,mut bytes:u64,limit:u64) fails {ResponseWsAccumulatorIssue} {
+    if depth>64 || nodes>=100000 || bytes>=limit{fail .Limit}
+    nodes+=1;bytes+=1
+    if raw is .Object {keys,values} {
+        if keys.len()!=values.len(){fail .InvalidEvent}
+        let seen:Set<str>=Set.new()
+        for i in 0..keys.len(){
+            if !seen.insert_str_view(keys[i]){fail .InvalidEvent}
+            if keys[i].len()>limit-bytes{fail .Limit};bytes+=keys[i].len()
+            WsValidateTree(values[i],depth+1,mut nodes,mut bytes,limit)?
+        }
+    } else if raw is .List {items} {
+        for i in 0..items.len(){WsValidateTree(items.get(i),depth+1,mut nodes,mut bytes,limit)?}
+    } else if raw is .Str {value} {
+        if value.len()>limit-bytes{fail .Limit};bytes+=value.len()
+    } else if raw is .Number {value} {
+        if value.text.len()>limit-bytes{fail .Limit};bytes+=value.text.len()
+    }
+}
+priv fn WsBoundEvent(raw:std.json.Value,limits:ResponseWsAccumulatorLimits)->u64 fails {ResponseWsAccumulatorIssue} {
+    let nodes:u64=0;let bytes:u64=0
+    WsValidateTree(raw,0,mut nodes,mut bytes,limits.maxEventBytes)?
+    let n=std.json.encode(raw).len()
+    if n>limits.maxEventBytes{fail .Limit}
+    n
+}
+
+priv fn WsPartNew(index:str,raw:std.json.Value,strictText:bool=false)->WsPartProjection fails {ResponseWsAccumulatorIssue} {
+    let kind=WsText(raw,"type")?
+    if kind.is_empty(){fail .InvalidEvent}
+    let text:Option<Vec<str>>=if kind=="output_text" {if strictText{.Some([WsText(raw,"text")?])}else if WsOptionalText(raw,"text")? is .Some(v){.Some([v])}else{.None}} else {.None}
+    WsPartProjection {index:index.clone(),raw:raw.clone(),text}
+}
+priv fn WsPutPart(mut row:WsItemProjection,part:WsPartProjection,limits:ResponseWsAccumulatorLimits) fails {ResponseWsAccumulatorIssue} {
+    if row.partSlots.lookup(part.index) is .Some(slot){row.parts[slot]=part.clone();return}
+    if row.parts.len()>=limits.maxPartsPerItem{fail .Limit}
+    let slot=row.parts.len();row.partSlots.insert(part.index.clone(),slot);row.parts.push(part.clone())
+}
+priv fn WsLoadItem(index:str,raw:std.json.Value,limits:ResponseWsAccumulatorLimits)->WsItemProjection fails {ResponseWsAccumulatorIssue} {
+    let kind=WsText(raw,"type")?
+    if kind.is_empty(){fail .InvalidEvent}
+    let row=WsItemProjection {index:index.clone(),raw:raw.clone(),itemId:WsOptionalText(raw,"id")?,wireType:.Some(kind.clone()),name:WsOptionalText(raw,"name")?,callId:WsOptionalText(raw,"call_id")?}
+    if kind=="message" {
+        if WsGet(raw,"content") is .Some(content) && !(content is .Null) {
+            let items=WsArray(content)?
+            if items.len()>limits.maxPartsPerItem{fail .Limit}
+            for i in 0..items.len(){
+                if items[i] is .Null{continue}
+                WsPutPart(mut row,WsPartNew("$i",items[i])?,limits)?
+            }
+        }
+    } else if kind=="function_call" || kind=="mcp_call" || kind=="mcp_approval_request" {
+        if WsOptionalText(raw,"arguments")? is .Some(value){row.arguments=[value]}
+    } else if kind=="custom_tool_call" {
+        if WsOptionalText(raw,"input")? is .Some(value){row.input=[value]}
+    }
+    row
+}
+priv fn WsPutItem(mut state:ResponseWsAccumulator,row:WsItemProjection) fails {ResponseWsAccumulatorIssue} {
+    if state.itemSlots.lookup(row.index) is .Some(slot){state.items[slot]=row.clone();return}
+    if state.items.len()>=state.limits.maxItems{fail .Limit}
+    let slot=state.items.len();state.itemSlots.insert(row.index.clone(),slot);state.items.push(row.clone())
+}
+priv fn WsPrior(state:ResponseWsAccumulator,index:str)->Option<WsItemProjection> {
+    if state.itemSlots.lookup(index) is .Some(slot){return .Some(state.items[slot].clone())}
+    .None
+}
+priv fn WsItemReplacement(previous:Option<WsItemProjection>,next:WsItemProjection)->Option<WsItemProjection> {
+    let row=next.clone()
+    if previous is .Some(old) {
+        if row.itemId is .Some(id) {
+            if !id.is_empty() && old.retired.contains(id){return .None}
+        }
+        row.retired=old.retired.clone()
+        if old.itemId is .Some(id) {
+            if row.itemId is .Some(nextId) {
+                if !id.is_empty() && !nextId.is_empty() && nextId!=id {row.retired.insert_str_view(id)}
+            }
+        }
+    }
+    .Some(row)
+}
+priv fn WsProgressRow(state:ResponseWsAccumulator,index:str,itemId:str,kind:str)->Option<WsItemProjection> {
+    if WsPrior(state,index) is .Some(old) {
+        if !itemId.is_empty() && old.retired.contains(itemId){return .None}
+        // Unassigned full tool records bind only to their own progress family.
+        if (old.wireType==.Some("function_call") || old.wireType==.Some("custom_tool_call")) && WsGet(old.raw,"id").is_none() {
+            let matches=if old.wireType==.Some("function_call"){kind.starts_with("response.function_call_arguments.")}else{kind.starts_with("response.custom_tool_call_input.")}
+            if !matches{return .None}
+            if old.itemId is .Some(id) && !id.is_empty() && itemId!=id{return .None}
+        }
+        if old.itemId is .Some(id) && !id.is_empty() && !itemId.is_empty() && id!=itemId {
+            let retired=old.retired.clone();retired.insert_str_view(id)
+            return .Some(WsItemProjection {index:index.clone(),raw:WsEmptyObject(),itemId:.Some(itemId.clone()),retired})
+        }
+        let row=old.clone()
+        if !itemId.is_empty(){row.itemId=.Some(itemId.clone())}
+        return .Some(row)
+    }
+    .Some(WsItemProjection {index:index.clone(),raw:WsEmptyObject(),itemId:.Some(itemId.clone())})
+}
+priv fn WsProgressPart(row:WsItemProjection,index:str)->WsPartProjection {
+    if row.partSlots.lookup(index) is .Some(slot){return row.parts[slot].clone()}
+    WsPartProjection {index:index.clone(),raw:WsEmptyObject()}
+}
+priv fn WsMergeLogprobs(raw:std.json.Value,event:std.json.Value,append:bool)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let .Some(incoming)=WsGet(event,"logprobs") else{return raw.clone()}
+    if append {
+        if WsGet(raw,"logprobs") is .Some(old) && old.is_array() && incoming.is_array() {
+            let all=WsArray(old)?
+            for item in WsArray(incoming)?{all.push(item.clone())}
+            return WsObjSet(raw,"logprobs",try {std.json.Value.parse(std.json.encode(all))?} catch {_=>fail ResponseWsAccumulatorIssue.InvalidEvent})?
+        }
+    }
+    WsObjSet(raw,"logprobs",incoming)?
+}
+priv fn WsApplyLifecycle(mut state:ResponseWsAccumulator,event:std.json.Value,terminal:bool,kind:str,stream:Option<str>) fails {ResponseWsAccumulatorIssue} {
+    let response=WsRequire(event,"response")?
+    let id=WsOptionalText(response,"id")?
+    if state.responseId is .Some(prior) && id is .Some(observed) && prior!=observed{fail .ForeignResponse}
+    let head=WsObjOmit(response,"output")?
+    if WsGet(response,"output") is .Some(output) && !(output is .Null) {
+        let items=WsArray(output)?
+        if items.len()>state.limits.maxItems{fail .Limit}
+        let replacement:Vec<WsItemProjection>=[]
+        let slots:Map<str,u64>=Map.new()
+        for i in 0..items.len(){
+            if items[i] is .Null{continue}
+            let item=WsLoadItem("$i",items[i],state.limits)?
+            slots.insert(item.index.clone(),replacement.len());replacement.push(move item)
+        }
+        state.items=move replacement;state.itemSlots=move slots
+    }
+    state.response=.Some(head)
+    if id is .Some(value) && !value.is_empty(){state.responseId=.Some(value)}
+    state.streamId=stream.clone();state.bound=true
+    if terminal {state.finalResponse=.Some(response.clone());state.terminalType=.Some(kind.clone())}
+}
+priv fn WsKnown(kind:str)->bool {
+    kind=="response.created" || kind=="response.queued" || kind=="response.in_progress" ||
+    kind=="response.completed" || kind=="response.failed" || kind=="response.incomplete" || kind=="error" ||
+    kind=="response.output_item.added" || kind=="response.output_item.done" ||
+    kind=="response.content_part.added" || kind=="response.content_part.done" ||
+    kind=="response.output_text.delta" || kind=="response.output_text.done" ||
+    kind=="response.refusal.delta" || kind=="response.refusal.done" ||
+    kind=="response.output_text.annotation.added" ||
+    kind=="response.function_call_arguments.delta" || kind=="response.function_call_arguments.done" ||
+    kind=="response.mcp_call_arguments.delta" || kind=="response.mcp_call_arguments.done" ||
+    kind=="response.custom_tool_call_input.delta" || kind=="response.custom_tool_call_input.done"
+}
+priv fn WsAnnotate(mut state:ResponseWsAccumulator,event:std.json.Value)->bool fails {ResponseWsAccumulatorIssue} {
+    if !state.bound || state.failed || state.terminalType.is_some(){return false}
+    let stream:Option<Option<str>>=try WsOptionalText(event,"stream_id")
+    if stream.is_none() || stream!=.Some(state.streamId.clone()){return false}
+    let index:Option<str>=try WsIndex(event,"output_index",state.limits.maxIndexDigits)
+    let position:Option<str>=try WsIndex(event,"content_index",state.limits.maxIndexDigits)
+    let annotationIndex:Option<str>=try WsIndex(event,"annotation_index",state.limits.maxIndexDigits)
+    let id:Option<str>=try WsText(event,"item_id")
+    let .Some(i)=index else{return false}
+    let .Some(p)=position else{return false}
+    let .Some(a)=annotationIndex else{return false}
+    let .Some(itemId)=id else{return false}
+    let .Some(row)=WsPrior(state,i) else{return false}
+    if row.itemId!=.Some(itemId){return false}
+    let .Some(annotation)=WsGet(event,"annotation") else{return false}
+    let part=WsProgressPart(row,p)
+    if part.annotationSlots.lookup(a) is .Some(slot){
+        part.annotations[slot]=WsAnnotationProjection {index:a.clone(),raw:annotation.clone()}
+    } else {
+        if part.annotations.len()>=state.limits.maxAnnotationsPerPart{fail .Limit}
+        part.annotationSlots.insert(a.clone(),part.annotations.len());part.annotations.push(WsAnnotationProjection {index:a,raw:annotation})
+    }
+    WsPutPart(mut row,part,state.limits)?
+    WsPutItem(mut state,row)?
+    true
+}
+
+pub fn ResponseWsAccumulator.Observe(mut state:ResponseWsAccumulator,event:std.json.Value)->ResponseWsObserveOutcome fails {ResponseWsAccumulatorIssue} {
+    // Unknown events are not retained and do not bind a lane/turn.
+    let .Some(kind)=WsGet(event,"type") else{return .Ignored}
+    let .Some(name)=kind.as_str() else{return .Ignored}
+    if !WsKnown(name){return .Ignored}
+    let size=WsBoundEvent(event,state.limits)?
+    if state.events>=state.limits.maxEvents || size>state.limits.maxInputBytes-state.inputBytes{fail .Limit}
+    if name=="response.output_text.annotation.added" {
+        if !WsAnnotate(mut state,event)?{return .Ignored}
+        state.events+=1;state.inputBytes+=size;return .Accepted
+    }
+    let stream=WsOptionalText(event,"stream_id")?
+    if state.bound && stream!=state.streamId{fail .ForeignLane}
+    if state.failed || state.terminalType.is_some(){fail .ResetRequired}
+    if name=="error" {state.protocolError=.Some(event.clone());state.failed=true;fail .Protocol}
+    let terminal=name=="response.completed" || name=="response.failed" || name=="response.incomplete"
+    if terminal || name=="response.created" || name=="response.queued" || name=="response.in_progress" {
+        try {WsApplyLifecycle(mut state,event,terminal,name,stream)?} catch {error=>{
+            if terminal && error!=.ForeignResponse {state.failed=true}
+            fail error
+        }}
+        state.events+=1;state.inputBytes+=size
+        return if terminal{.Terminal}else{.Accepted}
+    }
+    let index=WsIndex(event,"output_index",state.limits.maxIndexDigits)?
+    if name=="response.output_item.added" || name=="response.output_item.done" {
+        let item=WsRequire(event,"item")?
+        if !(item is .Null) {
+            let loaded=WsLoadItem(index,item,state.limits)?
+            if WsItemReplacement(WsPrior(state,index),loaded) is .Some(row){WsPutItem(mut state,row)?}
+        }
+        state.bound=true;state.streamId=stream
+        state.events+=1;state.inputBytes+=size;return .Accepted
+    }
+    let itemId=WsText(event,"item_id")?
+    let isPart=name.starts_with("response.content_part.")
+    let isText=name.starts_with("response.output_text.")
+    let isRefusal=name.starts_with("response.refusal.")
+    let position=if isPart || isText || isRefusal{WsIndex(event,"content_index",state.limits.maxIndexDigits)?}else{"0"}
+    // Parse consumed data before replacing any existing retained identity.
+    let nextPart:Option<WsPartProjection>=if isPart{.Some(WsPartNew(position,WsRequire(event,"part")?,true)?)}else{.None}
+    let text=if isPart {""} else if name.ends_with(".delta"){WsText(event,"delta")?}
+             else if isText {WsText(event,"text")?}
+             else if isRefusal {WsText(event,"refusal")?}
+             else if name=="response.custom_tool_call_input.done"{WsText(event,"input")?}
+             else{WsText(event,"arguments")?}
+    let .Some(row)=WsProgressRow(state,index,itemId,name) else{return .Ignored}
+    if nextPart is .Some(part){WsPutPart(mut row,part,state.limits)?}
+    else if isText || isRefusal {
+        let part=WsProgressPart(row,position)
+        if isText {
+            WsAppend(mut part.text,text,name.ends_with(".done"))
+            part.raw=WsMergeLogprobs(part.raw,event,name.ends_with(".delta"))?
+        } else {
+            if part.refusal.is_none() && name.ends_with(".delta") {
+                if WsOptionalText(part.raw,"refusal")? is .Some(initial){part.refusal=.Some([initial])}
+            }
+            WsAppend(mut part.refusal,text,name.ends_with(".done"))
+        }
+        WsPutPart(mut row,part,state.limits)?
+    } else if name.starts_with("response.custom_tool_call_input.") {
+        if name.ends_with(".done"){row.input=[text]}else{row.input.push(text)}
+    } else {
+        if name.ends_with(".done"){row.arguments=[text]}else{row.arguments.push(text)}
+    }
+    WsPutItem(mut state,row)?
+    state.bound=true;state.streamId=stream;state.events+=1;state.inputBytes+=size
+    .Accepted
+}
+
+pub fn ResponseWsAccumulator.Reset(mut state:ResponseWsAccumulator) {
+    state.bound=false;state.streamId=.None;state.responseId=.None;state.terminalType=.None
+    state.failed=false;state.protocolError=.None;state.response=.None;state.finalResponse=.None
+    state.items=[];state.itemSlots=Map.new();state.events=0;state.inputBytes=0
+}
+pub fn ResponseWsAccumulator.FinalRaw(state:ResponseWsAccumulator)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    if state.protocolError.is_some(){fail .Protocol}
+    if state.failed{fail .InvalidEvent}
+    state.finalResponse.clone() ?? fail ResponseWsAccumulatorIssue.NoTerminal
+}
+pub fn ResponseWsAccumulator.ProtocolErrorRaw(state:ResponseWsAccumulator)->Option<std.json.Value>{state.protocolError.clone()}
+
+pub fn ResponseWsAccumulator.Snapshot(state:ResponseWsAccumulator)->ResponseWsSnapshot fails {ResponseWsAccumulatorIssue} {
+    let sorted=state.items.clone();sorted.sort_by(WsItemOrder)
+    let output:Vec<ResponseWsOutputProjection>=[]
+    let outputText:str=""
+    for item in sorted {
+        let parts=item.parts.clone();parts.sort_by(WsPartOrder)
+        let text:Vec<ResponseWsTextProjection>=[]
+        for part in parts {if part.text is .Some(fragments){
+            let joined=WsJoin(fragments);outputText.push(joined)
+            text.push(ResponseWsTextProjection {contentIndex:WsIndexValue(part.index)?,text:joined})
+        }}
+        output.push(ResponseWsOutputProjection {outputIndex:WsIndexValue(item.index)?,itemId:item.itemId.clone(),wireType:item.wireType.clone(),
+            name:item.name.clone(),callId:item.callId.clone(),arguments:WsJoin(item.arguments),input:WsJoin(item.input),text})
+    }
+    ResponseWsSnapshot {streamId:state.streamId.clone(),responseId:state.responseId.clone(),terminalType:state.terminalType.clone(),output,outputText}
+}
+priv fn WsJsonArray(values:Vec<std.json.Value>)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    try {std.json.Value.parse(std.json.encode(values))?} catch {_=>fail ResponseWsAccumulatorIssue.InvalidEvent}
+}
+priv fn WsStringValue(text:Option<str>)->std.json.Value{if text is .Some(s){.Str {value:s.clone()}}else{.Null}}
+priv fn WsDetailPart(part:WsPartProjection,limits:ResponseWsAccumulatorLimits)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let raw=part.raw.clone()
+    if part.text is .Some(fragments){raw=WsObjSet(raw,"text",.Str {value:WsJoin(fragments)})?}
+    if part.refusal is .Some(fragments){raw=WsObjSet(raw,"refusal",.Str {value:WsJoin(fragments)})?}
+    let original=WsGet(raw,"annotations")
+    let hadArray=if original is .Some(old){old.is_array()}else{false}
+    if hadArray || !part.annotations.is_empty() {
+        let annotations:Vec<WsAnnotationProjection>=[]
+        let slots:Map<str,u64>=Map.new()
+        if original is .Some(old) && old.is_array() {
+            let values=WsArray(old)?
+            if values.len()>limits.maxAnnotationsPerPart{fail .Limit}
+            for i in 0..values.len(){let index="$i";slots.insert(index.clone(),i);annotations.push(WsAnnotationProjection {index,raw:values[i].clone()})}
+        }
+        for entry in part.annotations {
+            if slots.lookup(entry.index) is .Some(slot){annotations[slot]=entry.clone()}
+            else{
+                if annotations.len()>=limits.maxAnnotationsPerPart{fail .Limit}
+                slots.insert(entry.index.clone(),annotations.len());annotations.push(entry.clone())
+            }
+        }
+        annotations.sort_by(WsAnnotationOrder)
+        let projected:Vec<std.json.Value>=[]
+        for entry in annotations {
+            let b=std.json.object();b.push("annotation_index",WsIndexValue(entry.index)?);b.push("annotation",entry.raw);projected.push(std.json.ObjectBuilder.finish(move b))
+        }
+        raw=WsObjSet(raw,"annotations",WsJsonArray(projected)?)?
+    }
+    raw
+}
+pub fn ResponseWsAccumulator.DetailedSnapshot(state:ResponseWsAccumulator)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let sorted=state.items.clone();sorted.sort_by(WsItemOrder)
+    let output:Vec<std.json.Value>=[]
+    for row in sorted {
+        let raw=row.raw.clone()
+        if raw.len()==0 && row.itemId is .Some(id) && !id.is_empty(){raw=WsObjSet(raw,"id",.Str{value:id.clone()})?}
+        if !row.arguments.is_empty(){raw=WsObjSet(raw,"arguments",.Str{value:WsJoin(row.arguments)})?}
+        if !row.input.is_empty(){raw=WsObjSet(raw,"input",.Str{value:WsJoin(row.input)})?}
+        let parts=row.parts.clone();parts.sort_by(WsPartOrder)
+        let content:Vec<std.json.Value>=[]
+        for part in parts{
+            let b=std.json.object();b.push("content_index",WsIndexValue(part.index)?);b.push("part",WsDetailPart(part,state.limits)?);content.push(std.json.ObjectBuilder.finish(move b))
+        }
+        let b=std.json.object();b.push("output_index",WsIndexValue(row.index)?)
+        if row.wireType==.Some("message") {
+            let original=WsGet(raw,"content");raw=WsObjOmit(raw,"content")?;b.push("item",raw)
+            if !content.is_empty() || original.is_some() {
+                b.push("content",if !content.is_empty() || (original is .Some(value) && value.is_array()) {WsJsonArray(content)?}else{.Null})
+            }
+        } else {b.push("item",raw);b.push("content",WsJsonArray(content)?)}
+        output.push(std.json.ObjectBuilder.finish(move b))
+    }
+    let b=std.json.object()
+    b.push("stream_id",WsStringValue(state.streamId));b.push("response_id",WsStringValue(state.responseId));b.push("terminal_type",WsStringValue(state.terminalType))
+    b.push("response",state.response ?? .Null);b.push("output",WsJsonArray(output)?)
+    std.json.ObjectBuilder.finish(move b)
+}

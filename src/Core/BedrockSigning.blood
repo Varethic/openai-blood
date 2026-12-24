@@ -72,8 +72,24 @@ priv fn ValidateSigningScope(scope:BedrockSigningScope,request:http.ClientReques
     if !ValidBedrockRegion(scope.awsRegion) || (scope.endpoint==.Runtime && scope.service!="bedrock") || (scope.endpoint==.Mantle && scope.service!="bedrock-mantle") {fail .InvalidConfig}
     if CanonicalSdkOrigin(request.url)?!=scope.origin || request.url.contains("#") || request.url.contains("\\") {fail .InvalidRequest}
     if request.method==.Trace || request.method==.Connect {fail .InvalidRequest}
-    for reserved in ["Authorization","X-Amz-Date","X-Amz-Content-SHA256","X-Amz-Security-Token"] {if request.headers.contains(reserved){fail .InvalidRequest}}
-    if request.headers.contains("Host") {if request.headers.get("Host")!=.Some(scope.origin[8..scope.origin.len()].clone()){fail .InvalidRequest}}
+    for entry in request.headers.entries() {
+        let protected=ProtectedSdkHeaderName(entry.name)
+        for reserved in ["authorization","api-key","x-api-key","proxy-authorization","x-amz-date","x-amz-content-sha256","x-amz-security-token","transfer-encoding"] {
+            if protected==reserved {fail .InvalidRequest}
+        }
+        if protected=="content-length" && std.text.ascii_lower_str(entry.name)!="content-length"{fail .InvalidRequest}
+    }
+    let hosts=request.headers.get_all("Host")
+    if hosts.len()>1 || (hosts.len()==1 && hosts[0]!=scope.origin[8..scope.origin.len()]){fail .InvalidRequest}
+    // A caller's explicit buffered length can participate in the exact
+    // pinned SigV4 sequence, but never sign ambiguous or incorrect framing.
+    let lengths=request.headers.get_all("Content-Length")
+    let length=match request.body {
+        .Empty=>0u64,
+        .Text {data} | .Json {data}=>data.len(),
+        .Bytes {data}=>data.len(),
+    }
+    if lengths.len()>1 || (lengths.len()==1 && lengths[0]!="$length"){fail .InvalidRequest}
 }
 priv fn ValidSigningToken(value:str)->bool {
     if value.is_empty() || value.len()>16_384{return false}
@@ -92,7 +108,7 @@ priv fn NormalizeAwsHeader(raw:Vec<u8>)->str fails {SdkError} {
     try {out.to_str()?} catch {_=>fail SdkError.InvalidRequest}
 }
 priv fn StableAwsHeader(name:str)->bool {
-    for excluded in ["authorization","connection","user-agent","expect","transfer-encoding","x-amzn-trace-id","keep-alive","te","trailer","upgrade","proxy-authorization","proxy-authenticate","content-length"] {if excluded==name{return false}}
+    for excluded in ["authorization","connection","user-agent","expect","transfer-encoding","x-amzn-trace-id","keep-alive","te","trailer","upgrade","proxy-authorization","proxy-authenticate"] {if excluded==name{return false}}
     true
 }
 priv fn AwsCanonicalHeaders(request:http.ClientRequest,scope:BedrockSigningScope,date:str,payloadHash:str,session:Option<str>)->(str,str) fails {SdkError} {

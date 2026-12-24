@@ -118,4 +118,16 @@ reviewed. The previous v0.20 and v0.21 checkpoints above are historical.
 The generated stratum result is not an exhaustive percentage of all
 possible runtime behavior, SDK functionality or live-provider usage.
 
+
+The v0.23 snapshot preserves the same denominator and 18 individually
+justified N/A. All 3,793 generated-resource definitions are still
+verified explicit native alternate. 226 additional pinned declarations
+reviewed, plus earlier partial/unverified/missing cases deepened.
+**4,086/6,060 = 67.425743%** SDK-facing verified whole-definition floor,
+strict 6/6,060 = 0.099010%; 669 partial, 345 missing,
+120 reviewed unverified and 840 not reviewed.
+Optimistic non-missing ceiling 94.306931%. Complete pinned inventory floor
+4,086/6,404 = 63.803873%, with 5,364/6,422 reviewed. Historical checkpoints
+above remain unmodified. Neither count estimates total SDK functionality.
+
 Run the checker on the current committed ledger for the latest counts.

@@ -448,3 +448,104 @@ test "PinnedX509AllInsecureConstructorBasesAndForeignTargetsFailBeforeTrustedExc
         assert client.Origin()=="https://mtls.api.openai.com"
     }
 }
+
+priv fn RejectPinnedX509Authorities(client:openai.SdkProviderClient)->bool needs {http.Client,std.sys.Clock,openai.SdkCredentialProvider} {
+    for host in ["attacker.invalid","mtls.api.openai.com:8443","user@mtls.api.openai.com","mtls.api.openai.com/","mtls.api.openai.com?","mtls.api.openai.com#"] {
+        for authority in [openai.WorkloadHostAuthority {client:.Some(host.clone())},openai.WorkloadHostAuthority {request:.Some(host.clone())}] {
+            let result=try client.SendX509WithAuthority(openai.PrepareListModels(),authority)
+            if !(result is .Err(.InvalidRequest)) {return false}
+        }
+    }
+    let conflict=openai.WorkloadHostAuthority {client:.Some("attacker.invalid"),request:.Some("mtls.api.openai.com")}
+    (try client.SendX509WithAuthority(openai.PrepareListModels(),conflict)) is .Err(.InvalidRequest)
+}
+
+priv fn AcceptPinnedX509Authorities(client:openai.SdkProviderClient)->bool needs {http.Client,std.sys.Clock,openai.SdkCredentialProvider} {
+    for host in ["mtls.api.openai.com","MTLS.API.OPENAI.COM","mtls.api.openai.com:443"] {
+        let result=try client.SendX509WithAuthority(openai.PrepareListModels(),openai.WorkloadHostAuthority {request:.Some(host.clone())})
+        if result is .Ok(list) {if list.objectType!="list" {return false}}else{return false}
+    }
+    true
+}
+
+test "PinnedX509ExplicitHostAuthorityRejectsAllMismatchedClientAndRequestFormsBeforeExchangeDirectAndTask" {
+    let settings=IssuerIdentity()
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence([IssuerStep {}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,client.Origin())} {
+        assert RejectPinnedX509Authorities(client)
+        let tasks=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool{RejectPinnedX509Authorities(client)})
+        assert tasks==[true]
+        assert IssuerFixtureCtrl.requests().is_empty() && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "PinnedX509ExplicitMatchingHostAuthorityCaseAndDefaultPortDirectAndTaskDerivesCanonicalWire" {
+    let settings=IssuerIdentity()
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    let route=http.StubRoute.text(.Get,.Url {url:"https://mtls.api.openai.com/v1/models"},200,r#"{"object":"list","data":[]}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence([IssuerStep {body:r#"{"access_token":"trusted-token","expires_in":3600}"#}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings.clone(),client.Origin())} {
+        assert AcceptPinnedX509Authorities(client)
+        let tasks=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool{AcceptPinnedX509Authorities(client)})
+        assert tasks==[true]
+        let exchange=IssuerFixtureCtrl.requests()
+        let requests=http.ClientStubCtrl.requests()
+        assert exchange.len()==1 && exchange[0].url==openai.X509TokenExchangeUrl
+        assert requests.len()==6 && http.ClientStubCtrl.open_body_count()==0
+        for req in requests {
+            assert req.url=="https://mtls.api.openai.com/v1/models" && req.headers.get("Authorization")==.Some("Bearer trusted-token")
+            // Prepared mock transport sees the destination-derived authority, not a caller override.
+            assert req.headers.get("Host").is_none()
+        }
+    }
+}
+
+test "X509HostAuthorityRejectsForeignOriginsAndLetsConfirmedRegionalOriginsValidateOnlyTheirOwnAuthority" {
+    let settings=IssuerIdentity()
+    for (residency,host) in [(openai.DataResidency.US,"mtls-us.api.openai.com"),(openai.DataResidency.EU,"mtls-eu.api.openai.com")] {
+        let client=openai.NewWorkloadIdentityClient(settings,openai.SdkClientOptions {dataResidency:.Some(residency)})?
+        openai.ValidateX509WorkloadHostAuthority(client,openai.WorkloadHostAuthority {client:.Some(host.clone()),request:.Some("${host}:443")})?
+        assert (try openai.ValidateX509WorkloadHostAuthority(client,openai.WorkloadHostAuthority {request:.Some("mtls.api.openai.com")})) is .Err(.InvalidRequest)
+    }
+    let ordinary=openai.NewSdkProviderClient()?
+    assert (try openai.ValidateX509WorkloadHostAuthority(ordinary,openai.WorkloadHostAuthority {})) is .Err(.InvalidConfig)
+}
+
+priv fn PinnedX509Latin1Text(client:openai.SdkProviderClient)->bool needs {http.Client,std.sys.Clock,openai.SdkCredentialProvider} {
+    let op=openai.PreparedRequest<std.json.Value> {method:.Get,path:"/text"}
+    let result=try client.SendNativeText(op,.Latin1)
+    if result is .Ok(response) {
+        return response.encoding.Name()=="latin-1" && response.text=="café" && response.raw==[99u8,97u8,102u8,233u8] && response.metadata.statusCode==200 && response.metadata.requestId==.Some("fixture-text") && !"$response".contains("café")
+    }
+    false
+}
+
+test "PinnedX509ExplicitLatin1NativeTextPreservesCallerEncodingExactBytesAndTaskLane" {
+    let settings=IssuerIdentity()
+    let client=openai.NewWorkloadIdentityClient(settings)?
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/plain")?
+    headers.set("X-Request-Id","fixture-text")?
+    let route=http.StubRoute.ok(.Get,.Url {url:"https://mtls.api.openai.com/v1/text"},200,move headers,[99u8,97u8,102u8,233u8])
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,IssuerSequence([IssuerStep {body:r#"{"access_token":"trusted-token","expires_in":3600}"#}]),openai.NoWorkloadSubjectToken,openai.CachedWorkloadIdentityProvider(settings,client.Origin())} {
+        assert PinnedX509Latin1Text(client)
+        let tasks=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool{PinnedX509Latin1Text(client)})
+        assert tasks==[true]
+        let requests=http.ClientStubCtrl.requests()
+        assert IssuerFixtureCtrl.requests().len()==1 && requests.len()==2 && http.ClientStubCtrl.open_body_count()==0
+        for req in requests{assert req.url=="https://mtls.api.openai.com/v1/text" && req.headers.get("Authorization")==.Some("Bearer trusted-token")}
+    }
+}
+
+test "ExplicitNativeTextEncodingStrictUtf8AndLatin1ByteEndpointsAndBounds" {
+    let headers=http.ClientHeaders.new()
+    headers.set("X-Request-Id","fixture-bound")?
+    let body:Vec<u8>=[0u8,127u8,128u8,255u8]
+    let raw=http.ClientResponse {status:200,headers:headers.clone(),body:body.clone()}
+    let decoded=openai.DecodeNativeTextResponse(raw,.Latin1,4)?
+    assert decoded.raw==body && std.bytes.of_str(decoded.text)==[0u8,127u8,194u8,128u8,195u8,191u8]
+    let strict=try openai.DecodeNativeTextResponse(raw,.Utf8)
+    assert strict is .Err(.InvalidResponse {statusCode:200,requestId:.Some("fixture-bound"),body:.Bytes {data}}) && data==body
+    assert (try openai.DecodeNativeTextResponse(raw,.Latin1,3)) is .Err(.ResponseTooLarge {statusCode:200,seen:4,limit:3,..})
+    let valid=http.ClientResponse {status:200,headers:headers.clone(),body:std.bytes.of_str("café")}
+    assert openai.DecodeNativeTextResponse(valid,.Utf8)?.text=="café"
+}

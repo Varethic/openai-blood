@@ -1,0 +1,236 @@
+namespace openai
+
+priv fn CallerPolicyTools(policy:ResponseFunctionCallerPolicy)->Vec<ResponseFunctionRegistration> {
+    let schema=std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"text":{"type":"string"}}}"#) ?? .Null
+    [ResponseFunctionRegistration {name:"record",parameters:schema,callerPolicy:policy.clone()}]
+}
+priv fn CallerPolicyItem(metadata:str,malformed:bool=false)->std.json.Value fails {ResponseFunctionRunIssue} {
+    let item=FunctionRunnerCall("native","recorded")?
+    let extra=RunnerDecode(metadata,65536)?
+    let .Object {keys,values}=extra else {fail .InvalidAdmission}
+    for i in 0..keys.len() {item=RunnerSet(item,keys[i],values[i])?}
+    if malformed {item=RunnerSet(item,"arguments",.Str {value:"{"})?}
+    item
+}
+priv fn CallerPolicyOmit(item:std.json.Value,field:str)->std.json.Value fails {ResponseFunctionRunIssue} {
+    let .Object {keys,values}=item else {fail .InvalidResponse}
+    let object=std.json.object()
+    for i in 0..keys.len() {if keys[i]!=field {object.push(keys[i],values[i])}}
+    std.json.ObjectBuilder.finish(move object)
+}
+priv fn CallerPolicyWireExpected(request:std.json.Value,expected:Option<str>)->bool fails {ResponseFunctionRunIssue} {
+    let tools=RunnerArray(SnapshotGet(request,"tools") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    if tools.len()!=1{return false}
+    let actual=SnapshotGet(tools[0],"allowed_callers")
+    if expected is .None {return actual.is_none()}
+    let .Some(wire)=expected else{return false}
+    let value=RunnerDecode(wire,65536)?
+    actual==.Some(value)
+}
+priv fn CallerPolicyCase(policy:ResponseFunctionCallerPolicy,metadata:str,wire:Option<str>,allowed:bool,malformed:bool=false,expectedCaller:ResponseFunctionAllowedCaller=.Direct,expectedId:Option<str>=.None)->bool
+    needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    http.ClientStubCtrl.clear_requests()
+    let selected=CallerPolicyItem(metadata,malformed)?
+    FunctionRunnerRoute(FunctionRunnerReply([selected.clone()])?)
+    let run=NewResponseFunctionRun(FunctionRunnerParams(),CallerPolicyTools(policy),"policy",ResponseFunctionRunLimits {maxSteps:2})?
+    defer FunctionRunnerCloseQuiet(move run)
+    let effects:Vec<str>=[]
+    let callerMatched=true
+    let result=try run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool {FunctionRunnerValid(call)},|call:ResponseFunctionInvocation|->Option<str> {
+        callerMatched=call.caller==expectedCaller && call.programCallerId==expectedId
+        effects.push(call.callId.clone());.Some("recorded")
+    },|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})
+    assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    assert CallerPolicyWireExpected(FunctionRunnerBody(0)?,wire)?
+    if !allowed {
+        assert result is .Err(.CallerNotAllowed) && effects.is_empty()
+        let cp=run.Checkpoint();assert cp.attemptedCallIds.is_empty() && cp.returnedCallIds.is_empty()
+        return true
+    }
+    assert result is .Ok(.Boundary) && effects==["native"] && callerMatched
+    FunctionRunnerRoute(FunctionRunnerFinal())
+    let final=run.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool {true},|_call:ResponseFunctionInvocation|->Option<str> {effects.push("unexpected");.None},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})?
+    let replay=RunnerArray(SnapshotGet(FunctionRunnerBody(1)?,"input") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    let found=for item in replay {if ResponseTypedWireEqual(item,selected) {break true}} else {false}
+    assert final is .Final && effects==["native"] && found && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    true
+}
+priv fn CallerPolicyMatrix()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    // Explicit direct and service-default tri-state, approved pure programmatic invocation.
+    let program=r#"{"caller":{"type":"program","caller_id":"program-one"}}"#
+    assert CallerPolicyCase(.ServiceDefaultOmitted,program,.None,true,false,.Programmatic,.Some("program-one"))?
+    assert CallerPolicyCase(.ServiceDefaultNull,program,.Some("null"),true,false,.Programmatic,.Some("program-one"))?
+    assert CallerPolicyCase(.Explicit {allowed:[.Programmatic]},program,.Some(r#"["programmatic"]"#),true,false,.Programmatic,.Some("program-one"))?
+    assert CallerPolicyCase(.Explicit {allowed:[.Direct]},"{}",.Some(r#"["direct"]"#),true)?
+    assert CallerPolicyCase(.Explicit {allowed:[.Direct]},r#"{"caller":{"type":"direct"}}"#,.Some(r#"["direct"]"#),true)?
+    // Rejected missing/null/direct caller, program caller and empty allowlist: no sibling effects.
+    for metadata in ["{}",r#"{"caller":null}"#,r#"{"caller":{"type":"direct"}}"#] {
+        assert CallerPolicyCase(.Explicit {allowed:[.Programmatic]},metadata,.Some(r#"["programmatic"]"#),false)?
+    }
+    assert CallerPolicyCase(.Explicit {allowed:[.Direct]},program,.Some(r#"["direct"]"#),false)?
+    assert CallerPolicyCase(.Explicit {allowed:[]},r#"{"caller":{"type":"direct"}}"#,.Some("[]"),false)?
+    // Admission is checked before parsing malformed local arguments.
+    assert CallerPolicyCase(.Explicit {allowed:[.Programmatic]},"{}",.Some(r#"["programmatic"]"#),false,true)?
+    true
+}
+priv fn CallerPolicyRejectBatch(second:std.json.Value)->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    http.ClientStubCtrl.clear_requests()
+    FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("first","recorded")?,second.clone()])?)
+    let effects:u64=0
+    let run=NewResponseFunctionRun(FunctionRunnerParams(),CallerPolicyTools(.DirectOnly),"batch")?
+    defer FunctionRunnerCloseQuiet(move run)
+    let result=try run.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool {true},|_call:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unexpected")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})
+    assert result is .Err(_) && effects==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    true
+}
+priv fn CallerPolicyMalformedAndOmitted()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    let selected=FunctionRunnerCall("second","unused")?
+    for field in ["type","name","arguments","call_id"] {assert CallerPolicyRejectBatch(CallerPolicyOmit(selected,field)?)?}
+    for metadata in [r#"{"id":[]}"#,r#"{"async":null}"#,r#"{"async":"later"}"#,r#"{"namespace":null}"#,r#"{"namespace":{}}"#,r#"{"namespace":""}"#,r#"{"namespace":"unrelated"}"#,r#"{"caller":[]}"#,r#"{"caller":{}}"#,r#"{"caller":{"type":"program"}}"#,r#"{"caller":{"type":"program","caller_id":null}}"#,r#"{"caller":{"type":"other"}}"#] {
+        let value=CallerPolicyItem(metadata)?
+        assert CallerPolicyRejectBatch(RunnerSet(value,"call_id",.Str{value:"second"})?)?
+    }
+    true
+}
+priv fn CallerPolicyOptionalReplay()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    http.ClientStubCtrl.clear_requests()
+    let selected=CallerPolicyOmit(CallerPolicyOmit(FunctionRunnerCall("first","recorded")?,"id")?,"status")?
+    FunctionRunnerRoute(FunctionRunnerReply([selected.clone()])?)
+    let run=NewResponseFunctionRun(FunctionRunnerParams(),CallerPolicyTools(.DirectOnly),"optional",ResponseFunctionRunLimits {maxSteps:2})?
+    defer FunctionRunnerCloseQuiet(move run)
+    let effects:Vec<str>=[]
+    assert run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool {FunctionRunnerValid(call)},|call:ResponseFunctionInvocation|->Option<str> {effects.push(call.callId.clone());.Some("recorded")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})? is .Boundary
+    FunctionRunnerRoute(FunctionRunnerFinal())
+    assert run.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool {true},|_call:ResponseFunctionInvocation|->Option<str> {effects.push("unexpected");.None},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})? is .Final
+    let items=RunnerArray(SnapshotGet(FunctionRunnerBody(1)?,"input") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    assert (for item in items {if ResponseTypedWireEqual(item,selected){break true}} else {false}) && effects==["first"] && http.ClientStubCtrl.request_count()==2
+    true
+}
+test "PinnedFunctionCallerPolicyExplicitTriStateAndRejectionBeforeArgumentsDirectAndTask" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert CallerPolicyMatrix()?
+        let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_:u64|->Result<bool,ResponseFunctionRunIssue> {try CallerPolicyMatrix()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+test "PinnedFunctionCallerRequiredFieldsAndOptionalMalformedMetadataStopAllSiblingEffects" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert CallerPolicyMalformedAndOmitted()?
+        let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_:u64|->Result<bool,ResponseFunctionRunIssue> {try CallerPolicyMalformedAndOmitted()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+test "PinnedFunctionCallerOptionalRawIdAndStatusPreservedInNextRequest" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert CallerPolicyOptionalReplay()?
+        let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_:u64|->Result<bool,ResponseFunctionRunIssue> {try CallerPolicyOptionalReplay()})
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+
+priv fn CallerPolicyCapturedDeclaration()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    http.ClientStubCtrl.clear_requests()
+    let registrations=CallerPolicyTools(.Explicit {allowed:[.Programmatic]})
+    let run=NewResponseFunctionRun(FunctionRunnerParams(),registrations,"captured",ResponseFunctionRunLimits {maxSteps:2})?
+    defer FunctionRunnerCloseQuiet(move run)
+    let widened=CallerPolicyTools(.Explicit {allowed:[.Direct,.Programmatic]})
+    registrations[0]=widened[0].clone()
+    assert registrations[0].callerPolicy is .Explicit {allowed} && allowed==[ResponseFunctionAllowedCaller.Direct,ResponseFunctionAllowedCaller.Programmatic]
+    let before=run.Checkpoint()
+    assert SnapshotGet(before.tools[0],"allowed_callers")==.Some(RunnerDecode(r#"["programmatic"]"#,65536)?)
+    FunctionRunnerRoute(FunctionRunnerReply([CallerPolicyItem("{}")?])?)
+    let effects:u64=0
+    let result=try run.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool {true},|_call:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("never")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})
+    assert result is .Err(.CallerNotAllowed) && effects==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    assert CallerPolicyWireExpected(FunctionRunnerBody(0)?,.Some(r#"["programmatic"]"#))?
+    let after=run.Checkpoint()
+    assert after.attemptedCallIds.is_empty() && after.returnedCallIds.is_empty()
+    true
+}
+
+priv fn CallerPolicyCheckpointCase(policy:ResponseFunctionCallerPolicy,other:ResponseFunctionCallerPolicy,wire:Option<str>)->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    http.ClientStubCtrl.clear_requests()
+    let limits=ResponseFunctionRunLimits {maxSteps:2}
+    let tools=CallerPolicyTools(policy)
+    let selected=CallerPolicyItem(r#"{"caller":{"type":"program","caller_id":"native-id"}}"#)?
+    FunctionRunnerRoute(FunctionRunnerReply([selected.clone()])?)
+    let first=NewResponseFunctionRun(FunctionRunnerParams(),tools,"resume-policy",limits)?
+    defer FunctionRunnerCloseQuiet(move first)
+    let effects:Vec<str>=[]
+    let progress=first.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool {FunctionRunnerValid(call)},|call:ResponseFunctionInvocation|->Option<str> {effects.push(call.callId.clone());.Some("recorded")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})?
+    assert progress is .Boundary && effects==["native"] && CallerPolicyWireExpected(FunctionRunnerBody(0)?,wire)?
+    let saved=first.Checkpoint()
+    let roundtrip=DecodeResponseFunctionCheckpoint(std.json.encode(saved))?
+    assert ResponseTypedWireEqual(RunnerEncode(roundtrip)?,RunnerEncode(saved)?)
+    assert FunctionRunnerResumeRejectedWith(roundtrip,FunctionRunnerParams(),CallerPolicyTools(other),"resume-policy",limits)
+    assert FunctionRunnerResumeRejectedWith(roundtrip,FunctionRunnerParams(),CallerPolicyTools(.Explicit {allowed:[.Direct,.Programmatic]}),"resume-policy",limits)
+    let resume=ResumeResponseFunctionRun(FunctionRunnerParams(),tools,"resume-policy",roundtrip,limits)?
+    defer FunctionRunnerCloseQuiet(move resume)
+    FunctionRunnerRoute(FunctionRunnerFinal())
+    let result=resume.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool {true},|_call:ResponseFunctionInvocation|->Option<str> {effects.push("unexpected");.None},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})?
+    assert result is .Final && effects==["native"] && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    assert CallerPolicyWireExpected(FunctionRunnerBody(1)?,wire)?
+    let input=RunnerArray(SnapshotGet(FunctionRunnerBody(1)?,"input") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    assert (for item in input {if ResponseTypedWireEqual(item,selected){break true}}else{false})
+    true
+}
+
+priv fn CallerPolicyCompletedImportedHistory()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    http.ClientStubCtrl.clear_requests()
+    let history=RunnerDecode(r#"[{"type":"function_call","name":"record","id":"fc_prior","call_id":"prior","arguments":"{\"text\":\"already happened\"}","caller":{"type":"direct"}},{"type":"function_call_output","call_id":"prior","output":"already happened"}]"#,65536)?
+    let body=RunnerSet(RunnerDecode(FunctionRunnerParams(),65536)?,"input",history)?
+    let run=NewResponseFunctionRun(std.json.encode(body),CallerPolicyTools(.Explicit {allowed:[.Programmatic]}),"historical")?
+    defer FunctionRunnerCloseQuiet(move run)
+    let records:Vec<ResponseFunctionCheckpoint>=[]
+    let effects:u64=0
+    FunctionRunnerRoute(FunctionRunnerFinal())
+    let result=run.Run(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool {true},|_call:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unexpected")},|cp:ResponseFunctionCheckpoint|->bool {records.push(cp.clone());true},||->bool {false})?
+    assert result.phase=="final" && effects==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    assert result.finalResponse.is_some() && ResponseTypedWireEqual(SnapshotGet(FunctionRunnerBody(0)?,"input") ?? .Null,history)
+    assert records.len()>0
+    let first=records[0].clone()
+    assert first.attemptedCallIds.is_empty() && first.returnedCallIds.is_empty() && result.attemptedCallIds.is_empty() && result.returnedCallIds.is_empty()
+    true
+}
+
+priv fn CallerPolicyNativeMetadataAndDuplicateRegistration()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    assert CallerPolicyCase(.DirectOnly,r#"{"caller":null,"async":false,"namespace":"record"}"#,.Some(r#"["direct"]"#),true)?
+    assert CallerPolicyCase(.DirectOnly,r#"{"caller":{"type":"direct"},"async":true}"#,.Some(r#"["direct"]"#),true)?
+    assert CallerPolicyCase(.Explicit {allowed:[.Programmatic]},r#"{"caller":{"type":"program","caller_id":""},"namespace":"record"}"#,.Some(r#"["programmatic"]"#),true,false,.Programmatic,.Some(""))?
+    http.ClientStubCtrl.clear_requests()
+    assert FunctionRunnerRejected(FunctionRunnerParams(),CallerPolicyTools(.Explicit {allowed:[.Direct,.Direct]}))
+    assert http.ClientStubCtrl.request_count()==0
+    true
+}
+test "PinnedFunctionCallerCapturedRegistryCannotBeWidenedByCallerMutation" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert CallerPolicyCapturedDeclaration()?
+        let task=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_:u64|->Result<bool,ResponseFunctionRunIssue>{try CallerPolicyCapturedDeclaration()})
+        assert task.len()==1 && task[0] is .Ok(true)
+    }
+}
+test "PinnedFunctionCallerCheckpointCapturesOmittedNullAndExplicitRegistryAndRejectsPolicyChange" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert CallerPolicyCheckpointCase(.ServiceDefaultOmitted,.ServiceDefaultNull,.None)?
+        assert CallerPolicyCheckpointCase(.ServiceDefaultNull,.ServiceDefaultOmitted,.Some("null"))?
+        assert CallerPolicyCheckpointCase(.Explicit {allowed:[.Programmatic]},.DirectOnly,.Some(r#"["programmatic"]"#))?
+        let results=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_:u64|->Result<bool,ResponseFunctionRunIssue>{
+            try {CallerPolicyCheckpointCase(.ServiceDefaultOmitted,.ServiceDefaultNull,.None)? && CallerPolicyCheckpointCase(.ServiceDefaultNull,.ServiceDefaultOmitted,.Some("null"))? && CallerPolicyCheckpointCase(.Explicit {allowed:[.Programmatic]},.DirectOnly,.Some(r#"["programmatic"]"#))?}
+        })
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+test "PinnedFunctionCallerAlreadyCompletedImportedHistoryIsNotReadmittedOrExecuted" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert CallerPolicyCompletedImportedHistory()?
+        let task=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_:u64|->Result<bool,ResponseFunctionRunIssue>{try CallerPolicyCompletedImportedHistory()})
+        assert task.len()==1 && task[0] is .Ok(true)
+    }
+}
+test "PinnedFunctionCallerNativeMetadataReplayAndDuplicatePolicyPreflight" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert CallerPolicyNativeMetadataAndDuplicateRegistration()?
+        let task=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_:u64|->Result<bool,ResponseFunctionRunIssue>{try CallerPolicyNativeMetadataAndDuplicateRegistration()})
+        assert task.len()==1 && task[0] is .Ok(true)
+    }
+}

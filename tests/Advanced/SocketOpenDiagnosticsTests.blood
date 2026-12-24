@@ -1,0 +1,61 @@
+namespace openai
+
+test "Pinned socket upgrade diagnostic shares all HTTP status classes without exposing native details" {
+    for status in 400u16..600u16 {
+        let error=http.WsConnError.Protocol(.BadUpgrade {status,why:"synthetic private request query"})
+        let failure=ClassifyNativeSocketOpenFailure(error)
+        assert failure==.Status {statusCode:status,kind:ClassifyAPIStatus(status)}
+        assert !"$failure".contains("private")
+    }
+    for status in [0u16,101u16,200u16,301u16,302u16,303u16,307u16,308u16,399u16,600u16] {
+        assert ClassifyNativeSocketOpenFailure(http.WsConnError.Protocol(.BadUpgrade {status,why:"private"}))==.Connection
+    }
+    assert ClassifyNativeSocketOpenFailure(http.WsConnError.Protocol(.BadAcceptKey))==.Connection
+    assert ClassifyNativeSocketOpenFailure(http.WsConnError.Transport(.Timeout {}))==.Timeout
+    assert ClassifyNativeSocketOpenFailure(http.WsConnError.Transport(.Cancelled {}))==.Cancelled
+    assert ClassifyNativeSocketOpenFailure(http.WsConnError.Transport(.Short {}))==.Connection
+    assert ClassifyNativeSocketOpenFailure(http.WsConnError.Protocol(.BadHeader {why:"private"}))==.InvalidRequest
+    let failure=ClassifyNativeSocketOpenFailure(http.WsConnError.Protocol(.BadUrl {url:"wss://fixture.test/?private-secret"}))
+    assert failure==.InvalidConfig && !"$failure".contains("secret")
+}
+
+test "Trusted rejected socket status retains captured error envelope request id and repeated safe response headers" {
+    let headers=http.ClientHeaders.new()
+    headers.append("X-Request-Id","req_fake")?
+    headers.append("Retry-After","2")?
+    headers.append("X-Trace","one")?
+    headers.append("X-Trace","two")?
+    headers.append("Set-Cookie","synthetic secret")?
+    headers.append("Authorization","synthetic secret")?
+    let body=std.bytes.of_str(r#"{"error":{"message":"Unavailable","code":"busy","param":"fake-private"}}"#)
+    let result=DecodeTrustedSocketStatus(503,headers,.Some(body.clone()))?
+    assert result.capturedBody && result.error.statusCode==503 && result.error.kind==.InternalServer
+    assert result.error.requestId==.Some("req_fake") && result.error.message==.Some("Unavailable") && result.error.code==.Some("busy") && result.error.param==.Some("fake-private")
+    assert result.error.responseHeaders.get("Retry-After")==.Some("2")
+    assert result.error.responseHeaders.get_all("X-Trace")==["one","two"]
+    assert result.error.responseHeaders.get("Set-Cookie").is_none() && result.error.responseHeaders.get("Authorization").is_none()
+    let .Json {value}=result.error.body else {assert false;return}
+    assert value.encode()==std.json.decode<std.json.Value>(std.text.from_utf8_slice(body)?)?.encode()
+    assert "$result"=="Socket upgrade rejected (HTTP 503)"
+    let omitted=DecodeTrustedSocketStatus(503,headers,.Some(body.clone()),8)?
+    assert !omitted.capturedBody && omitted.error.body is .Empty && omitted.error.requestId==.Some("req_fake")
+    let missing=DecodeTrustedSocketStatus(502,headers,.None)?
+    assert !missing.capturedBody && missing.error.kind==.InternalServer && missing.error.body is .Empty
+    let plain=DecodeTrustedSocketStatus(418,headers,.Some(std.bytes.of_str("private diagnostic")))?
+    assert plain.capturedBody && plain.error.kind==.Other
+    let .Bytes {data}=plain.error.body else {assert false;return}
+    assert data==std.bytes.of_str("private diagnostic")
+}
+
+test "Socket plans redact credentials and reject alternate protected names while preserving safe extensions" {
+    let cfg=SdkConfig {apiKey:"synthetic-private-key",baseUrl:"https://fixture.test/v1"}
+    let plan=BuildSocketHandshake(cfg,.Responses,[QueryParam {name:"token",value:"private-query"}])?
+    assert "$plan"=="SocketHandshake([redacted])"
+    for name in ["api_key","x_Api_Key","OpenAI_API_KEY","openai_admin_key","sec_websocket_key","proxy_authorization","Proxy_Connection","x_forwarded_host","content_length","transfer_encoding","set_cookie","x_method_override","x_original_url","x_rewrite_url"] {
+        let attempted=try BuildSocketAdapterUpgrade("wss://fixture.test/ws",[("Authorization","Bearer fixture"),(name.clone(),"fake")])
+        assert attempted is .Err(.InvalidUpgrade)
+    }
+    let adapted=BuildSocketAdapterUpgrade("wss://fixture.test/ws",[("api-key","fixture"),("X_Safe_Extension","one")])?
+    assert adapted.Headers().contains(("X_Safe_Extension","one"))
+    assert "$adapted"=="SocketAdapterUpgrade([redacted])"
+}

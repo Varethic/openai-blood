@@ -4,6 +4,22 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.23.0] - 2026-12-24
+
+### Added
+- Explicit foreground pure-handler Responses function caller-policy admission: omitted/null/explicit caller registry, direct/programmatic call metadata, captured declaration, checked before argument parsing and any sibling effects; policy included in durable checkpoint binding, completed imported history and exact raw replay preserved. Seven focused native cases; no stream/eager/hosted or automatic external effects.
+- Bounded caller-fed Responses WebSocket accumulator with exact sparse decimal numeric positions (two 2,048-position source grids), detached snapshots, reset, raw terminal missing/null/list, basic message/text/logprobs/annotations/function/custom/MCP argument projection and retired-identity guard. Nine focused native cases. Not a full WebSocket session, multiplexed lane, overflow or rich progress implementation.
+- Explicit bounded buffered response compatibility decode: exact eight bool forms, user-selected native model and explicit non-JSON text alternative, UTF-8/BOM and UTF-16 BOM both orders, 1 MiB Unicode and exact wide/decimal numbers, per-reader integer limit and strict malformed/duplicate rejection. Four native cases; no Python decoder monkeypatch/reflection.
+- Three exact publicly pinned synthetic Bedrock SigV4 vectors (shared/static/session), payload and canonical request hashes plus exact authorization/date/token; validated explicit buffered Content-Length may be signed only when accurate and unambiguous. Reject protected aliases, duplicate/incorrect framing and unsafe transfer encoding. No ambient AWS credentials, live signing, or production crypto claim.
+- Optional redacted native WSS initial upgrade classification sharing HTTP status kinds, explicit trusted captured rejection status/header/bounded decoded-body helper. Native runtime exposes rejected HTTP status but not its response headers/body. Preserve legacy coarse API and public WSS origin/no redirect rules, protect underscore/hyphen credential aliases and redact plan display. Actual synthetic localhost rejection cases added.
+- Explicit X509 Host authority assertion, matching configured official host case/default port only; all six pinned mismatch inputs rejected before exchange/API. No raw caller Host override, arbitrary hook, custom origin, or real client mTLS. Explicit caller-selected UTF-8/Latin-1 native text decode retains exact bytes/encoding/metadata with bounded send and read; actual pinned X509 /text mock direct/task.
+- Review 226 additional pinned declarations (116 X509, 88 Bedrock/Vertex/WS upgrade, 22 buffered response) and deepen existing accumulator/function runner evidence. No missing example app or Python runtime identity silently credited.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 native Linux: **9,062/9,062 fresh SDK** tests, 82/82 fresh independent public consumers; all 6/6 actual synthetic localhost HTTPS/WSS tests, exactly 16 application requests (13 rejections, three success flows), invalid peers never dispatched HTTP; zero cached/failed/skipped/refused. Check/lint exit 0 (190 advice only). Four official locked dependency hashes unchanged. Deterministic three pinned signer vectors reproduced; canonical audit/mutation units pass.
+- 287 prior compiler runtime fingerprints unchanged, three newly exercised native error enums captured (290 symbols, 78 groups). 429 REST names, 30 helpers, and 1,252 indexed types retained. No full native Windows or production TLS claim.
+- SDK-facing whole-definition verified evidence floor **4,086/6,060 = 67.425743%** (6 strict, 4,080 alternate; 669 partial, 345 missing, 120 reviewed unverified, 840 not reviewed). Generated resource test-definition stratum remains 3,793/3,793 native alternate; this is not total functionality. Entire inventory 4,086/6,404 = 63.803873%, 5,364/6,422 reviewed; eighteen justified N/A unchanged. 61 separate source-only cases, not added to the denominator.
+
 ## [0.22.0] - 2026-12-24
 
 ### Added

@@ -69,3 +69,40 @@ test "LoopbackNativeWssRejectsWrongHostnameBeforeUpgrade" {
         }
     }
 }
+
+test "LoopbackNativeWssDetailedExactRejectedStatusesAndNoRedirect" {
+    provide {std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,std.sys.Random.Live,std.sys.TlsRoots.Test,LoopbackFixtureLookup} {
+        std.sys.TlsRoots.Test.set_pem(std.bytes.of_str(LoopbackFixtureRoot()))
+        for status in [400u16,401u16,403u16,404u16,409u16,418u16,422u16,429u16,500u16,502u16,504u16] {
+            let plan=BuildSocketHandshake(LoopbackConfig(),.Responses,[QueryParam {name:"probe",value:"$status"}])?
+            assert try {
+                let conn=ConnectSocketPlanDetailed(plan,http.WsDialConfig {allow_private_ips:true,connect_timeout_ms:3000})?
+                http.WsConn.abort(move conn);false
+            } catch {
+                SocketOpenFailure.Status {statusCode,kind}=>statusCode==status && kind==ClassifyAPIStatus(status),
+                other=>fail other,
+            }
+        }
+        let redirect=BuildSocketHandshake(LoopbackConfig(),.Responses,[QueryParam {name:"probe",value:"302"}])?
+        assert try {
+            let conn=ConnectSocketPlanDetailed(redirect,http.WsDialConfig {allow_private_ips:true,connect_timeout_ms:3000})?
+            http.WsConn.abort(move conn);false
+        } catch {SocketOpenFailure.Connection=>true,other=>fail other}
+    }
+}
+
+test "LoopbackNativeWssDetailedMalformedHandshakeAndWrongHostnameRedacted" {
+    provide {std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,std.sys.Random.Live,std.sys.TlsRoots.Test,LoopbackFixtureLookup} {
+        std.sys.TlsRoots.Test.set_pem(std.bytes.of_str(LoopbackFixtureRoot()))
+        let malformed=BuildSocketHandshake(LoopbackConfig(),.Responses,[QueryParam {name:"probe",value:"malformed"}])?
+        assert try {
+            let conn=ConnectSocketPlanDetailed(malformed,http.WsDialConfig {allow_private_ips:true,connect_timeout_ms:3000})?
+            http.WsConn.abort(move conn);false
+        } catch {SocketOpenFailure.Connection=>true,other=>fail other}
+        let wrong=BuildSocketHandshake(LoopbackConfig("wrong.fixture.test"),.Responses,[QueryParam {name:"probe",value:"private-query"}])?
+        assert try {
+            let conn=ConnectSocketPlanDetailed(wrong,http.WsDialConfig {allow_private_ips:true,connect_timeout_ms:3000})?
+            http.WsConn.abort(move conn);false
+        } catch {SocketOpenFailure.TlsVerification=>true,other=>fail other}
+    }
+}
