@@ -1,5 +1,8 @@
 namespace openai
 
+@derive(std.Eq,Copy)
+pub enum RetryHintMode { Safe, Pinned }
+
 /// Used only with SendWithRetry, SendRawWithRetry or OpenWithRetry. Ordinary sends never opt in.
 @derive(Copy)
 pub struct OpenAIRetryPolicy {
@@ -10,6 +13,7 @@ pub struct OpenAIRetryPolicy {
     pub maxElapsedMs: u64 = 120_000
     pub jitter: bool = true
     pub jitterSeed: Option<u64> = .None
+    pub hintMode: RetryHintMode = .Safe
     /// Replaying POST/PATCH also requires an explicit nonempty Idempotency-Key in the request.
     pub retryNonIdempotent: bool = false
 }
@@ -71,6 +75,7 @@ priv fn RetryNumericHint(raw: str, multiplier: f64, max: u64) -> RetryHint {
 }
 
 priv fn StatusRetryHint(headers: http.ClientHeaders, policy: OpenAIRetryPolicy) -> RetryHint needs { std.sys.Clock } {
+    if policy.hintMode==.Pinned {return PinnedStatusRetryHint(headers.get("retry-after-ms"),headers.get("retry-after"),policy.maxServerDelayMs).hint}
     if headers.get("retry-after-ms") is .Some(raw) {
         let hint = RetryNumericHint(raw, 1.0, policy.maxServerDelayMs)
         if !(hint is .Absent) { return hint }

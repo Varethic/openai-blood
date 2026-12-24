@@ -1,0 +1,110 @@
+namespace openai
+
+priv fn CompatibleFixtureConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+priv fn CompatibleFixtureParams() -> ResponseCreateParams {ResponseCreateParams {model:.Some("gpt-4o-mini"),input:.Some(.Str {value:"Say hello"})}}
+
+priv fn CompatibleNullableCase(index:u64) -> bool needs {http.Client,http.ClientStubCtrl} fails {SdkError} {
+    let content=["[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"hello\"},{\"type\":\"output_text\",\"annotations\":[],\"text\":null},{\"type\":\"output_text\",\"annotations\":[],\"text\":\" world\"}]",
+        "[{\"type\":\"output_text\",\"annotations\":[],\"text\":null},{\"type\":\"output_text\",\"annotations\":[],\"text\":null}]",
+        "[{\"type\":\"output_text\",\"annotations\":[]},{\"type\":\"output_text\",\"annotations\":[],\"text\":\"hello\"}]",
+        "[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"hello\"},{\"type\":\"output_text\",\"annotations\":[],\"text\":\" world\"}]",
+        "[{\"type\":\"output_text\",\"annotations\":[],\"text\":\"\"}]","[]"]
+    let expected=["hello world","","hello","hello world","",""]
+    let body="{\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":${content[index]}}]}"
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on_post("/v1/responses",200,body)
+    let response=CreateCompatibleResponse(CompatibleFixtureConfig(),CompatibleFixtureParams())?
+    let before=std.json.encode(response.raw)
+    let wanted=std.json.decode<std.json.Value>(body) ?? fail SdkError.InvalidResponse
+    assert std.json.encode(SnapshotRequire(response.raw,"output")?)==std.json.encode(SnapshotRequire(wanted,"output")?)
+    assert response.GetOutputText()?==expected[index]
+    assert std.json.encode(response.raw)==before
+    assert http.ClientStubCtrl.open_body_count()==0
+    true
+}
+
+test "ResponseCompatibilityNullableTextAllSixCasesDirectAndTasks" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        for i in 0..6u64 {assert CompatibleNullableCase(i)?}
+        let results=std.tasks.for_n_bounded<bool>(6,1,|i:u64|->bool {
+            let value=try CompatibleNullableCase(i)
+            value is .Ok(true)
+        })
+        assert results==[true,true,true,true,true,true]
+        assert http.ClientStubCtrl.request_count()==12 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+@derive(std.Json,Copy)
+priv struct CompatibleFixtureFormat {pub value:u64}
+
+priv fn CompatibleNullContentCase() -> bool needs {http.Client,http.ClientStubCtrl} fails {SdkError} {
+    let body=r#"{"id":"resp_test","object":"response","created_at":1,"model":"test-model","status":"completed","parallel_tool_calls":false,"tool_choice":"auto","tools":[],"output":[{"id":"msg_test","type":"message","role":"assistant","status":"completed","content":null}]}"#
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on_post("/v1/responses",200,body)
+    let response=CreateCompatibleResponse(CompatibleFixtureConfig(),ResponseCreateParams {model:.Some("test-model"),input:.Some(.Str {value:"test"})})?
+    assert response.GetOutputText()?=="" && response.ParseAs<CompatibleFixtureFormat>()?.parsedText.is_empty()
+    let raw=SnapshotArray(SnapshotRequire(response.raw,"output")?)?[0]
+    assert SnapshotRequire(raw,"content")? is .Null
+    let item=SnapshotArray(SnapshotRequire(response.projected,"output")?)?[0]
+    assert SnapshotRequire(item,"type")?.as_str()==.Some("message") && SnapshotRequire(item,"id")?.as_str()==.Some("msg_test")
+    assert SnapshotRequire(item,"role")?.as_str()==.Some("assistant") && SnapshotRequire(item,"status")?.as_str()==.Some("completed")
+    assert SnapshotRequire(item,"content")?.is_array() && SnapshotRequire(item,"content")?.len()==0
+    true
+}
+
+test "ResponseCompatibilityStandaloneNullOutputAndMessageContent" {
+    let output=DecodeCompatibleResponse(r#"{"output":null}"#)?
+    assert output.raw.get("output")? is .Null
+    assert output.projected.get("output")?.is_array() && output.projected.get("output")?.len()==0
+    assert output.ParseAs<CompatibleFixtureFormat>()?.parsedText.is_empty()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert CompatibleNullContentCase()?
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try CompatibleNullContentCase()) is .Ok(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+    assert (try DecodeCompatibleResponse(r#"{"object":"list","output":[]}"#)) is .Err(SdkError.InvalidResponse)
+    assert (try DecodeCompatibleResponse(r#"{"output":42}"#)) is .Err(SdkError.InvalidResponse)
+    // Strict entry points keep their existing admission contract.
+    assert (try DecodeResponse(r#"{"output":null}"#)) is .Err(SdkError.InvalidResponse)
+}
+
+priv fn CompatibleSseRoute(body:str,beta:bool=false) -> http.StubRoute {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream") ?? ()
+    http.StubRoute.ok(.Post,.Target {target:if beta {"/v1/responses?beta=true"} else {"/v1/responses"}},200,move headers,std.bytes.of_str(body))
+}
+
+priv fn CompatibleNullStreamCase() -> bool needs {http.Client,http.ClientStubCtrl} fails {SdkError} {
+    let body="data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_test\",\"status\":\"in_progress\"}}\n\ndata: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_test\",\"status\":\"completed\",\"model\":\"test-model\",\"output\":[{\"id\":\"msg_test\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":null}]}}\n\n"
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.add_route(CompatibleSseRoute(body))
+    let count:u64=0
+    let response=CollectCompatibleResponseSnapshot(CompatibleFixtureConfig(),r#"{"model":"test-model","input":"test","stream":true}"#,|event:ResponseStreamEvent,_state:ResponseSnapshotState|->bool {
+        count+=1
+        if event.kind is .Completed {
+            let raw=try {SnapshotRequire(SnapshotArray(SnapshotRequire(SnapshotRequire(event.payload,"response")?,"output")?)?[0],"content")?}
+            assert raw is .Ok(std.json.Value.Null)
+        }
+        true
+    })?
+    assert count==2 && response.result is .Completed
+    let final=response.snapshot.GetCurrentResponse()?
+    let parsed=DecodeCompatibleResponse(std.json.encode(final))?
+    assert parsed.GetOutputText()?=="" && parsed.ParseAs<CompatibleFixtureFormat>()?.parsedText.is_empty()
+    let message=SnapshotArray(SnapshotRequire(final,"output")?)?[0]
+    assert SnapshotRequire(message,"id")?.as_str()==.Some("msg_test") && SnapshotRequire(message,"type")?.as_str()==.Some("message")
+    assert SnapshotRequire(message,"role")?.as_str()==.Some("assistant") && SnapshotRequire(message,"status")?.as_str()==.Some("completed")
+    assert SnapshotRequire(message,"content")?.is_array() && SnapshotRequire(message,"content")?.len()==0
+    assert http.ClientStubCtrl.open_body_count()==0
+    true
+}
+
+test "ResponseCompatibilityNullContentStreamingDirectAndTasks" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_chunk_size(1)),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert CompatibleNullStreamCase()?
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try CompatibleNullStreamCase()) is .Ok(true)})
+        assert results==[true] && http.ClientStubCtrl.request_count()==2
+    }
+}

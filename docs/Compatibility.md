@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 7,272/7,272 native SDK tests (all fresh, exact-name discovery/execution shards), 23/23 independent consumer tests, and type checking passed. Lint exited 0 with 159 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 7,397/7,397 native SDK tests (all fresh, exact-name discovery/execution shards), 34/34 independent consumer tests, and type checking passed. Lint exited 0 with 159 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -180,3 +180,27 @@ Windows after applying a reviewed Common source overlay to the previously
 verified SDK workspace, not a full v0.16 Windows gate. No live service,
 real credentials, native TLS/WSS assurance or interpreter-specific Python
 behavior equivalence is established.
+
+
+### v0.17.0 behavioral audit and synthetic local real transport
+
+The refreshed compiler-symbol baseline includes 247 actual resolved names
+across 48 review groups; all earlier 230 signatures and definition hashes are
+identical to the v0.16.0 baseline. Review pinned retry-hint parsing, scoped
+X.509 issuer refresh/cancellation/admin behavior, original error body
+projection, nullable response and media lifecycle helpers, exact vector
+compatibility, webhook raw verified envelopes, and explicit in-memory billing
+scope/probe synchronization on future updates. No dependency lock change.
+
+The separate [synthetic local TLS/WSS verifier](LocalTransportVerification.md)
+freshly executed all four expected native tests (exactly three valid local
+application requests). It uses one-time ephemeral local certificates and a
+fixture-only explicitly private-IP transport; production security remains
+unaudited and live/mTLS/full Windows native SDK coverage is not verified.
+Three new Response compatibility fixtures passed natively on the isolated
+portable Windows 0.0.21 toolchain. Re-run the exact native sharding gate,
+independent public consumer, local transport verifier if the pinned runtime
+can safely support it, and [behavior audit](BehaviorParity.md). The whole
+upstream test declaration denominator is 6,422; complete verified evidence is
+86/6,404 applicable/unknown definitions (1.342911%), **not** a claimed SDK
+implementation parity percentage.

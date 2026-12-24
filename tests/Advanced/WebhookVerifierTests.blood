@@ -1,0 +1,294 @@
+namespace openai
+
+// Independent signatures are computed from the public pinned synthetic test constants.
+priv fn WebhookParityPayload() -> str { r#"{"synthetic": "café"}"# }
+priv fn WebhookParityRawSecret() -> str { "synthetic-webhook-secret" }
+priv fn WebhookParityPrefixedSecret() -> str { "whsec_c3ludGhldGljLXdlYmhvb2stc2VjcmV0" }
+priv fn WebhookParityHeaders(timestamp: str, signature: str, id: str = "evt_synthetic") -> http.ClientHeaders fails { http.InvalidHeader } {
+    let headers=http.ClientHeaders.new()
+    headers.append("WEBHOOK-SIGNATURE",signature)?
+    headers.append("Webhook-Timestamp",timestamp)?
+    headers.append("webhook-ID",id)?
+    headers
+}
+
+test "Webhook parity raw and prefixed secret encodings text bytes and all signature header forms" {
+    let verifier=WebhookVerifier.New()
+    let payload=WebhookParityPayload()
+    let bytes=std.bytes.of_str(payload)
+    for secret in [WebhookParityRawSecret(),WebhookParityPrefixedSecret()] {
+        for form in ["v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=","qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=","v1,invalid\tqzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA= v1,also-invalid"] {
+            let headers=WebhookParityHeaders("1750000000",form)?
+            assert verifier.MatchesAt(payload,headers,1750000000i64,.Some(secret.clone()))?
+            assert verifier.MatchesBytesAt(bytes.view_of(),headers,1750000000i64,.Some(secret.clone()))?
+            verifier.VerifyAt(payload,headers,1750000000i64,.Some(secret.clone()))?
+            verifier.VerifyBytesAt(bytes.view_of(),headers,1750000000i64,.Some(secret.clone()))?
+        }
+    }
+}
+
+test "Webhook parity exact positive negative and zero tolerance replay boundaries" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityRawSecret()))
+    let cases:Vec<(str,str,i64,Option<WebhookVerifyFailure>)>=[
+        ("1750000000","v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=",0i64,.None),
+        ("1749999700","v1,VYeVq1UCt8dld+DYgZEsld1jArI2CmlZ5up3vBYWaRQ=",300i64,.None),
+        ("1750000300","v1,1wEQIwV113Dxi1lZcDUm7m6DYsmyUh9+yaVntHmSERA=",300i64,.None),
+        ("1749999699","v1,86agVpy4fHsFnfCdVlEsz0Ull8EVFWxEyz95JXPf3dU=",300i64,.Some(.TimestampTooOld)),
+        ("1750000301","v1,nZ48S3TV+MBqIdLGskkz9KRaLWvX4F1yoWlSMZDPaWs=",300i64,.Some(.TimestampTooNew)),
+        ("1749999999","v1,d8fpWPaNMThgEoy2kbC15v3AB96A5ktry4Qhx8qUUrA=",0i64,.Some(.TimestampTooOld)),
+        ("1750000001","v1,UZH8gyYB3BLkQR5FkWkgnmDpkGu6i/3LdfWDH2FtfX4=",0i64,.Some(.TimestampTooNew)),
+        ("1750000000","v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=",-1i64,.Some(.TimestampTooOld)),
+    ]
+    for (timestamp,signature,tolerance,expected) in cases {
+        let headers=WebhookParityHeaders(timestamp,signature)?
+        let actual:Option<WebhookVerifyFailure>=try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64,.None,tolerance)?;.None} catch {e=>.Some(e)}
+        assert actual==expected
+    }
+    assert try {WebhookVerifierWindow(9223372036854775807i64,-9223372036854775807i64-1,9223372036854775807i64)?;false} catch {WebhookVerifyFailure.TimestampTooOld=>true,other=>fail other}
+    assert try {WebhookVerifierWindow(-9223372036854775807i64-1,9223372036854775807i64,9223372036854775807i64)?;false} catch {WebhookVerifyFailure.TimestampTooNew=>true,other=>fail other}
+}
+
+test "Webhook parity signs original timestamp text after bounded decimal parsing" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityPrefixedSecret()))
+    let cases:Vec<(str,str)>=[
+        ("01750000000","v1,6SGbGlZOGOBZqFzfGnK5UMEaF25XrA60fhHHtvzZr7w="),
+        ("+1750000000","v1,P2o/B8z99SgBgZp/sKkl+lbuYfOgrC8eaasKs3GISFI="),
+        (" 1750000000 ","v1,P1NDtKcQ3Es8CUC6Z7qnyuaoEhqjafIAvB2XdxiqAjY="),
+    ]
+    for (timestamp,signature) in cases {
+        verifier.VerifyAt(WebhookParityPayload(),WebhookParityHeaders(timestamp,signature)?,1750000000i64)?
+        assert try {verifier.VerifyAt(WebhookParityPayload(),WebhookParityHeaders("1750000000",signature)?,1750000000i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+    }
+}
+
+test "Webhook parity invalid timestamps including present empty header fail distinctly" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityRawSecret()))
+    for ts in ["","not-a-timestamp","1.5","9223372036854775808","-9223372036854775809"] {
+        assert try {verifier.VerifyAt(WebhookParityPayload(),WebhookParityHeaders(ts,"v1,invalid")?,1750000000i64)?;false} catch {WebhookVerifyFailure.InvalidTimestamp=>true,other=>fail other}
+    }
+}
+
+test "Webhook parity required header extraction order and missing explicit secret" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityRawSecret()))
+    let headers=http.ClientHeaders.new()
+    assert try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64)?;false} catch {WebhookVerifyFailure.MissingSignatureHeader=>true,other=>fail other}
+    headers.append("WEBHOOK-SIGNATURE","invalid")?
+    assert try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64)?;false} catch {WebhookVerifyFailure.MissingTimestampHeader=>true,other=>fail other}
+    headers.append("webhook-timestamp","1750000000")?
+    assert try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64)?;false} catch {WebhookVerifyFailure.MissingIdHeader=>true,other=>fail other}
+    assert try {WebhookVerifier.New().VerifyAt(WebhookParityPayload(),headers,1750000000i64)?;false} catch {WebhookVerifyFailure.MissingSecret=>true,other=>fail other}
+}
+
+test "Webhook parity explicit empty override rejects despite valid configured default" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityPrefixedSecret()))
+    let headers=WebhookParityHeaders("1750000000","v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=")?
+    verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64)?
+    assert !"$verifier".contains(WebhookParityPrefixedSecret())
+    for secret in ["","whsec_","whsec_!!!"] {
+        assert try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64,.Some(secret.clone()))?;false} catch {WebhookVerifyFailure.EmptySigningKey=>true,other=>fail other}
+    }
+    assert try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64,.Some("whsec_a"))?;false} catch {WebhookVerifyFailure.MalformedSigningKey=>true,other=>fail other}
+}
+
+test "Webhook parity boolean mismatch empty and multiple invalid signatures with typed verify failure" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityRawSecret()))
+    for header in ["","v1,invalid","invalid v1,also-invalid"] {
+        let headers=WebhookParityHeaders("1750000000",header)?
+        assert !verifier.MatchesAt(WebhookParityPayload(),headers,1750000000i64)?
+        assert try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+    }
+    let headers=WebhookParityHeaders("1750000000","v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=")?
+    assert try {verifier.VerifyAt(WebhookParityPayload(),headers,1750000000i64,.Some("wrong-fixture-secret"))?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+}
+
+test "Webhook parity raw invalid UTF8 and ordered nonASCII comparison fail without decoding" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityRawSecret()))
+    let headers=WebhookParityHeaders("1750000000","v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=")?
+    let malformed:Vec<Vec<u8>>=[[255u8],[195u8]]
+    for bytes in malformed {
+        assert try {verifier.VerifyBytesAt(bytes.view_of(),headers,1750000000i64)?;false} catch {WebhookVerifyFailure.InvalidPayload=>true,other=>fail other}
+    }
+    assert try {verifier.VerifyAt(WebhookParityPayload(),WebhookParityHeaders("1750000000","v1,é")?,1750000000i64)?;false} catch {WebhookVerifyFailure.NonAsciiSignature=>true,other=>fail other}
+    verifier.VerifyAt(WebhookParityPayload(),WebhookParityHeaders("1750000000","v1,invalid v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA= v1,é")?,1750000000i64)?
+    assert try {verifier.VerifyAt(WebhookParityPayload(),WebhookParityHeaders("1750000000","v1,é v1,qzuLCtHIXTcfJr8yxIcKC07cOqyNSgdmZRut6AFa+RA=")?,1750000000i64)?;false} catch {WebhookVerifyFailure.NonAsciiSignature=>true,other=>fail other}
+}
+
+test "Webhook parity four MiB Unicode source body verifies text and original bytes" {
+    let verifier=WebhookVerifier.New(.Some(WebhookParityRawSecret()))
+    let built=std.bytes.Bytes.new()
+    built.push_byte(97u8)
+    for _ in 0..2097152u64 {built.push_str("é")}
+    assert built.len()==4194305
+    let headers=WebhookParityHeaders("1750000000","v1,3awkM3DBMvfmxUiwoRR7wzagA2MosRvYjtm3tp+FcUc=")?
+    verifier.VerifyBytesAt(built.view_of(),headers,1750000000i64)?
+    verifier.VerifyAt(built.to_str()?,headers,1750000000i64)?
+}
+
+test "Webhook parity standard signed event unwraps with explicit and default secrets" {
+    let payload=r#"{"id": "evt_685c059ae3a481909bdc86819b066fb6", "object": "event", "created_at": 1750861210, "type": "response.completed", "data": {"id": "resp_123"}}"#
+    let headers=WebhookParityHeaders("1750861210","v1,gUAg4R2hWouRZqRQG4uJypNS8YK885G838+EHb4nKBY=","wh_685c059ae39c8190af8c71ed1022a24d")?
+    let plain=WebhookVerifier.New()
+    let explicit=plain.UnwrapAt(payload,headers,1750861210i64,.Some("whsec_RdvaYFYUXuIFuEbvZHwMfYFhUf7aMYjYcmM24+Aj40c="))?
+    let configured=WebhookVerifier.New(.Some("whsec_RdvaYFYUXuIFuEbvZHwMfYFhUf7aMYjYcmM24+Aj40c="))
+    let defaulted=configured.UnwrapBytesAt(std.bytes.of_str(payload).view_of(),headers,1750861210i64)?
+    assert explicit.id=="evt_685c059ae3a481909bdc86819b066fb6" && explicit.createdAt==1750861210i64
+    assert defaulted.id==explicit.id && defaulted.createdAt==explicit.createdAt
+    plain.VerifyAt(payload,headers,1750861210i64,.Some("whsec_RdvaYFYUXuIFuEbvZHwMfYFhUf7aMYjYcmM24+Aj40c="))?
+    plain.VerifyBytesAt(std.bytes.of_str(payload).view_of(),headers,1750861210i64,.Some("whsec_RdvaYFYUXuIFuEbvZHwMfYFhUf7aMYjYcmM24+Aj40c="))?
+    assert try {let _=plain.UnwrapAt(payload,headers,1750861210i64)?;false} catch {WebhookVerifyFailure.MissingSecret=>true,other=>fail other}
+    assert try {plain.VerifyAt(payload,headers,1750861210i64,.None)?;false} catch {WebhookVerifyFailure.MissingSecret=>true,other=>fail other}
+    assert try {plain.VerifyAt(payload,headers,1750861210i64,.Some("invalid_secret"))?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+    configured.VerifyAt(payload,headers,1750861330i64,.None,300)?
+    assert try {configured.VerifyAt(payload,WebhookParityHeaders("1750860810","v1,dummy_signature","wh_685c059ae39c8190af8c71ed1022a24d")?,1750861210i64)?;false} catch {WebhookVerifyFailure.TimestampTooOld=>true,other=>fail other}
+    assert try {configured.VerifyAt(payload,WebhookParityHeaders("1750861610","v1,dummy_signature","wh_685c059ae39c8190af8c71ed1022a24d")?,1750861210i64)?;false} catch {WebhookVerifyFailure.TimestampTooNew=>true,other=>fail other}
+    assert try {configured.VerifyAt(payload,WebhookParityHeaders("1750860810","v1,dummy_signature","wh_685c059ae39c8190af8c71ed1022a24d")?,1750861210i64,.None,600)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+    assert try {configured.VerifyAt(payload,WebhookParityHeaders("1750861210","v1,dummy_signature","wh_685c059ae39c8190af8c71ed1022a24d")?,1750861210i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+    configured.VerifyAt(payload,WebhookParityHeaders("1750861210","v1,invalid_signature v1,gUAg4R2hWouRZqRQG4uJypNS8YK885G838+EHb4nKBY=","wh_685c059ae39c8190af8c71ed1022a24d")?,1750861210i64)?
+    assert try {configured.VerifyAt(payload,WebhookParityHeaders("1750861210","v1,invalid_signature1 v1,invalid_signature2","wh_685c059ae39c8190af8c71ed1022a24d")?,1750861210i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+}
+
+test "Webhook parity authenticated safety event type and tampered payload cases" {
+    let verifier=WebhookVerifier.New(.Some("whsec_RdvaYFYUXuIFuEbvZHwMfYFhUf7aMYjYcmM24+Aj40c="))
+    {
+        let payload=r#"{"id": "evt_safety_test", "object": "event", "created_at": 1750861210, "type": "safety.warning_issued", "data": {"id": "case_test"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,GbvhVy6ubDDJvWkbi7yVwXsGOf69w8XK6+p+Elfq0tk=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .SafetyWarningIssued {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="safety.warning_issued" && value.data.id=="case_test"
+        assert envelope.raw==std.json.Value.parse(payload)?
+        assert try {let _=verifier.UnwrapTypedAt(r#"{"id": "evt_safety_test", "object": "event", "created_at": 1750861210, "type": "safety.warning_issued", "data": {"id": "case_tampered"}}"#,headers,1750861210i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+        assert try {let _=verifier.UnwrapTypedAt(r#"{"#,headers,1750861210i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+        assert try {let _=verifier.UnwrapTypedAt(payload,headers,1750861210i64,.Some("wrong_safety_webhook_secret"))?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+    }
+    {
+        let payload=r#"{"id": "evt_safety_test", "object": "event", "created_at": 1750861210, "type": "safety.deactivation_issued", "data": {"id": "case_test"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,3i/8rFc+d/BQv422y8uyTNPjd/MPgeGmwyS4grqpe1M=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .SafetyDeactivationIssued {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="safety.deactivation_issued" && value.data.id=="case_test"
+        assert envelope.raw==std.json.Value.parse(payload)?
+        assert try {let _=verifier.UnwrapTypedAt(r#"{"id": "evt_safety_test", "object": "event", "created_at": 1750861210, "type": "safety.deactivation_issued", "data": {"id": "case_tampered"}}"#,headers,1750861210i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+        assert try {let _=verifier.UnwrapTypedAt(r#"{"#,headers,1750861210i64)?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+        assert try {let _=verifier.UnwrapTypedAt(payload,headers,1750861210i64,.Some("wrong_safety_webhook_secret"))?;false} catch {WebhookVerifyFailure.SignatureMismatch=>true,other=>fail other}
+    }
+}
+
+test "Webhook parity authenticated Agent environment lifecycle event variants" {
+    let verifier=WebhookVerifier.New(.Some("whsec_RdvaYFYUXuIFuEbvZHwMfYFhUf7aMYjYcmM24+Aj40c="))
+    {
+        let payload=r#"{"id": "evt_agent_environment_test", "object": "event", "created_at": 1750861210, "type": "agent.environment.suspended", "data": {"id": "ccarenv_test"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,72nP9PStaGk27tl/OiNvlsxuH6NZOctV2OlJj7SA2Co=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .AgentEnvironmentSuspended {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="agent.environment.suspended" && value.data.id=="ccarenv_test"
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_agent_environment_test", "object": "event", "created_at": 1750861210, "type": "agent.environment.expired", "data": {"id": "ccarenv_test"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,f9TOhymCAZRpaebUeN1qNKttOOmRxwKgoZYa8MHbyXQ=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .AgentEnvironmentExpired {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="agent.environment.expired" && value.data.id=="ccarenv_test"
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+}
+
+test "Webhook parity every SIP event media-security omitted known and future cases" {
+    let verifier=WebhookVerifier.New(.Some("whsec_RdvaYFYUXuIFuEbvZHwMfYFhUf7aMYjYcmM24+Aj40c="))
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.call.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}]}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,DZ3Q1+ng5/BunrYsJF6ccv4nUuooN46DxWA+3u0rAFo=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.call.incoming" && value.data.sipMediaSecurity==.None
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.call.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "sip_media_security": "rtp"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,gXMjabyAPWYVqOrLPhB/x5FptUE7nf1gUNUlnCiE6UQ=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.call.incoming" && value.data.sipMediaSecurity==.Some("rtp")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.call.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "sip_media_security": "srtp"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,fUrdf2dsp7hnaHaySUn7GV1svXzj8odR753VskLDCDg=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.call.incoming" && value.data.sipMediaSecurity==.Some("srtp")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.call.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "sip_media_security": "future_media_security"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,Ty0q9qdqDZYkbflQSVolDTVmhbk6pFLorMr9EfqLLt4=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.call.incoming" && value.data.sipMediaSecurity==.Some("future_media_security")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.transport.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "type": "sip"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,IH6ywPRrPcpR2M94Wdk2fbwsGjIYcCeNBtXwQXcLT9s=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveTransportIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.transport.incoming" && value.data.sipMediaSecurity==.None
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.transport.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "type": "sip", "sip_media_security": "rtp"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,JIfC3tcDkYz2AGbr574v+RcXYlf9jV/3MvnJbcP/zuU=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveTransportIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.transport.incoming" && value.data.sipMediaSecurity==.Some("rtp")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.transport.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "type": "sip", "sip_media_security": "srtp"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,M7C2ZXezGBJ4uwdslvDIkeY5n/lRa+HkDWyM/ar5io8=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveTransportIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.transport.incoming" && value.data.sipMediaSecurity==.Some("srtp")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "live.transport.incoming", "data": {"session_id": "live_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "type": "sip", "sip_media_security": "future_media_security"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,63HuSQMwFhzbwBF8++g+hi7ELEqTcRxF9R/IIY7ZkyM=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .LiveTransportIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="live.transport.incoming" && value.data.sipMediaSecurity==.Some("future_media_security")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "realtime.call.incoming", "data": {"call_id": "rtc_test", "sip_headers": [{"name": "X-Test", "value": "example"}]}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,H8Zfyd4fj+jGonIOStBOJ0aYTe/p0TOV7w25cLrGzQ0=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .RealtimeCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="realtime.call.incoming" && value.data.sipMediaSecurity==.None
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "realtime.call.incoming", "data": {"call_id": "rtc_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "sip_media_security": "rtp"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,dhy+KzBYolFe5TYFRK5tIuNyF9kelFq9rciwfHaZ1FM=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .RealtimeCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="realtime.call.incoming" && value.data.sipMediaSecurity==.Some("rtp")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "realtime.call.incoming", "data": {"call_id": "rtc_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "sip_media_security": "srtp"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,GrmeMqQlS+slXMsiIHDBTZajhPxiOutu7kkwRlQfxus=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .RealtimeCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="realtime.call.incoming" && value.data.sipMediaSecurity==.Some("srtp")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+    {
+        let payload=r#"{"id": "evt_sip_test", "object": "event", "created_at": 1750861210, "type": "realtime.call.incoming", "data": {"call_id": "rtc_test", "sip_headers": [{"name": "X-Test", "value": "example"}], "sip_media_security": "future_media_security"}}"#
+        let headers=WebhookParityHeaders("1750861210","v1,ilnS2Eq+jVeaYR1eh6oGRQAwv5ZiAcX14ka3e2Xdx9I=","wh_685c059ae39c8190af8c71ed1022a24d")?
+        let envelope=verifier.UnwrapPreservedAt(payload,headers,1750861210i64)?
+        let .RealtimeCallIncoming {value}=envelope.event else {fail WebhookVerifyFailure.InvalidPayload}
+        assert value.typeValue=="realtime.call.incoming" && value.data.sipMediaSecurity==.Some("future_media_security")
+        assert envelope.raw==std.json.Value.parse(payload)?
+    }
+}

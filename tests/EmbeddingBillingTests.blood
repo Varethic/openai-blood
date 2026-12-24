@@ -1,0 +1,462 @@
+namespace openai
+
+priv fn BillingFixtureConfig(project:str="a",credential:str="fixture-secret",org:str="org")->SdkConfig {
+    SdkConfig {apiKey:credential.clone(),organization:.Some(org.clone()),project:.Some(project.clone())}
+}
+priv fn BillingFixtureWorker(config:SdkConfig,alias:str,funding:Option<str>=.None,name:Option<str>=.None)->EmbeddingBillingWorker needs {std.sys.Random} fails {EmbeddingBillingError} {
+    let pool=NewEmbeddingBillingPool("fixture-model")?
+    defer pool.Close()
+    pool.Bind(config,alias,funding,name)?
+}
+priv fn BillingRejectedBind(move result:Result<EmbeddingBillingWorker,EmbeddingBillingError>,alias:bool)->bool {
+    match move result {.Ok(worker)=>{worker.Close();false},.Err(error)=>if alias {error is .AliasConflict}else{error is .InvalidRouting}}
+}
+priv fn BillingFixtureInput(text:str)->EmbeddingInput {.Text {value:text.clone()}}
+priv fn BillingFixtureAnswer()->str {r#"{"object":"list","model":"fixture-model","usage":{"prompt_tokens":1,"total_tokens":1},"data":[{"object":"embedding","index":0,"embedding":[0.5]}]}"#}
+priv fn BillingFixtureDenial(code:str)->str {
+    let kind=if code=="billing_not_active"{"billing_not_active"}else{"insufficient_quota"}
+    "{\"error\":{\"code\":\"$code\",\"type\":\"$kind\",\"message\":\"fixture denial\"}}"
+}
+priv fn BillingFixtureRoute(status:u16,body:str,headers:http.ClientHeaders=http.ClientHeaders.new()) needs {http.ClientStubCtrl} {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.set_default_reply(.Some(http.StubReply.Ok {status,headers:headers.clone(),body:std.bytes.of_str(body)}))
+}
+priv fn BillingFixtureStop(stop:bool=true)->http.ClientHeaders fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new()
+    if stop{headers.append("x-should-retry","false")?}
+    headers
+}
+priv fn ExpectBillingIssue(outcome:EmbeddingBillingOutcome)->EmbeddingBillingIssue fails {SdkError} {
+    let .Issue {issue}=outcome else {fail .InvalidResponse}
+    issue.clone()
+}
+priv fn ExpectBillingPaid(outcome:EmbeddingBillingOutcome)->EmbeddingResponse fails {SdkError} {
+    let .Response {value,..}=outcome else {fail .InvalidResponse}
+    value.clone()
+}
+priv fn BillingFixtureScope(worker:EmbeddingBillingWorker,kind:EmbeddingBillingKind)->EmbeddingBillingState fails {SdkError,EmbeddingBillingError} {
+    let .Some(state)=worker.Snapshot()?.Scope(kind) else {fail SdkError.InvalidResponse}
+    state
+}
+priv fn BillingFixtureRateError(outcome:Result<EmbeddingBillingOutcome,EmbeddingBillingError>,code:str)->bool {
+    if outcome is .Err(EmbeddingBillingError.Request(PreparedFailure.Status {error})){return error.statusCode==429 && error.code==.Some(code.clone())}
+    false
+}
+
+// Pinned funding pause/recovery, both stop modalities and explicit recovery alternatives.
+test "EmbeddingBillingFundingPauseAndRecoveryAllEightVariants" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for code in ["billing_not_active","credit_balance_exhausted"] {for stop in [false,true] {for probe in [false,true] {
+            http.ClientStubCtrl.clear_requests()
+            let pool=NewEmbeddingBillingPool("fixture-model")?
+            defer pool.Close()
+            let a=pool.Bind(BillingFixtureConfig(),"key",.Some("shared"))?
+            defer a.Close()
+            let b=pool.Bind(BillingFixtureConfig("b"),"key",.Some("shared"))?
+            defer b.Close()
+            let c=pool.Bind(BillingFixtureConfig("c"),"key",.Some("separate"))?
+            defer c.Close()
+            BillingFixtureRoute(429,BillingFixtureDenial(code),BillingFixtureStop(stop)?)
+            let first=ExpectBillingIssue(a.Create(BillingFixtureInput("first"),2000)?)?
+            assert first.Code()==code && first.State().Kind()==.Funding && first.State().Path()==["org","shared"]
+            assert first.OriginalError().is_some() && first.Guidance().contains("https://")
+            assert first.State().Code().is_some()==stop
+            let hold=if stop {first.State()} else {let .Some(state)=pool.ConfirmIssue(first)? else {fail SdkError.InvalidResponse};state}
+            BillingFixtureRoute(200,BillingFixtureAnswer())
+            assert ExpectBillingIssue(b.Create(BillingFixtureInput("second"),2000)?)?.OriginalError().is_none()
+            assert ExpectBillingIssue(a.Create(BillingFixtureInput("third"),2000)?)?.OriginalError().is_none()
+            assert ExpectBillingPaid(c.Create(BillingFixtureInput("other"),2000)?)?.data[0].embedding.GetFloats()?==[0.5]
+            assert http.ClientStubCtrl.request_count()==2
+            if !probe{assert pool.ConfirmChange(hold)?}
+            assert ExpectBillingPaid(b.Create(BillingFixtureInput("second"),2000,.None,.None,if probe{.Some(hold.clone())}else{.None})?)?.data[0].embedding.GetFloats()?==[0.5]
+            let _=ExpectBillingPaid(a.Create(BillingFixtureInput("first"),2000)?)?
+            let _=ExpectBillingPaid(a.Create(BillingFixtureInput("third"),2000)?)?
+            let requests=http.ClientStubCtrl.requests()
+            assert requests.len()==5
+            for i in 0..requests.len(){
+                let .Json {data}=requests[i].body else {fail SdkError.InvalidRequest}
+                let json=std.json.Value.parse(data)?
+                assert json.get("encoding_format")?.as_str()==.Some("float")
+                let expected=if i==0{"first"}else if i==1{"other"}else if i==2{"second"}else if i==3{"first"}else{"third"}
+                assert json.get("input")?.as_str()==.Some(expected)
+            }
+            assert !pool.ConfirmChange(hold)?
+        }}}
+    }
+}
+
+test "EmbeddingBillingCapsOnlyBlockMatchingWorkerScopes" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for code in ["api_key_spend_limit_exceeded","project_spend_limit_exceeded","organization_spend_limit_exceeded"] {
+            http.ClientStubCtrl.clear_requests()
+            let pool=NewEmbeddingBillingPool("fixture-model")?
+            defer pool.Close()
+            let a=pool.Bind(BillingFixtureConfig(),"one")?
+            defer a.Close()
+            let peer0=pool.Bind(BillingFixtureConfig(),"one")?
+            defer peer0.Close()
+            let peer1=pool.Bind(BillingFixtureConfig("a","fixture-other"),"two")?
+            defer peer1.Close()
+            let peer2=pool.Bind(BillingFixtureConfig("b"),"one")?
+            defer peer2.Close()
+            let peer3=pool.Bind(BillingFixtureConfig("a","fixture-secret","other-org"),"one")?
+            defer peer3.Close()
+            BillingFixtureRoute(429,BillingFixtureDenial(code),BillingFixtureStop()?)
+            let held=ExpectBillingIssue(a.Create(BillingFixtureInput("denied"),1000)?)?
+            BillingFixtureRoute(200,BillingFixtureAnswer())
+            let blocked:u64=0
+            for i in 0..4{
+                let outcome=if i==0{peer0.Create(BillingFixtureInput("next"),1000)?}else if i==1{peer1.Create(BillingFixtureInput("next"),1000)?}else if i==2{peer2.Create(BillingFixtureInput("next"),1000)?}else{peer3.Create(BillingFixtureInput("next"),1000)?}
+                let expected=i==0 || (i==1 && code!="api_key_spend_limit_exceeded") || (i==2 && code=="organization_spend_limit_exceeded")
+                if expected {assert ExpectBillingIssue(outcome)?.OriginalError().is_none();blocked+=1}
+                else{let _=ExpectBillingPaid(outcome)?}
+            }
+            assert http.ClientStubCtrl.request_count()==5-blocked
+            assert pool.ConfirmChange(held.State())?
+            let _=ExpectBillingPaid(a.Create(BillingFixtureInput("restored"),1000)?)?
+        }
+    }
+}
+
+test "EmbeddingBillingUnverifiedFundingCannotPause" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for stop in [false,true]{
+            http.ClientStubCtrl.clear_requests()
+            let worker=BillingFixtureWorker(BillingFixtureConfig(),"key")?
+            defer worker.Close()
+            BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),BillingFixtureStop(stop)?)
+            assert BillingFixtureRateError(try worker.Create(BillingFixtureInput("denied"),1000),"credit_balance_exhausted")
+            BillingFixtureRoute(200,BillingFixtureAnswer())
+            let _=ExpectBillingPaid(worker.Create(BillingFixtureInput("funded"),1000)?)?
+            assert http.ClientStubCtrl.request_count()==2
+        }
+    }
+}
+
+test "EmbeddingBillingAmbiguousDenialsNeverPauseAllEightSignals" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for signal in ["data","usage","rate_limit","retry","mixed","conflicting","project","duplicate"] {
+            http.ClientStubCtrl.clear_requests()
+            let worker=BillingFixtureWorker(BillingFixtureConfig(),"one",.Some("a"))?
+            defer worker.Close()
+            let headers=BillingFixtureStop()?
+            let body=BillingFixtureDenial("credit_balance_exhausted")
+            if signal=="data" {body=r#"{"error":{"code":"credit_balance_exhausted","type":"insufficient_quota"},"data":[]}"#}
+            else if signal=="usage" {body=r#"{"error":{"code":"credit_balance_exhausted","type":"insufficient_quota"},"usage":[]}"#}
+            else if signal=="rate_limit" {body=r#"{"error":{"code":"credit_balance_exhausted","type":"tokens"}}"#}
+            else if signal=="retry" {headers.remove("x-should-retry");headers.append("retry-after","2")?}
+            else if signal=="mixed" {headers.append("retry-after-ms","150")?}
+            else if signal=="conflicting" {headers.append("x-should-retry","true")?}
+            else if signal=="project" {headers.append("openai-project","other")?}
+            else {headers.append("openai-organization","org")?;headers.append("openai-organization","org")?}
+            BillingFixtureRoute(429,body,headers)
+            assert BillingFixtureRateError(try worker.Create(BillingFixtureInput("first"),1000),"credit_balance_exhausted")
+            assert BillingFixtureScope(worker,.Funding)?.Code().is_none()
+            BillingFixtureRoute(200,BillingFixtureAnswer())
+            let _=ExpectBillingPaid(worker.Create(BillingFixtureInput("peer"),1000)?)?
+            assert http.ClientStubCtrl.request_count()==2
+        }
+    }
+}
+
+test "EmbeddingBillingVerifiedNameNeedsExactIndependentProjectEcho" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        let projects:Vec<Option<str>>=[.Some("a"),.None,.Some("another")]
+        for project in projects {
+            http.ClientStubCtrl.clear_requests()
+            let worker=BillingFixtureWorker(BillingFixtureConfig(),"one",.Some("balance"),.Some("verified name"))?
+            defer worker.Close()
+            let headers=BillingFixtureStop()?
+            headers.append("openai-organization","verified name")?
+            if project is .Some(name){headers.append("openai-project",name)?}
+            BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),headers)
+            if project!=.Some("a") {assert BillingFixtureRateError(try worker.Create(BillingFixtureInput("denied"),1000),"credit_balance_exhausted")}
+            else{
+                let first=ExpectBillingIssue(worker.Create(BillingFixtureInput("denied"),1000)?)?
+                BillingFixtureRoute(200,BillingFixtureAnswer(),headers)
+                let _=ExpectBillingPaid(worker.Create(BillingFixtureInput("probe"),1000,.None,.None,.Some(first.State()))?)?
+            }
+            assert BillingFixtureScope(worker,.Funding)?.Code().is_none()
+        }
+    }
+}
+
+test "EmbeddingBillingUnprovenProbeNeverUnlocksOrRetriesEightOutcomes" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for scenario in ["billing","headerless","cap_with_output","lost","timeout","partial","unverified","contradiction"] {
+            http.ClientStubCtrl.clear_requests()
+            let pool=NewEmbeddingBillingPool("fixture-model")?
+            defer pool.Close()
+            let worker=pool.Bind(BillingFixtureConfig(),"one",.Some("balance"))?
+            defer worker.Close()
+            BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),BillingFixtureStop()?)
+            let held=ExpectBillingIssue(worker.Create(BillingFixtureInput("first"),1000)?)?
+            if scenario=="headerless"{BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"))}
+            else if scenario=="cap_with_output"{BillingFixtureRoute(429,r#"{"error":{"code":"api_key_spend_limit_exceeded","type":"insufficient_quota"},"data":[{"index":0,"embedding":[0.5]}]}"#)}
+            else if scenario=="lost" {http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.set_default_reply(.Some(http.StubReply.Err {kind:.Transport {detail:"fixture lost reply"}}))}
+            else if scenario=="timeout" {http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.set_default_reply(.Some(http.StubReply.Err {kind:.Timeout {phase:.Total}}))}
+            else if scenario=="partial" {BillingFixtureRoute(200,r#"{"object":"list","model":"fixture-model","usage":{"prompt_tokens":1,"total_tokens":1},"data":[{"object":"embedding","index":0,"embedding":[true]}]}"#)}
+            else if scenario=="unverified"{let headers=http.ClientHeaders.new();headers.append("openai-organization","unknown name")?;BillingFixtureRoute(200,BillingFixtureAnswer(),headers)}
+            else if scenario=="contradiction"{BillingFixtureRoute(200,r#"{"object":"list","model":"fixture-model","usage":{"prompt_tokens":1,"total_tokens":1},"data":[{"object":"embedding","index":0,"embedding":[0.5]}],"error":{"code":"billing_not_active"}}"#)}
+            let outcome=try worker.Create(BillingFixtureInput("probe"),if scenario=="timeout"{50}else{1000},.None,.None,.Some(held.State()))
+            if scenario=="billing" {assert outcome is .Ok(.Issue {..})}
+            else if scenario=="headerless" {assert BillingFixtureRateError(outcome,"credit_balance_exhausted")}
+            else if scenario=="cap_with_output" {assert BillingFixtureRateError(outcome,"api_key_spend_limit_exceeded") && BillingFixtureScope(worker,.Key)?.Code().is_none()}
+            else if scenario=="partial" {assert outcome is .Err(EmbeddingBillingError.Request(PreparedFailure.InvalidResponse {..}))}
+            else if scenario=="lost" {assert outcome is .Err(EmbeddingBillingError.Request(PreparedFailure.Connection))}
+            else if scenario=="timeout" {assert outcome is .Err(EmbeddingBillingError.Request(PreparedFailure.Timeout {..}))}
+            else {assert outcome is .Ok(.Response {..})}
+            let current=BillingFixtureScope(worker,.Funding)?
+            assert current.Code().is_some() && current.Probed()
+            let stopped=ExpectBillingIssue(worker.Create(BillingFixtureInput("next"),1000,.None,.None,.Some(current.clone()))?)?
+            assert stopped.OriginalError().is_none() && http.ClientStubCtrl.request_count()==2
+            assert pool.ConfirmChange(current)?
+        }
+    }
+}
+
+test "EmbeddingBillingProbeBatchIndicesAndExplicitImplicitDimensions" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for scenario in ["valid","duplicate","implicit_width","mixed_width"] {
+            http.ClientStubCtrl.clear_requests()
+            let worker=BillingFixtureWorker(BillingFixtureConfig(),"one",.Some("balance"))?
+            defer worker.Close()
+            BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),BillingFixtureStop()?)
+            let held=ExpectBillingIssue(worker.Create(BillingFixtureInput("denied"),1000)?)?
+            let index:u64=if scenario=="duplicate"{1}else{0}
+            let vector=if scenario=="mixed_width"{"[0.5,0.7]"}else{"[0.5]"}
+            let response="{\"object\":\"list\",\"model\":\"fixture-model\",\"usage\":{\"prompt_tokens\":2,\"total_tokens\":2},\"data\":[{\"object\":\"embedding\",\"index\":1,\"embedding\":[1.5]},{\"object\":\"embedding\",\"index\":$index,\"embedding\":$vector}]}"
+            BillingFixtureRoute(200,response)
+            let explicit=scenario=="valid" || scenario=="duplicate"
+            let valid=scenario=="valid" || scenario=="implicit_width"
+            let result=try worker.Create(.TokenBatches {values:[[10],[20,30]]},1000,if explicit{.Some(1)}else{.None},.Some("demo"),.Some(held.State()))
+            if valid {
+                let .Ok(.Response {value,..})=result else {fail SdkError.InvalidResponse}
+                assert value.data.len()==2 && value.data[0].index==1 && value.data[1].index==0
+            } else {assert result is .Err(EmbeddingBillingError.Request(PreparedFailure.InvalidResponse {..}))}
+            assert BillingFixtureScope(worker,.Funding)?.Code().is_none()==valid
+            let .Json {data}=http.ClientStubCtrl.requests()[1].body else {fail SdkError.InvalidRequest}
+            let wire=std.json.Value.parse(data)?
+            assert std.json.encode(wire.get("input")?)=="[[10],[20,30]]" && wire.get("user")?.as_str()==.Some("demo")
+            assert wire.get_view("dimensions").is_some()==explicit
+            assert http.ClientStubCtrl.request_count()==2
+        }
+    }
+}
+
+test "EmbeddingBillingHeaderlessProbeReportsIndependentKeyCap" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for initial in ["credit_balance_exhausted","project_spend_limit_exceeded"] {
+            http.ClientStubCtrl.clear_requests()
+            let pool=NewEmbeddingBillingPool("fixture-model")?
+            defer pool.Close()
+            let a=pool.Bind(BillingFixtureConfig(),"one",.Some("shared"))?
+            defer a.Close()
+            let b=pool.Bind(BillingFixtureConfig("a","fixture-other"),"two",.Some("shared"))?
+            defer b.Close()
+            BillingFixtureRoute(429,BillingFixtureDenial(initial))
+            let first=ExpectBillingIssue(a.Create(BillingFixtureInput("first"),2000)?)?
+            let .Some(hold)=pool.ConfirmIssue(first)? else {fail SdkError.InvalidResponse}
+            BillingFixtureRoute(429,BillingFixtureDenial("api_key_spend_limit_exceeded"))
+            let second=ExpectBillingIssue(a.Create(BillingFixtureInput("probe"),2000,.None,.None,.Some(hold.clone()))?)?
+            assert second.Code()=="api_key_spend_limit_exceeded" && second.State().Code().is_none()
+            let spent=BillingFixtureScope(b,hold.Kind())?
+            assert spent.Code()==.Some(initial.clone()) && spent.Probed() && !pool.ConfirmChange(hold)?
+            assert ExpectBillingIssue(b.Create(BillingFixtureInput("peer"),2000,.None,.None,.Some(spent.clone()))?)?.OriginalError().is_none()
+            let .Some(keyHold)=pool.ConfirmIssue(second)? else {fail SdkError.InvalidResponse}
+            assert pool.ConfirmChange(spent)?
+            BillingFixtureRoute(200,BillingFixtureAnswer())
+            let _=ExpectBillingPaid(b.Create(BillingFixtureInput("peer"),2000)?)?
+            assert ExpectBillingIssue(a.Create(BillingFixtureInput("first"),2000)?)?.OriginalError().is_none()
+            assert pool.ConfirmChange(keyHold)? && pool.ConfirmIssue(second)?.is_none()
+            let _=ExpectBillingPaid(a.Create(BillingFixtureInput("first"),2000)?)?
+            let _=ExpectBillingPaid(a.Create(BillingFixtureInput("probe"),2000)?)?
+            assert http.ClientStubCtrl.request_count()==5
+        }
+    }
+}
+
+test "EmbeddingBillingNewSourceUnrelatedPoolAndAliasRoutingGuard" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        let pool=NewEmbeddingBillingPool("fixture-model")?
+        defer pool.Close()
+        let worker=pool.Bind(BillingFixtureConfig(),"one",.Some("old"))?
+        defer worker.Close()
+        BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"))
+        let candidate=ExpectBillingIssue(worker.Create(BillingFixtureInput("denied"),2000)?)?
+        let other=NewEmbeddingBillingPool("fixture-model")?
+        defer other.Close()
+        assert other.ConfirmIssue(candidate)?.is_none()
+        let .Some(hold)=pool.ConfirmIssue(candidate)? else {fail SdkError.InvalidResponse}
+        assert !other.ConfirmChange(hold)?
+        assert BillingRejectedBind(try pool.Bind(BillingFixtureConfig("a","fixture-other"),"one"),true)
+        let bad=BillingFixtureConfig()
+        bad.defaultHeaders=[QueryParam {name:"OpenAI-Project",value:"other"}]
+        assert BillingRejectedBind(try pool.Bind(bad,"one"),false)
+        let wrong=BillingFixtureConfig()
+        wrong.baseUrl="https://example.invalid/v1"
+        assert BillingRejectedBind(try pool.Bind(wrong,"one"),false)
+        let new=pool.Bind(BillingFixtureConfig(),"one",.Some("new"))?
+        defer new.Close()
+        assert (try new.Create(BillingFixtureInput("unsent"),2000,.None,.None,.Some(hold.clone()))) is .Err(EmbeddingBillingError.InvalidProbe)
+        assert (try worker.Create(BillingFixtureInput("stale"),2000)) is .Err(EmbeddingBillingError.StaleBinding)
+        BillingFixtureRoute(200,BillingFixtureAnswer())
+        let _=ExpectBillingPaid(new.Create(BillingFixtureInput("new work"),2000)?)?
+        assert pool.ConfirmChange(hold)? && pool.ConfirmIssue(candidate)?.is_none()
+        assert http.ClientStubCtrl.request_count()==2
+    }
+}
+
+test "EmbeddingBillingTemporaryThrottleOnlyCallerRetries" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        let worker=BillingFixtureWorker(BillingFixtureConfig(),"one",.Some("balance"))?
+        defer worker.Close()
+        let headers=http.ClientHeaders.new()
+        headers.append("retry-after-ms","1")?
+        BillingFixtureRoute(429,r#"{"error":{"type":"requests","code":"rate_limit_exceeded"}}"#,headers)
+        let response=try worker.Create(BillingFixtureInput("job"),2000)
+        assert BillingFixtureRateError(response,"rate_limit_exceeded") && http.ClientStubCtrl.request_count()==1
+        let .Err(EmbeddingBillingError.Request(PreparedFailure.Status {error}))=response else {fail SdkError.InvalidResponse}
+        assert error.responseHeaders.get("retry-after-ms")==.Some("1")
+        assert BillingFixtureScope(worker,.Funding)?.Code().is_none()
+        BillingFixtureRoute(200,BillingFixtureAnswer())
+        assert ExpectBillingPaid(worker.Create(BillingFixtureInput("job"),2000)?)?.data[0].embedding.GetFloats()?==[0.5]
+        assert http.ClientStubCtrl.request_count()==2
+    }
+}
+
+test "EmbeddingBillingDefaultQueryMatchesScopeStopAndProbe" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        let pool=NewEmbeddingBillingPool("fixture-model")?
+        defer pool.Close()
+        let config=BillingFixtureConfig()
+        config.defaultQuery=[QueryParam {name:"tag",value:"worker"}]
+        let a=pool.Bind(config,"key",.Some("shared"))?
+        defer a.Close()
+        let peer=config.clone()
+        peer.project=.Some("b")
+        let b=pool.Bind(peer,"key",.Some("shared"))?
+        defer b.Close()
+        BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),BillingFixtureStop()?)
+        let held=ExpectBillingIssue(a.Create(BillingFixtureInput("denied"),2000)?)?
+        assert ExpectBillingIssue(b.Create(BillingFixtureInput("unsent"),2000)?)?.OriginalError().is_none()
+        BillingFixtureRoute(200,BillingFixtureAnswer())
+        let _=ExpectBillingPaid(b.Create(BillingFixtureInput("unsent"),2000,.None,.None,.Some(held.State()))?)?
+        assert BillingFixtureScope(a,.Funding)?.Code().is_none()
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2
+        for req in requests{assert req.url=="https://api.openai.com/v1/embeddings?tag=worker"}
+    }
+}
+
+// Transport-boundary interleavings prove no lock spans external I/O.
+priv fn BillingFixtureLayerError(req:http.ClientRequest)->http.ClientError {
+    .Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"offline interleaving fixture"}}
+}
+priv fn BillingDropPool(move pool:EmbeddingBillingPool){pool.Close()}
+priv fn BillingDropWorker(move worker:EmbeddingBillingWorker){worker.Close()}
+priv layer BillingConfirmDuringOpen(move pool:EmbeddingBillingPool,move worker:EmbeddingBillingWorker,scenario:str):http.Client needs {http.Client,http.ClientStubCtrl} {
+    defer BillingDropPool(move pool)
+    defer BillingDropWorker(move worker)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        let opened=http.Client.open(req)?
+        let checked:Option<EmbeddingBillingState>=try BillingFixtureScope(worker,.Funding)
+        let .Some(before)=checked else {opened.close_quiet();fail BillingFixtureLayerError(req)}
+        assert (try pool.ConfirmChange(before)) is .Ok(true)
+        if scenario=="probe" {
+            let headers=try BillingFixtureStop()
+            let .Ok(stop)=headers else {opened.close_quiet();fail BillingFixtureLayerError(req)}
+            BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),stop)
+            let nested=try worker.Create(BillingFixtureInput("new denial"),1000)
+            assert nested is .Ok(.Issue {..})
+        }
+        move opened
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "EmbeddingBillingChangeDuringSendWinsEveryOldSignal" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for scenario in ["headerless","auto","probe"] {
+            let pool=NewEmbeddingBillingPool("fixture-model")?
+            defer pool.Close()
+            let worker=pool.Bind(BillingFixtureConfig(),"one",.Some("balance"))?
+            defer worker.Close()
+            let probe:Option<EmbeddingBillingState>=.None
+            BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),BillingFixtureStop(scenario!="headerless")?)
+            if scenario=="probe"{let hold=ExpectBillingIssue(worker.Create(BillingFixtureInput("denied"),1000)?)?;probe=.Some(hold.State());BillingFixtureRoute(200,BillingFixtureAnswer())}
+            let old=BillingFixtureScope(worker,.Funding)?
+            let outcome=provide {BillingConfirmDuringOpen(pool.Share(),worker.Share(),scenario)} {try worker.Create(BillingFixtureInput("late"),1000,.None,.None,probe)}
+            if scenario=="auto"{assert BillingFixtureRateError(outcome,"credit_balance_exhausted")}
+            else if scenario=="headerless" {let .Ok(.Issue {issue})=outcome else {fail SdkError.InvalidResponse};assert pool.ConfirmIssue(issue)?.is_none()}
+            else {let .Ok(.Response {value,..})=outcome else {fail SdkError.InvalidResponse};assert value.data[0].embedding.GetFloats()?==[0.5]}
+            assert BillingFixtureScope(worker,.Funding)?.Code().is_some()==(scenario=="probe")
+            assert !pool.ConfirmChange(old)? && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+priv layer BillingCompetingProbeDuringOpen(move peer:EmbeddingBillingWorker,previous:EmbeddingBillingState,cancel:bool):http.Client needs {http.Client} {
+    defer BillingDropWorker(move peer)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        let opened=http.Client.open(req)?
+        assert (try peer.Create(BillingFixtureInput("other probe"),1000,.None,.None,.Some(previous.clone()))) is .Err(EmbeddingBillingError.InvalidProbe)
+        let checked:Option<EmbeddingBillingState>=try BillingFixtureScope(peer,.Funding)
+        let .Some(current)=checked else {opened.close_quiet();fail BillingFixtureLayerError(req)}
+        let blocked=try peer.Create(BillingFixtureInput("other probe"),1000,.None,.None,.Some(current))
+        assert blocked is .Ok(.Issue {..})
+        if cancel {opened.close_quiet();fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Cancelled}}
+        move opened
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "EmbeddingBillingCompetingProbeClaimOneSendAndCancelledHold" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        for cancel in [false,true]{
+            http.ClientStubCtrl.clear_requests()
+            let pool=NewEmbeddingBillingPool("fixture-model")?
+            defer pool.Close()
+            let a=pool.Bind(BillingFixtureConfig(),"one",.Some("balance"))?
+            defer a.Close()
+            let b=pool.Bind(BillingFixtureConfig("b"),"two",.Some("balance"))?
+            defer b.Close()
+            BillingFixtureRoute(429,BillingFixtureDenial("credit_balance_exhausted"),BillingFixtureStop()?)
+            let first=ExpectBillingIssue(a.Create(BillingFixtureInput("first"),1000)?)?
+            BillingFixtureRoute(200,BillingFixtureAnswer())
+            let outcome=provide {BillingCompetingProbeDuringOpen(b.Share(),first.State(),cancel)} {try a.Create(BillingFixtureInput("probe"),1000,.None,.None,.Some(first.State()))}
+            if cancel {
+                assert outcome is .Err(EmbeddingBillingError.Request(PreparedFailure.Cancelled))
+                assert ExpectBillingIssue(b.Create(BillingFixtureInput("later"),1000)?)?.OriginalError().is_none()
+                assert BillingFixtureScope(b,.Funding)?.Probed()
+            }else{assert outcome is .Ok(.Response {..}) && BillingFixtureScope(b,.Funding)?.Code().is_none()}
+            assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+priv layer BillingThrownStatus:http.Client needs {http.Client} {
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        let headers=try BillingFixtureStop()
+        let .Ok(stop)=headers else {fail BillingFixtureLayerError(req)}
+        fail http.ClientError.Response {method:req.method,url:req.url.clone(),status:429,headers:stop,body:std.bytes.of_str(BillingFixtureDenial("credit_balance_exhausted")),kind:.Status}
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "EmbeddingBillingThrownTransportStatusNeverCreatesHold" {
+    provide {std.sys.Random.Live,http.Client.Stub(http.ClientStubConfig.empty())} {
+        let worker=BillingFixtureWorker(BillingFixtureConfig(),"one",.Some("balance"))?
+        defer worker.Close()
+        let result=provide {BillingThrownStatus} {try worker.Create(BillingFixtureInput("first"),1000)}
+        assert BillingFixtureRateError(result,"credit_balance_exhausted") && BillingFixtureScope(worker,.Funding)?.Code().is_none()
+        BillingFixtureRoute(200,BillingFixtureAnswer())
+        let _=ExpectBillingPaid(worker.Create(BillingFixtureInput("next"),1000)?)?
+    }
+}

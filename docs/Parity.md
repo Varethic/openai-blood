@@ -13,7 +13,7 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.16.0)
+## Verified coverage (v0.17.0)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
@@ -21,7 +21,8 @@ before moving this pin.
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
 | Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,216 distinct direct mappings + 36 verified alternate representations; zero unreconciled. Complete indexed name reconciliation, not field-level equivalence. |
-| Test gates | 7,272/7,272 offline native SDK and 23/23 external consumer | No general live provider or audited native TLS/WebSocket test. |
+| Test gates | 7,397/7,397 offline native SDK and 34/34 external consumer; 4/4 synthetic local native TLS/WSS | Local trust-boundary test only; no general live provider or audited production security. |
+| Whole pinned behavioral test declarations | [6,422 exact definitions, 4,690 reviewed](BehaviorParity.md) | 6 equivalent +80 alternate out of 6,404 applicable/unknown (1.342911% verified whole-definition evidence floor); 3,539 partial. Not an estimate of total SDK parity. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable
@@ -742,7 +743,7 @@ The six pinned API indexes reference 1252 module-qualified type names across 40 
 | Webhook signature verification, timestamp tolerance, parsed event and raw body | Typed subset: verify original UTF-8 [raw bytes](WebhookBytePayloads.md), timestamp tolerance, typed event decode, independent HMAC fixtures. Native cryptographic stack not audited or production-certified. |
 | Request/response logging, redaction, omitted fields, debugging and SDK version reporting | Typed subset: explicit request/response metadata and redacted diagnostics, omission controls and protocol version headers. No automatic Python logging integration. |
 | Transport injection and test mocks | Blood HTTP service and in-memory Stub used by the current SDK; verified offline. |
-| Production trust and Windows | Blocked for native Blood TLS: pre-alpha, unaudited per [Blood 0.0.21 release](https://github.com/anomalyco/blood/releases/tag/v0.0.21). A one-off certificate-validating external adapter verified a Responses smoke, not the native TLS stack. Portable Windows compiler and minimal VM/native smokes, full isolated SDK source check and two external native codec/mock tests verified; full Windows native regression suite unverified. |
+| Production trust and Windows | Blocked for native Blood TLS: pre-alpha, unaudited per [Blood 0.0.21 release](https://github.com/anomalyco/blood/releases/tag/v0.0.21). A one-off certificate-validating external adapter verified a Responses smoke; separate [synthetic local native HTTPS and WSS](LocalTransportVerification.md) 4/4 exercises actual Blood TLS1.3 trust/hostname/owned stream and WebSocket frames only on loopback. No client mTLS, audited/live provider TLS/WSS claim. Portable Windows compiler/VM/native probes, isolated SDK source check, earlier public native codec/mock tests and three additional isolated compatible Response tests verified; full Windows native regression suite unverified. |
 | Release/package distribution, stable compatibility and generated API drift | Experimental package; version pin and compatibility guide exist; source-aligned release tracking and all model/version migrations remain open. |
 
 ## Release acceptance

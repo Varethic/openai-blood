@@ -1,0 +1,18 @@
+namespace openai
+
+// Python's sample overload defaults to audio_sample on the server; preserve omission explicitly.
+pub fn PrepareCreateVoiceSample(name:str,consent:str,move sample:MediaFile,includeType:bool=false)->MediaPlan fails {SdkError} {
+    let plan=PrepareCreateVoice(name,.AudioSample {sample:move sample,consent:consent.clone()})?
+    if includeType {return plan}
+    let .Form {parts}=plan.payload else {fail .InvalidRequest}
+    let output:Vec<MediaPart>=[]
+    for part in parts {
+        if part is .Field {name:"type",..} {continue}
+        output.push(part.clone())
+    }
+    plan.payload=.Form {parts:move output}
+    plan
+}
+pub fn CreateVoiceSample(config:SdkConfig,name:str,consent:str,move sample:MediaFile,includeType:bool=false,options:MediaCallOptions=MediaCallOptions {})->MediaVoice needs {http.Client} fails {SdkError} {
+    ReadMediaCall<MediaVoice>(config,PrepareCreateVoiceSample(name,consent,move sample,includeType)?,options)?
+}

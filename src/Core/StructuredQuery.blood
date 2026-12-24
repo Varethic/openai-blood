@@ -114,3 +114,41 @@ pub fn PreparedRequest.WithStructuredQuery<T>(op: PreparedRequest<T>, overrides:
     updated.replaceQueryRoots = MergePreparedOmissions(op.replaceQueryRoots,roots,false)?
     updated
 }
+
+// Pinned Python Querystring defaults to repeated arrays. Keep the existing
+// structured API's bracket default and expose this explicit compatibility form.
+pub fn ParsePinnedQueryArrayFormat(value:str)->QueryArrayFormat fails {SdkError} {
+    match value {
+        "repeat"=>.Repeat,
+        "brackets"=>.Brackets,
+        "indices"=>.Indices,
+        "comma"=>.Comma,
+        _=>fail .InvalidRequest,
+    }
+}
+priv fn PinnedQueryFormComponent(value:str)->str fails {SdkError} {
+    let encoded=EncodeQueryComponent(value)?
+    let result=std.bytes.Bytes.new()
+    let offset:u64=0
+    while offset<encoded.len() {
+        if offset+2<encoded.len() && encoded[offset..offset+3]=="%20" {
+            result.push_byte(43)
+            offset+=3
+        } else {
+            result.push_byte(encoded.byte(offset))
+            offset+=1
+        }
+    }
+    try {result.to_str()?} catch {_=>fail SdkError.InvalidRequest}
+}
+pub fn StringifyPinnedQuery(value:std.json.Value,options:StructuredQueryOptions=StructuredQueryOptions {arrayFormat:.Repeat})->str fails {SdkError} {
+    let pairs=EncodeStructuredQuery(value,options)?
+    let result=""
+    for pair in pairs {
+        if !result.is_empty(){result.push("&")}
+        result.push(PinnedQueryFormComponent(pair.name)?)
+        result.push("=")
+        result.push(PinnedQueryFormComponent(pair.value)?)
+    }
+    result
+}

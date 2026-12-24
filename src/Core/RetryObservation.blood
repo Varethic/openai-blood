@@ -99,8 +99,9 @@ priv fn FinishObservation(state: RetryObservationState,outcome: CallOutcome) nee
     SdkCallObserver.onFinished(CallFinishedEvent {callId:state.callId.clone(),statusCode:state.statusCode,requestId:state.requestId.clone(),outcome,stopReason:stop,attemptsSent:state.attemptsSent,retriesSent:std.u64.saturating_sub(state.attemptsSent,1),totalWait:state.totalWaitNs.to_f64()/1_000_000_000.0,elapsed:std.u64.saturating_sub(std.sys.Clock.now(),state.started).to_f64()/1_000_000_000.0})
 }
 
-priv fn StatusDelaySource(headers: http.ClientHeaders,policy: OpenAIRetryPolicy,hint: RetryHint) -> RetryDelaySource {
+priv fn StatusDelaySource(headers: http.ClientHeaders,policy: OpenAIRetryPolicy,hint: RetryHint) -> RetryDelaySource needs {std.sys.Clock} {
     if hint is .Absent {return .Backoff}
+    if policy.hintMode==.Pinned {return if PinnedStatusRetryHint(headers.get("retry-after-ms"),headers.get("retry-after"),policy.maxServerDelayMs).milliseconds {.RetryAfterMs}else{.RetryAfter}}
     if headers.get("retry-after-ms") is .Some(raw) {
         if !(RetryNumericHint(raw,1.0,policy.maxServerDelayMs) is .Absent) {return .RetryAfterMs}
     }

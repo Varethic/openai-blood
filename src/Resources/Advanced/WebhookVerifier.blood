@@ -1,0 +1,217 @@
+namespace openai
+
+@derive(std.Eq, Copy)
+pub enum WebhookVerifyFailure {
+    MissingSecret, MissingSignatureHeader, MissingTimestampHeader, MissingIdHeader, InvalidHeaderEncoding,
+    InvalidTimestamp, TimestampTooOld, TimestampTooNew, EmptySigningKey, MalformedSigningKey,
+    InvalidPayload, NonAsciiSignature, SignatureMismatch,
+}
+
+// The caller supplies the default secret explicitly; an explicit empty override never falls back.
+pub struct WebhookVerifier {
+    priv defaultSecret: Option<str> = .None
+}
+
+impl std.Show for WebhookVerifier {
+    fn show(_verifier: Self, mut out: str) { out.push("WebhookVerifier([redacted])") }
+}
+
+pub fn WebhookVerifier.New(defaultSecret: Option<str> = .None) -> WebhookVerifier {
+    WebhookVerifier {defaultSecret:defaultSecret.clone()}
+}
+
+priv fn WebhookVerifierHeader(headers: http.ClientHeaders, name: str, absent: WebhookVerifyFailure) -> str fails { WebhookVerifyFailure } {
+    let .Some(value)=headers.get(name) else {
+        if headers.contains(name) { fail .InvalidHeaderEncoding }
+        fail absent
+    }
+    value
+}
+
+// Parse bounded ASCII decimal forms accepted by the pinned signature cases, but sign the original header text.
+priv fn WebhookVerifierTimestamp(raw: str) -> i64 fails { WebhookVerifyFailure } {
+    let text=raw.trim()
+    if text.is_empty() {fail .InvalidTimestamp}
+    let offset:u64=if text.starts_with("+") || text.starts_with("-") {1} else {0}
+    if offset>=text.len(){fail .InvalidTimestamp}
+    for i in offset..text.len() {
+        let b=text.byte(i)
+        if b<48 || b>57 {fail WebhookVerifyFailure.InvalidTimestamp}
+    }
+    let decimal=if text.starts_with("+") {text[1..text.len()].clone()} else {text.clone()}
+    try {std.num.parse_i64(decimal)?} catch {_=>fail WebhookVerifyFailure.InvalidTimestamp}
+}
+
+// high >= low; represent the full signed-i64 distance without signed subtraction overflow.
+priv fn WebhookVerifierDistance(high: i64, low: i64) -> u64 {
+    if low>=0 { high.to_u64()-low.to_u64() }
+    else if high<0 { (high-low).to_u64() }
+    else { high.to_u64()+(-(low+1)).to_u64()+1 }
+}
+
+priv fn WebhookVerifierWindow(now: i64, issued: i64, tolerance: i64) fails { WebhookVerifyFailure } {
+    if now>=issued {
+        if tolerance<0 || WebhookVerifierDistance(now,issued)>tolerance.to_u64(){fail .TimestampTooOld}
+        return
+    }
+    let ahead=WebhookVerifierDistance(issued,now)
+    if tolerance<0 {
+        let magnitude=(-(tolerance+1)).to_u64()+1
+        if ahead<magnitude {fail .TimestampTooOld}
+        fail .TimestampTooNew
+    }
+    if ahead>tolerance.to_u64(){fail .TimestampTooNew}
+}
+
+priv fn WebhookVerifierKey(secret: str) -> Vec<u8> fails { WebhookVerifyFailure } {
+    if secret.starts_with("whsec_") {
+        let encoded=secret[6..secret.len()]
+        let hasData=for i in 0..encoded.len() {
+            let b=encoded.byte(i)
+            if (b>=65 && b<=90)||(b>=97 && b<=122)||(b>=48 && b<=57)||b==43||b==47 {break true}
+        } else {false}
+        if !hasData {fail .EmptySigningKey}
+        // Retain strict base64 decoding for nonempty malformed inputs rather than accepting ambiguous padding.
+        let key=try {std.enc.base64_decode_vec(encoded,.Standard)?} catch {_=>fail WebhookVerifyFailure.MalformedSigningKey}
+        if key.is_empty(){fail .EmptySigningKey}
+        return move key
+    }
+    if secret.is_empty(){fail .EmptySigningKey}
+    std.bytes.of_str(secret)
+}
+
+priv fn WebhookVerifierMatches(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders, now: i64,
+    secret: Option<str>, tolerance: i64) -> bool fails { WebhookVerifyFailure } {
+    let chosen=secret ?? verifier.defaultSecret ?? fail WebhookVerifyFailure.MissingSecret
+    // Required header order and replay checks match the pinned source.
+    let signature=WebhookVerifierHeader(headers,"webhook-signature",.MissingSignatureHeader)?
+    let timestamp=WebhookVerifierHeader(headers,"webhook-timestamp",.MissingTimestampHeader)?
+    let id=WebhookVerifierHeader(headers,"webhook-id",.MissingIdHeader)?
+    WebhookVerifierWindow(now,WebhookVerifierTimestamp(timestamp)?,tolerance)?
+    let key=WebhookVerifierKey(chosen)?
+    let mac=std.crypto.HmacSha256.new(key)
+    std.mem.volatile_zero_slice(mut key)
+    // Authenticate original bytes; invalid UTF-8 never reaches event decoding.
+    try {std.bytes.validate_utf8(payload)?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+    mac.update(id)
+    mac.update(".")
+    mac.update(timestamp)
+    mac.update(".")
+    mac.update(payload)
+    let expected=std.enc.base64_str(mac.finish(),.Standard)
+    for token in std.text.split_whitespace(signature) {
+        let candidate=if token.starts_with("v1,"){token[3..token.len()]}else{token}
+        for i in 0..candidate.len() {
+            if candidate.byte(i)>127{fail WebhookVerifyFailure.NonAsciiSignature}
+        }
+        if std.crypto.ct_eq(expected,candidate){return true}
+    }
+    false
+}
+
+pub fn WebhookVerifier.MatchesAt(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> bool fails { WebhookVerifyFailure } {
+    WebhookVerifierMatches(verifier,payload,headers,now,secret,tolerance)?
+}
+
+pub fn WebhookVerifier.MatchesBytesAt(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> bool fails { WebhookVerifyFailure } {
+    WebhookVerifierMatches(verifier,payload,headers,now,secret,tolerance)?
+}
+
+pub fn WebhookVerifier.VerifyAt(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) fails { WebhookVerifyFailure } {
+    if !verifier.MatchesAt(payload,headers,now,secret,tolerance)?{fail .SignatureMismatch}
+}
+
+pub fn WebhookVerifier.VerifyBytesAt(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) fails { WebhookVerifyFailure } {
+    if !verifier.MatchesBytesAt(payload,headers,now,secret,tolerance)?{fail .SignatureMismatch}
+}
+
+pub fn WebhookVerifier.Matches(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> bool needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    verifier.MatchesAt(payload,headers,std.sys.Clock.wall().ns/1_000_000_000i64,secret,tolerance)?
+}
+
+pub fn WebhookVerifier.MatchesBytes(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> bool needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    verifier.MatchesBytesAt(payload,headers,std.sys.Clock.wall().ns/1_000_000_000i64,secret,tolerance)?
+}
+
+pub fn WebhookVerifier.Verify(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    if !verifier.Matches(payload,headers,secret,tolerance)?{fail .SignatureMismatch}
+}
+
+pub fn WebhookVerifier.VerifyBytes(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    if !verifier.MatchesBytes(payload,headers,secret,tolerance)?{fail .SignatureMismatch}
+}
+
+pub fn WebhookVerifier.UnwrapAt(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> VerifiedWebhookEvent fails {WebhookVerifyFailure} {
+    verifier.VerifyAt(payload,headers,now,secret,tolerance)?
+    try {std.json.decode<VerifiedWebhookEvent>(payload)?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+}
+
+pub fn WebhookVerifier.UnwrapBytesAt(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> VerifiedWebhookEvent fails {WebhookVerifyFailure} {
+    verifier.VerifyBytesAt(payload,headers,now,secret,tolerance)?
+    try {std.json.decode_bytes<VerifiedWebhookEvent>(payload)?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+}
+
+pub fn WebhookVerifier.UnwrapTypedAt(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> AdvWebhooksUnwrapWebhookEventKind fails {WebhookVerifyFailure} {
+    verifier.VerifyAt(payload,headers,now,secret,tolerance)?
+    let event=try {std.json.decode<AdvWebhooksUnwrapWebhookEvent>(payload)?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+    try {event.Kind()?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+}
+
+pub fn WebhookVerifier.UnwrapTypedBytesAt(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> AdvWebhooksUnwrapWebhookEventKind fails {WebhookVerifyFailure} {
+    verifier.VerifyBytesAt(payload,headers,now,secret,tolerance)?
+    let event=try {std.json.decode_bytes<AdvWebhooksUnwrapWebhookEvent>(payload)?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+    try {event.Kind()?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+}
+
+pub fn WebhookVerifier.Unwrap(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> VerifiedWebhookEvent needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    verifier.UnwrapAt(payload,headers,std.sys.Clock.wall().ns/1_000_000_000i64,secret,tolerance)?
+}
+
+pub fn WebhookVerifier.UnwrapBytes(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> VerifiedWebhookEvent needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    verifier.UnwrapBytesAt(payload,headers,std.sys.Clock.wall().ns/1_000_000_000i64,secret,tolerance)?
+}
+
+pub fn WebhookVerifier.UnwrapTyped(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> AdvWebhooksUnwrapWebhookEventKind needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    verifier.UnwrapTypedAt(payload,headers,std.sys.Clock.wall().ns/1_000_000_000i64,secret,tolerance)?
+}
+
+pub fn WebhookVerifier.UnwrapTypedBytes(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> AdvWebhooksUnwrapWebhookEventKind needs {std.sys.Clock} fails {WebhookVerifyFailure} {
+    verifier.UnwrapTypedBytesAt(payload,headers,std.sys.Clock.wall().ns/1_000_000_000i64,secret,tolerance)?
+}
+
+// The authenticated source object is retained separately from its typed projection.
+// Use raw for explicit wire-preserving serialization (including unknown and absent fields).
+pub struct WebhookAuthenticatedEvent {
+    pub event: AdvWebhooksUnwrapWebhookEventKind,
+    pub raw: std.json.Value,
+}
+
+pub fn WebhookVerifier.UnwrapPreservedAt(verifier: WebhookVerifier, payload: str, headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> WebhookAuthenticatedEvent fails {WebhookVerifyFailure} {
+    let event=verifier.UnwrapTypedAt(payload,headers,now,secret,tolerance)?
+    let raw=try {std.json.Value.parse(payload)?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+    WebhookAuthenticatedEvent {event:move event,raw:move raw}
+}
+
+pub fn WebhookVerifier.UnwrapPreservedBytesAt(verifier: WebhookVerifier, payload: [u8], headers: http.ClientHeaders, now: i64,
+    secret: Option<str> = .None, tolerance: i64 = 300) -> WebhookAuthenticatedEvent fails {WebhookVerifyFailure} {
+    let event=verifier.UnwrapTypedBytesAt(payload,headers,now,secret,tolerance)?
+    let raw=try {std.json.decode_bytes<std.json.Value>(payload)?} catch {_=>fail WebhookVerifyFailure.InvalidPayload}
+    WebhookAuthenticatedEvent {event:move event,raw:move raw}
+}

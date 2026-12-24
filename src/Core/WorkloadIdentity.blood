@@ -9,6 +9,10 @@ pub struct WorkloadIdentitySettings {
     pub serviceAccountId:str
     pub refreshBufferMs:u64=1_200_000
     pub refreshWaitMs:u64=10_000
+    // Pinned X509 issuer retries are independent from API-request replay.
+    pub exchangeMaxRetries:u64=2
+    pub exchangeMaxElapsedMs:u64=120_000
+    pub exchangeTimeout:http.ClientTimeout=http.ClientTimeout {connect_ms:10_000,headers_ms:10_000,total_ms:10_000,idle_ms:10_000}
 }
 impl std.Show for WorkloadIdentitySettings {
     fn show(_settings:Self,mut out:str){out.push("Workload identity settings ([redacted])")}
@@ -37,7 +41,7 @@ pub shareable service WorkloadExchangeTransport {
     fn exchange(request:http.ClientRequest,mutualTls:bool)->http.ClientResponse fails {WorkloadExchangeFailure};
 }
 priv fn CheckWorkloadSettings(settings:WorkloadIdentitySettings) fails {WorkloadExchangeFailure} {
-    if settings.refreshBufferMs>86_400_000 || settings.refreshWaitMs==0 || settings.refreshWaitMs>60_000{fail .InvalidConfig}
+    if settings.refreshBufferMs>86_400_000 || settings.refreshWaitMs==0 || settings.refreshWaitMs>60_000 || settings.exchangeMaxElapsedMs==0 || settings.exchangeMaxElapsedMs>86_400_000{fail .InvalidConfig}
     for value in [settings.identityProviderId.clone(),settings.serviceAccountId.clone()] {
         if value.is_empty() || value.len()>512 || !ValidSigningToken(value){fail .InvalidConfig}
     }
@@ -84,7 +88,11 @@ pub fn BuildWorkloadExchangeRequest(settings:WorkloadIdentitySettings,subject:Op
         fields.push("subject_token",.Str {value:assertion.clone()})
     }
     let url=if settings.mode==.X509{X509TokenExchangeUrl}else{WorkloadTokenExchangeUrl}
-    let req=http.ClientRequest.post(url).with_json_body(std.json.ObjectBuilder.finish(move fields).encode()).with_timeout(http.ClientTimeout {connect_ms:10_000,headers_ms:10_000,total_ms:10_000,idle_ms:10_000}).with_max_response_bytes(1_048_576)
+    let timeout=settings.exchangeTimeout
+    let req=http.ClientRequest.post(url).with_json_body(std.json.ObjectBuilder.finish(move fields).encode()).with_timeout(http.ClientTimeout {
+        connect_ms:BoundRetryPhase(timeout.connect_ms,10_000),headers_ms:BoundRetryPhase(timeout.headers_ms,10_000),
+        total_ms:BoundRetryPhase(timeout.total_ms,10_000),idle_ms:BoundRetryPhase(timeout.idle_ms,10_000),
+    }).with_max_response_bytes(1_048_576)
     try {req.with_header("Accept","application/json")?} catch {_=>fail WorkloadExchangeFailure.InvalidConfig}
 }
 @derive(std.Json)
@@ -98,6 +106,15 @@ pub fn DecodeWorkloadExchange(response:http.ClientResponse)->WorkloadAccessToken
     if response.status==400 || response.status==401 || response.status==403{fail .OAuthStatus {statusCode:response.status}}
     if !response.is_ok(){fail .HttpStatus {statusCode:response.status}}
     if response.body.len()>1_048_576 {fail .InvalidResponse}
+    // A present token_type must explicitly name Bearer; null is not omission.
+    let raw=try {std.json.decode_bytes<std.json.Value>(response.body.view_of())?} catch {_=>fail WorkloadExchangeFailure.InvalidResponse}
+    let .Object {keys,..}=raw else{fail .InvalidResponse}
+    let seen:Set<str>=Set.new()
+    for i in 0..keys.len() {if !seen.insert_str_view(keys[i]){fail .InvalidResponse}}
+    if raw.get_view("token_type") is .Some(kind) {
+        let .Some(name)=kind.as_str() else{fail WorkloadExchangeFailure.InvalidResponse}
+        if std.text.ascii_lower_str(name)!="bearer"{fail .InvalidResponse}
+    }
     let decoded=try {std.json.decode_bytes<WorkloadResponseWire>(response.body.view_of())?} catch {_=>fail WorkloadExchangeFailure.InvalidResponse}
     if !WorkloadBearerSyntax(decoded.token) || !std.f64.is_finite(decoded.expiresIn) || decoded.expiresIn<=0.0 || decoded.expiresIn>604_800.0{fail .InvalidResponse}
     let lifetime=(decoded.expiresIn*1000.0).to_u64()
@@ -110,6 +127,83 @@ pub fn ExchangeWorkloadToken(settings:WorkloadIdentitySettings)->WorkloadAccessT
     let request=BuildWorkloadExchangeRequest(settings,subject)?
     let response=WorkloadExchangeTransport.exchange(request,settings.mode==.X509)?
     DecodeWorkloadExchange(response)?
+}
+priv enum WorkloadIssuerOutcome {
+    Token(WorkloadAccessToken),
+    Failure {error:WorkloadExchangeFailure,transient:bool},
+}
+priv fn WorkloadExchangeTransient(error:WorkloadExchangeFailure)->bool {
+    error==.Timeout || error==.Transport
+}
+priv fn WorkloadIssuerRetryable(status:u16,headers:http.ClientHeaders)->bool {
+    // A permanent OAuth rejection or redirect may not be converted into an issuer retry.
+    if status==400 || status==401 || status==403 || status<400{return false}
+    if headers.get("x-should-retry")==.Some("true"){return true}
+    status==408 || status==409 || status==429 || status>=500
+}
+priv fn WorkloadIssuerDecoded(response:http.ClientResponse)->WorkloadIssuerOutcome {
+    let transient=WorkloadIssuerRetryable(response.status,response.headers)
+    let result=try DecodeWorkloadExchange(response)
+    match result {
+        .Ok(token)=>.Token(move token),
+        .Err(error)=>.Failure {error,transient},
+    }
+}
+priv fn ExchangeWorkloadIssuer(settings:WorkloadIdentitySettings)->WorkloadIssuerOutcome needs {WorkloadExchangeTransport,WorkloadSubjectTokenProvider,std.sys.Clock} {
+    if settings.mode!=.X509 {
+        match try ExchangeWorkloadToken(settings) {
+            .Ok(token)=>return .Token(move token),
+            .Err(error)=>return .Failure {error,transient:false},
+        }
+    }
+    let request=match try BuildWorkloadExchangeRequest(settings,.None) {
+        .Ok(request)=>move request,
+        .Err(error)=>return .Failure {error,transient:false},
+    }
+    let policy=OpenAIRetryPolicy {maxRetries:std.num.min<u64>(settings.exchangeMaxRetries,2),maxElapsedMs:settings.exchangeMaxElapsedMs,jitter:false}
+    let started=std.sys.Clock.now()
+    let deadline=started.saturating_add(policy.maxElapsedMs*1_000_000)
+    let rng=std.rand.seeded(started)
+    let retries:u64=0
+    loop {
+        let remaining=RetryRemainingNs(deadline)
+        if remaining==0{return .Failure {error:.Timeout,transient:true}}
+        let attempt=BoundRetryRequest(request,remaining)
+        match try WorkloadExchangeTransport.exchange(attempt,true) {
+            .Err(error)=>{
+                let transient=WorkloadExchangeTransient(error)
+                if transient {
+                    if NextRetryDelay(policy,retries,.Absent,deadline,mut rng) is .Some(ns) {
+                        SleepForRetry(ns)
+                        retries+=1
+                        continue
+                    }
+                }
+                return .Failure {error,transient}
+            },
+            .Ok(response)=>{
+                if response.is_ok() {
+                    if RetryRemainingNs(deadline)==0{return .Failure {error:.Timeout,transient:true}}
+                    return WorkloadIssuerDecoded(response)
+                }
+                if WorkloadIssuerRetryable(response.status,response.headers) && response.headers.get("x-should-retry")!=.Some("false") {
+                    if NextRetryDelay(policy,retries,StatusRetryHint(response.headers,policy),deadline,mut rng) is .Some(ns) {
+                        SleepForRetry(ns)
+                        retries+=1
+                        continue
+                    }
+                }
+                return WorkloadIssuerDecoded(response)
+            },
+        }
+    }
+}
+// Explicit bounded issuer exchange; the existing one-attempt API is unchanged.
+pub fn ExchangeWorkloadTokenWithRetry(settings:WorkloadIdentitySettings)->WorkloadAccessToken needs {WorkloadExchangeTransport,WorkloadSubjectTokenProvider,std.sys.Clock} fails {WorkloadExchangeFailure} {
+    match ExchangeWorkloadIssuer(settings) {
+        .Token(token)=>move token,
+        .Failure {error,..}=>fail error,
+    }
 }
 pub fn NewWorkloadIdentityClient(settings:WorkloadIdentitySettings,options:SdkClientOptions=SdkClientOptions {})->SdkProviderClient fails {SdkError} {
     try {CheckWorkloadSettings(settings)?} catch {_=>fail SdkError.InvalidConfig}
@@ -128,6 +222,7 @@ pub fn NewWorkloadIdentityClient(settings:WorkloadIdentitySettings,options:SdkCl
         }
     }
     let client=NewSdkProviderClient(configured,true)?
+    client.refreshAdminOnUnauthorized=false
     if !WorkloadApiOrigin(settings.mode,client.Origin()) || PageBasePrefix(client.client.configuration)?!="/v1"{fail .InvalidConfig}
     client
 }
@@ -163,6 +258,22 @@ priv fn FinishWorkloadCache(mut cache:WorkloadCache,now:u64,token:WorkloadAccess
     cache.refreshing=false
     SdkProvidedCredential {value:token.value.clone(),generation:.Some(generation.clone())}
 }
+priv fn RecoverWorkloadCache(mut cache:WorkloadCache,now:u64,allowFallback:bool)->Option<SdkProvidedCredential> {
+    cache.refreshing=false
+    if allowFallback {
+        if cache.current is .Some(entry) {
+            if now<entry.expiresAt {
+                let credential=SdkProvidedCredential {value:entry.value.clone(),generation:.Some(entry.generation.clone())}
+                let updated=entry.clone()
+                updated.refreshAt=std.num.min<u64>(entry.expiresAt,now.saturating_add(500_000_000))
+                cache.current=.Some(move updated)
+                return .Some(move credential)
+            }
+        }
+    }
+    cache.current=.None
+    .None
+}
 // Scope-bound single-refresh cache; no lock is held across external credential or HTTP effects.
 pub layer CachedWorkloadIdentityProvider(settings:WorkloadIdentitySettings,allowedOrigin:str):SdkCredentialProvider needs {std.sys.Clock,WorkloadExchangeTransport,WorkloadSubjectTokenProvider} {
     let state:std.sync.Shared<std.sync.Mutex<WorkloadCache>>=std.sync.Shared.new_mutex(WorkloadCache {})
@@ -176,14 +287,18 @@ pub layer CachedWorkloadIdentityProvider(settings:WorkloadIdentitySettings,allow
             match decision {
                 .Cached(credential)=>return credential.clone(),
                 .Refresh=>{
-                    let token=try {ExchangeWorkloadToken(settings)?} catch {
-                        _=>{
-                            state.with_mutex(|mut cache:WorkloadCache|{cache.refreshing=false})
+                    match ExchangeWorkloadIssuer(settings) {
+                        .Token(token)=>{
+                            let refreshedAt=std.sys.Clock.now()
+                            return state.with_mutex(|mut cache:WorkloadCache|->SdkProvidedCredential{FinishWorkloadCache(mut cache,refreshedAt,token,settings.refreshBufferMs)})
+                        },
+                        .Failure {transient,..}=>{
+                            let failedAt=std.sys.Clock.now()
+                            let fallback=state.with_mutex(|mut cache:WorkloadCache|->Option<SdkProvidedCredential>{RecoverWorkloadCache(mut cache,failedAt,settings.mode==.X509 && transient)})
+                            if fallback is .Some(credential){return credential.clone()}
                             fail SdkError.InvalidConfig
                         },
                     }
-                    let refreshedAt=std.sys.Clock.now()
-                    return state.with_mutex(|mut cache:WorkloadCache|->SdkProvidedCredential{FinishWorkloadCache(mut cache,refreshedAt,token,settings.refreshBufferMs)})
                 },
                 .Wait=>{
                     if now>=deadline{fail .InvalidConfig}
@@ -214,4 +329,20 @@ pub layer SubjectWorkloadHttpExchange:WorkloadExchangeTransport needs {http.Clie
 }
 pub layer NoWorkloadSubjectToken:WorkloadSubjectTokenProvider {
     fn subject_token(_mode:WorkloadIdentityMode)->str fails {SdkError}{fail .InvalidConfig}
+}
+
+
+// Optional explicitly separate admin credential; a workload bearer is never
+// borrowed for an administrator route and an admin 401 never refreshes it.
+pub layer ScopedWorkloadAdminProvider(admin:Option<str>,allowedOrigin:str):SdkCredentialProvider needs {SdkCredentialProvider} {
+    fn resolve(origin:str,scope:SdkCredentialScope)->SdkProvidedCredential fails {SdkError} {
+        if origin!=allowedOrigin || !(WorkloadApiOrigin(.Jwt,origin) || WorkloadApiOrigin(.X509,origin)){fail .InvalidConfig}
+        if scope==.Bearer{return SdkCredentialProvider.resolve(origin,scope)?}
+        let .Some(value)=admin else{fail .InvalidConfig}
+        if !WorkloadBearerSyntax(value){fail .InvalidConfig}
+        SdkProvidedCredential {value:value.clone()}
+    }
+    fn invalidate(origin:str,scope:SdkCredentialScope,generation:Option<str>) {
+        if origin==allowedOrigin && scope==.Bearer{SdkCredentialProvider.invalidate(origin,scope,generation)}
+    }
 }

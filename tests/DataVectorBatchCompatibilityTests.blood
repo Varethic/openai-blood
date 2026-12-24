@@ -1,0 +1,128 @@
+namespace verifiedflow
+
+priv fn CompatibilityBatchPayload(objectName:str) -> str {
+    r#"{"id":"vsfb_test","object":"OBJECT","created_at":123,"file_counts":{"cancelled":0,"completed":1,"failed":0,"in_progress":0,"total":1},"status":"completed","vector_store_id":"vs_test","future_field":{"preserved":true}}"#.replace("OBJECT",objectName)
+}
+
+priv fn CompatibilityReply(payload:str) -> http.StubRoute fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new()
+    headers.set("x-request-id","req_test")?
+    http.StubRoute.ok(.Get,.Any,200,move headers,std.bytes.of_str(payload))
+}
+
+priv fn CheckCompatibilityRecord(record:openai.DataModelRecord<openai.DataExactVectorStoreFileBatch>,payload:str,objectName:str) -> bool fails {openai.SdkError,std.json.Bad} {
+    let .Value(object)=record.wire.Field("object")? else {return false}
+    let extras=record.ModelExtra()?
+    let fields=record.wire.FieldsSet()?
+    let canonical=std.json.encode(std.json.decode<std.json.Value>(payload)?)
+    record.model.objectType==.VectorStoreFilesBatch && record.model.id=="vsfb_test" && record.model.status==.Completed &&
+        record.wire.Encode()==canonical && object.As<str>()?==objectName &&
+        extras.contains("future_field") && fields.contains_str("object") && fields.contains_str("id") && fields.contains_str("file_counts") &&
+        record.requestId==.Some("req_test")
+}
+
+test "VectorBatchRouteCompatibilityPreservesBothWireSpellingsAndRawFields" {
+    let catalog=Catalog()?
+    let input=openai.DataExactFileBatchCreateParams {fileIds:.Some(["file_test"])}
+    let create=openai.PrepareExactCreateVectorStoreFileBatch("vs_test",input)?
+    let retrieve=openai.PrepareExactGetVectorStoreFileBatch("vs_test","vsfb_test")?
+    let cancel=openai.PrepareExactCancelVectorStoreFileBatch("vs_test","vsfb_test")?
+    for objectName in ["vector_store.file_batch","vector_store.files_batch"] {
+        let payload=CompatibilityBatchPayload(objectName)
+        let headers=http.ClientHeaders.new()
+        headers.set("x-request-id","req_test")?
+        let stub=http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.ok(.Post,.Any,200,headers.clone(),std.bytes.of_str(payload)))
+            .with_route(http.StubRoute.ok(.Get,.Any,200,move headers,std.bytes.of_str(payload)))
+        provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+            let created=create.PrepareVerified().SendRawVerified(Config(),catalog)?
+            assert created.response.text()?==payload
+            assert CheckCompatibilityRecord(created.record,payload,objectName)?
+            assert CheckCompatibilityRecord(retrieve.SendVerifiedDetailedRecord(Config(),catalog)?,payload,objectName)?
+            assert CheckCompatibilityRecord(cancel.SendVerifiedRecord(Config(),catalog)?,payload,objectName)?
+            let polled=retrieve.PollVerified(Config(),catalog)?
+            assert polled.stop==.Terminal && polled.attempts==1
+            let .Some(last)=polled.last else {assert false;return}
+            assert CheckCompatibilityRecord(last,payload,objectName)?
+            // Both the ordinary exact decode and independently buffered route decode work.
+            assert retrieve.Send(Config())?.objectType==.VectorStoreFilesBatch
+            let raw=retrieve.SendRaw(Config())?
+            assert raw.response.text()?==payload && raw.Parse()?.objectType==.VectorStoreFilesBatch
+            assert retrieve.ParseResponse(raw.response)?.objectType==.VectorStoreFilesBatch
+            // The permissive legacy DTO retains the literal wire discriminator.
+            assert openai.GetVectorStoreFileBatch(Config(),"vs_test","vsfb_test")?.objectType==objectName
+            assert http.ClientStubCtrl.request_count()==7 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "VectorBatchRouteCompatibilityRejectsEveryOtherMalformedFieldAndRetainsOriginalErrorBody" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetVectorStoreFileBatch("vs_test","vsfb_test")?
+    let good=CompatibilityBatchPayload("vector_store.file_batch")
+    let payloads=[
+        good.replace(r#""object":"vector_store.file_batch""#,r#""object":"unknown""#),
+        good.replace(r#""object":"vector_store.file_batch""#,r#""object":null"#),
+        good.replace(r#""object":"vector_store.file_batch""#,r#""object":123"#),
+        good.replace(r#""status":"completed""#,r#""status":"unknown""#),
+        good.replace(r#""total":1"#,r#""total":"invalid""#),
+        good.replace(r#""created_at":123"#,r#""created_at":"invalid""#),
+        good.replace(r#""object":"vector_store.file_batch","#,""),
+        good.replace(r#""object":"vector_store.file_batch""#,r#""object":"vector_store.file_batch","object":"vector_store.files_batch""#),
+    ]
+    for payload in payloads {
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(CompatibilityReply(payload)? ))} {
+            let failed=try op.SendVerifiedDetailedRecord(Config(),catalog)
+            let .Err(.Contract(issue))=move failed else {assert false;return}
+            assert issue.phase==.Response && issue.requestId==.Some("req_test") && issue.statusCode==.Some(200)
+            let .Some(.Json {value})=issue.responseBody else {assert false;return}
+            assert std.json.encode(value)==std.json.encode(std.json.decode<std.json.Value>(payload)?)
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "VectorBatchCompatibilityValidationCopiesOriginalAndStandaloneStrictLiteralStaysPinned" {
+    let catalog=Catalog()?
+    let singular=CompatibilityBatchPayload("vector_store.file_batch")
+    let plural=CompatibilityBatchPayload("vector_store.files_batch")
+    let value=std.json.decode<std.json.Value>(singular)?
+    let original=std.json.encode(value)
+    catalog.ValidateRouteResponse("client.vector_stores.file_batches.create",value)?
+    catalog.ValidateRouteResponse("client.vector_stores.file_batches.retrieve",value)?
+    catalog.ValidateRouteResponse("client.vector_stores.file_batches.cancel",value)?
+    assert std.json.encode(value)==original
+    assert (try std.json.decode<openai.DataExactVectorStoreFileBatch>(singular)) is .Err(_)
+    assert std.json.decode<openai.DataExactVectorStoreFileBatch>(plural)?.objectType==.VectorStoreFilesBatch
+    assert (try catalog.Validate("openai.types.vector_stores.VectorStoreFileBatch",value)) is .Err(_)
+    assert (try catalog.ValidateRouteResponse("client.vector_stores.retrieve",value)) is .Err(_)
+    // Legacy permissive parsing intentionally retains unknown provider values.
+    let unknown=CompatibilityBatchPayload("unknown")
+    let op=openai.PrepareGetVectorStoreFileBatch("vs_test","vsfb_test")?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(CompatibilityReply(unknown)? ))} {
+        let reply=op.SendRaw(Config())?
+        assert reply.Parse()?.objectType=="unknown" && reply.response.text()?==unknown
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "VectorBatchCompatibilityConcurrentNativeTaskRejectsBadStatusAndKeepsValidOriginal" {
+    let catalog=Catalog()?
+    let good=CompatibilityBatchPayload("vector_store.file_batch")
+    let bad=good.replace(r#""status":"completed""#,r#""status":"unknown""#)
+    let ops:Vec<openai.DataOperation<openai.DataExactVectorStoreFileBatch>>=[openai.PrepareExactGetVectorStoreFileBatch("vs_test","vsfb_test")?,openai.PrepareExactGetVectorStoreFileBatch("vs_test","vsfb_bad")?]
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Exact {path:"/v1/vector_stores/vs_test/file_batches/vsfb_test"},200,good))
+        .with_route(http.StubRoute.text(.Get,.Exact {path:"/v1/vector_stores/vs_test/file_batches/vsfb_bad"},200,bad))
+    provide {http.Client.Stub(move stub),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let results=openai.RunVerifiedDataOperations(Config(),catalog,ops,openai.ConcurrentRequestOptions {maxConcurrency:2})?
+        assert results.len()==2
+        let .Succeeded(record)=results[0] else {assert false;return}
+        assert record.wire.Encode()==std.json.encode(std.json.decode<std.json.Value>(good)?)
+        let .Failed(.Contract(error))=results[1] else {assert false;return}
+        assert error.phase==.Response
+        let .Some(.Json {value})=error.responseBody else {assert false;return}
+        assert std.json.encode(value)==std.json.encode(std.json.decode<std.json.Value>(bad)?)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

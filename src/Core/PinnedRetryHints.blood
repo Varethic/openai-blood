@@ -1,0 +1,185 @@
+namespace openai
+
+// Opt-in behavior of the pinned Python retry hint parser. Lexically valid
+// positive numeric overflow is a stop, while literal NaN/Inf is not a wait.
+@derive(Copy)
+priv enum PinnedNumber {
+    Invalid, Nonfinite, Excess,
+    Finite {number:f64,negativeUnderflow:bool},
+}
+@derive(Copy)
+priv struct PinnedHint {
+    pub hint:RetryHint
+    pub milliseconds:bool=false
+}
+priv fn PinnedWhitespace(c:u32)->bool {
+    (c>=9 && c<=13) || c==32 || c==133 || c==160 || c==5760 || (c>=8192 && c<=8202) || c==8232 || c==8233 || c==8239 || c==8287 || c==12288
+}
+priv fn PinnedNumericTrim(raw:str)->str {
+    let from:u64=0
+    let to:u64=0
+    let started=false
+    let offset:u64=0
+    while offset<raw.len() {
+        let item=std.text.decode_char(raw,offset)
+        if !PinnedWhitespace(item.c) {
+            if !started{from=offset;started=true}
+            to=offset+item.len
+        }
+        offset+=item.len
+    }
+    if !started{""}else{raw[from..to].clone()}
+}
+priv fn PinnedNonstandard(raw:str)->bool {
+    let from:u64=0
+    let to=raw.len()
+    while from<to && (raw.byte(from)==32 || raw.byte(from)==9){from+=1}
+    while from<to && (raw.byte(to-1)==32 || raw.byte(to-1)==9){to-=1}
+    for i in from..to {
+        let c=raw.byte(i)
+        if c<32 || c>=127 || c==95{return true}
+    }
+    false
+}
+priv fn PinnedDecimalDigit(c:u32)->Option<u8> {
+    // Unicode 15 decimal-digit zero code points; ASCII fast path.
+    if c>=48 && c<=57{return .Some(c.to_u8())}
+    for zero in [1632u32,1776,1984,2406,2534,2662,2790,2918,3046,3174,3302,3430,3558,3664,3792,3872,4160,4240,6112,6160,6470,6608,6784,6800,6992,7088,7232,7248,42528,43216,43264,43472,43504,43600,44016,65296,66720,68912,69734,69872,69942,70096,70384,70736,70864,71248,71360,71472,71904,72016,72784,73040,73120,73552,92768,92864,93008,120782,120792,120802,120812,120822,123200,123632,124144,125264,130032] {
+        if c>=zero && c<zero+10{return .Some((c-zero+48).to_u8())}
+    }
+    .None
+}
+priv fn PinnedNumeric(raw:str)->PinnedNumber {
+    if raw.len()>32768{return .Invalid}
+    let text=PinnedNumericTrim(raw)
+    let lower=std.text.ascii_lower_str(text)
+    for literal in ["inf","+inf","-inf","infinity","+infinity","-infinity","nan","+nan","-nan"] {
+        if lower==literal{return .Nonfinite}
+    }
+    let ascii=std.bytes.Bytes.new()
+    let offset:u64=0
+    while offset<text.len() {
+        let item=std.text.decode_char(text,offset)
+        if PinnedDecimalDigit(item.c) is .Some(digit){ascii.push_byte(digit)}
+        else if item.c==43 || item.c==45 || item.c==46 || item.c==69 || item.c==101 || item.c==95{ascii.push_byte(item.c.to_u8())}
+        else{return .Invalid}
+        offset+=item.len
+    }
+    let normalized=try {ascii.to_str()?} catch {std.Malformed {..}=>return .Invalid}
+    if normalized.is_empty(){return .Invalid}
+    // Underscores are only accepted between decimal digits, as Python float requires.
+    let clean=std.bytes.Bytes.new()
+    for i in 0..normalized.len(){
+        let c=normalized.byte(i)
+        if c==95 {
+            if i==0 || i+1>=normalized.len() || !std.text.is_ascii_digit(normalized.byte(i-1)) || !std.text.is_ascii_digit(normalized.byte(i+1)){return .Invalid}
+        }else{clean.push_byte(c)}
+    }
+    let lex=try {clean.to_str()?} catch {std.Malformed {..}=>return .Invalid}
+    if lex.is_empty(){return .Invalid}
+    let negative=lex.byte(0)==45
+    let i:u64=if negative || lex.byte(0)==43{1}else{0}
+    let digits:u64=0
+    let digitsBefore:u64=0
+    let firstNonzero:Option<u64>=.None
+    while i<lex.len() && std.text.is_ascii_digit(lex.byte(i)){
+        if lex.byte(i)!=48 && firstNonzero.is_none(){firstNonzero=.Some(digits)}
+        digits+=1
+        digitsBefore+=1
+        i+=1
+    }
+    if i<lex.len() && lex.byte(i)==46 {
+        i+=1
+        while i<lex.len() && std.text.is_ascii_digit(lex.byte(i)){
+            if lex.byte(i)!=48 && firstNonzero.is_none(){firstNonzero=.Some(digits)}
+            digits+=1
+            i+=1
+        }
+    }
+    if digits==0{return .Invalid}
+    let exponent:i64=0
+    if i<lex.len() && (lex.byte(i)==69 || lex.byte(i)==101){
+        i+=1
+        let minus=i<lex.len() && lex.byte(i)==45
+        if i<lex.len() && (minus || lex.byte(i)==43){i+=1}
+        let start=i
+        while i<lex.len() && std.text.is_ascii_digit(lex.byte(i)){
+            exponent=std.num.min<i64>(100_000,exponent*10+(lex.byte(i)-48).to_i64())
+            i+=1
+        }
+        if i==start{return .Invalid}
+        if minus{exponent=-exponent}
+    }
+    if i!=lex.len(){return .Invalid}
+    if firstNonzero.is_none(){return .Finite {number:0.0,negativeUnderflow:false}}
+    let magnitude=digitsBefore.to_i64()-(firstNonzero ?? 0).to_i64()-1+exponent
+    if magnitude>308{return if negative{.Nonfinite}else{.Excess}}
+    if magnitude < -324{return .Finite {number:0.0,negativeUnderflow:negative}}
+    let parseText=if lex.byte(0)==43{lex[1..lex.len()].clone()}else{lex.clone()}
+    let parsed:Option<f64>=try std.num.parse_f64(parseText)
+    let .Some(number)=parsed else {
+        if magnitude>=308{return if negative{.Nonfinite}else{.Excess}}
+        return .Invalid
+    }
+    if !std.f64.is_finite(number){return if negative{.Nonfinite}else{.Excess}}
+    .Finite {number,negativeUnderflow:negative && number==0.0}
+}
+priv fn PinnedPositiveDelay(number:f64,multiplier:f64,max:u64)->RetryHint {
+    if number<=0.0{return .Absent}
+    let ms=number*multiplier
+    if !std.f64.is_finite(ms) || ms>max.to_f64(){return .Stop}
+    .Wait(std.f64.ceil(ms).to_u64())
+}
+priv fn PinnedStatusRetryHint(milliseconds:Option<str>,seconds:Option<str>,max:u64)->PinnedHint needs {std.sys.Clock} {
+    let rejected:Option<PinnedHint>=.None
+    let requirePositive=false
+    if milliseconds is .Some(raw) {
+        let paired=seconds.is_some()
+        match PinnedNumeric(raw) {
+            .Excess=>return PinnedHint {hint:.Stop,milliseconds:true},
+            .Nonfinite=>{
+                if !paired{return PinnedHint {hint:.Absent,milliseconds:true}}
+                rejected=.Some(PinnedHint {hint:.Absent,milliseconds:true})
+                requirePositive=true
+            },
+            .Invalid=>(),
+            .Finite {number,negativeUnderflow}=>{
+                let hint=PinnedPositiveDelay(number,1.0,max)
+                let nonstandard=paired && PinnedNonstandard(raw)
+                if nonstandard && number>120_000.0{return PinnedHint {hint:.Stop,milliseconds:true}}
+                requirePositive=paired && (nonstandard || negativeUnderflow) && number>=0.0 && number<=120_000.0
+                let choice=PinnedHint {hint,milliseconds:true}
+                if requirePositive || number<0.0{rejected=.Some(choice)}
+                else{return choice}
+            },
+        }
+    }
+    if seconds is .Some(raw) {
+        if rejected.is_some() && PinnedNonstandard(raw){return rejected ?? PinnedHint {hint:.Absent}}
+        match PinnedNumeric(raw) {
+            .Excess=>return PinnedHint {hint:.Stop},
+            .Nonfinite=>return rejected ?? PinnedHint {hint:.Absent},
+            .Finite {number,..}=>{
+                if rejected.is_some() && (number<0.0 || (requirePositive && number==0.0)){return rejected ?? PinnedHint {hint:.Absent}}
+                return PinnedHint {hint:PinnedPositiveDelay(number,1000.0,max)}
+            },
+            .Invalid=>(),
+        }
+        let now=std.sys.Clock.wall()
+        let text=PinnedNumericTrim(raw)
+        let date=http.parse_date_at(text,now)
+        // A recognizable IMF date followed by junk cannot hide a long wait;
+        // after a rejected ms hint the pinned parser requires an exact date.
+        if date.is_none() && rejected.is_none() && text.len()>29 && std.text.is_ascii(text) && text[26..29]=="GMT" && text.byte(29)==32 {
+            date=http.parse_date_at(text[..29],now)
+        }
+        if date is .Some(ts){
+            let ns=std.i64.saturating_sub(ts.ns,now.ns)
+            if ns<0 || (requirePositive && ns==0){return rejected ?? PinnedHint {hint:.Absent}}
+            if ns==0{return PinnedHint {hint:.Absent}}
+            let delay=(ns.to_u64()-1)/1_000_000+1
+            return PinnedHint {hint:if delay>max{.Stop}else{.Wait(delay)}}
+        }
+    }
+    rejected ?? PinnedHint {hint:.Absent}
+}

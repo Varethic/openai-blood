@@ -76,14 +76,14 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification (v0.16.0): Blood 0.0.21 on Linux x86-64 with Clang 19.1.7 passed
-7,272/7,272 native offline SDK tests (all fresh, exact-name discovery/execution
-shards) and 23/23 independent external consumer tests. Check and lint exited 0; lint reports 159 SDK and 28 dependency advice
+Verification (v0.17.0): Blood 0.0.21 on Linux x86-64 with Clang 19.1.7 passed
+7,397/7,397 native offline SDK tests (all fresh, exact-name discovery/execution
+shards) and 34/34 independent external consumer tests. Check and lint exited 0; lint reports 159 SDK and 28 dependency advice
 items, no warnings/errors. Type-specific fixtures and committed-source coverage
 are not live service compatibility tests. A one-off Responses smoke used an
 external certificate-validating HTTPS test adapter; this is not a shipped
 transport and does not verify native Blood TLS or other live API operations.
-Windows x86-64: portable compiler VM/native probes 1/1 each, isolated SDK source check and 2/2 native external codec/HTTP-stub consumer tests passed. Three additional independent public Common pull-reader, cursor and typed-tool tests passed natively on a reviewed v0.15.1-source Common overlay. The complete Windows native SDK regression suite remains unverified.
+Windows x86-64: portable compiler VM/native probes 1/1 each, isolated SDK source check and 2/2 native external codec/HTTP-stub consumer tests passed. Three additional independent public Common pull-reader, cursor and typed-tool tests passed natively on a reviewed v0.15.1-source Common overlay. Three additional exact isolated Response compatibility tests passed natively on the reviewed Windows portable toolchain. The complete Windows native SDK regression suite remains unverified.
 See [Compatibility.md](docs/Compatibility.md) and the [0.0.21 migration audit](docs/Blood021Upgrade.md).
 
 New typed [response metadata and query options](docs/ClientMetadata.md),
@@ -113,6 +113,10 @@ and [configured structured tasks](docs/ClientTasks.md) extend offline-tested beh
 - [Advanced operation wire contracts](docs/AdvancedOperationValidation.md), [typed Agent schema](docs/AdvancedAgentSchemaTypes.md), [byte webhook payloads](docs/WebhookBytePayloads.md), [managed Responses lifecycle](docs/ResponseManagedLifecycle.md), and [typed Responses schemas and registered tools](docs/ResponseSchemaTraits.md).
 - [Typed Chat pull streams](docs/ChatPullStreams.md), [tool bindings](docs/ChatTypedToolBindings.md), [lazy Common item cursors](docs/CommonTypedItems.md), and [native Common codec audit](docs/CommonNativeShapeAudit.md).
 - [Checked media response contracts](docs/MediaResponseValidation.md), [bounded media SSE](docs/MediaPinnedEvents.md), [media item pagination](docs/MediaItemPagination.md), [adapted Azure Realtime](docs/AzureAdaptedRealtime.md), and [exact data upload](docs/DataExactUploads.md) / [verified prepared transport](docs/DataVerifiedPrepared.md).
+
+- [Pinned Core behavior](docs/PinnedCoreBehavior.md), [loose Responses projection](docs/ResponseCompatibility.md), [managed media polling](docs/MediaManagedPolling.md), [verified Data contracts](docs/DataContracts.md), [webhook behavior](docs/WebhookBehavior.md), and the explicit [embedding billing pause coordinator](docs/EmbeddingBilling.md) extend source-tested behavior without enabling live actions.
+- [Synthetic local native HTTPS/WSS test](docs/LocalTransportVerification.md): four freshly executed cases covering trusted localhost HTTPS, wrong-host/untrusted-root failure, native WSS event/frame/close, wrong WSS host before upgrade. No live provider or audited production cryptographic claim.
+- [Behavioral parity evidence](docs/BehaviorParity.md): reviewed 4,690 of 6,422 pinned Python test definitions; 86 of 6,404 applicable/unknown complete equivalent or alternate, 3,539 fixture-backed partial. The 1.342911% is a conservative complete verified *test-definition evidence floor*, not an estimate of SDK functionality implemented. No route-name or partial-case credit is silently counted as full.
 
 The complete source-qualified public index reconciliation has separate verified
 direct and alternate ledgers in [TypeCoverage.md](docs/TypeCoverage.md).

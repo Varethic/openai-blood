@@ -1,0 +1,60 @@
+namespace openai
+
+test "Webhook parity canonical strict and loose endpoint display hides secret and receiver URL but JSON preserves both" {
+    let payload=r#"{"id":"we_test","created_at":1,"event_types":["response.completed"],"name":"Test endpoint","object":"webhook_endpoint","signing_secret":"whsec_fake_representation_regression_test","signing_secret_hint":"masked","url":"https://example.com/webhooks?token=synthetic-receiver"}"#
+    let secret="whsec_fake_representation_regression_test"
+    let receiver="https://example.com/webhooks?token=synthetic-receiver"
+    let registry=WebhookRedactionFixtureRegistry()?
+    for strict in [false,true] {
+        let endpoint=if strict {registry.Decode("AdvWebhooksWebhookEndpointWithSecret",payload)?.Project<AdvWebhooksWebhookEndpointWithSecret>()?}
+                      else {std.json.decode<AdvWebhooksWebhookEndpointWithSecret>(payload)?}
+        let items:Vec<AdvWebhooksWebhookEndpointWithSecret>=[endpoint.clone()]
+        for rendered in ["$endpoint","${items[0]}"] {
+            assert !rendered.contains(secret) && !rendered.contains("synthetic-receiver")
+            assert rendered.contains("we_test") && rendered.contains("masked")
+        }
+        assert endpoint.signingSecret==secret && endpoint.url==receiver
+        let explicit=std.json.Value.parse(std.json.encode(endpoint))?
+        assert explicit.get("signing_secret")?.encode()==std.json.encode(secret)
+        assert explicit.get("url")?.encode()==std.json.encode(receiver)
+    }
+}
+
+test "Webhook parity organization create and retrieve nullable data scoped admin auth exact receiver redaction" {
+    let catalog=WebhookRedactionFixtureOperations()?
+    let cfg=AdminConfig {adminApiKey:"synthetic-admin-key",baseUrl:"https://example.invalid"}
+    let receiver="https://example.invalid/webhook?token=synthetic-receiver"
+    let cases:Vec<(str,str,Option<i64>,Option<str>)>=[
+        ("1744200712","\"whsec_...3841\"",.Some(1744200712i64),.Some("whsec_...3841")),
+        ("null","null",.None,.None),
+    ]
+    for (updated,hint,expectedUpdated,expectedHint) in cases {
+        let raw="{\"object\":\"webhook_endpoint\",\"id\":\"whe_example\",\"created_at\":1744200000,\"updated_at\":$updated,\"signing_secret_hint\":$hint,\"name\":\"Safety warnings\",\"url\":${std.json.encode(receiver)},\"event_types\":[\"safety.warning_issued\"]}"
+        let withSecret=raw[0..raw.len()-1].clone()
+        withSecret.push(",\"signing_secret\":\"synthetic-only\"}")
+        let getRoute=http.StubRoute.text(.Get,.Url {url:"https://example.invalid/organization/webhook_endpoints/whe_example"},200,raw)
+        let postRoute=http.StubRoute.text(.Post,.Url {url:"https://example.invalid/organization/webhook_endpoints"},200,withSecret)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move getRoute).with_route(move postRoute))} {
+            let retrieved=PrepareOrgWebhooksRetrieve(cfg,"whe_example")?.DecodeOperationValue<OrgWebhooksRetrieveResult>(catalog,"OrgWebhooksRetrieve")?
+            let created=PrepareOrgWebhooksCreate(cfg,OrgWebhooksCreateRequest {name:"Safety warnings",url:receiver.clone(),eventTypes:["safety.warning_issued"]})?.DecodeOperationValue<OrgWebhooksCreateResult>(catalog,"OrgWebhooksCreate")?
+            assert retrieved.updatedAt==expectedUpdated && retrieved.signingSecretHint==expectedHint
+            assert created.updatedAt==expectedUpdated && created.signingSecretHint==expectedHint
+            assert retrieved.url==receiver && created.url==receiver && created.signingSecret=="synthetic-only"
+            assert !"$retrieved".contains("synthetic-receiver") && !"$created".contains("synthetic-receiver") && !"$created".contains("synthetic-only")
+            assert std.json.Value.parse(std.json.encode(retrieved))?.get("url")?.encode()==std.json.encode(receiver)
+            let createdWire=std.json.Value.parse(std.json.encode(created))?
+            assert createdWire.get("url")?.encode()==std.json.encode(receiver)
+            assert createdWire.get("signing_secret")?.encode()=="\"synthetic-only\""
+            let requests=http.ClientStubCtrl.requests()
+            assert requests.len()==2 && requests[0].method==.Get && requests[1].method==.Post
+            assert requests[0].url=="https://example.invalid/organization/webhook_endpoints/whe_example"
+            assert requests[1].url=="https://example.invalid/organization/webhook_endpoints"
+            for req in requests {assert req.headers.get("Authorization")==.Some("Bearer synthetic-admin-key")}
+            let .Json {data}=requests[1].body else {fail SdkError.InvalidResponse}
+            let sent=std.json.Value.parse(data)?
+            assert sent.get("name")?.encode()=="\"Safety warnings\"" && sent.get("url")?.encode()==std.json.encode(receiver)
+            assert sent.get("event_types")?.encode()=="[\"safety.warning_issued\"]"
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}

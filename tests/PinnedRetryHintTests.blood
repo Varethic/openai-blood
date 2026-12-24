@@ -1,0 +1,157 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PinnedRetryFixtureModel {pub id:str}
+priv struct PinnedRetryCase {
+    pub status:u16
+    pub milliseconds:Option<str>=.None
+    pub seconds:Option<str>=.None
+    pub directive:Option<str>=.None
+    pub expectedMs:Option<u64>
+}
+priv fn PinnedRetryCheckCase(case:PinnedRetryCase) needs {std.tasks.Tasks} fails {SdkError,PreparedFailure} {
+    let cfg=SdkConfig {apiKey:"fixture",baseUrl:"https://retry.test"}
+    let op=PreparedRequest<PinnedRetryFixtureModel> {method:.Get,path:"/models/test"}
+    let policy=OpenAIRetryPolicy {maxRetries:1,jitter:false,hintMode:.Pinned}
+    provide {std.sim.SimClockStore,std.sim.SimClock} {
+        std.sim.ClockCtrl.set_wall_base(1_767_225_600_000_000_000)
+        let parsed=PinnedStatusRetryHint(case.milliseconds,case.seconds,policy.maxServerDelayMs).hint
+        if case.expectedMs is .Some(ms) {
+            assert (parsed is .Absent && ms==500) || (parsed is .Wait(got) && got==ms)
+        } else {assert parsed is .Stop}
+    }
+    let headers=http.ClientHeaders.new()
+    let headerValid=true
+    if case.milliseconds is .Some(value){if (try headers.set("retry-after-ms",value)) is .Err(_){headerValid=false}}
+    if case.seconds is .Some(value){if (try headers.set("retry-after",value)) is .Err(_){headerValid=false}}
+    if case.directive is .Some(value){if (try headers.set("x-should-retry",value)) is .Err(_){headerValid=false}}
+    // The real HTTP header validator may reject control bytes. Those source
+    // vectors are still checked directly above and explicitly not sent.
+    if !headerValid {
+        assert case.seconds is .Some(value) && value.contains(std.text.from_scalar(12))
+        return
+    }
+    try {headers.set("x-request-id","synthetic-id")?} catch {_=>fail SdkError.InvalidRequest}
+    let body=r#"{"error":{"message":"Synthetic retry error","type":"synthetic_error","code":"synthetic_code"}}"#
+    let route=http.StubRoute.ok(.Get,.Any,case.status,headers.clone(),std.bytes.of_str(body))
+    let attempts:u64=if case.expectedMs.is_some(){2}else{1}
+    let wait=(case.expectedMs ?? 0)*1_000_000
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route.clone())),std.sim.SimClockStore,std.sim.SimClock} {
+        std.sim.ClockCtrl.set_wall_base(1_767_225_600_000_000_000)
+        let got=try op.SendRawWithRetry(cfg,policy)
+        let .Err(.Status {error})=got else{assert false;return}
+        assert error.statusCode==case.status && error.requestId==.Some("synthetic-id") && error.code==.Some("synthetic_code")
+        assert http.ClientStubCtrl.request_count()==attempts && http.ClientStubCtrl.open_body_count()==0 && std.sim.ClockCtrl.peek_ns()==wait
+        assert error.ErrorDetailBody() is .Json {value} && value.encode()==r#"{"message":"Synthetic retry error","type":"synthetic_error","code":"synthetic_code"}"#
+        if case.milliseconds.is_some(){assert error.responseHeaders.get("retry-after-ms")==headers.get("retry-after-ms")}
+        if case.seconds.is_some(){assert error.responseHeaders.get("retry-after")==headers.get("retry-after")}
+    }
+    let client=NewSdkClient(cfg)?.WithOptions(SdkClientOptions {retryPolicy:.Some(policy)})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock} {
+        std.sim.ClockCtrl.set_wall_base(1_767_225_600_000_000_000)
+        let tasks:Vec<SdkClientTask<PinnedRetryFixtureModel>>=[SdkClientTask<PinnedRetryFixtureModel> {operation:op}]
+        let outcomes=RunSdkClientRawTasks(client,tasks)?
+        let .Failed(.Status {error})=outcomes[0] else{assert false;return}
+        assert error.statusCode==case.status && error.requestId==.Some("synthetic-id") && error.code==.Some("synthetic_code")
+        assert error.ErrorDetailBody() is .Json {value} && value.encode()==r#"{"message":"Synthetic retry error","type":"synthetic_error","code":"synthetic_code"}"#
+        if case.milliseconds.is_some(){assert error.responseHeaders.get("retry-after-ms")==headers.get("retry-after-ms")}
+        if case.seconds.is_some(){assert error.responseHeaders.get("retry-after")==headers.get("retry-after")}
+        assert http.ClientStubCtrl.request_count()==attempts && http.ClientStubCtrl.open_body_count()==0 && std.sim.ClockCtrl.peek_ns()==wait
+    }
+}
+
+test "PinnedRetryOverflowSourceCase01" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.None,seconds:.Some("1e999"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase02" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.None,seconds:.Some("9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase03" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("1e999"),seconds:.None,directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase04" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999"),seconds:.None,directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase05" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:401,milliseconds:.None,seconds:.Some("1e999"),directive:.Some("true"),expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase06" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.None,seconds:.Some("inf"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase07" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.None,seconds:.Some(" +Infinity "),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase08" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.None,seconds:.Some("NaN"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase09" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.None,seconds:.Some("-1e999"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase10" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.None,seconds:.Some("1_21"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase11" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.None,seconds:.Some("Thu, 01 Jan 2026 00:02:01 GMT junk"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase12" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("1_0"),seconds:.None,directive:.None,expectedMs:.Some(10)})?}}
+
+test "PinnedRetryOverflowSourceCase13" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("120_001"),seconds:.Some("2"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase14" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("1e9_99"),seconds:.Some("2"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase15" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("1e999"),seconds:.Some("2"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase16" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("inf"),seconds:.Some("90"),directive:.None,expectedMs:.Some(90000)})?}}
+
+test "PinnedRetryOverflowSourceCase17" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("-1e999"),seconds:.Some("2"),directive:.None,expectedMs:.Some(2000)})?}}
+
+test "PinnedRetryOverflowSourceCase18" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("NaN"),seconds:.Some("121"),directive:.Some("true"),expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase19" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("NaN"),seconds:.Some("1_21"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase20" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("NaN"),seconds:.Some("Thu, 01 Jan 2026 00:00:01 GMT"),directive:.None,expectedMs:.Some(1000)})?}}
+
+test "PinnedRetryOverflowSourceCase21" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("NaN"),seconds:.Some("Thu, 01 Jan 2026 00:00:01 GMT junk"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase22" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("1_0"),seconds:.Some("121"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase23" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("1_0"),seconds:.Some("0"),directive:.None,expectedMs:.Some(10)})?}}
+
+test "PinnedRetryOverflowSourceCase24" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("1_0"),seconds:.Some("Thu, 01 Jan 2026 00:00:00 GMT"),directive:.None,expectedMs:.Some(10)})?}}
+
+test "PinnedRetryOverflowSourceCase25" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("١"),seconds:.Some("2"),directive:.None,expectedMs:.Some(2000)})?}}
+
+test "PinnedRetryOverflowSourceCase26" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("-0e-400"),seconds:.Some("121"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase27" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1.0e-400"),seconds:.Some("121"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase28" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("1"),directive:.None,expectedMs:.Some(1000)})?}}
+
+test "PinnedRetryOverflowSourceCase29" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("121"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase30" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("1_21"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase31" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("1_20"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase32" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("1e9_99"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase33" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("1e999"),directive:.None,expectedMs:.None})?}}
+
+test "PinnedRetryOverflowSourceCase34" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("١٢١"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase35" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("1e٩٩٩"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase36" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("120 "),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase37" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some(std.text.concat("45",std.text.from_scalar(12))),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase38" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some(" \t1\t "),directive:.None,expectedMs:.Some(1000)})?}}
+
+test "PinnedRetryOverflowSourceCase39" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("250"),seconds:.Some("120 "),directive:.None,expectedMs:.Some(250)})?}}
+
+test "PinnedRetryOverflowSourceCase40" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("Thu, 01 Jan 2026 00:00:01 GMT"),directive:.None,expectedMs:.Some(1000)})?}}
+
+test "PinnedRetryOverflowSourceCase41" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("Thursday, 01-Jan-26 00:00:01 GMT"),directive:.None,expectedMs:.Some(1000)})?}}
+
+test "PinnedRetryOverflowSourceCase42" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("Thu Jan  1 00:00:01 2026"),directive:.None,expectedMs:.Some(1000)})?}}
+
+test "PinnedRetryOverflowSourceCase43" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("Thu Jan  1 00:00:01 2026 junk"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase44" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("invalid"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase45" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("-1"),seconds:.Some("Fri, 30 Feb 2999 00:00:00 GMT"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase46" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.Some("0"),seconds:.Some("1"),directive:.None,expectedMs:.Some(500)})?}}
+
+test "PinnedRetryOverflowSourceCase47" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:429,milliseconds:.None,seconds:.Some("1e2"),directive:.None,expectedMs:.Some(100000)})?}}
+
+test "PinnedRetryOverflowSourceCase48" {provide {std.tasks.Tasks=std.tasks.PoolTasks} {PinnedRetryCheckCase(PinnedRetryCase {status:503,milliseconds:.Some("1e5"),seconds:.None,directive:.None,expectedMs:.Some(100000)})?}}

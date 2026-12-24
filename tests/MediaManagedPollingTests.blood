@@ -1,0 +1,119 @@
+namespace openai
+
+priv fn PollManagedVideoBody(id:str,state:str)->str {
+    "{\"id\":\"$id\",\"object\":\"video\",\"created_at\":1,\"model\":\"sora-2\",\"progress\":0,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"$state\",\"future\":true}"
+}
+priv fn PollManagedFileBody(id:str,state:str)->str {
+    "{\"id\":\"$id\",\"object\":\"file\",\"bytes\":1,\"created_at\":1,\"filename\":\"fixture\",\"purpose\":\"assistants\",\"status\":\"$state\"}"
+}
+priv fn PollManagedClient()->SdkClient fails {SdkError} {
+    NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"})?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+}
+priv layer PollManagedFixture(responses:Vec<(u16,str)>):http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(request:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        let count=http.ClientStubCtrl.request_count()
+        let headers=http.ClientHeaders.new()
+        headers.set("openai-poll-after-ms",if count==0 {"25"} else {"100"}) ?? ()
+        headers.set("x-request-id","poll-fixture-$count") ?? ()
+        headers.set("Set-Cookie","fixture-private") ?? ()
+        let (status,body)=responses[std.num.min<u64>(count,responses.len()-1)]
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status,headers:move headers,body:std.bytes.of_str(body)}))
+        http.Client.open(request)?
+    }
+    fn read_body(mut h:http.BodyHandle,max:u64)->http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max)}
+}
+priv layer PollManagedCancellation(move cancel:std.tasks.CancelSource):http.Client needs {http.Client} {
+    defer std.tasks.CancelSource.close(move cancel)
+    fn open(request:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {cancel.cancel();http.Client.open(request)?}
+    fn read_body(mut h:http.BodyHandle,max:u64)->http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max)}
+}
+test "ManagedVideoPollLatchesFirstHintReturnsLastRawMetadataAndUsesClientHeaders" {
+    let client=PollManagedClient()?
+    let responses:Vec<(u16,str)>=[(200,PollManagedVideoBody("vid","queued")),(200,PollManagedVideoBody("vid","in_progress")),(200,PollManagedVideoBody("vid","failed"))]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),PollManagedFixture(responses),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let outcome=PollVideoWithClient(client,"vid")?
+        assert outcome.stop is .Terminal && outcome.checks==3 && outcome.created.is_none() && outcome.jobId=="vid"
+        let .Some(last)=outcome.last else {assert false;return}
+        assert last.value.typed.status=="failed" && last.value.raw.get("future")?.as_bool()==.Some(true)
+        assert last.metadata.requestId==.Some("poll-fixture-2") && !last.metadata.headers.contains("Set-Cookie")
+        assert std.sim.ClockCtrl.peek_ns()==50_000_000 && http.ClientStubCtrl.open_body_count()==0
+        for request in http.ClientStubCtrl.requests() {
+            assert request.headers.get("X-Stainless-Poll-Helper")==.Some("true") && request.headers.get("X-Stainless-Lang")==.Some("blood")
+            assert !request.headers.contains("X-Stainless-Custom-Poll-Interval")
+        }
+    }
+}
+test "ManagedVideoUnknownStatusReturnsVerbatimLikePinnedPythonAndExplicitIntervalIsSent" {
+    let client=PollManagedClient()?
+    let responses:Vec<(u16,str)>=[(200,PollManagedVideoBody("vid","queued")),(200,PollManagedVideoBody("vid","future_state"))]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),PollManagedFixture(responses),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let result=PollVideoWithClient(client,"vid",MediaManagedPollOptions {intervalMs:.Some(7)})?
+        assert result.stop is .UnknownStatus && result.checks==2 && std.sim.ClockCtrl.peek_ns()==7_000_000
+        let .Some(last)=result.last else {assert false;return}
+        assert last.value.typed.status=="future_state"
+        for request in http.ClientStubCtrl.requests() {assert request.headers.get("X-Stainless-Custom-Poll-Interval")==.Some("7")}
+    }
+}
+test "ManagedFilePollRetainsPriorResponseOnRichStatusFailureAndNeverReturnsWrongId" {
+    let client=PollManagedClient()?
+    let responses:Vec<(u16,str)>=[(200,PollManagedFileBody("file","uploaded")),(503,r#"{"error":{"message":"fixture unavailable"}}"#)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),PollManagedFixture(responses),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let failed=WaitForFileProcessingWithClient(client,"file",MediaManagedPollOptions {intervalMs:.Some(1)})?
+        assert failed.checks==2 && std.sim.ClockCtrl.peek_ns()==1_000_000
+        if failed.stop is .Failure(.Status {error}) {assert error.statusCode==503 && error.message==.Some("fixture unavailable")} else {assert false}
+        let .Some(last)=failed.last else {assert false;return}
+        assert last.value.typed.status=="uploaded" && last.value.typed.id=="file" && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,PollManagedFileBody("wrong","processed")))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let failed=WaitForFileProcessingWithClient(client,"file")?
+        assert failed.last.is_none() && failed.stop is .Failure(.InvalidResponse {statusCode:200,..})
+    }
+}
+test "ManagedMediaPollRespectsBudgetCheckLimitAndPreCancellation" {
+    let client=PollManagedClient()?
+    let route=http.StubRoute.text(.Get,.Any,200,PollManagedVideoBody("vid","queued"))
+    let cancel=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move cancel)
+    cancel.cancel()
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let early=PollVideoWithClient(client,"vid",MediaManagedPollOptions {},.Some(cancel.token()))?
+        assert early.stop is .Cancelled && early.checks==0 && http.ClientStubCtrl.request_count()==0
+        let limited=PollVideoWithClient(client,"vid",MediaManagedPollOptions {maxChecks:1})?
+        assert limited.stop is .CheckLimit && limited.checks==1 && std.sim.ClockCtrl.peek_ns()==0
+        let timed=PollVideoWithClient(client,"vid",MediaManagedPollOptions {maxWaitMs:25,intervalMs:.Some(100)})?
+        assert timed.stop is .TimedOut && timed.checks==1 && std.sim.ClockCtrl.peek_ns()==25_000_000 && timed.last.is_some()
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.requests()[1].timeout.total_ms==25
+        assert (try PollVideoWithClient(client,"vid",MediaManagedPollOptions {maxChecks:0})) is .Err(.InvalidRequest)
+    }
+}
+test "ManagedMediaPollCancellationDuringFetchRetainsConfirmedRecord" {
+    let client=PollManagedClient()?
+    let token=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move token)
+    let route=http.StubRoute.text(.Get,.Any,200,PollManagedFileBody("file","uploaded"))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic,PollManagedCancellation(token.share())} {
+        let result=WaitForFileProcessingWithClient(client,"file",MediaManagedPollOptions {},.Some(token.token()))?
+        assert result.stop is .Cancelled && result.checks==1 && http.ClientStubCtrl.open_body_count()==0
+        let .Some(last)=result.last else {assert false;return}
+        assert last.value.typed.id=="file" && last.value.typed.status=="uploaded"
+    }
+}
+test "ManagedVideoCreatePollPreservesCreatedIdEvenWhenFirstLookupFails" {
+    let client=PollManagedClient()?
+    let responses:Vec<(u16,str)>=[(200,PollManagedVideoBody("new-video","queued")),(404,r#"{"error":{"message":"not ready"}}"#)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),PollManagedFixture(responses),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let result=CreateVideoAndPollWithClient(client,VideoCreateOptions {prompt:"fixture"})?
+        assert result.jobId=="new-video" && result.checks==1 && result.last.is_none() && result.stop is .Failure(.Status {..})
+        let .Some(created)=result.created else {assert false;return}
+        assert created.value.typed.id=="new-video"
+        let calls=http.ClientStubCtrl.requests()
+        assert calls.len()==2 && calls[0].method==.Post && calls[0].url=="https://example.test/v1/videos"
+        assert calls[1].method==.Get && calls[1].url=="https://example.test/v1/videos/new-video"
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}

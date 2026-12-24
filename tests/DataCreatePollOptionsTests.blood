@@ -1,0 +1,83 @@
+namespace verifiedflow
+
+priv fn CreationConfig() -> openai.SdkConfig {
+    let cfg=Config()
+    cfg.allowCustomHeaders=true
+    cfg.timeout=.Some(http.ClientTimeout {total_ms:500})
+    cfg
+}
+
+priv fn CreationOptions() -> openai.RequestOptions {
+    let extra:Map<str,std.json.Value>=Map.new()
+    let attr=std.json.object()
+    attr.push("verified",.Bool {value:true})
+    extra.insert("attributes",std.json.ObjectBuilder.finish(move attr))
+    openai.RequestOptions {
+        headers:[openai.QueryParam {name:"X-Probe",value:"synthetic"}],
+        query:[openai.QueryParam {name:"q",value:"probe"}],
+        extraJson:.Some(move extra),
+        timeout:.Some(http.ClientTimeout {total_ms:25}),
+    }
+}
+
+priv fn AssertCreationOnlyOptions() -> bool needs {http.ClientStubCtrl} fails {std.json.Bad} {
+    let got=http.ClientStubCtrl.requests()
+    if got.len()!=2 {return false}
+    let .Json {data}=got[0].body else {return false}
+    let parsed=std.json.decode<std.json.Value>(data)?
+    let .Some(attrs)=parsed.get_view("attributes") else {return false}
+    let .Some(verified)=attrs.get_view("verified") else {return false}
+    got[0].method==.Post && got[0].url.ends_with("?q=probe") &&
+        got[0].headers.get("X-Probe")==.Some("synthetic") && got[0].timeout.total_ms==25 &&
+        verified.as_bool()==.Some(true) &&
+        got[1].method==.Get && !got[1].url.contains("q=probe") && got[1].headers.get("X-Probe").is_none() &&
+        got[1].headers.get("X-Stainless-Poll-Helper")==.Some("true") &&
+        got[1].timeout.total_ms==500 && http.ClientStubCtrl.open_body_count()==0
+}
+
+test "ExactFileCreateOptionsOnlyApplyToAttachmentNotPoll" {
+    let catalog=Catalog()?
+    let cfg=CreationConfig()
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post,.Exact {path:"/v1/vector_stores/vs/files"},200,FileState("f","vs","in_progress")))
+        .with_route(http.StubRoute.text(.Get,.Exact {path:"/v1/vector_stores/vs/files/f"},200,FileState("f","vs","completed")))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let result=openai.ExactCreateAndPollVectorStoreFile(cfg,catalog,"vs",openai.DataExactFileCreateParams {fileId:"f"},openai.ExactPollPolicy {pollIntervalMs:.Some(250),maxWaitMs:2000},openai.DataVerificationOptions {},.None,CreationOptions())?
+        assert result.created is .Some(_) && result.polling is .Some(_) && result.error is .None
+        assert AssertCreationOnlyOptions()?
+        assert http.ClientStubCtrl.requests()[1].headers.get("X-Stainless-Custom-Poll-Interval")==.Some("250")
+    }
+}
+
+test "ExactBatchCreateOptionsOnlyApplyToAttachmentReturnedIdDrivesPoll" {
+    let catalog=Catalog()?
+    let cfg=CreationConfig()
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post,.Exact {path:"/v1/vector_stores/vs/file_batches"},200,BatchState("returned-batch",1)))
+        .with_route(http.StubRoute.text(.Get,.Exact {path:"/v1/vector_stores/vs/file_batches/returned-batch"},200,BatchState("returned-batch",0)))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let result=openai.ExactCreateAndPollVectorStoreFileBatch(cfg,catalog,"vs",openai.DataExactFileBatchCreateParams {fileIds:.Some(["f"])},openai.ExactPollPolicy {pollIntervalMs:.Some(250),maxWaitMs:2000},openai.DataVerificationOptions {},.None,CreationOptions())?
+        assert result.created is .Some(_) && result.polling is .Some(_) && result.error is .None
+        assert AssertCreationOnlyOptions()?
+        assert http.ClientStubCtrl.requests()[1].url.ends_with("/returned-batch")
+    }
+}
+
+test "CreationOnlyOptionsRejectIdentityChangesUnsafeHeadersAndMalformedEffectiveBatchBeforeMutation" {
+    let catalog=Catalog()?
+    let cfg=CreationConfig()
+    let file=openai.DataExactFileCreateParams {fileId:"f"}
+    let batch=openai.DataExactFileBatchCreateParams {fileIds:.Some(["f"])}
+    let wrongId:Map<str,std.json.Value>=Map.new()
+    wrongId.insert("file_id",.Str {value:"different"})
+    let wrongFields:Map<str,std.json.Value>=Map.new()
+    wrongFields.insert("files",std.json.decode<std.json.Value>(r#"[{"file_id":"another"}]"#)?)
+    let badHeader=openai.RequestOptions {headers:[openai.QueryParam {name:"Authorization",value:"synthetic"}]}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let a=try openai.ExactCreateAndPollVectorStoreFile(cfg,catalog,"vs",file,openai.ExactPollPolicy {},openai.DataVerificationOptions {},.None,openai.RequestOptions {extraJson:.Some(move wrongId)})
+        let b=try openai.ExactCreateAndPollVectorStoreFile(cfg,catalog,"vs",file,openai.ExactPollPolicy {},openai.DataVerificationOptions {},.None,badHeader)
+        let c=try openai.ExactCreateAndPollVectorStoreFileBatch(cfg,catalog,"vs",batch,openai.ExactPollPolicy {},openai.DataVerificationOptions {},.None,openai.RequestOptions {extraJson:.Some(move wrongFields)})
+        assert a is .Err(.Transport(.InvalidRequest)) && b is .Err(_) && c is .Err(.Transport(.InvalidRequest))
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

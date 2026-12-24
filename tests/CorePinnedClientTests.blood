@@ -1,0 +1,83 @@
+namespace pinnedclienttest
+
+@derive(std.Json,Copy)
+priv struct PinnedResult {pub n:i64}
+priv fn PinnedConfig()->openai.SdkConfig {openai.SdkConfig {apiKey:"fixture-key",baseUrl:"https://client-fixture.test/v1",allowCustomHeaders:true}}
+priv fn PinnedGet()->openai.PreparedRequest<PinnedResult> {openai.PreparedRequest<PinnedResult> {method:.Get,path:"/foo"}}
+priv fn PinnedPost()->openai.PreparedRequest<PinnedResult> {openai.PreparedRequest<PinnedResult> {method:.Post,path:"/foo",body:.Json {data:"{}"}}}
+priv fn PinnedErrorBody(field:str)->str {
+    std.text.concat(std.text.concat(r#"{"message":"Example error","type":"invalid_request_error","param":"model""#,field),"}")
+}
+priv fn CheckPinnedError(error:openai.APIStatusError,fields:str,code:Option<str>) fails {openai.SdkError} {
+    assert error.statusCode==400 && error.code==code && error.errorType==.Some("invalid_request_error") && error.param==.Some("model")
+    let expected=try {std.json.decode<std.json.Value>(fields)?} catch {_=>fail openai.SdkError.InvalidResponse}
+    assert error.ErrorDetailBody() is .Json {value} && value.encode()==expected.encode()
+    let envelope=try {std.json.decode<std.json.Value>("{\"error\":$fields}")?} catch {_=>fail openai.SdkError.InvalidResponse}
+    assert error.body is .Json {value} && value.encode()==envelope.encode()
+    assert "$error"=="API status error (HTTP 400)"
+}
+test "PinnedClientApiErrorCodesAndLogicalBodyAllSourceParameters" {
+    let cases:Vec<(str,Option<str>)>=[(",\"code\":404",.Some("404")),(",\"code\":0",.Some("0")),(",\"code\":\"invalid_request\"",.Some("invalid_request")),(",\"code\":\"\"",.Some("")),(",\"code\":null",.None),("",.None)]
+    for (field,code) in cases {
+        let fields=PinnedErrorBody(field)
+        let route=http.StubRoute.text(.Get,.Any,400,"{\"error\":$fields}")
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route.clone()))} {
+            let failure=try PinnedGet().SendRawDetailed(PinnedConfig())
+            let .Err(.Status {error})=failure else{assert false;return}
+            CheckPinnedError(error,fields,code)?
+            assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==1
+        }
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.tasks.Tasks=std.tasks.PoolTasks} {
+            let requests:Vec<openai.PreparedRequest<PinnedResult>>=[PinnedGet()]
+            let outcomes=openai.RunPreparedRawRequests(PinnedConfig(),requests)?
+            assert outcomes.len()==1
+            let .Failed(.Status {error})=outcomes[0] else{assert false;return}
+            CheckPinnedError(error,fields,code)?
+            assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==1
+        }
+    }
+}
+test "PinnedClientRawJsonAndBinaryContentTypeRetainStatusAndNativeJsonProjection" {
+    for mime in ["application/json","application/binary"] {
+        let headers=http.ClientHeaders.new()
+        headers.set("Content-Type",mime)?
+        let route=http.StubRoute.ok(.Post,.Any,200,headers,std.bytes.of_str(r#"{"foo":"bar"}"#))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route.clone()))} {
+            let result=PinnedPost().SendRawDetailed(PinnedConfig())?
+            assert result.status==200 && result.json<std.json.Value>()?.get_view("foo") is .Some(v) && v.as_str()==.Some("bar")
+            assert result.body==std.bytes.of_str(r#"{"foo":"bar"}"#) && result.headers.get("Content-Type")==.Some(mime.clone())
+        }
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.tasks.Tasks=std.tasks.PoolTasks} {
+            let requests:Vec<openai.PreparedRequest<PinnedResult>>=[PinnedPost()]
+            let results=openai.RunPreparedRawRequests(PinnedConfig(),requests)?
+            let .Succeeded(result)=results[0] else{assert false;return}
+            assert result.status==200 && result.json<std.json.Value>()?.get_view("foo") is .Some(v) && v.as_str()==.Some("bar") && result.body==std.bytes.of_str(r#"{"foo":"bar"}"#)
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+test "PinnedClientDefaultRetryCopiesRemainIndependentAndClearTimeout" {
+    let original=openai.NewSdkClient(PinnedConfig())?
+    let copied=original.WithOptions(openai.SdkClientOptions {maxRetries:.Some(7)})?
+    let second=copied.WithOptions(openai.SdkClientOptions {maxRetries:.Some(6)})?
+    assert original.retryPolicy.maxRetries==2 && copied.retryPolicy.maxRetries==7 && second.retryPolicy.maxRetries==6
+    assert original.Build(PinnedGet())?.timeout.idle_ms==600_000
+    let clear=original.WithOptions(openai.SdkClientOptions {timeout:.Clear})?
+    assert clear.Build(PinnedGet())?.timeout.idle_ms==0 && original.Build(PinnedGet())?.timeout.idle_ms==600_000
+}
+test "PinnedClientDefaultHeaderAndQueryCopySourceCases" {
+    let original=openai.NewSdkClient(PinnedConfig())?.WithOptions(openai.SdkClientOptions {defaultHeaders:[openai.QueryParam {name:"X-Foo",value:"bar"}],defaultQuery:[openai.QueryParam {name:"foo",value:"bar"}]})?
+    assert original.Build(PinnedGet())?.headers.get("X-Foo")==.Some("bar")
+    assert original.WithOptions(openai.SdkClientOptions {})?.Build(PinnedGet())?.url=="https://client-fixture.test/v1/foo?foo=bar"
+    let extended=original.WithOptions(openai.SdkClientOptions {defaultHeaders:[openai.QueryParam {name:"X-Bar",value:"openai"}],defaultQuery:[openai.QueryParam {name:"bar",value:"openai"}]})?.Build(PinnedGet())?
+    assert extended.headers.get("X-Foo")==.Some("bar") && extended.headers.get("X-Bar")==.Some("openai") && extended.url=="https://client-fixture.test/v1/foo?foo=bar&bar=openai"
+    let override=original.WithOptions(openai.SdkClientOptions {defaultHeaders:[openai.QueryParam {name:"X-Foo",value:"openai"}],defaultQuery:[openai.QueryParam {name:"foo",value:"openai"}]})?.Build(PinnedGet())?
+    assert override.headers.get("X-Foo")==.Some("openai") && override.url=="https://client-fixture.test/v1/foo?foo=openai"
+    let cleared=original.WithOptions(openai.SdkClientOptions {setDefaultHeaders:.Some([]),setDefaultQuery:.Some([])})?.Build(PinnedGet())?
+    assert cleared.headers.get("X-Foo").is_none() && cleared.url=="https://client-fixture.test/v1/foo"
+    let replaced=original.WithOptions(openai.SdkClientOptions {setDefaultHeaders:.Some([openai.QueryParam {name:"X-Bar",value:"Robert"}]),setDefaultQuery:.Some([openai.QueryParam {name:"bar",value:"Robert"}])})?.Build(PinnedGet())?
+    assert replaced.headers.get("X-Foo").is_none() && replaced.headers.get("X-Bar")==.Some("Robert") && replaced.url=="https://client-fixture.test/v1/foo?bar=Robert"
+    assert (try original.WithOptions(openai.SdkClientOptions {setDefaultHeaders:.Some([]),defaultHeaders:[openai.QueryParam {name:"X-Foo",value:"Bar"}]})) is .Err(.InvalidRequest)
+    assert (try original.WithOptions(openai.SdkClientOptions {setDefaultQuery:.Some([]),defaultQuery:[openai.QueryParam {name:"foo",value:"Bar"}]})) is .Err(.InvalidRequest)
+    assert original.Build(PinnedGet())?.headers.get("X-Foo")==.Some("bar") && original.Build(PinnedGet())?.url=="https://client-fixture.test/v1/foo?foo=bar"
+}

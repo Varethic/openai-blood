@@ -15,11 +15,12 @@ pub struct DataOperation<T> {
 /// A buffered successful HTTP response; status/headers/body remain inspectable before parsing.
 pub struct DataReply<T> {
     pub response: http.ClientResponse
+    priv contractName: str = ""
     priv marker: Option<T> = .None
 }
 
 pub fn DataReply.Parse<T: std.Json>(reply: DataReply<T>) -> T fails { SdkError } {
-    try { reply.response.json<T>()? } catch { e => { let _ = e; fail SdkError.InvalidResponse } }
+    DecodeDataRouteResponse<T>(reply.response,reply.contractName)?
 }
 
 priv fn DataOperationConfig(config:SdkConfig,roots:Vec<str>) -> SdkConfig {
@@ -35,7 +36,7 @@ priv fn DataOperationBody<T>(op: DataOperation<T>) -> http.ClientBody {
 
 pub fn DataOperation.SendRaw<T>(op: DataOperation<T>, config: SdkConfig) -> DataReply<T> needs { http.Client } fails { SdkError } {
     let response = RequestRawWithHeaders(DataOperationConfig(config,op.replaceQueryRoots), op.method, op.path, op.query, DataOperationBody(op), .None, op.headers)?
-    DataReply<T> { response: move response }
+    DataReply<T> { response: move response,contractName:op.contractName.clone() }
 }
 
 pub fn DataOperation.Send<T: std.Json>(op: DataOperation<T>, config: SdkConfig) -> T needs { http.Client } fails { SdkError } {

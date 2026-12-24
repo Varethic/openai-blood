@@ -926,6 +926,211 @@ Groups.update({'Explicit Bedrock SigV4 signing and cloud provider routing': (['s
                                                                          'std.tasks.Tasks '
                                                                          'std.text.from_utf8_slice')})
 
+# v0.17 candidate groups: exact accepted source paths only; compiler resolves all new symbols at integration.
+Groups.update({'Pinned retry parsing, date/numeric compatibility, timeout/observed status': (['src/Core/PinnedRetryHints.blood',
+                                                                                'src/Core/Retry.blood',
+                                                                                'src/Core/RetryObservation.blood',
+                                                                                'tests/PinnedRetryHintTests.blood',
+                                                                                'tests/CorePinnedClientTests.blood'],
+                                                                               'http.parse_date_at '
+                                                                               'http.ClientTimeout '
+                                                                               'http.TimeoutPhase '
+                                                                               'http.ClientHeaders.get '
+                                                                               'std.f64.ceil '
+                                                                               'std.f64.is_finite '
+                                                                               'std.i64.saturating_sub '
+                                                                               'std.num.parse_f64 '
+                                                                               'std.num.min '
+                                                                               'std.sys.Clock.wall '
+                                                                               'std.sys.Clock.now '
+                                                                               'std.sys.Clock.sleep '
+                                                                               'std.text.ascii_lower_str '
+                                                                               'std.text.decode_char '
+                                                                               'std.text.is_ascii '
+                                                                               'std.text.is_ascii_digit '
+                                                                               'std.bytes.Bytes.new '
+                                                                               'std.bytes.Bytes.push_byte '
+                                                                               'std.bytes.Bytes.to_str'),
+ 'Pinned query serializer and scoped body/query/error handling': (['src/Core/StructuredQuery.blood',
+                                                                   'src/Core/Prepared.blood',
+                                                                   'tests/PinnedQueryTests.blood',
+                                                                   'tests/CorePinnedClientTests.blood'],
+                                                                  'std.json.Value std.json.Value.get_view '
+                                                                  'std.json.encode std.json.object '
+                                                                  'std.json.ObjectBuilder.push '
+                                                                  'std.json.ObjectBuilder.finish '
+                                                                  'std.bytes.Bytes.new '
+                                                                  'std.bytes.Bytes.push_byte '
+                                                                  'std.bytes.Bytes.to_str '
+                                                                  'std.u64.saturating_add http.ClientRequest '
+                                                                  'http.ClientHeaders http.ClientResponse '
+                                                                  'std.json.decode_bytes'),
+ 'Workload trusted issuer retry, scoped credentials and token validation': (['src/Core/WorkloadIdentity.blood',
+                                                                             'tests/WorkloadIssuerTests.blood',
+                                                                             'src/Core/SdkProvider.blood'],
+                                                                            'http.Client http.ClientResponse '
+                                                                            'http.ClientResponse.is_ok '
+                                                                            'http.ClientHeaders.get '
+                                                                            'http.ClientRequest.post '
+                                                                            'http.ClientRequest.with_header '
+                                                                            'http.ClientRequest.with_timeout '
+                                                                            'http.ClientRequest.with_max_response_bytes '
+                                                                            'http.ClientRequest.with_json_body '
+                                                                            'http.ClientTimeout std.Set.new '
+                                                                            'std.Set.insert_str_view '
+                                                                            'std.json.Value '
+                                                                            'std.json.Value.get_view '
+                                                                            'std.json.Value.as_str '
+                                                                            'std.json.decode_bytes '
+                                                                            'std.f64.is_finite '
+                                                                            'std.rand.seeded '
+                                                                            'std.sys.Clock.now '
+                                                                            'std.sys.Clock.sleep '
+                                                                            'std.u64.saturating_add '
+                                                                            'std.sync.Shared.with_mutex '
+                                                                            'std.sync.Shared.new_mutex '
+                                                                            'std.num.min std.time.Duration '
+                                                                            'http.OpenedResponse.close_quiet '
+                                                                            'http.Client.open'),
+ 'Webhook explicit signature replay/byte integrity and redacted authenticated JSON': (['src/Resources/Advanced/WebhookVerifier.blood',
+                                                                                       'src/Resources/Advanced/WebhookRedaction.blood',
+                                                                                       'tests/Advanced/WebhookVerifierTests.blood',
+                                                                                       'tests/Advanced/WebhookRedactionTests.blood'],
+                                                                                      'std.Show std.Eq '
+                                                                                      'http.ClientHeaders '
+                                                                                      'http.ClientHeaders.new '
+                                                                                      'http.ClientHeaders.get '
+                                                                                      'http.ClientHeaders.contains '
+                                                                                      'http.ClientHeaders.append '
+                                                                                      'std.num.parse_i64 '
+                                                                                      'std.enc.base64_decode_vec '
+                                                                                      'std.crypto.HmacSha256.new '
+                                                                                      'std.crypto.HmacSha256.update '
+                                                                                      'std.crypto.HmacSha256.finish '
+                                                                                      'std.crypto.ct_eq '
+                                                                                      'std.enc.base64_str '
+                                                                                      'std.mem.volatile_zero_slice '
+                                                                                      'std.bytes.of_str '
+                                                                                      'std.bytes.validate_utf8 '
+                                                                                      'std.text.split_whitespace '
+                                                                                      'std.sys.Clock.wall '
+                                                                                      'std.json.Value '
+                                                                                      'std.json.Value.parse '
+                                                                                      'std.json.decode '
+                                                                                      'std.json.decode_bytes '
+                                                                                      'std.json.Value.encode '
+                                                                                      'std.json.encode'),
+ 'Data vector batch singular discriminator compatibility and explicit create-poll': (['src/Resources/DataResponseCompatibility.blood',
+                                                                                      'src/Resources/DataOperation.blood',
+                                                                                      'src/Resources/DataVerifiedTransport.blood',
+                                                                                      'src/Resources/DataContractOperations.blood',
+                                                                                      'src/Resources/DataExactIngestion.blood',
+                                                                                      'tests/DataVectorBatchCompatibilityTests.blood',
+                                                                                      'tests/DataCreatePollOptionsTests.blood'],
+                                                                                     'http.Client '
+                                                                                     'http.ClientResponse '
+                                                                                     'http.ClientResponse.is_ok '
+                                                                                     'http.ClientResponse.json '
+                                                                                     'std.Json '
+                                                                                     'std.json.Value '
+                                                                                     'std.json.decode '
+                                                                                     'std.json.encode '
+                                                                                     'std.json.object '
+                                                                                     'std.json.ObjectBuilder.push '
+                                                                                     'std.json.ObjectBuilder.finish '
+                                                                                     'std.tasks.CancelToken '
+                                                                                     'std.tasks.CancelToken.is_cancelled '
+                                                                                     'std.tasks.CancelSource.new '
+                                                                                     'std.tasks.CancelSource.close '
+                                                                                     'std.tasks.Tasks '
+                                                                                     'std.tasks.for_n_bounded '
+                                                                                     'std.sys.Clock'),
+ 'Responses compatible null-output and message-content snapshot projection': (['src/Resources/ResponseCompatibility.blood',
+                                                                               'tests/ResponseCompatibilityTests.blood'],
+                                                                              'std.Json std.json.Value '
+                                                                              'std.json.Value.get_view '
+                                                                              'std.json.Value.as_str '
+                                                                              'std.json.Value.is_object '
+                                                                              'std.json.Value.is_null '
+                                                                              'std.json.encode '
+                                                                              'std.json.decode http.Client '
+                                                                              'http.ClientResponse.text'),
+ 'Managed media polling, compatible SSE and voice sample body': (['src/Resources/MediaManagedPolling.blood',
+                                                                  'src/Resources/MediaPinnedEvents.blood',
+                                                                  'src/Resources/MediaVoiceSample.blood',
+                                                                  'tests/MediaManagedPollingTests.blood',
+                                                                  'tests/MediaCompatibleStreamTests.blood'],
+                                                                 'http.Client http.ClientResponse '
+                                                                 'http.Client.close_body_quiet '
+                                                                 'http.Client.read_body http.ClientHeaders '
+                                                                 'http.OpenedResponse '
+                                                                 'http.OpenedResponse.into_parts '
+                                                                 'http.SseEvent std.Json std.Clone std.Eq '
+                                                                 'std.json.Value std.json.decode std.num.min '
+                                                                 'std.sys.Clock std.sys.Clock.now '
+                                                                 'std.sys.Clock.sleep std.tasks.CancelToken '
+                                                                 'std.tasks.Tasks std.tasks.scope_cancelled '
+                                                                 'std.u64.saturating_sub std.time.nanos '
+                                                                 'std.text.ascii_lower_str'),
+ 'Explicit embedding billing scope and paused-probe state, no implicit spending': (['src/Resources/EmbeddingBilling.blood',
+                                                                                    'tests/EmbeddingBillingTests.blood'],
+                                                                                   'http.Client '
+                                                                                   'http.Client.execute '
+                                                                                   'http.ClientResponse '
+                                                                                   'http.ClientResponse.json '
+                                                                                   'http.ClientTimeout '
+                                                                                   'std.Eq std.Show '
+                                                                                   'std.enc.hex_str '
+                                                                                   'std.f64.is_finite '
+                                                                                   'std.json.Value '
+                                                                                   'std.json.decode_bytes '
+                                                                                   'std.json.encode '
+                                                                                   'std.num.min '
+                                                                                   'std.num.parse_u64 '
+                                                                                   'std.sync.Mutex '
+                                                                                   'std.sync.Shared '
+                                                                                   'std.sync.Shared.new_mutex '
+                                                                                   'std.sync.Shared.with_mutex '
+                                                                                   'std.sync.Shared.release_mutex '
+                                                                                   'std.sys.Random '
+                                                                                   'std.sys.Random.bytes '
+                                                                                   'std.text.ascii_lower_str '
+                                                                                   'std.Map.get '
+                                                                                   'std.Map.insert '
+                                                                                   'std.Map.len '
+                                                                                   'std.Set.insert '
+                                                                                   'std.text.char_indices '
+                                                                                   'std.text.scalar_at'),
+ 'Native synthetic loopback TLS and WSS trust, hostname, ownership and explicit private-network fixture': (['tools/Fixtures/LoopbackTransport.blood.in',
+                                                                                                            'tools/VerifyLoopbackTransport.py'],
+                                                                                                           'std.tasks.PoolTasks '
+                                                                                                           'std.sys.Net '
+                                                                                                           'std.sys.Poll '
+                                                                                                           'std.sys.Clock '
+                                                                                                           'std.sys.Random '
+                                                                                                           'std.sys.TlsRoots '
+                                                                                                           'http.HostLookup '
+                                                                                                           'http.Client '
+                                                                                                           'http.ClientResponse '
+                                                                                                           'http.Client.open '
+                                                                                                           'http.Client.close_body_quiet '
+                                                                                                           'http.Client.read_body '
+                                                                                                           'http.OpenedResponse.into_parts '
+                                                                                                           'http.WsConn.connect '
+                                                                                                           'http.WsConn.close '
+                                                                                                           'http.WsConn.abort '
+                                                                                                           'http.WsConn.next_event '
+                                                                                                           'http.WsConn.send_text '
+                                                                                                           'std.bytes.of_str '
+                                                                                                           'http.Client.Reactor '
+                                                                                                           'http.ClientReactorConfig.default '
+                                                                                                           'http.ClientReactorConfig.with_allow_private_ips '
+                                                                                                           'http.ClientReactorCtrl.open_body_count '
+                                                                                                           'std.sys.TlsRoots.Test '
+                                                                                                           'std.sys.TlsRoots.Test.set_pem '
+                                                                                                           'std.sys.TlsRoots.Empty '
+                                                                                                           'http.WsConn.is_tls')})
+
 def collect(compiler, sdk):
     symbols=sorted({n for _, (_, group) in Groups.items() for n in group.split()})
     res=subprocess.run([compiler, "--json", "show", "--sig", *symbols], cwd=sdk, capture_output=True, text=True)

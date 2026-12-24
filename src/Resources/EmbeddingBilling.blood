@@ -1,0 +1,419 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+pub enum EmbeddingBillingKind { Organization, Project, Key, Funding }
+
+pub struct EmbeddingBillingState {
+    priv nonce:str
+    priv scopeKey:str
+    priv kind:EmbeddingBillingKind
+    priv path:Vec<str>
+    priv revision:u64
+    priv code:Option<str>=.None
+    priv probed:bool=false
+}
+
+pub struct EmbeddingBillingIssue {
+    priv state:EmbeddingBillingState
+    priv code:str
+    priv original:Option<APIStatusError>=.None
+    priv candidateKey:Option<str>=.None
+    priv candidateRevision:u64=0
+}
+
+pub struct EmbeddingBillingSnapshot {priv states:Vec<EmbeddingBillingState>}
+
+pub enum EmbeddingBillingOutcome {
+    Response {value:EmbeddingResponse,metadata:ResponseMetadata},
+    Issue {issue:EmbeddingBillingIssue},
+}
+
+pub enum EmbeddingBillingError {
+    InvalidInput, InvalidRouting, AliasConflict, StaleBinding, InvalidProbe,
+    StateLimit, RandomUnavailable, Request(PreparedFailure),
+}
+
+impl std.Show for EmbeddingBillingState {
+    fn show(_value:Self,mut out:str){out.push("EmbeddingBillingState([private scope])")}
+}
+impl std.Show for EmbeddingBillingIssue {
+    fn show(_value:Self,mut out:str){out.push("EmbeddingBillingIssue([private scope])")}
+}
+impl std.Show for EmbeddingBillingError {
+    fn show(value:Self,mut out:str){match value {
+        .InvalidInput=>out.push("Invalid embedding billing input or timeout"),
+        .InvalidRouting=>out.push("Use a fixed OpenAI billing route"),
+        .AliasConflict=>out.push("Use a different private alias for each credential"),
+        .StaleBinding=>out.push("Verify the routing and rebind the billing worker"),
+        .InvalidProbe=>out.push("Use the current billing pause"),
+        .StateLimit=>out.push("Embedding billing state limit"),
+        .RandomUnavailable=>out.push("Embedding billing pool randomness unavailable"),
+        .Request(error)=>error.show(mut out),
+    }}
+}
+
+priv struct EmbeddingBillingScope {
+    kind:EmbeddingBillingKind
+    path:Vec<str>
+    key:str
+}
+priv struct EmbeddingBillingBinding {
+    apiKey:str
+    scopeKeys:Vec<str>
+    verifiedName:Option<str>
+    revision:u64
+}
+priv struct EmbeddingBillingStorage {
+    states:Map<str,EmbeddingBillingState>=Map.new()
+    bindings:Map<str,EmbeddingBillingBinding>=Map.new()
+    nextRevision:u64=1
+}
+
+// The mutex covers only scope state and probe claims, never transport I/O.
+pub struct EmbeddingBillingPool {
+    priv nonce:str
+    priv model:str
+    priv storage:std.sync.Shared<std.sync.Mutex<EmbeddingBillingStorage>>
+}
+pub struct EmbeddingBillingWorker {
+    priv nonce:str
+    priv model:str
+    priv storage:std.sync.Shared<std.sync.Mutex<EmbeddingBillingStorage>>
+    priv config:SdkConfig
+    priv scopeKeys:Vec<str>
+    priv key:str
+    priv bindingRevision:u64
+    priv verifiedName:Option<str>
+}
+impl std.Show for EmbeddingBillingPool {
+    fn show(_value:Self,mut out:str){out.push("EmbeddingBillingPool([redacted])")}
+}
+impl std.Show for EmbeddingBillingWorker {
+    fn show(_value:Self,mut out:str){out.push("EmbeddingBillingWorker([redacted])")}
+}
+
+pub fn NewEmbeddingBillingPool(model:str) -> EmbeddingBillingPool needs {std.sys.Random} fails {EmbeddingBillingError} {
+    if model.trim().is_empty() || model.len()>1024{fail .InvalidInput}
+    let entropy=try {std.sys.Random.bytes(32)?} catch {_=>fail EmbeddingBillingError.RandomUnavailable}
+    if entropy.len()!=32{fail .RandomUnavailable}
+    EmbeddingBillingPool {nonce:std.enc.hex_str(entropy),model:model.clone(),storage:std.sync.Shared.new_mutex(EmbeddingBillingStorage {})}
+}
+
+pub fn EmbeddingBillingPool.Close(move pool:EmbeddingBillingPool) {
+    let EmbeddingBillingPool {storage,..}=move pool
+    std.sync.Shared.release_mutex(move storage)
+}
+pub fn EmbeddingBillingWorker.Close(move worker:EmbeddingBillingWorker) {
+    let EmbeddingBillingWorker {storage,..}=move worker
+    std.sync.Shared.release_mutex(move storage)
+}
+priv fn BillingUnwrap<T>(move result:Result<T,EmbeddingBillingError>)->T fails {EmbeddingBillingError} {
+    match move result {.Ok(value)=>move value,.Err(error)=>fail error}
+}
+pub fn EmbeddingBillingPool.Share(pool:EmbeddingBillingPool)->EmbeddingBillingPool {
+    EmbeddingBillingPool {nonce:pool.nonce.clone(),model:pool.model.clone(),storage:pool.storage.share()}
+}
+pub fn EmbeddingBillingWorker.Share(worker:EmbeddingBillingWorker)->EmbeddingBillingWorker {
+    EmbeddingBillingWorker {nonce:worker.nonce.clone(),model:worker.model.clone(),storage:worker.storage.share(),config:worker.config.clone(),scopeKeys:worker.scopeKeys.clone(),key:worker.key.clone(),bindingRevision:worker.bindingRevision,verifiedName:worker.verifiedName.clone()}
+}
+
+pub fn EmbeddingBillingState.Kind(state:EmbeddingBillingState)->EmbeddingBillingKind {state.kind}
+pub fn EmbeddingBillingState.Path(state:EmbeddingBillingState)->Vec<str> {state.path.clone()}
+pub fn EmbeddingBillingState.Code(state:EmbeddingBillingState)->Option<str> {state.code.clone()}
+pub fn EmbeddingBillingState.Probed(state:EmbeddingBillingState)->bool {state.probed}
+pub fn EmbeddingBillingIssue.State(issue:EmbeddingBillingIssue)->EmbeddingBillingState {issue.state.clone()}
+pub fn EmbeddingBillingIssue.Code(issue:EmbeddingBillingIssue)->str {issue.code.clone()}
+pub fn EmbeddingBillingIssue.OriginalError(issue:EmbeddingBillingIssue)->Option<APIStatusError> {issue.original.clone()}
+pub fn EmbeddingBillingIssue.Guidance(issue:EmbeddingBillingIssue)->str {
+    if issue.state.kind==.Funding {
+        if issue.code=="billing_not_active" {return "Ask the project's billing administrator to verify the payer and review the payer's payment settings. If billing remains inactive, contact support at https://help.openai.com/en/articles/6614161-how-can-i-contact-support"}
+        return "Ask the project's billing administrator to verify the payer and balance, then review credits in the payer's Billing settings. See https://developers.openai.com/api/docs/guides/error-codes#api-errors"
+    }
+    "Verify the scoped spend limit. See https://developers.openai.com/api/docs/guides/spend-limits"
+}
+pub fn EmbeddingBillingSnapshot.Scope(snapshot:EmbeddingBillingSnapshot,kind:EmbeddingBillingKind)->Option<EmbeddingBillingState> {
+    for state in snapshot.states {if state.kind==kind{return .Some(state.clone())}}
+    .None
+}
+
+priv fn BillingLabel(kind:EmbeddingBillingKind)->str {match kind {.Organization=>"organization",.Project=>"project",.Key=>"key",.Funding=>"funding"}}
+priv fn BillingScope(kind:EmbeddingBillingKind,path:Vec<str>)->EmbeddingBillingScope {
+    EmbeddingBillingScope {kind,path:path.clone(),key:"${BillingLabel(kind)}:${std.json.encode(path)}"}
+}
+priv fn BillingSafeAlias(alias:str,apiKey:str) -> bool {
+    if alias.is_empty() || alias.trim()!=alias || alias.len()>512 || alias==apiKey {return false}
+    for (offset,_) in std.text.char_indices(alias){
+        let scalar=std.text.scalar_at(alias,offset)
+        if scalar<32 || (scalar>=127 && scalar<=159) || (scalar>=0x200Bu32 && scalar<=0x200Fu32) || (scalar>=0x2028u32 && scalar<=0x202Eu32) || (scalar>=0x2060u32 && scalar<=0x206Fu32) || scalar==0xFEFFu32{return false}
+    }
+    true
+}
+priv fn BillingCheckRouting(config:SdkConfig) fails {EmbeddingBillingError} {
+    if (config.baseUrl!="https://api.openai.com/v1" && config.baseUrl!="https://api.openai.com/v1/") || config.apiKey.trim().is_empty(){fail .InvalidRouting}
+    let .Some(org)=config.organization else {fail .InvalidRouting}
+    let .Some(project)=config.project else {fail .InvalidRouting}
+    if !BillingSafeAlias(org,config.apiKey) || !BillingSafeAlias(project,config.apiKey){fail .InvalidRouting}
+    for header in config.defaultHeaders {
+        let name=std.text.ascii_lower_str(header.name)
+        if name=="authorization" || name=="host" || name=="openai-organization" || name=="openai-project" || name=="proxy-authorization" || name=="api-key" || name=="x-api-key"{fail .InvalidRouting}
+    }
+    let _=try {BuildGetRequest(config,"/models")?} catch {_=>fail EmbeddingBillingError.InvalidRouting}
+}
+priv fn BillingRevision(mut storage:EmbeddingBillingStorage)->u64 fails {EmbeddingBillingError} {
+    if storage.nextRevision==18446744073709551615u64{fail .StateLimit}
+    let revision=storage.nextRevision
+    storage.nextRevision+=1
+    revision
+}
+priv fn BillingBind(mut storage:EmbeddingBillingStorage,nonce:str,config:SdkConfig,scopes:Vec<EmbeddingBillingScope>,key:str,scopeKeys:Vec<str>,verifiedName:Option<str>)->u64 fails {EmbeddingBillingError} {
+    let previous=storage.bindings.lookup(key)
+    let revision:u64=0
+    if previous is .Some(binding) {
+        if binding.apiKey!=config.apiKey{fail .AliasConflict}
+        if binding.scopeKeys==scopeKeys && binding.verifiedName==verifiedName{revision=binding.revision}
+    }
+    if storage.bindings.len()>=4096 && previous.is_none(){fail .StateLimit}
+    let additional:u64=0
+    for scope in scopes{if storage.states.lookup(scope.key).is_none(){additional+=1}}
+    if storage.states.len()+additional>16384 || storage.nextRevision>18446744073709551615u64-additional-1{fail .StateLimit}
+    if revision==0{revision=BillingRevision(mut storage)?}
+    storage.bindings.insert(key.clone(),EmbeddingBillingBinding {apiKey:config.apiKey.clone(),scopeKeys:scopeKeys.clone(),verifiedName:verifiedName.clone(),revision})
+    for scope in scopes {
+        if storage.states.lookup(scope.key).is_none(){
+            let stateRevision=BillingRevision(mut storage)?
+            storage.states.insert(scope.key.clone(),EmbeddingBillingState {
+                nonce:nonce.clone(),scopeKey:scope.key.clone(),kind:scope.kind,path:scope.path.clone(),revision:stateRevision,
+            })
+        }
+    }
+    revision
+}
+
+// Only fixed credentials and an independently verified optional payer/balance alias are admitted.
+pub fn EmbeddingBillingPool.Bind(pool:EmbeddingBillingPool,config:SdkConfig,keyAlias:str,verifiedFundingSource:Option<str>=.None,verifiedOrganizationName:Option<str>=.None)->EmbeddingBillingWorker fails {EmbeddingBillingError} {
+    BillingCheckRouting(config)?
+    if !BillingSafeAlias(keyAlias,config.apiKey){fail .InvalidRouting}
+    if verifiedFundingSource is .Some(alias){if !BillingSafeAlias(alias,config.apiKey){fail .InvalidRouting}}
+    if verifiedOrganizationName is .Some(alias){if !BillingSafeAlias(alias,config.apiKey){fail .InvalidRouting}}
+    let .Some(org)=config.organization else {fail .InvalidRouting}
+    let .Some(project)=config.project else {fail .InvalidRouting}
+    let scopes:Vec<EmbeddingBillingScope>=[BillingScope(.Organization,[org.clone()]),BillingScope(.Project,[org.clone(),project.clone()]),BillingScope(.Key,[org.clone(),project.clone(),keyAlias.clone()])]
+    if verifiedFundingSource is .Some(alias){scopes.push(BillingScope(.Funding,[org.clone(),alias.clone()]))}
+    let scopeKeys:Vec<str>=[]
+    for scope in scopes{scopeKeys.push(scope.key.clone())}
+    let key=scopes[2].key.clone()
+    let revision=BillingUnwrap(pool.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->Result<u64,EmbeddingBillingError> {try BillingBind(mut storage,pool.nonce,config,scopes,key,scopeKeys,verifiedOrganizationName)}))?
+    EmbeddingBillingWorker {nonce:pool.nonce.clone(),model:pool.model.clone(),storage:pool.storage.share(),config:config.clone(),scopeKeys,key,bindingRevision:revision,verifiedName:verifiedOrganizationName.clone()}
+}
+
+priv fn BillingCurrent(storage:EmbeddingBillingStorage,key:str,revision:u64)->bool {
+    if storage.bindings.lookup(key) is .Some(binding){return binding.revision==revision}
+    false
+}
+priv fn BillingWorkerCurrent(storage:EmbeddingBillingStorage,worker:EmbeddingBillingWorker)->bool {
+    let .Some(binding)=storage.bindings.lookup(worker.key) else {return false}
+    let .Some(org)=worker.config.organization else {return false}
+    let .Some(project)=worker.config.project else {return false}
+    binding.revision==worker.bindingRevision && binding.apiKey==worker.config.apiKey && binding.scopeKeys==worker.scopeKeys &&
+        binding.verifiedName==worker.verifiedName && worker.scopeKeys.len()>=3 && worker.scopeKeys[1]==BillingScope(.Project,[org.clone(),project.clone()]).key
+}
+priv fn BillingStateMatches(before:EmbeddingBillingState,current:EmbeddingBillingState)->bool {
+    before.nonce==current.nonce && before.scopeKey==current.scopeKey && before.revision==current.revision
+}
+priv fn BillingChange(mut storage:EmbeddingBillingStorage,nonce:str,before:EmbeddingBillingState,code:Option<str>,claim:bool=false)->Option<EmbeddingBillingState> fails {EmbeddingBillingError} {
+    if nonce!=before.nonce{return .None}
+    let .Some(current)=storage.states.lookup(before.scopeKey) else {return .None}
+    if !BillingStateMatches(before,current){return .None}
+    let after=current.clone()
+    after.code=code.clone()
+    after.probed=claim || (code.is_some() && before.code.is_some())
+    after.revision=BillingRevision(mut storage)?
+    storage.states.insert(after.scopeKey.clone(),after.clone())
+    .Some(after)
+}
+pub fn EmbeddingBillingPool.ConfirmChange(pool:EmbeddingBillingPool,before:EmbeddingBillingState)->bool fails {EmbeddingBillingError} {
+    BillingUnwrap(pool.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->Result<Option<EmbeddingBillingState>,EmbeddingBillingError> {try BillingChange(mut storage,pool.nonce,before,.None)}))?.is_some()
+}
+pub fn EmbeddingBillingPool.ConfirmIssue(pool:EmbeddingBillingPool,issue:EmbeddingBillingIssue)->Option<EmbeddingBillingState> fails {EmbeddingBillingError} {
+    if issue.original.is_none() || issue.state.nonce!=pool.nonce{return .None}
+    let .Some(key)=issue.candidateKey else {return .None}
+    BillingUnwrap(pool.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->Result<Option<EmbeddingBillingState>,EmbeddingBillingError> {
+        if !BillingCurrent(storage,key,issue.candidateRevision){return .Ok(.None)}
+        try BillingChange(mut storage,pool.nonce,issue.state,.Some(issue.code.clone()))
+    }))?
+}
+priv fn BillingSnapshot(storage:EmbeddingBillingStorage,worker:EmbeddingBillingWorker)->EmbeddingBillingSnapshot fails {EmbeddingBillingError} {
+    if !BillingWorkerCurrent(storage,worker){fail .StaleBinding}
+    let values:Vec<EmbeddingBillingState>=[]
+    for key in worker.scopeKeys {
+        let .Some(state)=storage.states.lookup(key) else {fail .StaleBinding}
+        values.push(state.clone())
+    }
+    EmbeddingBillingSnapshot {states:values}
+}
+pub fn EmbeddingBillingWorker.Snapshot(worker:EmbeddingBillingWorker)->EmbeddingBillingSnapshot fails {EmbeddingBillingError} {
+    BillingUnwrap(worker.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->Result<EmbeddingBillingSnapshot,EmbeddingBillingError> {try BillingSnapshot(storage,worker)}))?
+}
+
+priv enum BillingDispatch { Send(EmbeddingBillingSnapshot), Unsent(EmbeddingBillingIssue) }
+priv fn BillingClaim(mut storage:EmbeddingBillingStorage,worker:EmbeddingBillingWorker,probe:Option<EmbeddingBillingState>)->BillingDispatch fails {EmbeddingBillingError} {
+    let snapshot=BillingSnapshot(storage,worker)?
+    if probe is .Some(before){
+        let .Some(current)=snapshot.Scope(before.kind) else {fail .InvalidProbe}
+        if before.code.is_none() || !BillingStateMatches(before,current){fail .InvalidProbe}
+    }
+    for state in snapshot.states {
+        if state.code is .Some(code){
+            let allowed=if probe is .Some(before){BillingStateMatches(before,state) && !state.probed}else {false}
+            if !allowed{return .Unsent(EmbeddingBillingIssue {state:state.clone(),code:code.clone()})}
+        }
+    }
+    if probe is .Some(before) {
+        if BillingChange(mut storage,worker.nonce,before,before.code,true)?.is_none(){fail .InvalidProbe}
+        return .Send(BillingSnapshot(storage,worker)?)
+    }
+    .Send(snapshot)
+}
+priv fn BillingCodeKind(code:str)->Option<EmbeddingBillingKind> {
+    match code {
+        "credit_balance_exhausted" | "billing_not_active" => .Some(.Funding),
+        "organization_spend_limit_exceeded"=>.Some(.Organization),
+        "project_spend_limit_exceeded"=>.Some(.Project),
+        "api_key_spend_limit_exceeded"=>.Some(.Key),
+        _=>.None,
+    }
+}
+priv fn BillingResponseMatches(worker:EmbeddingBillingWorker,response:http.ClientResponse,expectedUrl:str)->bool {
+    if response.method!=.Post || response.url!=expectedUrl{return false}
+    let .Some(org)=worker.config.organization else {return false}
+    let .Some(project)=worker.config.project else {return false}
+    let projects=response.headers.get_all("openai-project")
+    let organizations=response.headers.get_all("openai-organization")
+    if !projects.is_empty() && projects!=[project.clone()]{return false}
+    if organizations.is_empty() || organizations==[org.clone()]{return true}
+    if worker.verifiedName is .Some(name){return projects==[project.clone()] && organizations==[name.clone()]}
+    false
+}
+priv fn BillingUniqueObject(value:std.json.Value)->bool {
+    let .Object {keys,values}=value else {return false}
+    if keys.len()!=values.len(){return false}
+    let seen:Set<str>=Set.new()
+    for i in 0..keys.len(){if !seen.insert(keys[i].clone()){return false}}
+    true
+}
+priv fn BillingAbsentOrNull(value:std.json.Value,key:str)->bool {
+    match value.get_view(key){.None=>true,.Some(v)=>v.is_null()}
+}
+priv fn BillingSignal(response:http.ClientResponse)->Option<str> {
+    if response.status!=429 || response.headers.contains("retry-after") || response.headers.contains("retry-after-ms"){return .None}
+    let body=try std.json.decode_bytes<std.json.Value>(response.body.view_of())
+    let .Ok(value)=body else {return .None}
+    if !BillingUniqueObject(value) || !BillingAbsentOrNull(value,"data") || !BillingAbsentOrNull(value,"usage"){return .None}
+    let .Some(error)=value.get_view("error") else {return .None}
+    if !BillingUniqueObject(error){return .None}
+    let .Some(codeValue)=error.get_view("code") else {return .None}
+    let .Some(code)=codeValue.as_str() else {return .None}
+    if BillingCodeKind(code).is_none(){return .None}
+    let expected=if code=="billing_not_active"{"billing_not_active"}else{"insufficient_quota"}
+    if !BillingAbsentOrNull(error,"type") {
+        let .Some(kind)=error.get_view("type") else {return .None}
+        if kind.as_str()!=.Some(expected){return .None}
+    }
+    .Some(code.clone())
+}
+
+priv fn BillingInputCount(input:EmbeddingInput)->u64 {
+    match input {.Text {..}|.Tokens {..}=>1,.Texts {values}=>values.len(),.TokenBatches {values}=>values.len()}
+}
+priv fn BillingComplete(value:std.json.Value,count:u64,dimensions:Option<u64>)->bool {
+    if !BillingUniqueObject(value){return false}
+    let .Some(data)=value.get_view("data") else {return false}
+    let .List {items}=data else {return false}
+    if items.len()!=count || count==0{return false}
+    let seen:Set<u64>=Set.new()
+    let width=dimensions
+    for i in 0..items.len() {
+        let row=items[i]
+        if !BillingUniqueObject(row){return false}
+        let .Some(indexValue)=row.get_view("index") else {return false}
+        let .Number {value:rawIndex}=indexValue else {return false}
+        for i in 0..rawIndex.text.len(){let byte=rawIndex.text.byte(i);if byte<48 || byte>57{return false}}
+        let index:Option<u64>=try std.num.parse_u64(rawIndex.text)
+        let .Some(number)=index else {return false}
+        if number>=count || !seen.insert(number){return false}
+        let .Some(vector)=row.get_view("embedding") else {return false}
+        let .List {items:values}=vector else {return false}
+        if values.len()==0{return false}
+        if width.is_none(){width=.Some(values.len())}
+        if width!=.Some(values.len()){return false}
+        for j in 0..values.len() {
+            let component=values[j]
+            if !component.is_number(){return false}
+            let .Some(floatValue)=component.as_f64() else {return false}
+            if !std.f64.is_finite(floatValue){return false}
+        }
+    }
+    seen.len()==count
+}
+priv fn BillingFailure(response:http.ClientResponse)->EmbeddingBillingError {
+    .Request(.Status {error:PreparedStatus(response.status,response.headers,response.body)})
+}
+priv fn BillingInvalidResponse(response:http.ClientResponse)->EmbeddingBillingError {
+    .Request(.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)})
+}
+
+// One caller-directed, finite request, with no automatic retry or billing action.
+// The injected Client must be a trusted direct transport without retry/redirect middleware.
+pub fn EmbeddingBillingWorker.Create(worker:EmbeddingBillingWorker,input:EmbeddingInput,timeoutMs:u64,dimensions:Option<u64>=.None,user:Option<str>=.None,probe:Option<EmbeddingBillingState>=.None)->EmbeddingBillingOutcome needs {http.Client} fails {EmbeddingBillingError} {
+    if timeoutMs==0 || timeoutMs>86_400_000 {fail .InvalidInput}
+    BillingCheckRouting(worker.config)?
+    let body=try {EncodeEmbeddingRequest(EmbeddingRequest {input:input.clone(),model:worker.model.clone(),dimensions,encodingFormat:.Some(.Float),user:user.clone()})?} catch {_=>fail EmbeddingBillingError.InvalidInput}
+    let config=worker.config.clone()
+    config.timeout=.Some(http.ClientTimeout {connect_ms:std.num.min<u64>(5000,timeoutMs),headers_ms:timeoutMs,total_ms:timeoutMs,idle_ms:timeoutMs})
+    let req=try {BuildHttpRequest(config,.Post,"/embeddings",[],.Json {data:body},.None)?} catch {_=>fail EmbeddingBillingError.InvalidRouting}
+    let .Some(org)=config.organization else {fail .InvalidRouting}
+    let .Some(project)=config.project else {fail .InvalidRouting}
+    if req.method!=.Post || req.headers.get_all("authorization")!=["Bearer ${config.apiKey}"] || req.headers.get_all("openai-organization")!=[org.clone()] || req.headers.get_all("openai-project")!=[project.clone()]{fail .InvalidRouting}
+    let expectedUrl=req.url.clone()
+    let decision=BillingUnwrap(worker.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->Result<BillingDispatch,EmbeddingBillingError> {try BillingClaim(mut storage,worker,probe)}))?
+    let .Send(dispatch)=decision else {
+        let .Unsent(issue)=decision else {fail .StaleBinding}
+        return .Issue {issue:issue.clone()}
+    }
+    let received=try {http.Client.execute(req)?} catch {error=>fail EmbeddingBillingError.Request(PreparedTransportFailure(error))}
+    let current=worker.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->bool {BillingWorkerCurrent(storage,worker)})
+    let matches=current && BillingResponseMatches(worker,received,expectedUrl)
+    if !received.is_ok() {
+        if !matches{fail BillingFailure(received)}
+        let .Some(code)=BillingSignal(received) else {fail BillingFailure(received)}
+        let .Some(kind)=BillingCodeKind(code) else {fail BillingFailure(received)}
+        let .Some(before)=dispatch.Scope(kind) else {fail BillingFailure(received)}
+        let error=PreparedStatus(received.status,received.headers,received.body)
+        let retry=received.headers.get_all("x-should-retry")
+        if retry==["false"] {
+            let next=BillingUnwrap(worker.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->Result<Option<EmbeddingBillingState>,EmbeddingBillingError> {
+                if !BillingWorkerCurrent(storage,worker){return .Ok(.None)}
+                try BillingChange(mut storage,worker.nonce,before,.Some(code.clone()))
+            }))?
+            let .Some(state)=next else {fail EmbeddingBillingError.Request(.Status {error})}
+            return .Issue {issue:EmbeddingBillingIssue {state,code:code.clone(),original:.Some(error)}}
+        }
+        if received.headers.contains("x-should-retry"){fail EmbeddingBillingError.Request(.Status {error})}
+        if probe is .Some(prior){if prior.kind==kind{fail EmbeddingBillingError.Request(.Status {error})}}
+        return .Issue {issue:EmbeddingBillingIssue {state:before.clone(),code:code.clone(),original:.Some(error),candidateKey:.Some(worker.key.clone()),candidateRevision:worker.bindingRevision}}
+    }
+    let output=try {received.json<EmbeddingResponse>()?} catch {_=>fail BillingInvalidResponse(received)}
+    if probe is .Some(prior) {
+        let raw=try {std.json.decode_bytes<std.json.Value>(received.body.view_of())?} catch {_=>fail BillingInvalidResponse(received)}
+        if !BillingComplete(raw,BillingInputCount(input),dimensions){fail BillingInvalidResponse(received)}
+        if matches && BillingAbsentOrNull(raw,"error") {
+            let .Some(claimed)=dispatch.Scope(prior.kind) else {fail .StaleBinding}
+            // A valid paid vector is returned even if a bookkeeping change cannot be made.
+            let _=worker.storage.with_mutex(|mut storage:EmbeddingBillingStorage|->Result<Option<EmbeddingBillingState>,EmbeddingBillingError> {
+                if !BillingWorkerCurrent(storage,worker){return .Ok(.None)}
+                try BillingChange(mut storage,worker.nonce,claimed,.None)
+            })
+        }
+    }
+    .Response {value:move output,metadata:MakeResponseMetadata(received.status,received.headers)}
+}

@@ -8,6 +8,8 @@ pub struct DataContractStatus {
     pub issue: DataContractIssue
     pub statusCode: Option<u16> = .None
     pub requestId: Option<str> = .None
+    // Present only for a response contract failure; access deliberately, never logged.
+    pub responseBody: Option<APIErrorBody> = .None
 }
 
 pub enum DataWorkflowFailure {
@@ -39,9 +41,9 @@ pub struct DataVerificationOptions {
     pub maxResponseBytes: Option<u64> = .Some(8_388_608)
 }
 
-priv fn NewDataWorkflowFailure(failure:DataContractFailure,phase:DataVerificationPhase,status:Option<u16> = .None,requestId:Option<str> = .None) -> DataWorkflowFailure {
+priv fn NewDataWorkflowFailure(failure:DataContractFailure,phase:DataVerificationPhase,status:Option<u16> = .None,requestId:Option<str> = .None,responseBody:Option<APIErrorBody> = .None) -> DataWorkflowFailure {
     match failure {
-        .Rejected {issue} => .Contract(DataContractStatus {phase,issue:issue.clone(),statusCode:status,requestId:requestId.clone()}),
+        .Rejected {issue} => .Contract(DataContractStatus {phase,issue:issue.clone(),statusCode:status,requestId:requestId.clone(),responseBody:responseBody.clone()}),
     }
 }
 
@@ -56,12 +58,12 @@ priv fn ReadyVerifiedData<T>(op:DataOperation<T>,config:SdkConfig,catalog:DataCo
 priv fn FinishVerifiedData<T:std.Json>(response:http.ClientResponse,catalog:DataContractCatalog,name:str,options:DataContractOptions) -> DataModelRecord<T> fails {DataWorkflowFailure} {
     let requestId = response.headers.get("x-request-id")
     let raw = try { response.json<std.json.Value>()? } catch {
-        e => { let _ = e; fail NewDataWorkflowFailure(ContractError(.InvalidJson,""),.Response,.Some(response.status),requestId) }
+        e => { let _ = e; fail NewDataWorkflowFailure(ContractError(.InvalidJson,""),.Response,.Some(response.status),requestId,.Some(PreparedErrorBody(response.body))) }
     }
     try { catalog.ValidateRouteResponse(name,raw,options)? } catch {
-        e => fail NewDataWorkflowFailure(e,.Response,.Some(response.status),requestId)
+        e => fail NewDataWorkflowFailure(e,.Response,.Some(response.status),requestId,.Some(PreparedErrorBody(response.body)))
     }
-    let parsed = try { response.json<T>()? } catch {
+    let parsed = try { DecodeDataRouteResponse<T>(response,name)? } catch {
         e => { let _ = e; fail .Transport(.InvalidResponse {statusCode:response.status,requestId:requestId.clone(),body:PreparedErrorBody(response.body)}) }
     }
     DataModelRecord<T> {model:move parsed,wire:DataWireNode {value:move raw},statusCode:.Some(response.status),requestId:move requestId}

@@ -24,6 +24,7 @@ pub struct SdkProviderClient {
     priv client: SdkClient
     priv origin: str
     priv refreshOnUnauthorized: bool
+    priv refreshAdminOnUnauthorized: bool = true
 }
 impl std.Show for SdkProviderClient {
     fn show(_client: Self,mut out: str) { out.push("OpenAI provider client ([redacted])") }
@@ -103,7 +104,7 @@ priv fn OpenProviderAttempts(client: SdkProviderClient,request: http.ClientReque
                 fail PreparedTransportFailure(error)
             },
         }
-        if opened.status==401 && client.refreshOnUnauthorized {
+        if opened.status==401 && client.refreshOnUnauthorized && (scope==.Bearer || client.refreshAdminOnUnauthorized) {
             if !refreshed && mayReplay {
                 http.OpenedResponse.close_quiet(move opened)
                 SdkCredentialProvider.invalidate(client.origin,scope,provided.generation)

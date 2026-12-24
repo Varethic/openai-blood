@@ -134,6 +134,15 @@ priv fn PreparedStatus(status: u16, headers: http.ClientHeaders, bytes: Vec<u8>)
     }
 }
 
+// The ordinary error retains the complete response envelope; this opt-in
+// projection returns the logical Python APIStatusError.body without discarding it.
+pub fn APIStatusError.ErrorDetailBody(error:APIStatusError)->APIErrorBody {
+    if error.body is .Json {value} {
+        if value.get_view("error") is .Some(inner){return .Json {value:inner.to_owned()}}
+    }
+    error.body.clone()
+}
+
 priv fn PreparedTransportFailure(error: http.ClientError) -> PreparedFailure {
     match error {
         .Request { kind: .Timeout { phase }, .. } => .Timeout { phase },

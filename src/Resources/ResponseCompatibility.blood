@@ -1,0 +1,94 @@
+namespace openai
+
+// Raw wire is retained independently of the loose parsed projection.
+pub struct CompatibleResponse {
+    pub raw: std.json.Value
+    pub projected: std.json.Value
+}
+
+priv fn CompatibleMessage(value:std.json.Value) -> std.json.Value fails {SdkError} {
+    if ResponseJsonText(value,"type")?!="message" {return value.clone()}
+    if SnapshotGet(value,"content") is .Some(content) && !(content is .Null) {
+        let _=SnapshotArray(content)?
+        return value.clone()
+    }
+    SnapshotSet(value,"content",EncodeTypedResponseValue<Vec<std.json.Value>>([])?)?
+}
+
+priv fn CompatibleResponseProjection(raw:std.json.Value,fillOutput:bool) -> std.json.Value fails {SdkError} {
+    if !(raw is .Object {..}) {fail .InvalidResponse}
+    let projected=raw.clone()
+    if SnapshotGet(projected,"object") is .Some(marker) {
+        if marker.as_str()!=.Some("response") {fail .InvalidResponse}
+    } else {projected=SnapshotSet(projected,"object",.Str {value:"response"})?}
+    if SnapshotGet(projected,"output") is .Some(output) && !(output is .Null) {
+        let items:Vec<std.json.Value>=[]
+        for item in SnapshotArray(output)? {items.push(CompatibleMessage(item)?)}
+        return SnapshotSet(projected,"output",EncodeTypedResponseValue(items)?)?
+    }
+    if fillOutput {return SnapshotSet(projected,"output",EncodeTypedResponseValue<Vec<std.json.Value>>([])?)?}
+    projected
+}
+
+pub fn DecodeCompatibleResponse(raw:str) -> CompatibleResponse fails {SdkError} {
+    let value=DecodeApiJson(raw)?
+    CompatibleResponse {raw:value.clone(),projected:CompatibleResponseProjection(value,true)?}
+}
+
+pub fn CompatibleResponse.GetOutputText(response:CompatibleResponse) -> str fails {SdkError} {
+    let output:str=""
+    for item in ResponseOutputArray(response.projected)? {
+        if ResponseJsonText(item,"type")?!="message" {continue}
+        for part in ResponseMessageParts(item)? {
+            if ResponseJsonText(part,"type")?!="output_text" {continue}
+            if SnapshotGet(part,"text") is .Some(text) && !(text is .Null) {
+                output.push(text.as_str() ?? fail SdkError.InvalidResponse)
+            }
+        }
+    }
+    output
+}
+
+pub fn CompatibleResponse.ParseAs<T:std.Json>(response:CompatibleResponse) -> StructuredResponseResult<T> fails {SdkError} {
+    ParseStructuredResponse<T>(response.projected)?
+}
+
+pub fn CreateCompatibleResponse(config:SdkConfig,params:ResponseCreateParams,options:ResponsePreparedOptions=ResponsePreparedOptions{}) -> CompatibleResponse needs {http.Client} fails {SdkError} {
+    let call=PrepareResponseOperation(config,.Create {body:EncodeResponseCreateParams(params)?},options)?
+    let response=call.Raw()?
+    let text=try {response.text()?} catch {_=>fail SdkError.InvalidResponse}
+    DecodeCompatibleResponse(text)?
+}
+
+// Normalize only the internal projected event, not the observed raw event.
+// Missing/null terminal output remains distinguishable from an explicit [].
+pub fn ApplyCompatibleResponseSnapshotEvent(mut state:ResponseSnapshotState,event:ResponseStreamEvent) fails {SdkError} {
+    let normalized=event.clone()
+    try {
+        if event.kind is .Created || event.kind is .Queued || event.kind is .InProgress || event.kind is .Completed || event.kind is .Failed || event.kind is .Incomplete {
+            let response=CompatibleResponseProjection(SnapshotRequire(event.payload,"response")?,false)?
+            normalized.payload=SnapshotSet(event.payload,"response",response)?
+        } else if event.kind is .OutputItemAdded || event.kind is .OutputItemDone {
+            if SnapshotGet(event.payload,"item") is .Some(item) && !(item is .Null) {
+                normalized.payload=SnapshotSet(event.payload,"item",CompatibleMessage(item)?)?
+            }
+        }
+    } catch {
+        error=>{state.failed=true;fail error},
+    }
+    ApplyResponseSnapshotEvent(mut state,normalized)?
+}
+
+pub fn CollectCompatibleResponseSnapshot(config:SdkConfig,body:str,onEvent:|ResponseStreamEvent,ResponseSnapshotState|->bool,
+    options:ResponsePreparedOptions=ResponsePreparedOptions{},limits:ResponseSnapshotLimits=ResponseSnapshotLimits{}) -> CollectedResponseSnapshot needs {http.Client} fails {SdkError} {
+    let snapshot=NewResponseSnapshot(limits)?
+    let issue:Option<SdkError>=.None
+    let call=PrepareResponseOperation(config,.CreateStream {body:body.clone()},options)?
+    let result=StreamPreparedResponses(call,|event:ResponseStreamEvent|->bool {
+        let applied=try ApplyCompatibleResponseSnapshotEvent(mut snapshot,event)
+        if applied is .Err(error) {issue=.Some(error);return false}
+        onEvent(event,snapshot)
+    })?
+    if issue is .Some(error) {fail error}
+    CollectedResponseSnapshot {result,snapshot}
+}

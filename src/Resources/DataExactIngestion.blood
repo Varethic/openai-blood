@@ -10,16 +10,35 @@ pub struct ExactCreatePollResult<T> {
 
 priv fn ExactIngestionRequestFailure(error:SdkError) -> DataWorkflowFailure { let _=error; .Transport(.InvalidRequest) }
 
-pub fn ExactCreateAndPollVectorStoreFile(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,input:DataExactFileCreateParams,policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> ExactCreatePollResult<DataExactVectorStoreFile> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
+priv fn ExactCreationCall<T>(op:DataOperation<T>,verification:DataVerificationOptions,options:RequestOptions) -> VerifiedDataCall<T> fails {DataWorkflowFailure} {
+    try { op.PrepareVerified(verification).WithOptions(options)? } catch {e=>fail VerifiedPreparedBuildFailure(e)}
+}
+
+priv fn ExactCreationInput<T:std.Json,U>(call:VerifiedDataCall<U>,config:SdkConfig,catalog:DataContractCatalog) -> T fails {DataWorkflowFailure} {
+    let request=VerifiedPreparedRequest(call,config,catalog)?
+    let .Json {data}=request.body else {fail DataWorkflowFailure.Transport(.InvalidRequest)}
+    try { std.json.decode<T>(data)? } catch { _=>fail DataWorkflowFailure.Transport(.InvalidRequest) }
+}
+
+priv fn ExactPollPreflight<T>(retrieve:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,verification:DataVerificationOptions) fails {DataWorkflowFailure} {
+    let prepared=ReadyVerifiedData(retrieve,config,catalog,verification)?
+    let _=try { BuildPreparedRequest(prepared,config)? } catch { e=>fail VerifiedPreparedBuildFailure(e) }
+}
+
+pub fn ExactCreateAndPollVectorStoreFile(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,input:DataExactFileCreateParams,policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None,createOptions:RequestOptions = RequestOptions {}) -> ExactCreatePollResult<DataExactVectorStoreFile> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
     PollVectorPolicyCheck(policy)?
     try { input.ValidateSemantics()? } catch { e => fail ExactIngestionRequestFailure(e) }
     let create = try { PrepareExactCreateVectorStoreFile(vectorStoreId,input)? } catch { e => fail ExactIngestionRequestFailure(e) }
     let retrieve = try { PrepareExactGetVectorStoreFile(vectorStoreId,input.fileId)? } catch { e => fail ExactIngestionRequestFailure(e) }
     // Preflight both logical requests, including the inherited configuration, before the mutation.
-    let _=ReadyVerifiedData(create,config,catalog,verification)?
-    let _=ReadyVerifiedData(retrieve,config,catalog,verification)?
+    let call=ExactCreationCall(create,verification,createOptions)?
+    let effective=ExactCreationInput<DataExactFileCreateParams,DataExactVectorStoreFile>(call,config,catalog)?
+    try { effective.ValidateSemantics()? } catch {e=>fail ExactIngestionRequestFailure(e)}
+    // Keep polling the caller-selected file; reject an option that silently changes its identity.
+    if effective.fileId!=input.fileId {fail .Transport(.InvalidRequest)}
+    ExactPollPreflight(retrieve,config,catalog,verification)?
     if PollCancelled(cancel) { return ExactCreatePollResult<DataExactVectorStoreFile> {cancelledBeforeCreate:true} }
-    let created=create.SendVerifiedDetailedRecord(config,catalog,verification)?
+    let created=call.Send(config,catalog)?
     if created.model.id!=input.fileId || created.model.vectorStoreId!=vectorStoreId {
         return ExactCreatePollResult<DataExactVectorStoreFile> {created:.Some(move created),error:.Some(.InvalidIdentity)}
     }
@@ -30,13 +49,17 @@ pub fn ExactCreateAndPollVectorStoreFile(config:SdkConfig,catalog:DataContractCa
     }
 }
 
-pub fn ExactCreateAndPollVectorStoreFileBatch(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,input:DataExactFileBatchCreateParams,policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> ExactCreatePollResult<DataExactVectorStoreFileBatch> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
+pub fn ExactCreateAndPollVectorStoreFileBatch(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,input:DataExactFileBatchCreateParams,policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None,createOptions:RequestOptions = RequestOptions {}) -> ExactCreatePollResult<DataExactVectorStoreFileBatch> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
     PollVectorPolicyCheck(policy)?
     try { input.ValidateSemantics()? } catch { e => fail ExactIngestionRequestFailure(e) }
     let create=try { PrepareExactCreateVectorStoreFileBatch(vectorStoreId,input)? } catch { e => fail ExactIngestionRequestFailure(e) }
-    let _=ReadyVerifiedData(create,config,catalog,verification)?
+    let call=ExactCreationCall(create,verification,createOptions)?
+    let effective=ExactCreationInput<DataExactFileBatchCreateParams,DataExactVectorStoreFileBatch>(call,config,catalog)?
+    try { effective.ValidateSemantics()? } catch {e=>fail ExactIngestionRequestFailure(e)}
+    let template=try { PrepareExactGetVectorStoreFileBatch(vectorStoreId,"pending-batch")? } catch {e=>fail ExactIngestionRequestFailure(e)}
+    ExactPollPreflight(template,config,catalog,verification)?
     if PollCancelled(cancel) { return ExactCreatePollResult<DataExactVectorStoreFileBatch> {cancelledBeforeCreate:true} }
-    let created=create.SendVerifiedDetailedRecord(config,catalog,verification)?
+    let created=call.Send(config,catalog)?
     if created.model.id.trim().is_empty() || created.model.vectorStoreId!=vectorStoreId {
         return ExactCreatePollResult<DataExactVectorStoreFileBatch> {created:.Some(move created),error:.Some(.InvalidIdentity)}
     }

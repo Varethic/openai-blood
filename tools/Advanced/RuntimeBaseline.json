@@ -14,6 +14,10 @@
       "signature": "pub shareable service Client fn open(req: ClientRequest) -> OpenedResponse fails { ClientError } fn read_body(mut handle: BodyHandle, max_bytes: u64) -> ClientBodyChunk fails { ClientError } fn close_body(move handle: BodyHandle) fails { ClientError } fn execute_all(reqs: [ClientRequest], max_in_flight: u64) -> std.Vec<std.Result<ClientResponse, ClientError>>",
       "definitionHash": "f11f30cfa0a76bb9c3d5d1f94a67bdfe316864e95ab631f5b6c6df7c709616d9"
     },
+    "http.Client.Reactor": {
+      "signature": "pub layer http.Client.Reactor(config: ClientReactorConfig): Client, ClientReactorCtrl needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks }",
+      "definitionHash": "ed325d5a74c8e3c72f6cabb94e14f98b66d31d8803ab04193dbd931406ab9718"
+    },
     "http.Client.close_body": {
       "signature": "fn http.Client.close_body(move handle: BodyHandle) fails { ClientError }",
       "definitionHash": "f11f30cfa0a76bb9c3d5d1f94a67bdfe316864e95ab631f5b6c6df7c709616d9"
@@ -73,6 +77,18 @@
     "http.ClientHeaders.remove": {
       "signature": "pub fn ClientHeaders.remove(mut h: ClientHeaders, name: str)",
       "definitionHash": "fbcc012c28906838934b77bb7a4957d6aea1ca0de729a6b38959648f96b9a990"
+    },
+    "http.ClientReactorConfig.default": {
+      "signature": "pub fn ClientReactorConfig.default() -> ClientReactorConfig",
+      "definitionHash": "3ea09046719bf8284c7e351cc2740b94c65845cfc842339b3da70b844b232181"
+    },
+    "http.ClientReactorConfig.with_allow_private_ips": {
+      "signature": "pub fn ClientReactorConfig.with_allow_private_ips(config: ClientReactorConfig, allow_private_ips: bool) -> ClientReactorConfig",
+      "definitionHash": "ede1b72abd929e1a2e2513945da3148517114a7efd1791043e596cffc00639e1"
+    },
+    "http.ClientReactorCtrl.open_body_count": {
+      "signature": "fn http.ClientReactorCtrl.open_body_count() -> u64",
+      "definitionHash": "b050d663c7d47d9abb9a8380ba60753670665c40c4ebf7f9cdc94af5a772bb87"
     },
     "http.ClientRequest": {
       "signature": "pub struct ClientRequest",
@@ -214,6 +230,10 @@
       "signature": "pub fn WsConn.connect( url: str, extra_headers: [(str, str)], protocol: Option<str>, config: WsDialConfig, ) -> WsConn needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots, HostLookup } fails { WsConnError }",
       "definitionHash": "72a6ed249aef021a91fdd2b752b579e34c64da87f699289d388703cc7be75a1a"
     },
+    "http.WsConn.is_tls": {
+      "signature": "pub fn WsConn.is_tls(c: WsConn) -> bool",
+      "definitionHash": "8c1614c86a89f74a564585d9a842dba168f78fff66de540d5ea14e25dd73ea95"
+    },
     "http.WsConn.next_event": {
       "signature": "pub fn WsConn.next_event(mut c: WsConn, deadline: u64) -> Option<WsEvent> needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random } fails { WsConnError }",
       "definitionHash": "aeb46614dcfd18762c87b6b96aca698be4fe748fb9d12a2deb48aba17179f89c"
@@ -253,6 +273,10 @@
     "http.method_name": {
       "signature": "pub fn http.method_name(m: http.Method) -> str",
       "definitionHash": "3195b1e21bf1ffc1d91b45e467b4e02aaf3bb00e5c94b2de2f74c735bf805c87"
+    },
+    "http.parse_date_at": {
+      "signature": "pub fn http.parse_date_at(s: str, now: std.time.Timestamp) -> Option<std.time.Timestamp>",
+      "definitionHash": "4538d4ca9e7089279dba8097033d2eadf101723f889f85c1101b1e7f1d94d2fe"
     },
     "http.parse_ip": {
       "signature": "pub fn http.parse_ip(s: str) -> Option<http.Ip>",
@@ -458,9 +482,17 @@
       "signature": "pub fn std.enc.hex_str(bs: [u8]) -> str",
       "definitionHash": "2b0ebdc4ebf8d93e52303ef2fc69d0d2c39f836a05ddc778c5f4e4e1d3287933"
     },
+    "std.f64.ceil": {
+      "signature": "pub fn std.f64.ceil(x: f64) -> f64 = @intrinsic(\"f64_ceil\")",
+      "definitionHash": "3c34f61eab2e3ce0c75a2414a14a5a4a2b60a08d79f42114c36020bb2abc89b8"
+    },
     "std.f64.is_finite": {
       "signature": "pub fn std.f64.is_finite(x: f64) -> bool",
       "definitionHash": "34957a87cd1ed68e122e6f3ffa812ce7af1636742b0009ec4fd5049218c3f4a0"
+    },
+    "std.i64.saturating_sub": {
+      "signature": "pub fn std.i64.saturating_sub(lhs: i64, rhs: i64) -> i64",
+      "definitionHash": "9cc0d3176a6344491b093c7ef087d0a49761d092fe9c6459638ee71afccb1b5a"
     },
     "std.json.Bad": {
       "signature": "pub struct std.json.Bad",
@@ -806,6 +838,18 @@
       "signature": "pub shareable service std.sys.TlsRoots default std.sys.TlsRoots.Live fn system_roots() -> RootSource fails { IoError }",
       "definitionHash": "ae4e99a50368cdb4412f60dbe6e9687ce518e9994318f3dac0830924cb2ae639"
     },
+    "std.sys.TlsRoots.Empty": {
+      "signature": "pub layer std.sys.TlsRoots.Empty: std.sys.TlsRoots",
+      "definitionHash": "87d51d14204eac49cdd48002955839f0d255a0b252214da01d286f30a5fea38b"
+    },
+    "std.sys.TlsRoots.Test": {
+      "signature": "pub layer std.sys.TlsRoots.Test: std.sys.TlsRoots, std.sys.TlsRoots.TestControl",
+      "definitionHash": "a5ed026ed0014d62bc8dad2b60d1e98eec4c33d299f689fbff744337a829c057"
+    },
+    "std.sys.TlsRoots.Test.set_pem": {
+      "signature": "pub fn std.sys.TlsRoots.Test.set_pem(bytes: [u8]) needs { std.sys.TlsRoots.TestControl }",
+      "definitionHash": "195b8e08c96cfc3dd4cd1c7af260b2a8b6ebf18e15e76d2da81caae9f91265b1"
+    },
     "std.sys.stat_meta": {
       "signature": "pub fn std.sys.stat_meta(st: std.sys.CStat) -> std.sys.Stat",
       "definitionHash": "45707aab9980b64c4abdb2263497a38b95ade66c33a83680c25f9f264e962035"
@@ -870,17 +914,37 @@
       "signature": "pub fn std.text.ascii_lower_str(s: str) -> str",
       "definitionHash": "a73f3d21b222d3b4c78e1e242eb88b5d57ab1e2506c42be38718758324d91e78"
     },
+    "std.text.char_indices": {
+      "signature": "pub fn std.text.char_indices(s: view str) -> std.text.CharIndices",
+      "definitionHash": "98a8de086a8dcd4ad78afa0e9ae5525e4ecc836ef74872769f2a4768c4c298d7"
+    },
     "std.text.cmp": {
       "signature": "pub fn std.text.cmp(a: str, b: str) -> Ordering",
       "definitionHash": "63fa29e2d0714728303e3218a60e13d4cf1092c50799be881205d607cc15adcc"
+    },
+    "std.text.decode_char": {
+      "signature": "pub fn std.text.decode_char(s: str, at: u64) -> std.text.Decoded requires at < s.len && s.is_char_boundary(at)",
+      "definitionHash": "abaf7659ab8104b79ba541ebe17de00901f45f559445db68cf48a93d7ea1e97f"
     },
     "std.text.from_utf8_slice": {
       "signature": "pub fn std.text.from_utf8_slice(bytes: [u8]) -> str fails { std.Malformed }",
       "definitionHash": "330e63dce933b603a64ea8380063c8cca3e9ab33a476e95c81f0a9590d367241"
     },
+    "std.text.is_ascii": {
+      "signature": "pub fn std.text.is_ascii(s: str) -> bool",
+      "definitionHash": "0240043088d7fca77f7fd959f784b7873f7a18d479b4c11022aa0dbf2e140a59"
+    },
+    "std.text.is_ascii_digit": {
+      "signature": "pub fn std.text.is_ascii_digit(b: u8) -> bool",
+      "definitionHash": "71cf5e60e6253e55741e61d6d0e43ba1f4c58bc1db02f2a27d03120f4c9589f3"
+    },
     "std.text.push_u64": {
       "signature": "pub fn std.text.push_u64(mut s: str, x: u64)",
       "definitionHash": "5f274703f44664cea2535ee4be5e40d4a79516e705b387288ec4f7c3edecc8a3"
+    },
+    "std.text.scalar_at": {
+      "signature": "pub fn std.text.scalar_at(s: str, at: u64) -> u32",
+      "definitionHash": "69d4025e25035b33a382a65a70f5498b0c71c87837a42f45bf7f081335ce9ab4"
     },
     "std.text.split_whitespace": {
       "signature": "pub fn std.text.split_whitespace(s: str) -> Vec<str>",
@@ -905,6 +969,10 @@
     "std.time.Timestamp": {
       "signature": "pub struct std.time.Timestamp",
       "definitionHash": "6225f820b5fdeded1f811582d12252d86f80a895e83af347f6e9f71c3ea6e43d"
+    },
+    "std.time.nanos": {
+      "signature": "pub fn std.time.nanos(ns: u64) -> std.time.Duration",
+      "definitionHash": "c16aa3f52dd502bc945db30bf9e9d214f66f11b414a69d9d9153bd8f350336eb"
     },
     "std.time.parse_rfc3339": {
       "signature": "pub fn std.time.parse_rfc3339(s: str) -> std.time.Timestamp fails { std.Malformed }",
@@ -2417,6 +2485,285 @@
         "std.num.parse_u64",
         "std.tasks.Tasks",
         "std.text.from_utf8_slice"
+      ]
+    },
+    "Pinned retry parsing, date/numeric compatibility, timeout/observed status": {
+      "files": [
+        "src/Core/PinnedRetryHints.blood",
+        "src/Core/Retry.blood",
+        "src/Core/RetryObservation.blood",
+        "tests/PinnedRetryHintTests.blood",
+        "tests/CorePinnedClientTests.blood"
+      ],
+      "symbols": [
+        "http.parse_date_at",
+        "http.ClientTimeout",
+        "http.TimeoutPhase",
+        "http.ClientHeaders.get",
+        "std.f64.ceil",
+        "std.f64.is_finite",
+        "std.i64.saturating_sub",
+        "std.num.parse_f64",
+        "std.num.min",
+        "std.sys.Clock.wall",
+        "std.sys.Clock.now",
+        "std.sys.Clock.sleep",
+        "std.text.ascii_lower_str",
+        "std.text.decode_char",
+        "std.text.is_ascii",
+        "std.text.is_ascii_digit",
+        "std.bytes.Bytes.new",
+        "std.bytes.Bytes.push_byte",
+        "std.bytes.Bytes.to_str"
+      ]
+    },
+    "Pinned query serializer and scoped body/query/error handling": {
+      "files": [
+        "src/Core/StructuredQuery.blood",
+        "src/Core/Prepared.blood",
+        "tests/PinnedQueryTests.blood",
+        "tests/CorePinnedClientTests.blood"
+      ],
+      "symbols": [
+        "std.json.Value",
+        "std.json.Value.get_view",
+        "std.json.encode",
+        "std.json.object",
+        "std.json.ObjectBuilder.push",
+        "std.json.ObjectBuilder.finish",
+        "std.bytes.Bytes.new",
+        "std.bytes.Bytes.push_byte",
+        "std.bytes.Bytes.to_str",
+        "std.u64.saturating_add",
+        "http.ClientRequest",
+        "http.ClientHeaders",
+        "http.ClientResponse",
+        "std.json.decode_bytes"
+      ]
+    },
+    "Workload trusted issuer retry, scoped credentials and token validation": {
+      "files": [
+        "src/Core/WorkloadIdentity.blood",
+        "tests/WorkloadIssuerTests.blood",
+        "src/Core/SdkProvider.blood"
+      ],
+      "symbols": [
+        "http.Client",
+        "http.ClientResponse",
+        "http.ClientResponse.is_ok",
+        "http.ClientHeaders.get",
+        "http.ClientRequest.post",
+        "http.ClientRequest.with_header",
+        "http.ClientRequest.with_timeout",
+        "http.ClientRequest.with_max_response_bytes",
+        "http.ClientRequest.with_json_body",
+        "http.ClientTimeout",
+        "std.Set.new",
+        "std.Set.insert_str_view",
+        "std.json.Value",
+        "std.json.Value.get_view",
+        "std.json.Value.as_str",
+        "std.json.decode_bytes",
+        "std.f64.is_finite",
+        "std.rand.seeded",
+        "std.sys.Clock.now",
+        "std.sys.Clock.sleep",
+        "std.u64.saturating_add",
+        "std.sync.Shared.with_mutex",
+        "std.sync.Shared.new_mutex",
+        "std.num.min",
+        "std.time.Duration",
+        "http.OpenedResponse.close_quiet",
+        "http.Client.open"
+      ]
+    },
+    "Webhook explicit signature replay/byte integrity and redacted authenticated JSON": {
+      "files": [
+        "src/Resources/Advanced/WebhookVerifier.blood",
+        "src/Resources/Advanced/WebhookRedaction.blood",
+        "tests/Advanced/WebhookVerifierTests.blood",
+        "tests/Advanced/WebhookRedactionTests.blood"
+      ],
+      "symbols": [
+        "std.Show",
+        "std.Eq",
+        "http.ClientHeaders",
+        "http.ClientHeaders.new",
+        "http.ClientHeaders.get",
+        "http.ClientHeaders.contains",
+        "http.ClientHeaders.append",
+        "std.num.parse_i64",
+        "std.enc.base64_decode_vec",
+        "std.crypto.HmacSha256.new",
+        "std.crypto.HmacSha256.update",
+        "std.crypto.HmacSha256.finish",
+        "std.crypto.ct_eq",
+        "std.enc.base64_str",
+        "std.mem.volatile_zero_slice",
+        "std.bytes.of_str",
+        "std.bytes.validate_utf8",
+        "std.text.split_whitespace",
+        "std.sys.Clock.wall",
+        "std.json.Value",
+        "std.json.Value.parse",
+        "std.json.decode",
+        "std.json.decode_bytes",
+        "std.json.Value.encode",
+        "std.json.encode"
+      ]
+    },
+    "Data vector batch singular discriminator compatibility and explicit create-poll": {
+      "files": [
+        "src/Resources/DataResponseCompatibility.blood",
+        "src/Resources/DataOperation.blood",
+        "src/Resources/DataVerifiedTransport.blood",
+        "src/Resources/DataContractOperations.blood",
+        "src/Resources/DataExactIngestion.blood",
+        "tests/DataVectorBatchCompatibilityTests.blood",
+        "tests/DataCreatePollOptionsTests.blood"
+      ],
+      "symbols": [
+        "http.Client",
+        "http.ClientResponse",
+        "http.ClientResponse.is_ok",
+        "http.ClientResponse.json",
+        "std.Json",
+        "std.json.Value",
+        "std.json.decode",
+        "std.json.encode",
+        "std.json.object",
+        "std.json.ObjectBuilder.push",
+        "std.json.ObjectBuilder.finish",
+        "std.tasks.CancelToken",
+        "std.tasks.CancelToken.is_cancelled",
+        "std.tasks.CancelSource.new",
+        "std.tasks.CancelSource.close",
+        "std.tasks.Tasks",
+        "std.tasks.for_n_bounded",
+        "std.sys.Clock"
+      ]
+    },
+    "Responses compatible null-output and message-content snapshot projection": {
+      "files": [
+        "src/Resources/ResponseCompatibility.blood",
+        "tests/ResponseCompatibilityTests.blood"
+      ],
+      "symbols": [
+        "std.Json",
+        "std.json.Value",
+        "std.json.Value.get_view",
+        "std.json.Value.as_str",
+        "std.json.Value.is_object",
+        "std.json.Value.is_null",
+        "std.json.encode",
+        "std.json.decode",
+        "http.Client",
+        "http.ClientResponse.text"
+      ]
+    },
+    "Managed media polling, compatible SSE and voice sample body": {
+      "files": [
+        "src/Resources/MediaManagedPolling.blood",
+        "src/Resources/MediaPinnedEvents.blood",
+        "src/Resources/MediaVoiceSample.blood",
+        "tests/MediaManagedPollingTests.blood",
+        "tests/MediaCompatibleStreamTests.blood"
+      ],
+      "symbols": [
+        "http.Client",
+        "http.ClientResponse",
+        "http.Client.close_body_quiet",
+        "http.Client.read_body",
+        "http.ClientHeaders",
+        "http.OpenedResponse",
+        "http.OpenedResponse.into_parts",
+        "http.SseEvent",
+        "std.Json",
+        "std.Clone",
+        "std.Eq",
+        "std.json.Value",
+        "std.json.decode",
+        "std.num.min",
+        "std.sys.Clock",
+        "std.sys.Clock.now",
+        "std.sys.Clock.sleep",
+        "std.tasks.CancelToken",
+        "std.tasks.Tasks",
+        "std.tasks.scope_cancelled",
+        "std.u64.saturating_sub",
+        "std.time.nanos",
+        "std.text.ascii_lower_str"
+      ]
+    },
+    "Explicit embedding billing scope and paused-probe state, no implicit spending": {
+      "files": [
+        "src/Resources/EmbeddingBilling.blood",
+        "tests/EmbeddingBillingTests.blood"
+      ],
+      "symbols": [
+        "http.Client",
+        "http.Client.execute",
+        "http.ClientResponse",
+        "http.ClientResponse.json",
+        "http.ClientTimeout",
+        "std.Eq",
+        "std.Show",
+        "std.enc.hex_str",
+        "std.f64.is_finite",
+        "std.json.Value",
+        "std.json.decode_bytes",
+        "std.json.encode",
+        "std.num.min",
+        "std.num.parse_u64",
+        "std.sync.Mutex",
+        "std.sync.Shared",
+        "std.sync.Shared.new_mutex",
+        "std.sync.Shared.with_mutex",
+        "std.sync.Shared.release_mutex",
+        "std.sys.Random",
+        "std.sys.Random.bytes",
+        "std.text.ascii_lower_str",
+        "std.Map.get",
+        "std.Map.insert",
+        "std.Map.len",
+        "std.Set.insert",
+        "std.text.char_indices",
+        "std.text.scalar_at"
+      ]
+    },
+    "Native synthetic loopback TLS and WSS trust, hostname, ownership and explicit private-network fixture": {
+      "files": [
+        "tools/Fixtures/LoopbackTransport.blood.in",
+        "tools/VerifyLoopbackTransport.py"
+      ],
+      "symbols": [
+        "std.tasks.PoolTasks",
+        "std.sys.Net",
+        "std.sys.Poll",
+        "std.sys.Clock",
+        "std.sys.Random",
+        "std.sys.TlsRoots",
+        "http.HostLookup",
+        "http.Client",
+        "http.ClientResponse",
+        "http.Client.open",
+        "http.Client.close_body_quiet",
+        "http.Client.read_body",
+        "http.OpenedResponse.into_parts",
+        "http.WsConn.connect",
+        "http.WsConn.close",
+        "http.WsConn.abort",
+        "http.WsConn.next_event",
+        "http.WsConn.send_text",
+        "std.bytes.of_str",
+        "http.Client.Reactor",
+        "http.ClientReactorConfig.default",
+        "http.ClientReactorConfig.with_allow_private_ips",
+        "http.ClientReactorCtrl.open_body_count",
+        "std.sys.TlsRoots.Test",
+        "std.sys.TlsRoots.Test.set_pem",
+        "std.sys.TlsRoots.Empty",
+        "http.WsConn.is_tls"
       ]
     }
   }

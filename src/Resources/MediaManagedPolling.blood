@@ -1,0 +1,144 @@
+namespace openai
+
+/// A managed poll retains the most recent confirmed job and response metadata.
+@derive(Copy)
+pub struct MediaManagedPollOptions {
+    /// Files default to 5000 ms; videos latch the first positive server hint or 1000 ms.
+    pub intervalMs:Option<u64>=.None
+    pub maxWaitMs:u64=1_800_000
+    pub maxChecks:u64=10_000
+}
+pub enum MediaManagedPollStop {
+    Terminal, UnknownStatus, TimedOut, CheckLimit, Cancelled, Failure(PreparedFailure),
+}
+pub struct MediaPollSnapshot<T> {
+    pub value:ExactMediaValue<T>
+    pub metadata:ResponseMetadata
+}
+pub struct MediaManagedPollReport<T> {
+    pub jobId:str
+    /// Populated only by create-and-poll, even if the first retrieval fails.
+    pub created:Option<MediaPollSnapshot<T>>=.None
+    pub last:Option<MediaPollSnapshot<T>>=.None
+    /// Number of retrieve calls started (not the client's internal retry attempts).
+    pub checks:u64=0
+    pub stop:MediaManagedPollStop
+}
+@derive(Copy)
+priv enum MediaManagedState { Continue, Terminal, Unknown }
+
+priv fn CheckManagedMediaPollOptions(options:MediaManagedPollOptions) fails {SdkError} {
+    if options.intervalMs==.Some(0) || options.maxWaitMs>86_400_000 ||
+       options.maxChecks==0 || options.maxChecks>1_000_000 {fail .InvalidRequest}
+}
+priv fn ManagedMediaCancelled(token:Option<std.tasks.CancelToken>)->bool needs {std.tasks.Tasks} {
+    std.tasks.scope_cancelled() || DetailedMediaCancelled(token)
+}
+priv fn ManagedMediaSnapshot<T:std.Json>(response:http.ClientResponse)->MediaPollSnapshot<T> fails {PreparedFailure} {
+    let typed=MediaTypedDetailed<T>(response)?
+    let raw=MediaTypedDetailed<std.json.Value>(response)?
+    MediaPollSnapshot<T> {value:ExactMediaValue<T> {typed:move typed,raw:move raw},metadata:MakeResponseMetadata(response.status,response.headers)}
+}
+priv fn ManagedMediaRemaining(start:u64,options:MediaManagedPollOptions)->u64 needs {std.sys.Clock} {
+    std.u64.saturating_sub(options.maxWaitMs*1_000_000,std.u64.saturating_sub(std.sys.Clock.now(),start))
+}
+priv fn ManagedMediaPause(ns:u64,token:Option<std.tasks.CancelToken>)->bool needs {std.sys.Clock,std.tasks.Tasks} {
+    let remaining=ns
+    while remaining>0 {
+        if ManagedMediaCancelled(token) {return false}
+        let delay=std.num.min<u64>(remaining,100_000_000)
+        std.sys.Clock.sleep(std.time.nanos(delay))
+        remaining-=delay
+    }
+    !ManagedMediaCancelled(token)
+}
+priv fn ManagedMediaIntervalNs(ms:u64,remaining:u64)->u64 {
+    if ms>remaining/1_000_000 {return remaining}
+    ms*1_000_000
+}
+priv fn ManagedMediaPoll<T:std.Json+std.Clone>(client:SdkClient,jobId:str,op:PreparedRequest<T>,options:MediaManagedPollOptions,video:bool,identify:|T|->str,classify:|T|->MediaManagedState,created:Option<MediaPollSnapshot<T>>,token:Option<std.tasks.CancelToken>)->MediaManagedPollReport<T> needs {http.Client,std.sys.Clock,std.tasks.Tasks} {
+    let report=MediaManagedPollReport<T> {jobId:jobId.clone(),created:created.clone(),stop:.CheckLimit}
+    let start=std.sys.Clock.now()
+    let interval:Option<u64>=if video {options.intervalMs} else {.Some(options.intervalMs ?? 5000)}
+    loop {
+        if ManagedMediaCancelled(token) {report.stop=.Cancelled;return report}
+        if report.checks>=options.maxChecks {report.stop=.CheckLimit;return report}
+        let remaining=ManagedMediaRemaining(start,options)
+        if remaining==0 && report.checks!=0 {report.stop=.TimedOut;return report}
+        let retry=client.retryPolicy
+        if remaining>0 {
+            let cap=(remaining-1)/1_000_000+1
+            retry.maxElapsedMs=std.num.min<u64>(retry.maxElapsedMs,cap)
+        }
+        report.checks+=1
+        let result=try {
+            let raw=client.SendRaw(op,SdkCallOptions {retryPolicy:.Some(retry)})?
+            ManagedMediaSnapshot<T>(raw)?
+        }
+        match move result {
+            .Err(error)=>{
+                report.stop=if error is .Cancelled || ManagedMediaCancelled(token) {.Cancelled} else {.Failure(move error)}
+                return report
+            },
+            .Ok(snapshot)=>{
+                if identify(snapshot.value.typed)!=jobId {
+                    report.stop=.Failure(PreparedFailure.InvalidResponse {
+                        statusCode:snapshot.metadata.statusCode,requestId:snapshot.metadata.requestId.clone(),body:.Json {value:snapshot.value.raw.clone()},
+                    })
+                    return report
+                }
+                report.last=.Some(snapshot.clone())
+                if ManagedMediaCancelled(token) {report.stop=.Cancelled;return report}
+                match classify(snapshot.value.typed) {
+                    .Terminal=>{report.stop=.Terminal;return report},
+                    .Unknown=>{report.stop=.UnknownStatus;return report},
+                    .Continue=>(),
+                }
+                if interval.is_none() {
+                    interval=.Some(ParsePollMs(snapshot.metadata.Header("openai-poll-after-ms") ?? "") ?? 1000)
+                }
+            },
+        }
+        if report.checks>=options.maxChecks {report.stop=.CheckLimit;return report}
+        let remaining=ManagedMediaRemaining(start,options)
+        if remaining==0 {report.stop=.TimedOut;return report}
+        if !ManagedMediaPause(ManagedMediaIntervalNs(interval ?? 1000,remaining),token) {report.stop=.Cancelled;return report}
+    }
+}
+
+priv fn VideoManagedClassification(video:VideoObject)->MediaManagedState {
+    match video.status {"queued"|"in_progress"=>.Continue,"completed"|"failed"=>.Terminal,_=>.Unknown}
+}
+priv fn FileManagedClassification(file:FileObject)->MediaManagedState {
+    match file.status {"processed"|"error"|"deleted"=>.Terminal,_=>.Continue}
+}
+priv fn PrepareManagedVideoRetrieve(jobId:str,options:MediaManagedPollOptions)->PreparedRequest<VideoObject> fails {SdkError} {
+    let headers:Vec<QueryParam>=[QueryParam {name:"X-Stainless-Poll-Helper",value:"true"}]
+    if options.intervalMs is .Some(ms) {headers.push(QueryParam {name:"X-Stainless-Custom-Poll-Interval",value:"$ms"})}
+    PrepareRetrieveVideo(jobId)?.Prepared<VideoObject>(MediaCallOptions {extraHeaders:move headers})?
+}
+pub fn PollVideoWithClient(client:SdkClient,videoId:str,options:MediaManagedPollOptions=MediaManagedPollOptions {},cancel:Option<std.tasks.CancelToken>=.None)->MediaManagedPollReport<VideoObject> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {SdkError} {
+    CheckManagedMediaPollOptions(options)?
+    let op=PrepareManagedVideoRetrieve(videoId,options)?
+    ManagedMediaPoll<VideoObject>(client,videoId,op,options,true,|video:VideoObject|->str {video.id.clone()},|video:VideoObject|->MediaManagedState {VideoManagedClassification(video)},.None,cancel)
+}
+pub fn WaitForFileProcessingWithClient(client:SdkClient,fileId:str,options:MediaManagedPollOptions=MediaManagedPollOptions {},cancel:Option<std.tasks.CancelToken>=.None)->MediaManagedPollReport<FileObject> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {SdkError} {
+    CheckManagedMediaPollOptions(options)?
+    let op=PrepareRetrieveFile(fileId)?.Prepared<FileObject>()?
+    ManagedMediaPoll<FileObject>(client,fileId,op,options,false,|file:FileObject|->str {file.id.clone()},|file:FileObject|->MediaManagedState {FileManagedClassification(file)},.None,cancel)
+}
+/// The create request is never replayed by this helper. The general client applies its own explicit retry policy.
+pub fn CreateVideoAndPollWithClient(client:SdkClient,request:VideoCreateOptions,reference:Option<VideoInputReference>=.None,options:MediaManagedPollOptions=MediaManagedPollOptions {},createMediaOptions:MediaCallOptions=MediaCallOptions {},createCallOptions:SdkCallOptions=SdkCallOptions {},cancel:Option<std.tasks.CancelToken>=.None)->MediaManagedPollReport<VideoObject> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {SdkError,PreparedFailure} {
+    CheckManagedMediaPollOptions(options)?
+    let call=PrepareCreateVideo(request,reference)?.Prepared<VideoObject>(createMediaOptions)?
+    if ManagedMediaCancelled(cancel) {fail PreparedFailure.Cancelled}
+    let created=ManagedMediaSnapshot<VideoObject>(client.SendRaw(call,createCallOptions)?)?
+    let jobId=created.value.typed.id.clone()
+    let op=try {PrepareManagedVideoRetrieve(jobId,options)?} catch {SdkError.InvalidRequest=>
+        return MediaManagedPollReport<VideoObject> {jobId:jobId.clone(),created:.Some(created.clone()),stop:.Failure(PreparedFailure.InvalidResponse {
+            statusCode:created.metadata.statusCode,requestId:created.metadata.requestId.clone(),body:.Json {value:created.value.raw.clone()},
+        })},
+        other=>fail other,
+    }
+    ManagedMediaPoll<VideoObject>(client,jobId,op,options,true,|video:VideoObject|->str {video.id.clone()},|video:VideoObject|->MediaManagedState {VideoManagedClassification(video)},.Some(move created),cancel)
+}

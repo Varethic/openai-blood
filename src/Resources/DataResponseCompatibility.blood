@@ -1,0 +1,47 @@
+namespace openai
+
+// The pinned Python transport validates the singular API spelling against a copied
+// plural Literal only for standalone vector batch create/retrieve/cancel responses.
+priv fn CanonicalDataRouteResponse(name:str,value:std.json.Value) -> Option<std.json.Value> {
+    if name!="client.vector_stores.file_batches.create" && name!="client.vector_stores.file_batches.retrieve" && name!="client.vector_stores.file_batches.cancel" { return .None }
+    let .Object {keys,values}=value else {return .None}
+    let matches:u64=0
+    let singular:bool=false
+    for i in 0..keys.len() {
+        if keys[i]=="object" {
+            matches+=1
+            if values[i] is .Str {value:kind} { singular=kind=="vector_store.file_batch" }
+        }
+    }
+    // Do not turn duplicate or malformed discriminator fields into valid responses.
+    if matches!=1 || !singular {return .None}
+    let normalized=std.json.object()
+    for i in 0..keys.len() {
+        if keys[i]=="object" { normalized.push(keys[i],.Str {value:"vector_store.files_batch"}) }
+        else { normalized.push(keys[i],values[i]) }
+    }
+    .Some(std.json.ObjectBuilder.finish(move normalized))
+}
+
+priv fn DecodeDataRouteResponse<T:std.Json>(response:http.ClientResponse,name:str) -> T fails {SdkError} {
+    // Permissive models already decode both spellings and preserve the wire value.
+    let direct=try response.json<T>()
+    match move direct {
+        .Ok(model)=>return move model,
+        .Err(_) => {},
+    }
+    if name=="client.vector_stores.file_batches.create" || name=="client.vector_stores.file_batches.retrieve" || name=="client.vector_stores.file_batches.cancel" {
+        let raw=try { response.json<std.json.Value>()? } catch { _=>fail SdkError.InvalidResponse }
+        if CanonicalDataRouteResponse(name,raw) is .Some(canonical) {
+            return try { std.json.decode<T>(std.json.encode(canonical))? } catch { _=>fail SdkError.InvalidResponse }
+        }
+    }
+    fail .InvalidResponse
+}
+
+/// Decode a buffered successful response using this logical Data route's compatibility semantics.
+/// Useful with SdkClient.SendRaw or another explicitly trusted HTTP provider.
+pub fn DataOperation.ParseResponse<T:std.Json>(op:DataOperation<T>,response:http.ClientResponse) -> T fails {SdkError} {
+    if !response.is_ok() {fail .HttpStatus {status:response.status}}
+    DecodeDataRouteResponse<T>(response,op.contractName)?
+}

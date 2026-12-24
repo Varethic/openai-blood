@@ -2,11 +2,14 @@ namespace openai
 
 @derive(Copy,std.Eq)
 pub enum PinnedMediaEventFamily { GeneratedImage, EditedImage, Transcription }
+@derive(Copy,std.Eq)
+pub enum MediaSseTermination { TerminalRequired, Compatible }
 pub struct PinnedMediaStreamOptions {
     pub read:MediaReadOptions=MediaReadOptions {}
     pub sse:SdkSseLimits=SdkSseLimits {}
     pub validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {}
     pub maxEvents:u64=10000
+    pub termination:MediaSseTermination=.TerminalRequired
 }
 pub struct PinnedMediaStreamEvent<T> {
     pub frame:http.SseEvent
@@ -60,6 +63,10 @@ pub fn ConsumePinnedMediaEvents<T:std.Json>(move opened:http.OpenedResponse,fami
             if PinnedMediaStreamCancelled(cancel) {fail PreparedFailure.Cancelled}
             let next=parser.Step(chunk.data.view_of(),mut offset)?
             let .Some(frame)=move next else {break}
+            // The pinned Python Stream terminates on a [DONE] prefix without yielding a data event.
+            if options.termination==.Compatible && frame.data.starts_with("[DONE]") {
+                return PinnedMediaStreamReport {finish:.Completed,eventsRead:events,bytesRead:read,status,headers:move headers}
+            }
             if events>=options.maxEvents {fail SdkSseError.EventCountLimit}
             let raw=try {std.json.decode<std.json.Value>(frame.data)?} catch {_=>fail DetailedMediaReadInvalid(status,headers)}
             let tag:Option<str>=if raw.get_view("type") is .Some(v) {v.as_str()} else {.None}
@@ -76,11 +83,15 @@ pub fn ConsumePinnedMediaEvents<T:std.Json>(move opened:http.OpenedResponse,fami
             if !onEvent(PinnedMediaStreamEvent<T> {frame:move frame,value:ExactMediaValue<T> {typed:move typed,raw:move raw}}) {
                 return PinnedMediaStreamReport {finish:.Cancelled,eventsRead:events,bytesRead:read,status,headers:move headers}
             }
-            if kind==MediaEventTerminal(family) {
+            if options.termination==.TerminalRequired && kind==MediaEventTerminal(family) {
                 return PinnedMediaStreamReport {finish:.Completed,eventsRead:events,bytesRead:read,status,headers:move headers}
             }
         }
-        if chunk.done {parser.Finish()?;fail DetailedMediaReadInvalid(status,headers)}
+        if chunk.done {
+            parser.Finish()?
+            if options.termination==.Compatible {return PinnedMediaStreamReport {finish:.Completed,eventsRead:events,bytesRead:read,status,headers:move headers}}
+            fail DetailedMediaReadInvalid(status,headers)
+        }
     }
 }
 // A checked plan must already be one of the stream-capable operations with effective stream=true.

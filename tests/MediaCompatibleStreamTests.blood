@@ -1,0 +1,67 @@
+namespace openai
+
+priv fn CompatMediaStub(body:str)->http.ClientStubConfig {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream") ?? ()
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Any,200,headers,std.bytes.of_str(body))).with_chunk_size(1)
+}
+priv fn CompatMediaCall()->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    PrepareCheckedCreateTranscription(MediaFile {filename:"fixture.wav",data:[1,2],contentType:"audio/wav"},TranscriptionRequest {model:"fixture",stream:.Some(true)})?
+}
+test "MediaCompatibleStreamDonePrefixCompletesWithoutSyntheticEventAndStrictDefaultFails" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=CompatMediaCall()?
+    let seen:u64=0
+    provide {http.Client.Stub(CompatMediaStub("data: [DONE] provider-note\n\ndata: invalid\n\n")),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let result=call.StreamPinned<ExactMediaTranscriptionEvent>(cfg,.Transcription,|_| {seen+=1;true},PinnedMediaStreamOptions {termination:.Compatible})?
+        assert result.finish is .Completed && result.eventsRead==0 && seen==0 && http.ClientStubCtrl.open_body_count()==0
+        assert try {let _=call.StreamPinned<ExactMediaTranscriptionEvent>(cfg,.Transcription,|_| {seen+=1;true})?;false} catch {PreparedFailure.InvalidResponse {..}=>true,other=>fail other}
+        assert seen==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "MediaCompatibleStreamAcceptsCleanEmptyEofAndCompleteDeltaWithoutTerminal" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=CompatMediaCall()?
+    for text in ["","data: {\"type\":\"transcript.text.delta\",\"delta\":\"x\"}\n\n"] {
+        let seen:u64=0
+        provide {http.Client.Stub(CompatMediaStub(text)),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+            let got=call.StreamPinned<ExactMediaTranscriptionEvent>(cfg,.Transcription,|_| {seen+=1;true},PinnedMediaStreamOptions {termination:.Compatible})?
+            let expected:u64=if text.is_empty() {0} else {1}
+            assert got.finish is .Completed && got.eventsRead==expected && seen==expected
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+test "MediaCompatibleStreamContinuesPastTypedTerminalUntilDoneAndKeepsErrors" {
+    let cfg=SdkConfig {apiKey:"fixture"}
+    let call=CompatMediaCall()?
+    let text="data: {\"type\":\"transcript.text.done\",\"text\":\"x\"}\n\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\"y\"}\n\ndata: [DONE]\n\n"
+    let seen:u64=0
+    provide {http.Client.Stub(CompatMediaStub(text)),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let got=call.StreamPinned<ExactMediaTranscriptionEvent>(cfg,.Transcription,|_| {seen+=1;true},PinnedMediaStreamOptions {termination:.Compatible})?
+        assert got.finish is .Completed && seen==2 && got.eventsRead==2
+        let strict=call.StreamPinned<ExactMediaTranscriptionEvent>(cfg,.Transcription,|_|{seen+=1;true})?
+        assert strict.eventsRead==1 && seen==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(CompatMediaStub("data: unfinished\n")),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_|true,PinnedMediaStreamOptions {termination:.Compatible})?;false} catch {SdkSseError.Incomplete=>true,other=>fail other}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(CompatMediaStub("event: error\ndata: {\"error\":{\"message\":\"fixture\"}}\n\n")),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=call.StreamPinned<std.json.Value>(cfg,.Transcription,|_|true,PinnedMediaStreamOptions {termination:.Compatible})?;false} catch {PreparedFailure.InvalidResponse {..}=>true,other=>fail other}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "VoiceSamplePlannerKeepsOptionalDiscriminantAndDefaultWithoutChangingLegacy" {
+    let file=MediaFile {filename:"fixture.wav",data:[1,2,3],contentType:"audio/wav"}
+    let config=SdkConfig {apiKey:"fixture"}
+    let omitted=BuildMediaCall(config,PrepareCreateVoiceSample("name","consent",file.clone())?)?
+    let explicit=BuildMediaCall(config,PrepareCreateVoiceSample("name","consent",file.clone(),true)?)?
+    let legacy=BuildMediaCall(config,PrepareCreateVoice("name",.AudioSample {sample:file.clone(),consent:"consent"})?)?
+    let .Bytes {data:one}=omitted.body else {assert false;return}
+    let .Bytes {data:two}=explicit.body else {assert false;return}
+    let .Bytes {data:three}=legacy.body else {assert false;return}
+    let text=std.text.from_utf8_slice(one)?
+    assert !text.contains("name=\"type\"") && text.contains("name=\"audio_sample\"; filename=\"fixture.wav\"")
+    assert std.text.from_utf8_slice(two)?.contains("name=\"type\"\r\n\r\naudio_sample\r\n") && two==three
+}

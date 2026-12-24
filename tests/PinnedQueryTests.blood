@@ -1,0 +1,65 @@
+namespace pinnedquerytest
+
+priv fn Q(input:str,options:openai.StructuredQueryOptions=openai.StructuredQueryOptions {arrayFormat:.Repeat})->str fails {openai.SdkError} {
+    let value=try {std.json.decode<std.json.Value>(input)?} catch {_=>fail openai.SdkError.InvalidRequest}
+    openai.StringifyPinnedQuery(value,options)?
+}
+
+test "PinnedQueryEmptyAndNestedEmptyMappings" {
+    for value in ["{}",r#"{"a":{}}"#,r#"{"a":{"b":{"c":{}}}}"#] {assert Q(value)?==""}
+}
+test "PinnedQueryBasicPrimitivesAndNullOmission" {
+    assert Q(r#"{"a":1}"#)?=="a=1"
+    assert Q(r#"{"a":"b"}"#)?=="a=b"
+    assert Q(r#"{"a":true}"#)?=="a=true"
+    assert Q(r#"{"a":false}"#)?=="a=false"
+    assert Q(r#"{"a":1.23456}"#)?=="a=1.23456"
+    assert Q(r#"{"a":null}"#)?==""
+}
+test "PinnedQueryNestedDottedAllSourceCases" {
+    let opts=openai.StructuredQueryOptions {arrayFormat:.Repeat,nestedFormat:.Dots}
+    assert Q(r#"{"a":{"b":"c"}}"#,opts)?=="a.b=c"
+    assert Q(r#"{"a":{"b":"c","d":"e","f":"g"}}"#,opts)?=="a.b=c&a.d=e&a.f=g"
+    assert Q(r#"{"a":{"b":{"c":{"d":"e"}}}}"#,opts)?=="a.b.c.d=e"
+    assert Q(r#"{"a":{"b":true}}"#,opts)?=="a.b=true"
+}
+test "PinnedQueryNestedBracketsAllSourceCases" {
+    assert Q(r#"{"a":{"b":"c"}}"#)?=="a%5Bb%5D=c"
+    assert Q(r#"{"a":{"b":"c","d":"e","f":"g"}}"#)?=="a%5Bb%5D=c&a%5Bd%5D=e&a%5Bf%5D=g"
+    assert Q(r#"{"a":{"b":{"c":{"d":"e"}}}}"#)?=="a%5Bb%5D%5Bc%5D%5Bd%5D=e"
+    assert Q(r#"{"a":{"b":true}}"#)?=="a%5Bb%5D=true"
+}
+test "PinnedQueryCommaArrayAllSourceCases" {
+    let opts=openai.StructuredQueryOptions {arrayFormat:.Comma}
+    assert Q(r#"{"in":["foo","bar"]}"#,opts)?=="in=foo%2Cbar"
+    assert Q(r#"{"a":{"b":[true,false]}}"#,opts)?=="a%5Bb%5D=true%2Cfalse"
+    assert Q(r#"{"a":{"b":[true,false,null,true]}}"#,opts)?=="a%5Bb%5D=true%2Cfalse%2Ctrue"
+}
+test "PinnedQueryRepeatArrayAllSourceCases" {
+    assert Q(r#"{"in":["foo","bar"]}"#)?=="in=foo&in=bar"
+    assert Q(r#"{"a":{"b":[true,false]}}"#)?=="a%5Bb%5D=true&a%5Bb%5D=false"
+    assert Q(r#"{"a":{"b":[true,false,null,true]}}"#)?=="a%5Bb%5D=true&a%5Bb%5D=false&a%5Bb%5D=true"
+    assert Q(r#"{"in":["foo",{"b":{"c":["d","e"]}}]}"#)?=="in=foo&in%5Bb%5D%5Bc%5D=d&in%5Bb%5D%5Bc%5D=e"
+}
+test "PinnedQueryBracketArrayAllSourceCases" {
+    let opts=openai.StructuredQueryOptions {arrayFormat:.Brackets}
+    assert Q(r#"{"in":["foo","bar"]}"#,opts)?=="in%5B%5D=foo&in%5B%5D=bar"
+    assert Q(r#"{"a":{"b":[true,false]}}"#,opts)?=="a%5Bb%5D%5B%5D=true&a%5Bb%5D%5B%5D=false"
+    assert Q(r#"{"a":{"b":[true,false,null,true]}}"#,opts)?=="a%5Bb%5D%5B%5D=true&a%5Bb%5D%5B%5D=false&a%5Bb%5D%5B%5D=true"
+}
+test "PinnedQueryUnknownArrayFormatFailsLocally" {
+    assert (try openai.ParsePinnedQueryArrayFormat("foo")) is .Err(.InvalidRequest)
+    assert openai.ParsePinnedQueryArrayFormat("comma")? is .Comma
+    assert openai.ParsePinnedQueryArrayFormat("repeat")? is .Repeat
+    assert openai.ParsePinnedQueryArrayFormat("indices")? is .Indices
+    assert openai.ParsePinnedQueryArrayFormat("brackets")? is .Brackets
+}
+test "PinnedQueryEmptyStringMetadataFiltersBothForms" {
+    assert Q(r#"{"metadata":{"state":""}}"#)?=="metadata%5Bstate%5D="
+    assert Q(r#"{"metadata":{"state":""}}"#,openai.StructuredQueryOptions {arrayFormat:.Repeat,nestedFormat:.Dots})?=="metadata.state="
+}
+test "PinnedQueryEmptyStringDistinctFromNullAndFormEscaping" {
+    assert Q(r#"{"empty":"","absent":null}"#)?=="empty="
+    assert Q(r#"{"metadata":{"state":"","absent":null}}"#)?=="metadata%5Bstate%5D="
+    assert Q(r#"{"a b":"x+y%20 z~","unicode":"é"}"#)?=="a+b=x%2By%2520+z~&unicode=%C3%A9"
+}

@@ -1,0 +1,71 @@
+namespace openai
+
+priv layer LoopbackFixtureLookup:http.HostLookup {
+    fn resolve(host:str)->Vec<str> fails {http.FetchError} {
+        if host=="sdk.fixture.test" || host=="wrong.fixture.test"{return ["127.0.0.1"]}
+        fail http.FetchError.NoAddress {host:host.clone()}
+    }
+}
+priv fn LoopbackFixtureRoot()->str {__CERT__}
+priv fn LoopbackConfig(host:str="sdk.fixture.test")->SdkConfig {
+    SdkConfig {apiKey:"fixture-only",baseUrl:"https://$host:__PORT__/v1",timeout:.Some(http.ClientTimeout {connect_ms:3000,headers_ms:3000,total_ms:5000,idle_ms:3000})}
+}
+priv fn LoopbackGet()->PreparedRequest<std.json.Value>{PreparedRequest<std.json.Value> {method:.Get,path:"/models",query:[QueryParam {name:"filter",value:"a b"}]}}
+
+test "LoopbackNativeHttpsTrustedHostnameAndOwnedBody" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,std.sys.Random.Live,std.sys.TlsRoots.Test,LoopbackFixtureLookup,http.Client.Reactor(http.ClientReactorConfig.default().with_allow_private_ips(true))} {
+        std.sys.TlsRoots.Test.set_pem(std.bytes.of_str(LoopbackFixtureRoot()))
+        let result=LoopbackGet().SendRawDetailed(LoopbackConfig())?
+        assert result.status==200 && result.headers.get("X-Request-ID")==.Some("fixture-local")
+        assert result.json<std.json.Value>()?.get_view("object").is_some()
+        assert http.ClientReactorCtrl.open_body_count()==0
+        if true {
+            let opened=LoopbackGet().Open(LoopbackConfig())?
+            let (status,headers,body)=http.OpenedResponse.into_parts(move opened)
+            defer http.Client.close_body_quiet(move body)
+            assert status==200 && headers.get("x-request-id")==.Some("fixture-local")
+            let prefix:Vec<u8>=[]
+            while prefix.len()<5 {
+                let chunk=http.Client.read_body(mut body,5-prefix.len())?
+                for byte in chunk.data{prefix.push(byte)}
+                if chunk.done || chunk.data.is_empty(){break}
+            }
+            assert prefix==std.bytes.of_str("{\"obj")
+        }
+        assert http.ClientReactorCtrl.open_body_count()==0
+    }
+}
+test "LoopbackNativeHttpsRejectsWrongHostnameAndUntrustedRoot" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,std.sys.Random.Live,std.sys.TlsRoots.Test,LoopbackFixtureLookup,http.Client.Reactor(http.ClientReactorConfig.default().with_allow_private_ips(true))} {
+        std.sys.TlsRoots.Test.set_pem(std.bytes.of_str(LoopbackFixtureRoot()))
+        assert (try LoopbackGet().SendRawDetailed(LoopbackConfig("wrong.fixture.test"))) is .Err(.Connection)
+        assert http.ClientReactorCtrl.open_body_count()==0
+    }
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,std.sys.Random.Live,std.sys.TlsRoots.Empty,LoopbackFixtureLookup,http.Client.Reactor(http.ClientReactorConfig.default().with_allow_private_ips(true))} {
+        assert (try LoopbackGet().SendRawDetailed(LoopbackConfig())) is .Err(.Connection)
+        assert http.ClientReactorCtrl.open_body_count()==0
+    }
+}
+test "LoopbackNativeWssPreparedHandshakeTypedEventAndMaskedReply" {
+    provide {std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,std.sys.Random.Live,std.sys.TlsRoots.Test,LoopbackFixtureLookup} {
+        std.sys.TlsRoots.Test.set_pem(std.bytes.of_str(LoopbackFixtureRoot()))
+        let handshake=BuildSocketHandshake(LoopbackConfig(),.BetaRealtime,[QueryParam {name:"model",value:"fixture-model"}])?
+        let connection=http.WsConn.connect(handshake.url,handshake.headers,.None,http.WsDialConfig {allow_private_ips:true,connect_timeout_ms:3000})?
+        defer http.WsConn.close(move connection,http.WsClose.normal(),3000)
+        assert connection.is_tls()
+        let got=ReceiveSocketEvent(mut connection,std.sys.Clock.now()+3_000_000_000)?
+        assert got is .Some(event) && SocketEventType(event)?=="session.created"
+        connection.send_text(r#"{"type":"fixture.reply"}"#,std.sys.Clock.now()+3_000_000_000)?
+    }
+}
+test "LoopbackNativeWssRejectsWrongHostnameBeforeUpgrade" {
+    provide {std.sys.Net.Live,std.sys.Poll.Live,std.sys.Clock.Live,std.sys.Random.Live,std.sys.TlsRoots.Test,LoopbackFixtureLookup} {
+        std.sys.TlsRoots.Test.set_pem(std.bytes.of_str(LoopbackFixtureRoot()))
+        let handshake=BuildSocketHandshake(LoopbackConfig("wrong.fixture.test"),.Realtime,[])?
+        let failed=try http.WsConn.connect(handshake.url,handshake.headers,.None,http.WsDialConfig {allow_private_ips:true,connect_timeout_ms:3000})
+        match move failed {
+            .Ok(conn)=>{http.WsConn.abort(move conn);assert false},
+            .Err(_)=>(),
+        }
+    }
+}
