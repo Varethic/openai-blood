@@ -1,0 +1,64 @@
+namespace openai
+
+// Scope and auth-mode changes are explicit; actual credentials always stay
+// in the caller-owned capability. No profile discovery or ambient reads.
+pub struct BedrockCopyOptions {
+    pub awsRegion:ClientSetting<str>=.Inherit
+    pub endpoint:ClientSetting<BedrockEndpoint>=.Inherit
+    pub baseUrl:ClientSetting<str>=.Inherit
+    pub trustedCustomOrigin:ClientSetting<str>=.Inherit
+    pub authMode:Option<CloudProviderAuthMode>=.None
+    pub client:SdkClientOptions=SdkClientOptions {}
+}
+
+pub fn CloudProviderClient.UsesRegionDerivedBedrockUrl(client:CloudProviderClient)->bool {
+    if client.bedrockRouting is .Some(settings){return settings.baseUrl.is_none()}
+    false
+}
+
+pub fn CloudProviderClient.WithBedrockOptions(client:CloudProviderClient,options:BedrockCopyOptions)->CloudProviderClient fails {SdkError} {
+    let .Some(settings)=client.bedrockRouting else{fail .InvalidConfig}
+    if client.provider!=.Bedrock || options.client.apiKey.is_some() || options.client.baseUrl.is_some() || options.client.dataResidency.is_some() || options.client.organization is .Set {..} || options.client.project is .Set {..}{fail .InvalidConfig}
+    CheckCloudHeaders(options.client.defaultHeaders)?
+    if options.client.setDefaultHeaders is .Some(headers){CheckCloudHeaders(headers)?}
+    let route=settings.clone()
+    match options.awsRegion {
+        .Inherit=>(),
+        .Set(regionName)=>route.awsRegion=.Some(regionName.clone()),
+        .Clear=>route.awsRegion=.None,
+    }
+    match options.endpoint {
+        .Inherit=>(),
+        .Set(value)=>route.endpoint=.Some(value),
+        .Clear=>route.endpoint=.None,
+    }
+    match options.baseUrl {
+        .Inherit=>(),
+        .Set(base)=>route.baseUrl=if base.trim().is_empty(){.None}else{.Some(base.clone())},
+        .Clear=>route.baseUrl=.None,
+    }
+    match options.trustedCustomOrigin {
+        .Inherit=>(),
+        .Set(origin)=>route.trustedCustomOrigin=.Some(origin.clone()),
+        .Clear=>route.trustedCustomOrigin=.None,
+    }
+    // A canonical or explicit old URL can have supplied a resolved region without an
+    // explicit region field. Clearing the base retains that concrete region.
+    if route.baseUrl.is_none() && route.awsRegion.is_none() && options.awsRegion is .Inherit {route.awsRegion=client.awsRegion.clone()}
+    if route.baseUrl.is_none() && route.endpoint.is_none() && options.endpoint is .Inherit {route.endpoint=client.endpoint}
+    let resolved=ResolveBedrockProvider(route)?
+    let mode=options.authMode ?? client.authMode
+    if mode==.SigV4 && resolved.awsRegion.is_none(){fail .InvalidConfig}
+    // Rebind only the credential-free placeholder client. Neither resolved bearer
+    // nor signing credentials are stored, copied, or refreshed by this operation.
+    let copy=client.clone()
+    let rebound=client.inner.client.clone()
+    rebound.configuration.baseUrl=resolved.baseUrl.clone()
+    copy.inner.client=rebound.WithOptions(options.client)?
+    copy.inner.origin=CanonicalSdkOrigin(resolved.baseUrl)?
+    copy.authMode=mode
+    copy.awsRegion=resolved.awsRegion
+    copy.endpoint=.Some(resolved.endpoint)
+    copy.bedrockRouting=.Some(move route)
+    copy
+}

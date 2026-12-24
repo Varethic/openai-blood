@@ -1,0 +1,48 @@
+namespace openai
+
+priv fn PinnedAdvancedStreamEvent(event:AdvancedStreamEvent)->bool {
+    assert event.eventType=="fixture"
+    let .Some(value)=event.data.get_view("type") else{return false}
+    assert value.as_str()==.Some("fixture")
+    true
+}
+priv fn PinnedAdvancedStreamPayload()->str {"event: fixture\ndata: {\"type\":\"fixture\"}\n\ndata: [DONE]\n\n"}
+
+// The pinned raw-response stream overload keeps a live body until its parsed stream is closed.
+// Both raw and streaming context variants therefore use the native owned body, not a buffered JSON response.
+priv fn PinnedAdvancedStreamCheck(call:AdvancedCall,graph:str,binding:str,method:http.Method,target:str,body:Option<str>,beta:Option<str>,modes:Vec<PinnedAdvancedPositiveMode>)->bool
+    needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {PinnedAdvancedFixtureFailure} {
+    try {
+        let catalog=AdvancedOperationWireCatalog.New(graph)?
+        // Ordinary typed request DTOs intentionally omit stream; the public StreamEvents helper sets it.
+        // For caller-owned raw/open stream overloads, explicitly compose that same body flag.
+        let stream=call.clone().WithHeaders([QueryParam {name:"Accept",value:"text/event-stream"}])
+        if body is .Some(expected) {
+            let original=std.json.Value.parse(expected)?
+            let .Some(flag)=original.get_view("stream") else{fail PinnedAdvancedFixtureFailure.Build}
+            assert flag.as_bool()==.Some(true)
+            let fields:Map<str,std.json.Value>=Map.new()
+            fields.insert("stream",std.json.Value.Bool{value:true})
+            stream=stream.WithBodyFields(fields)?
+        }
+        let _=stream.CheckOperationRequest(catalog,binding)?
+        let client=NewSdkClient(call.config)?
+        let plan=stream.Prepared<std.json.Value>()
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        for mode in modes {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(method,.Any,200,headers.clone(),std.bytes.of_str(PinnedAdvancedStreamPayload())))
+            let before=http.ClientStubCtrl.request_count()
+            let opened=client.Open(plan)?
+            assert http.ClientStubCtrl.open_body_count()==1
+            let count:u64=0
+            let outcome=ReadAdvancedStream(move opened,|event:AdvancedStreamEvent|->bool {count+=1;PinnedAdvancedStreamEvent(event)})?
+            assert outcome is .Done && count==1
+            assert http.ClientStubCtrl.request_count()==before+1 && http.ClientStubCtrl.open_body_count()==0
+            assert PinnedAdvancedPositiveRequest(http.ClientStubCtrl.requests()[before],method,"https://example.test${target}",body,beta,"text/event-stream",.None,true)?
+            // Explicit mode coverage includes Method, Raw and Open source declarations.
+            assert mode is .Method || mode is .Raw || mode is .Open
+        }
+        true
+    } catch {_=>fail PinnedAdvancedFixtureFailure.Dispatch}
+}

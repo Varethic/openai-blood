@@ -1,0 +1,152 @@
+namespace observedtest
+
+test "PinnedObservedSummaryRawAndOwnedOpenWithoutCallbacks" {
+    let replies:Vec<http.StubReply>=[ObserveReply(429,"first",.Some(("retry-after-ms","1")))?,ObserveReply(200,"last")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(replies.clone()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let output=ObservedClient()?.SendRawWithSummary(ObservedOp(),ObserveId())
+        let .Ok(raw)=output.result else {assert false;return}
+        assert raw.status==200 && std.json.decode<ObservationModel>(raw.text()?)?.id=="fixture"
+        let s=output.summary
+        assert s.statusCode==.Some(200u16) && s.requestId==.Some("last") && s.outcome==.Success && s.stopReason==.Success
+        assert s.attemptsSent==2 && s.retriesSent==1 && s.totalWait==0.001 && s.elapsed>=s.totalWait
+        assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==2
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let (opened,summary)=ObservedClient()?.OpenWithSummary(ObservedOp(),ObserveId())?
+        let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+        assert status==200 && summary.statusCode==.Some(200u16) && summary.attemptsSent==2 && summary.retriesSent==1
+        assert http.ClientStubCtrl.open_body_count()==1 && http.ClientStubCtrl.request_count()==2
+        let read=try http.Client.read_body(mut handle,128)
+        http.Client.close_body_quiet(move handle)
+        assert read is .Ok {..} && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "PinnedObservedCallbackAndSummaryAreIdenticalSerializableValues" {
+    let replies:Vec<http.StubReply>=[ObserveReply(429,"first",.Some(("retry-after-ms","1")))?,ObserveReply(503,"second",.Some(("retry-after","0.002")))?,ObserveReply(200,"last")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let output=ObservedClient()?.SendRawObservedSummary(ObservedOp(),ObserveId())
+        assert output.result is .Ok {..}
+        let events=ObserverFixtureCtrl.retries()
+        assert events.len()==2 && ObserverFixtureCtrl.completions().len()==1
+        let first=std.json.encode(events[0])
+        let second=std.json.encode(events[1])
+        let final=std.json.encode(output.summary)
+        assert std.json.encode(ObserverFixtureCtrl.completions()[0])==final
+        let decoded=std.json.decode<openai.RetryEvent>(first)?
+        let finished=std.json.decode<openai.CallFinishedEvent>(final)?
+        assert decoded.reason==.Http && decoded.delaySource==.RetryAfterMs && decoded.serverDelay==.Some(0.001)
+        assert std.json.decode<openai.RetryEvent>(second)?.serverDelay==.Some(0.002)
+        assert finished.stopReason==.Success && finished.retriesSent==2 && finished.attemptsSent==3
+        assert first.contains(r#""reason":"http""#) && first.contains(r#""delay_source":"retry-after-ms""#)
+        assert final.contains(r#""stop_reason":"success""#) && final.contains(r#""attempts_sent":3"#)
+        assert !first.contains("fixture-observed") && !final.contains("fixture-model")
+        for req in http.ClientStubCtrl.requests(){assert !req.headers.contains("call-id")}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "PinnedObservedNoRetryHeaderBudgetStopMatrix" {
+    let cases:Vec<(Vec<(str,str)>,u64,openai.CallStopReason)>=[
+        ([("retry-after","121")],2,.RetryDelayExceeded),
+        ([("x-should-retry","true"),("retry-after","121")],2,.RetryDelayExceeded),
+        ([("x-should-retry","false"),("retry-after","121")],2,.NonRetryable),
+        ([("x-should-retry","false"),("retry-after-ms","120001")],0,.NonRetryable),
+        ([("x-should-retry","false"),("retry-after","1e999")],2,.NonRetryable),
+        ([("x-should-retry","false")],2,.NonRetryable),
+        ([("x-should-retry","false")],0,.NonRetryable),
+        ([("x-should-retry","true")],0,.RetriesExhausted),
+        ([],0,.RetriesExhausted),
+    ]
+    for (pairs,budget,reason) in cases {
+        let headers=http.ClientHeaders.new()
+        for (key,value) in pairs {headers.set(key,value)?}
+        let reply:http.StubReply=.Ok {status:429,headers:move headers,body:std.bytes.of_str(r#"{"error":{"code":"fixture"}}"#)}
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence([move reply]),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+            let output=ObservedClient(budget,180_000)?.SendRawObservedSummary(ObservedOp(),ObserveId())
+            assert output.result is .Err(.Failure(.Status {..})) && output.summary.statusCode==.Some(429u16)
+            assert output.summary.outcome==.Error && output.summary.stopReason==reason && output.summary.attemptsSent==1 && output.summary.retriesSent==0 && output.summary.totalWait==0.0
+            assert ObserverFixtureCtrl.retries().len()==0 && ObserverFixtureCtrl.completions().len()==1
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "PinnedObservedStoppedStatusSurvivesIncompleteErrorBody" {
+    let cases:Vec<(u16,Vec<(str,str)>,u64,openai.CallStopReason)>=[
+        (429,[("x-should-retry","false"),("retry-after-ms","1")],2,.NonRetryable),
+        (429,[("x-should-retry","false"),("Retry-After","180")],2,.NonRetryable),
+        (503,[("x-should-retry","false"),("retry-after-ms","1")],2,.NonRetryable),
+        (429,[("Retry-After","180")],2,.RetryDelayExceeded),
+        (429,[("retry-after-ms","180000")],2,.RetryDelayExceeded),
+        (429,[("retry-after-ms","NaN"),("Retry-After","121")],2,.RetryDelayExceeded),
+        (429,[("Retry-After","1")],0,.RetriesExhausted),
+    ]
+    for (status,pairs,budget,reason) in cases {
+        for timeout in [false,true] {
+            let headers=http.ClientHeaders.new()
+            headers.set("x-request-id","first")?
+            for (key,value) in pairs {headers.set(key,value)?}
+            let kind:http.RequestError=if timeout{.Timeout {phase:.Idle}}else{.BodyRead {detail:"fixture incomplete error body"}}
+            let reply:http.StubReply=.BodyErr {status,headers:move headers,prefix:std.bytes.of_str(r#"{"error":"#),kind}
+            provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence([move reply]),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+                let output=ObservedClient(budget,180_000)?.SendRawObservedSummary(ObservedOp(),ObserveId())
+                if timeout {assert output.result is .Err(.Failure(.Timeout {..}))}else{assert output.result is .Err(.Failure(.Connection))}
+                assert output.summary.statusCode==.Some(status) && output.summary.requestId==.Some("first")
+                assert output.summary.outcome==.Error && output.summary.stopReason==reason && output.summary.attemptsSent==1
+                assert output.summary.retriesSent==0 && output.summary.totalWait==0.0
+                assert ObserverFixtureCtrl.retries().len()==0 && ObserverFixtureCtrl.completions().len()==1
+                assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+            }
+        }
+    }
+}
+
+priv fn PinnedSummaryTaskVariant(withCallback:bool,openedMode:bool)->bool needs {std.tasks.Tasks} fails {openai.SdkError,openai.ObservedFailure,http.InvalidHeader,std.json.Bad} {
+    let body=r#"{"object":"list","data":[]}"#
+    let replies:Vec<http.StubReply>=if openedMode {[ObserveReply(200,"last",.None,body)?]}else{[ObserveReply(429,"first",.Some(("retry-after-ms","1")),"{}")?,ObserveReply(200,"last",.None,body)?]}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock} {
+        let client=ObservedClient()?
+        let summary:openai.CallFinishedEvent=if openedMode {
+            let (opened,event)=if withCallback{client.OpenObservedSummary(ObservedOp(),ObserveId())?}else{client.OpenWithSummary(ObservedOp(),ObserveId())?}
+            let (_,_,handle)=http.OpenedResponse.into_parts(move opened)
+            let read=try http.Client.read_body(mut handle,128)
+            http.Client.close_body_quiet(move handle)
+            let .Ok(data)=read else {return false}
+            if data.data!=std.bytes.of_str(body){return false}
+            event
+        } else {
+            let output=if withCallback{client.SendRawObservedSummary(ObservedOp(),ObserveId())}else{client.SendRawWithSummary(ObservedOp(),ObserveId())}
+            let .Ok(raw)=output.result else{return false}
+            if raw.body!=std.bytes.of_str(body) {return false}
+            output.summary
+        }
+        let wanted:u64=if openedMode{1}else{2}
+        if summary.outcome!=.Success || summary.stopReason!=.Success || summary.statusCode!=.Some(200u16) || summary.requestId!=.Some("last") || summary.attemptsSent!=wanted || summary.retriesSent!=wanted-1 {return false}
+        if openedMode {if summary.totalWait!=0.0{return false}}else{if summary.totalWait!=0.001 || summary.elapsed<summary.totalWait{return false}}
+        if withCallback && !openedMode {
+            let retries=ObserverFixtureCtrl.retries()
+            if retries.len()!=1 {return false}
+            let decoded=std.json.decode<openai.RetryEvent>(std.json.encode(retries[0]))?
+            if decoded.reason!=.Http || decoded.serverDelay!=.Some(0.001) || decoded.delaySource!=.RetryAfterMs {return false}
+        }
+        let events=ObserverFixtureCtrl.completions()
+        if withCallback {if events.len()!=1 || std.json.encode(events[0])!=std.json.encode(summary){return false}}else{if !events.is_empty(){return false}}
+        http.ClientStubCtrl.request_count()==wanted && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "PinnedObservedSummaryRawAndHandoffNativeWorkerLanes" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        for callback in [false,true] {
+            for opened in [false,true] {
+                assert PinnedSummaryTaskVariant(callback,opened)?
+                let values=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {
+                    let result:Option<bool>=try PinnedSummaryTaskVariant(callback,opened)
+                    result==.Some(true)
+                })
+                assert values==[true]
+            }
+        }
+    }
+}

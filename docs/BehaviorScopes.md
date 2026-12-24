@@ -75,4 +75,20 @@ That snapshot had 258 explicitly missing SDK-facing definitions
 unverified and 1,514 not reviewed. It was not 100% verified behavioral
 parity despite complete public REST/helper/type-name inventories.
 
+The v0.19 reviewed-source snapshot now has the same 6,422 pinned definitions
+and 6,078 SDK-facing candidates: 6,049 applicable
+or unknown after 29 individually reviewed N/A rows.
+1,853/6,049 = **30.633163%**
+is the native whole-definition floor including verified alternates; the strict
+floor is 6/6,049 =
+0.099190%. There are 2,638 partial,
+297 missing, 124 reviewed unverified, and
+1,137 not-reviewed SDK-facing definitions. Its optimistic
+non-missing ceiling (95.090098%) remains
+a hypothetical review boundary, not measured implementation completeness.
+The broader repository-wide whole-definition floor is
+1,853/6,393 = 28.984827%.
+The current counts are a review of accepted native-tested source evidence;
+the integrated package execution gate remains separate.
+
 Run the checker on the current committed ledger for the latest counts.

@@ -1,0 +1,46 @@
+namespace cloudprovidertest
+
+test "PinnedBedrockDerivedRegionCopiesKeepRoutingProvenanceAndOriginalSettings" {
+    let client=openai.NewBedrockBearerClient(openai.BedrockProviderSettings {awsRegion:.Some("us-east-1")})?
+    let timed=client.WithBedrockOptions(openai.BedrockCopyOptions {client:openai.SdkClientOptions {timeout:.Set(http.ClientTimeout {connect_ms:1000,headers_ms:1000,total_ms:1000,idle_ms:1000})}})?
+    let copy=timed.WithBedrockOptions(openai.BedrockCopyOptions {awsRegion:.Set("eu-west-1")})?
+    assert client.BaseUrl()=="https://bedrock-mantle.us-east-1.api.aws/openai/v1" && copy.BaseUrl()=="https://bedrock-mantle.eu-west-1.api.aws/openai/v1"
+    assert client.UsesRegionDerivedBedrockUrl() && copy.UsesRegionDerivedBedrockUrl()
+    assert copy.BuildUnsigned(CloudGet())?.timeout.total_ms==1000
+    assert client.BuildUnsigned(CloudGet())?.timeout.total_ms==0
+    let signed=timed.WithBedrockOptions(openai.BedrockCopyOptions {authMode:.Some(.SigV4)})?.WithBedrockOptions(openai.BedrockCopyOptions {awsRegion:.Set("us-west-2")})?
+    assert signed.AuthMode()==.SigV4 && signed.BaseUrl()=="https://bedrock-mantle.us-west-2.api.aws/openai/v1" && signed.UsesRegionDerivedBedrockUrl()
+    assert client.AuthMode()==.Bearer
+}
+
+test "PinnedBedrockExplicitBaseRetainedAndEmptyRestoresRegionDerivedRouting" {
+    let original=openai.NewBedrockBearerClient(openai.BedrockProviderSettings {baseUrl:.Some("https://example.com/openai/v1/responses"),awsRegion:.Some("us-east-1"),trustedCustomOrigin:.Some("https://example.com")})?
+    let copied=original.WithBedrockOptions(openai.BedrockCopyOptions {awsRegion:.Set("eu-west-1")})?
+    assert copied.BaseUrl()=="https://example.com/openai/v1" && copied.Region()==.Some("eu-west-1") && !copied.UsesRegionDerivedBedrockUrl()
+    for blank in ["","   "] {
+        let back=copied.WithBedrockOptions(openai.BedrockCopyOptions {baseUrl:.Set(blank.clone())})?
+        assert back.BaseUrl()=="https://bedrock-mantle.eu-west-1.api.aws/openai/v1" && back.UsesRegionDerivedBedrockUrl()
+        let moved=back.WithBedrockOptions(openai.BedrockCopyOptions {awsRegion:.Set("us-west-2")})?
+        assert moved.BaseUrl()=="https://bedrock-mantle.us-west-2.api.aws/openai/v1"
+    }
+    assert original.Region()==.Some("us-east-1") && original.BaseUrl()=="https://example.com/openai/v1"
+}
+
+test "PinnedBedrockReconfiguredOriginNeverBorrowsOldCredentialAuthority" {
+    let original=openai.NewBedrockBearerClient(openai.BedrockProviderSettings {awsRegion:.Some("us-east-1")})?
+    let copy=original.WithBedrockOptions(openai.BedrockCopyOptions {awsRegion:.Set("eu-west-1")})?
+    let configured=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"id":"fixture"}"#))
+    provide {http.Client.Stub(configured.clone()),openai.StaticSdkCredentialProvider(openai.SdkCredentialSet {bearer:.Some("fixture-old-token")},original.Origin()),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try copy.Send(CloudGet())) is .Err(.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==0
+        assert original.Send(CloudGet())?.id=="fixture" && http.ClientStubCtrl.request_count()==1
+    }
+    provide {http.Client.Stub(move configured),openai.StaticSdkCredentialProvider(openai.SdkCredentialSet {bearer:.Some("fixture-new-token")},copy.Origin()),std.sim.SimClockStore,std.sim.SimClock} {
+        assert copy.Send(CloudGet())?.id=="fixture"
+        let req=http.ClientStubCtrl.requests()[0]
+        assert req.url=="https://bedrock-mantle.eu-west-1.api.aws/openai/v1/models" && req.headers.get("Authorization")==.Some("Bearer fixture-new-token")
+    }
+    assert (try original.WithBedrockOptions(openai.BedrockCopyOptions {baseUrl:.Set("https://untrusted.example/v1")})) is .Err(.InvalidConfig)
+    assert (try original.WithBedrockOptions(openai.BedrockCopyOptions {client:openai.SdkClientOptions {apiKey:.Some("disallowed")}})) is .Err(.InvalidConfig)
+    assert (try original.WithBedrockOptions(openai.BedrockCopyOptions {client:openai.SdkClientOptions {defaultHeaders:[openai.QueryParam {name:"Authorization",value:"forbidden"}]}})) is .Err(.InvalidRequest)
+}

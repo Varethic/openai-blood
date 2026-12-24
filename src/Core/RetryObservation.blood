@@ -1,39 +1,92 @@
 namespace openai
 
-@derive(std.Eq,Copy)
-pub enum RetryReason { Http, Connection, Timeout }
-@derive(std.Eq,Copy)
-pub enum RetryDelaySource { RetryAfterMs, RetryAfter, Backoff }
-@derive(std.Eq,Copy)
-pub enum CallOutcome { Success, Error, Cancelled }
-@derive(std.Eq,Copy)
-pub enum CallStopReason { Success, Cancelled, RetriesExhausted, StreamingBody, RetryDelayExceeded, NonRetryable, Error }
+@derive(std.Json,std.Eq,Copy)
+pub enum RetryReason {
+    @std.Json(rename:"http")
+    Http,
+    @std.Json(rename:"connection")
+    Connection,
+    @std.Json(rename:"timeout")
+    Timeout,
+}
+@derive(std.Json,std.Eq,Copy)
+pub enum RetryDelaySource {
+    @std.Json(rename:"retry-after-ms")
+    RetryAfterMs,
+    @std.Json(rename:"retry-after")
+    RetryAfter,
+    @std.Json(rename:"backoff")
+    Backoff,
+}
+@derive(std.Json,std.Eq,Copy)
+pub enum CallOutcome {
+    @std.Json(rename:"success")
+    Success,
+    @std.Json(rename:"error")
+    Error,
+    @std.Json(rename:"cancelled")
+    Cancelled,
+}
+@derive(std.Json,std.Eq,Copy)
+pub enum CallStopReason {
+    @std.Json(rename:"success")
+    Success,
+    @std.Json(rename:"cancelled")
+    Cancelled,
+    @std.Json(rename:"retries_exhausted")
+    RetriesExhausted,
+    @std.Json(rename:"streaming_body")
+    StreamingBody,
+    @std.Json(rename:"retry_delay_exceeded")
+    RetryDelayExceeded,
+    @std.Json(rename:"non_retryable")
+    NonRetryable,
+    @std.Json(rename:"error")
+    Error,
+}
 @derive(std.Eq,Copy)
 pub enum RetryObservationDecision { Continue, Cancel }
 
 /// The reported delays are seconds and the budget attempts are one-based.
 /// Events omit credentials, request URLs, headers, payloads and exception details.
+@derive(std.Json)
 pub struct RetryEvent {
+    @std.Json(rename:"call_id")
     pub callId: str
+    @std.Json(rename:"status_code")
     pub statusCode: Option<u16>
+    @std.Json(rename:"request_id")
     pub requestId: Option<str>
     pub attempt: u64
+    @std.Json(rename:"next_attempt")
     pub nextAttempt: u64
+    @std.Json(rename:"max_attempts")
     pub maxAttempts: u64
     pub reason: RetryReason
+    @std.Json(rename:"server_delay")
     pub serverDelay: Option<f64>
+    @std.Json(rename:"planned_delay")
     pub plannedDelay: f64
+    @std.Json(rename:"delay_source")
     pub delaySource: RetryDelaySource
 }
 
+@derive(std.Json)
 pub struct CallFinishedEvent {
+    @std.Json(rename:"call_id")
     pub callId: str
+    @std.Json(rename:"status_code")
     pub statusCode: Option<u16>
+    @std.Json(rename:"request_id")
     pub requestId: Option<str>
     pub outcome: CallOutcome
+    @std.Json(rename:"stop_reason")
     pub stopReason: CallStopReason
+    @std.Json(rename:"attempts_sent")
     pub attemptsSent: u64
+    @std.Json(rename:"retries_sent")
     pub retriesSent: u64
+    @std.Json(rename:"total_wait")
     pub totalWait: f64
     pub elapsed: f64
 }
@@ -94,9 +147,13 @@ priv fn CheckObservationCancellation(options: SdkObservationOptions,mut state: R
     if ObservationCancelled(options) {state.stopReason=.Cancelled;fail .Cancelled}
 }
 
-priv fn FinishObservation(state: RetryObservationState,outcome: CallOutcome) needs {std.sys.Clock,SdkCallObserver} {
+priv fn ObservationSummary(state: RetryObservationState,outcome: CallOutcome) -> CallFinishedEvent needs {std.sys.Clock} {
     let stop: CallStopReason=match outcome {.Success=>.Success,.Cancelled=>.Cancelled,.Error=>state.stopReason}
-    SdkCallObserver.onFinished(CallFinishedEvent {callId:state.callId.clone(),statusCode:state.statusCode,requestId:state.requestId.clone(),outcome,stopReason:stop,attemptsSent:state.attemptsSent,retriesSent:std.u64.saturating_sub(state.attemptsSent,1),totalWait:state.totalWaitNs.to_f64()/1_000_000_000.0,elapsed:std.u64.saturating_sub(std.sys.Clock.now(),state.started).to_f64()/1_000_000_000.0})
+    CallFinishedEvent {callId:state.callId.clone(),statusCode:state.statusCode,requestId:state.requestId.clone(),outcome,stopReason:stop,attemptsSent:state.attemptsSent,retriesSent:std.u64.saturating_sub(state.attemptsSent,1),totalWait:state.totalWaitNs.to_f64()/1_000_000_000.0,elapsed:std.u64.saturating_sub(std.sys.Clock.now(),state.started).to_f64()/1_000_000_000.0}
+}
+
+priv fn FinishObservation(state:RetryObservationState,outcome:CallOutcome) needs {std.sys.Clock,SdkCallObserver} {
+    SdkCallObserver.onFinished(ObservationSummary(state,outcome))
 }
 
 priv fn StatusDelaySource(headers: http.ClientHeaders,policy: OpenAIRetryPolicy,hint: RetryHint) -> RetryDelaySource needs {std.sys.Clock} {
@@ -214,6 +271,11 @@ priv fn OpenObservedRetry(request: http.ClientRequest,policy: OpenAIRetryPolicy,
     }
 }
 
+// A stopped status remains the reason for not retrying even when reading its body fails.
+priv fn MarkObservedBodyFailure(mut state:RetryObservationState) {
+    if state.stopReason==.Error || state.statusCode.is_none() || (state.statusCode ?? 0)<400 {state.stopReason=.StreamingBody}
+}
+
 priv fn BufferObservedResponse(request: http.ClientRequest,move opened: http.OpenedResponse,deadline: u64,options: SdkObservationOptions,mut state: RetryObservationState) -> http.ClientResponse needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {ObservedFailure} {
     let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
     defer http.Client.close_body_quiet(move handle)
@@ -221,19 +283,19 @@ priv fn BufferObservedResponse(request: http.ClientRequest,move opened: http.Ope
     let limit=request.max_response_bytes
     loop {
         CheckObservationCancellation(options,mut state)?
-        if RetryRemainingNs(deadline)==0 {state.stopReason=.StreamingBody;fail .Failure(.Timeout {phase:.Total})}
+        if RetryRemainingNs(deadline)==0 {MarkObservedBodyFailure(mut state);fail .Failure(.Timeout {phase:.Total})}
         let ask=std.num.min<u64>(http.CLIENT_READ_CHUNK_BYTES,std.u64.saturating_add(limit-body.len(),1))
         let chunk=try {http.Client.read_body(mut handle,ask)?} catch {e=>{
             if (e is .Request {kind:.Cancelled,..}) || ObservationCancelled(options) {state.stopReason=.Cancelled;fail ObservedFailure.Cancelled}
-            state.stopReason=.StreamingBody
+            MarkObservedBodyFailure(mut state)
             fail ObservedFailure.Failure(PreparedTransportFailure(e))
         }}
         let seen=std.u64.saturating_add(body.len(),chunk.data.len())
-        if seen>limit {state.stopReason=.StreamingBody;fail .Failure(.ResponseTooLarge {statusCode:status,requestId:headers.get("x-request-id"),seen,limit})}
+        if seen>limit {MarkObservedBodyFailure(mut state);fail .Failure(.ResponseTooLarge {statusCode:status,requestId:headers.get("x-request-id"),seen,limit})}
         for b in chunk.data {body.push(b)}
         CheckObservationCancellation(options,mut state)?
         if chunk.done {break}
-        if chunk.data.is_empty(){state.stopReason=.StreamingBody;fail .Failure(.Connection)}
+        if chunk.data.is_empty(){MarkObservedBodyFailure(mut state);fail .Failure(.Connection)}
     }
     http.ClientResponse {method:request.method,url:request.url.clone(),status,headers:move headers,body:move body}
 }
@@ -279,9 +341,7 @@ pub fn SdkClient.SendObserved<T:std.Json>(client: SdkClient,op: PreparedRequest<
     parsed.value
 }
 
-pub fn SdkClient.OpenObserved<T>(client: SdkClient,op: PreparedRequest<T>,observation: SdkObservationOptions,options: SdkCallOptions = SdkCallOptions {}) -> http.OpenedResponse needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCallObserver} fails {ObservedFailure} {
-    let state=NewObservation(observation)
-    let result=try {
+priv fn ObserveOpened<T>(client:SdkClient,op:PreparedRequest<T>,observation:SdkObservationOptions,options:SdkCallOptions,mut state:RetryObservationState)->http.OpenedResponse needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCallObserver} fails {ObservedFailure} {
         let (request,policy,deadline,autoRetryCount)=VerifyObservedClient(client,op,options,observation,mut state)?
         let opened=OpenObservedRetry(request,policy,deadline,autoRetryCount,observation,mut state)?
         if opened.is_ok(){move opened} else {
@@ -289,7 +349,11 @@ pub fn SdkClient.OpenObserved<T>(client: SdkClient,op: PreparedRequest<T>,observ
             let raw=BufferObservedResponse(limited,move opened,deadline,observation,mut state)?
             fail ObservedFailure.Failure(.Status {error:PreparedStatus(raw.status,raw.headers,raw.body)})
         }
-    }
+}
+
+pub fn SdkClient.OpenObserved<T>(client: SdkClient,op: PreparedRequest<T>,observation: SdkObservationOptions,options: SdkCallOptions = SdkCallOptions {}) -> http.OpenedResponse needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCallObserver} fails {ObservedFailure} {
+    let state=NewObservation(observation)
+    let result=try ObserveOpened(client,op,observation,options,mut state)
     match move result {
         .Ok(opened)=>{FinishObservation(state,.Success);move opened},
         .Err(error)=>{FinishObservation(state,if error is .Cancelled {.Cancelled}else{.Error});fail move error},

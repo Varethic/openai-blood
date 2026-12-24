@@ -1,0 +1,113 @@
+namespace openai
+
+@derive(std.Json,Copy,std.Eq)
+priv enum PinnedLocationUnit {@std.Json(rename:"c") C,@std.Json(rename:"f") F}
+@derive(std.Json)
+priv struct PinnedLocation {pub city:str,pub temperature:f64,pub units:PinnedLocationUnit}
+priv fn PinnedLocationFormat()->ChatStrictResponseSchema fails {std.json.Bad} {
+    ChatStrictResponseSchema {name:"Location",schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"city":{"type":"string"},"temperature":{"type":"number"},"units":{"enum":["c","f"],"type":"string"}},"required":["city","temperature","units"],"additionalProperties":false}"#)?}
+}
+priv fn PinnedLocationParams()->CommonTypedCompletionCreateParamsNonStreaming fails {std.json.Bad} {
+    std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in SF?"}]}"#)?
+}
+priv fn PinnedLocationConfig()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn PinnedLocationBody(mode:u64)->str {
+    if mode==0{
+        return r##"{"id":"chatcmpl-ABrDYCa8W1w66eUxKDO8TQF1m6trT","object":"chat.completion","created":1727389540,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"message":{"role":"assistant","content":"{\"city\":\"San Francisco\",\"temperature\":58,\"units\":\"f\"}","refusal":null},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":79,"completion_tokens":14,"total_tokens":93,"completion_tokens_details":{"reasoning_tokens":0}},"system_fingerprint":"fp_5050236cbd"}"##
+    }
+    r##"{"id":"chatcmpl-ABrDQWOiw0PK5JOsxl1D9ooeQgznq","object":"chat.completion","created":1727389532,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"message":{"role":"assistant","content":"{\"city\":\"San Francisco\",\"temperature\":65,\"units\":\"f\"}","refusal":null},"logprobs":null,"finish_reason":"stop"}],"usage":{"prompt_tokens":79,"completion_tokens":14,"total_tokens":93,"completion_tokens_details":{"reasoning_tokens":0}},"system_fingerprint":"fp_5050236cbd"}"##
+}
+priv fn PinnedLocationCheck(value:TypedChatParsedCompletion<PinnedLocation>,mode:u64)->bool {
+    let whole=value.completion
+    let expectedId=if mode==0{"chatcmpl-ABrDYCa8W1w66eUxKDO8TQF1m6trT"}else{"chatcmpl-ABrDQWOiw0PK5JOsxl1D9ooeQgznq"}
+    let created:i64=if mode==0{1727389540}else{1727389532}
+    let temperature=if mode==0{58.0}else{65.0}
+    if whole.id!=expectedId || whole.created!=created || whole.model!="gpt-4o-2024-08-06" || whole.systemFingerprint!=.Some("fp_5050236cbd") ||
+       whole.metadata.is_some() || whole.moderation.is_some() || whole.serviceTier.is_some() || value.choices.len()!=1{return false}
+    let choice=value.choices[0]
+    let .Some(location)=choice.parsed else{return false}
+    let message=choice.choice.message
+    if choice.choice.index!=0 || choice.choice.finishReason!=.Stop || choice.choice.logprobs.is_some() || message.role!=.Assistant ||
+       message.refusal.is_some() || message.annotations.is_some() || message.audio.is_some() || message.functionCall.is_some() || message.toolCalls.is_some() || !choice.functionCalls.is_empty(){return false}
+    let text=if mode==0{r#"{"city":"San Francisco","temperature":58,"units":"f"}"#}else{r#"{"city":"San Francisco","temperature":65,"units":"f"}"#}
+    if message.content!=.Some(text) || location.city!="San Francisco" || location.temperature!=temperature || location.units!=.F{return false}
+    let .Some(usage)=whole.usage else{return false}
+    let .Some(details)=usage.completionTokensDetails else{return false}
+    usage.promptTokens==79 && usage.completionTokens==14 && usage.totalTokens==93 && usage.promptTokensDetails.is_none() &&
+        details.reasoningTokens==.Some(0) && details.acceptedPredictionTokens.is_none() && details.audioTokens.is_none() && details.rejectedPredictionTokens.is_none() && details.textTokens.is_none()
+}
+priv fn PinnedLocationLazyCase(mode:u64)->bool needs {http.Client,http.ClientStubCtrl} fails {std.json.Bad,SdkError,TypedChatParseError,PreparedFailure,std.NotFound} {
+    let plan=PrepareParsedTypedChatCompletion<PinnedLocation>(PinnedLocationParams()?,.Some(PinnedLocationFormat()?))?
+    let calls=http.ClientStubCtrl.request_count()
+    let raw=plan.SendRaw(PinnedLocationConfig())?
+    if http.ClientStubCtrl.open_body_count()!=0 || raw.body!=std.bytes.of_str(PinnedLocationBody(mode)){return false}
+    let result=plan.ParseRawResponse(raw)?
+    let again=plan.ParseRawResponse(raw)?
+    if !PinnedLocationCheck(result,mode) || !PinnedLocationCheck(again,mode){return false}
+    let requests=http.ClientStubCtrl.requests()
+    if requests.len()!=calls+1 || requests[calls].headers.get("X-Stainless-Helper-Method")!=.Some("chat.completions.parse"){return false}
+    let .Json {data}=requests[calls].body else{return false}
+    let body=std.json.decode<std.json.Value>(data)?
+    let format=body.get("response_format")?.get("json_schema")?
+    format.get("name")? is .Str {value:"Location"} && format.get("strict")? is .Bool {value:true}
+}
+test "PinnedStructuredChatRawParseBothExactSnapshotsThroughDirectAndTask" {
+    for mode in 0..2u64 {
+        let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,PinnedLocationBody(mode)))
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(move stub)} {
+            assert PinnedLocationLazyCase(mode)?
+            assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64|{let outcome:Option<bool>=try PinnedLocationLazyCase(mode);outcome==.Some(true)})==[true]
+            assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+priv fn PinnedLengthBody()->str {
+    r##"{"id":"chatcmpl-ABfvvX7eB1KsfeZj8VcF3z7G7SbaA","object":"chat.completion","created":1727346163,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"message":{"role":"assistant","content":"{\"","refusal":null},"logprobs":null,"finish_reason":"length"}],"usage":{"prompt_tokens":79,"completion_tokens":1,"total_tokens":80,"completion_tokens_details":{"reasoning_tokens":0}},"system_fingerprint":"fp_7568d46099"}"##
+}
+test "PinnedStructuredChatRawParseLengthDetailByteLimitAndMalformedWire" {
+    let plan=PrepareParsedTypedChatCompletion<PinnedLocation>(PinnedLocationParams()?,.Some(PinnedLocationFormat()?))?
+    let length=PinnedLengthBody()
+    let route=http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,length)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let raw=plan.SendRaw(PinnedLocationConfig())?
+        let caught=try {let _=plan.ParseRawResponse(raw)?;false} catch {
+            TypedChatParseError.Length {choiceIndex:0,completion:.Some(value)}=>value.id=="chatcmpl-ABfvvX7eB1KsfeZj8VcF3z7G7SbaA" && value.usage.is_some(),
+            _=>?,
+        }
+        assert caught
+        let limited=plan.WithOptions(RequestOptions {maxResponseBytes:.Some(4)})?
+        assert (try {let _=limited.ParseRawResponse(raw)?;false} catch {PreparedFailure.ResponseTooLarge {limit:4,..}=>true,_=>?})
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,"not-json")))} {
+        let raw=plan.SendRaw(PinnedLocationConfig())?
+        assert (try {let _=plan.ParseRawResponse(raw)?;false} catch {PreparedFailure.InvalidResponse {statusCode:200,..}=>true,_=>?})
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn PinnedStructuredLengthCase()->bool needs {http.Client} fails {std.json.Bad,SdkError,TypedChatParseError} {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[{"role":"user","content":"What's the weather like in SF?"}],"max_tokens":1}"#)?
+    let plan=PrepareParsedTypedChatCompletion<PinnedLocation>(params,.Some(PinnedLocationFormat()?))?
+    try {let _=plan.Send(PinnedLocationConfig())?;false} catch {
+        TypedChatParseError.Length {choiceIndex:0,completion:.Some(value)}=>{
+            if value.id!="chatcmpl-ABfvvX7eB1KsfeZj8VcF3z7G7SbaA"{false}
+            else if value.usage is .Some(usage){usage.totalTokens==80}
+            else{false}
+        },
+        _=>?,
+    }
+}
+test "PinnedStructuredChatMaxTokensReachedBothNativeTaskModes" {
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,PinnedLengthBody()))
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(move stub)}{
+        assert PinnedStructuredLengthCase()?
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64|{let outcome:Option<bool>=try PinnedStructuredLengthCase();outcome==.Some(true)})==[true]
+        assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==2
+        for request in http.ClientStubCtrl.requests(){
+            let .Json {data}=request.body else{assert false;return}
+            assert std.json.encode(std.json.decode<std.json.Value>(data)?.get("max_tokens")?)=="1"
+        }
+    }
+}

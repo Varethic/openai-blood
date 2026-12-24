@@ -1,0 +1,167 @@
+namespace openai
+
+priv fn RunPinnedConversationsTestItemsTestRawResponseRetrieve() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationRetrieveItem("msg_abc",(std.json.decode<ResponseTypedItemRetrieveParams>(r##"{"conversation_id":"conv_123"}"##) ?? fail SdkError.InvalidRequest))?
+    PinnedResponseFixtureCheck<ResponseTypedConversationItem>(plan,.Get,"/v1/conversations/conv_123/items/msg_abc",.None,r##"{"id":"fixture","content":[],"role":"unknown","status":"in_progress","type":"message","phase":null}"##,false,false,.None,.Raw)?
+}
+
+test "PinnedConversationsTestItemsTestRawResponseRetrieve" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestRawResponseRetrieve()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestRawResponseRetrieve()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestStreamingResponseRetrieve() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationRetrieveItem("msg_abc",(std.json.decode<ResponseTypedItemRetrieveParams>(r##"{"conversation_id":"conv_123"}"##) ?? fail SdkError.InvalidRequest))?
+    PinnedResponseFixtureCheck<ResponseTypedConversationItem>(plan,.Get,"/v1/conversations/conv_123/items/msg_abc",.None,r##"{"id":"fixture","content":[],"role":"unknown","status":"in_progress","type":"message","phase":null}"##,false,false,.None,.Open)?
+}
+
+test "PinnedConversationsTestItemsTestStreamingResponseRetrieve" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestStreamingResponseRetrieve()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestStreamingResponseRetrieve()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestPathParamsRetrieve() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
+    let params0=std.json.decode<ResponseTypedItemRetrieveParams>(r##"{"conversation_id":""}"##) ?? fail SdkError.InvalidRequest
+    let plan0=try PrepareNativeConversationRetrieveItem("msg_abc",params0)
+    if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
+    let params1=std.json.decode<ResponseTypedItemRetrieveParams>(r##"{"conversation_id":"conv_123"}"##) ?? fail SdkError.InvalidRequest
+    let plan1=try PrepareNativeConversationRetrieveItem("",params1)
+    if !(plan1 is .Err(SdkError.InvalidRequest)) {return false}
+    http.ClientStubCtrl.request_count()==0
+}
+
+test "PinnedConversationsTestItemsTestPathParamsRetrieve" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestPathParamsRetrieve()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestPathParamsRetrieve()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestMethodList() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationListItems("conv_123",(std.json.decode<ResponseTypedItemListParams>(r##"{}"##) ?? fail SdkError.InvalidRequest))?
+    PinnedResponseFixtureCheck<NativeResponseCursorPage<ResponseTypedConversationItem>>(plan,.Get,"/v1/conversations/conv_123/items",.None,r##"{"data":[{"id":"fixture","content":[],"role":"unknown","status":"in_progress","type":"message","phase":null}],"has_more":false,"last_id":"fixture","first_id":"fixture","object":"list"}"##,false,false,.None,.Method)?
+}
+
+test "PinnedConversationsTestItemsTestMethodList" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestMethodList()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestMethodList()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestMethodListWithAllParams() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationListItems("conv_123",(std.json.decode<ResponseTypedItemListParams>(r##"{"after":"after","include":["file_search_call.results"],"limit":0,"order":"asc"}"##) ?? fail SdkError.InvalidRequest))?
+    PinnedResponseFixtureCheck<NativeResponseCursorPage<ResponseTypedConversationItem>>(plan,.Get,"/v1/conversations/conv_123/items?include%5B%5D=file_search_call.results&after=after&limit=0&order=asc",.None,r##"{"data":[{"id":"fixture","content":[],"role":"unknown","status":"in_progress","type":"message","phase":null}],"has_more":false,"last_id":"fixture","first_id":"fixture","object":"list"}"##,false,false,.None,.Method)?
+}
+
+test "PinnedConversationsTestItemsTestMethodListWithAllParams" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestMethodListWithAllParams()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestMethodListWithAllParams()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestRawResponseList() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationListItems("conv_123",(std.json.decode<ResponseTypedItemListParams>(r##"{}"##) ?? fail SdkError.InvalidRequest))?
+    PinnedResponseFixtureCheck<NativeResponseCursorPage<ResponseTypedConversationItem>>(plan,.Get,"/v1/conversations/conv_123/items",.None,r##"{"data":[{"id":"fixture","content":[],"role":"unknown","status":"in_progress","type":"message","phase":null}],"has_more":false,"last_id":"fixture","first_id":"fixture","object":"list"}"##,false,false,.None,.Raw)?
+}
+
+test "PinnedConversationsTestItemsTestRawResponseList" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestRawResponseList()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestRawResponseList()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestStreamingResponseList() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationListItems("conv_123",(std.json.decode<ResponseTypedItemListParams>(r##"{}"##) ?? fail SdkError.InvalidRequest))?
+    PinnedResponseFixtureCheck<NativeResponseCursorPage<ResponseTypedConversationItem>>(plan,.Get,"/v1/conversations/conv_123/items",.None,r##"{"data":[{"id":"fixture","content":[],"role":"unknown","status":"in_progress","type":"message","phase":null}],"has_more":false,"last_id":"fixture","first_id":"fixture","object":"list"}"##,false,false,.None,.Open)?
+}
+
+test "PinnedConversationsTestItemsTestStreamingResponseList" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestStreamingResponseList()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestStreamingResponseList()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestPathParamsList() -> bool needs {http.ClientStubCtrl} fails {SdkError} {
+    let params0=std.json.decode<ResponseTypedItemListParams>(r##"{}"##) ?? fail SdkError.InvalidRequest
+    let plan0=try PrepareNativeConversationListItems("",params0)
+    if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
+    http.ClientStubCtrl.request_count()==0
+}
+
+test "PinnedConversationsTestItemsTestPathParamsList" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestPathParamsList()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestPathParamsList()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestMethodDelete() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationDeleteItem("conv_123","msg_abc")?
+    PinnedResponseFixtureCheck<ResponseTypedConversation>(plan,.Delete,"/v1/conversations/conv_123/items/msg_abc",.None,r##"{"id":"fixture","created_at":7,"metadata":{"fixture":true},"object":"conversation"}"##,false,false,.None,.Method)?
+}
+
+test "PinnedConversationsTestItemsTestMethodDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestMethodDelete()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestMethodDelete()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestRawResponseDelete() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationDeleteItem("conv_123","msg_abc")?
+    PinnedResponseFixtureCheck<ResponseTypedConversation>(plan,.Delete,"/v1/conversations/conv_123/items/msg_abc",.None,r##"{"id":"fixture","created_at":7,"metadata":{"fixture":true},"object":"conversation"}"##,false,false,.None,.Raw)?
+}
+
+test "PinnedConversationsTestItemsTestRawResponseDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestRawResponseDelete()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestRawResponseDelete()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestStreamingResponseDelete() -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    let plan=PrepareNativeConversationDeleteItem("conv_123","msg_abc")?
+    PinnedResponseFixtureCheck<ResponseTypedConversation>(plan,.Delete,"/v1/conversations/conv_123/items/msg_abc",.None,r##"{"id":"fixture","created_at":7,"metadata":{"fixture":true},"object":"conversation"}"##,false,false,.None,.Open)?
+}
+
+test "PinnedConversationsTestItemsTestStreamingResponseDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestStreamingResponseDelete()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try RunPinnedConversationsTestItemsTestStreamingResponseDelete()) is .Ok(true)})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn RunPinnedConversationsTestItemsTestPathParamsDelete() -> bool needs {http.ClientStubCtrl} {
+    let plan0=try PrepareNativeConversationDeleteItem("","msg_abc")
+    if !(plan0 is .Err(SdkError.InvalidRequest)) {return false}
+    let plan1=try PrepareNativeConversationDeleteItem("conv_123","")
+    if !(plan1 is .Err(SdkError.InvalidRequest)) {return false}
+    http.ClientStubCtrl.request_count()==0
+}
+
+test "PinnedConversationsTestItemsTestPathParamsDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert RunPinnedConversationsTestItemsTestPathParamsDelete()
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {RunPinnedConversationsTestItemsTestPathParamsDelete()})
+        assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+    }
+}

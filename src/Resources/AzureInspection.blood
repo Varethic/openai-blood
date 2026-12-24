@@ -1,0 +1,15 @@
+namespace openai
+
+// Inspect the configured Azure base, not an authenticated outbound URL.
+pub fn AzureConnection.ConfiguredBaseUrl(connection:AzureConnection)->str fails {SdkError} {
+    let root=connection.root.clone()
+    if !connection.baseHasDeployment && connection.configuredDeployment is .Some(deployment) {
+        root.push("/deployments/")
+        root.push(EncodePathSegment(deployment)?)
+    }
+    root.push("/")
+    root
+}
+pub fn AzureClient.ConfiguredBaseUrl(client:AzureClient)->str fails {SdkError} {
+    client.connection.ConfiguredBaseUrl()?
+}

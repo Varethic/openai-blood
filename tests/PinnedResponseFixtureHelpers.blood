@@ -1,0 +1,86 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedResponseFixtureMode {Method,Raw,Open}
+
+priv fn PinnedResponseFixtureConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+// Python fixture integer literals may be serialized by native f64 fields
+// as 1.0 rather than 1. Compare logical numbers exactly without tolerance.
+priv fn PinnedResponseRequestEqual(left:std.json.Value,right:std.json.Value,depth:u64=0) -> bool {
+    if depth>=128 {return false}
+    if left is .Object {keys,values} {
+        if !right.is_object() || right.len()!=keys.len() {return false}
+        for i in 0..keys.len() {
+            let .Some(value)=right.get_view(keys[i]) else {return false}
+            if !PinnedResponseRequestEqual(values[i],value.to_owned(),depth+1) {return false}
+        }
+        return true
+    }
+    if left is .List {items} {
+        if !right.is_array() || right.len()!=items.len() {return false}
+        for i in 0..items.len() {
+            let .Some(value)=right.at_view(i) else {return false}
+            if !PinnedResponseRequestEqual(items.get(i),value.to_owned(),depth+1) {return false}
+        }
+        return true
+    }
+    if left is .Number {..} && right is .Number {..} {
+        if std.json.encode(left)==std.json.encode(right) {return true}
+        if left.as_f64() is .Some(l) && right.as_f64() is .Some(r) {return l==r && l>=-9007199254740991.0 && l<=9007199254740991.0}
+    }
+    std.json.encode(left)==std.json.encode(right)
+}
+priv fn PinnedResponseFixtureCheck<T:std.Json>(op:PreparedRequest<T>,method:http.Method,target:str,body:Option<str>,responseBody:str,streaming:bool,empty:bool,betas:Option<str>,mode:PinnedResponseFixtureMode) -> bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {SdkError} {
+    try {
+        let client=NewSdkClient(PinnedResponseFixtureConfig())?
+        let headers=http.ClientHeaders.new()
+        headers.set("Content-Type",if streaming {"text/event-stream"} else {"application/json"})?
+        let content=if streaming {"data: $responseBody\n\n"} else {responseBody.clone()}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(method,.Target {target:target.clone()},if empty {204u16} else {200u16},move headers,std.bytes.of_str(content)))
+        let before=http.ClientStubCtrl.request_count()
+        if streaming || mode is .Open {
+            let opened=client.Open(op)?
+            assert http.ClientStubCtrl.open_body_count()==1
+            {
+                let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+                defer http.Client.close_body_quiet(move handle)
+                assert status==(if empty {204u16} else {200u16})
+                let chunk=http.Client.read_body(mut handle,65536)?
+                assert chunk.done && chunk.data==std.bytes.of_str(content)
+                if streaming {
+                    let parser=http.SseParser.new()
+                    let offset:u64=0
+                    let frame=parser.step(chunk.data.view_of(),mut offset)? ?? fail SdkError.InvalidResponse
+                    let value=std.json.decode<T>(frame.data)?
+                    assert ResponseTypedWireExact(std.json.decode<std.json.Value>(responseBody)?,value)
+                } else if !empty {
+                    let value=std.json.decode_bytes<T>(chunk.data.view_of())?
+                    assert ResponseTypedWireExact(std.json.decode<std.json.Value>(responseBody)?,value)
+                }
+            }
+        } else if empty || mode is .Raw {
+            let raw=client.SendRaw(op)?
+            assert http.ClientStubCtrl.open_body_count()==0 && raw.status==(if empty {204u16} else {200u16})
+            if empty {assert raw.body.is_empty()} else {
+                let value=std.json.decode_bytes<T>(raw.body.view_of())?
+                assert ResponseTypedWireExact(std.json.decode<std.json.Value>(responseBody)?,value)
+            }
+        } else {
+            let value=client.Send(op)?
+            assert ResponseTypedWireExact(std.json.decode<std.json.Value>(responseBody)?,value)
+        }
+        assert http.ClientStubCtrl.request_count()==before+1 && http.ClientStubCtrl.open_body_count()==0
+        let request=http.ClientStubCtrl.requests()[before]
+        assert request.method==method && request.url=="https://example.test$target"
+        assert request.headers.get("X-Stainless-Lang")==.Some("blood") && request.headers.get("OpenAI-Beta")==betas
+        if body is .Some(expected) {
+            if request.body is .Json {data} {
+                let actual=std.json.decode<std.json.Value>(data)?
+                assert PinnedResponseRequestEqual(std.json.decode<std.json.Value>(expected)?,actual)
+            } else {assert false}
+        } else {assert request.body.is_empty()}
+        true
+    } catch {_=>fail SdkError.InvalidResponse}
+}

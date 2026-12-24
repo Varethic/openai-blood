@@ -1,0 +1,109 @@
+namespace redirecttest
+
+@derive(std.Json)
+priv struct RedirectModel {pub status:str}
+
+priv fn RedirectClient()->openai.SdkClient fails {openai.SdkError} {
+    openai.NewSdkClient(openai.SdkConfig {apiKey:"fixture-token",baseUrl:"https://example.test/v1",organization:.Some("fixture-org"),
+        defaultHeaders:[openai.QueryParam {name:"X-Private-Extension",value:"private-fixture"}],allowCustomHeaders:true})?
+}
+priv fn RedirectPost(keyed:bool=false)->openai.PreparedRequest<RedirectModel> {
+    openai.PreparedRequest<RedirectModel> {method:.Post,path:"/redirect",body:.Json {data:r#"{"key":"value"}"#},headers:if keyed {[openai.QueryParam {name:"Idempotency-Key",value:"fixture-id"}]}else{[]}}
+}
+priv fn RedirectReply(status:u16,location:str,method:http.Method=.Post,url:str="https://example.test/v1/redirect")->http.StubRoute fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new();headers.set("Location",location)?
+    http.StubRoute.ok(method,.Url {url:url.clone()},status,move headers,[])
+}
+priv fn RedirectSuccess(method:http.Method,url:str)->http.StubRoute {
+    http.StubRoute.text(method,.Url {url:url.clone()},200,r#"{"status":"ok"}"#)
+}
+
+test "PinnedRedirectPostConversionAndDefaultDisabled" {
+    for status in [301u16,302u16,303u16] {
+        let stub=http.ClientStubConfig.empty().with_route(RedirectReply(status,"/v1/redirected")?).with_route(RedirectSuccess(.Get,"https://example.test/v1/redirected"))
+        provide {http.Client.Stub(stub.clone()),std.sim.SimClockStore,std.sim.SimClock} {
+            let normal=try RedirectClient()?.SendRaw(RedirectPost())
+            let .Err(.Status {error})=normal else{assert false;return}
+            assert error.statusCode==status && error.responseHeaders.get("Location")==.Some("/v1/redirected")
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+            let result=RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {})?
+            assert result.json<RedirectModel>()?.status=="ok"
+            let requests=http.ClientStubCtrl.requests()
+            assert requests.len()==2 && requests[0].method==.Post && requests[1].method==.Get
+            assert requests[1].headers.get("Authorization")==.Some("Bearer fixture-token") && requests[1].body is .Empty
+            assert !requests[1].headers.contains("Content-Type") && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "PinnedRedirect307308RequireExplicitStableKeyBeforeReplay" {
+    for status in [307u16,308u16] {
+        let stub=http.ClientStubConfig.empty().with_route(RedirectReply(status,"/v1/redirected")?).with_route(RedirectSuccess(.Post,"https://example.test/v1/redirected"))
+        provide {http.Client.Stub(stub.clone()),std.sim.SimClockStore,std.sim.SimClock} {
+            assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {})) is .Err(.InvalidRequest)
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+            let policy=openai.SdkRedirectPolicy {allowKeyedMutationReplay:true}
+            assert RedirectClient()?.SendRawFollowing(RedirectPost(true),policy)?.status==200
+            let requests=http.ClientStubCtrl.requests()
+            assert requests.len()==2 && requests[1].method==.Post && requests[0].body==requests[1].body
+            assert requests[1].headers.get("Idempotency-Key")==.Some("fixture-id") && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "ExplicitCrossOriginFollowingNeverForwardsCredentialsOrCustomHeaders" {
+    let stub=http.ClientStubConfig.empty().with_route(RedirectReply(302,"https://allowed.example/redirected")?).with_route(RedirectSuccess(.Get,"https://allowed.example/redirected"))
+    provide {http.Client.Stub(stub.clone()),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+        let opened=RedirectClient()?.OpenFollowing(RedirectPost(),openai.SdkRedirectPolicy {allowedCrossOrigins:["https://allowed.example"]})?
+        assert opened.status==200 && http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move opened)
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[1].method==.Get && requests[1].body is .Empty
+        let headers=requests[1].headers
+        assert !headers.contains("Authorization") && !headers.contains("OpenAI-Organization") && !headers.contains("X-Private-Extension") && !headers.contains("X-Stainless-Retry-Count")
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(RedirectReply(307,"https://allowed.example/redirected")?)),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try RedirectClient()?.SendRawFollowing(RedirectPost(true),openai.SdkRedirectPolicy {allowedCrossOrigins:["https://allowed.example"],allowKeyedMutationReplay:true})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "RedirectRejectsDowngradeEscapedPathDuplicateLocationAndLoops" {
+    for location in ["http://example.test/v1/redirected","https://example.test/outside","/v1/%2e%2e/escape","/v1/redirected#fragment","https://untrusted.example/path"] {
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(RedirectReply(302,location)?)),std.sim.SimClockStore,std.sim.SimClock} {
+            assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {})) is .Err(.InvalidRequest)
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+    let headers=http.ClientHeaders.new();headers.append("Location","/v1/redirected")?;headers.append("Location","/v1/second")?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Any,302,move headers,[]))),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    let stub=http.ClientStubConfig.empty().with_route(RedirectReply(302,"/v1/second")?).with_route(RedirectReply(302,"/v1/redirect",.Get,"https://example.test/v1/second")?)
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "RedirectBoundsArePrevalidatedAndEachIntermediateBodyCloses" {
+    let stub=http.ClientStubConfig.empty().with_route(RedirectReply(302,"/v1/second")?).with_route(RedirectReply(302,"/v1/third",.Get,"https://example.test/v1/second")?)
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+        assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {maxHops:11})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+        assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {allowedCrossOrigins:["http://example.test"]})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+        assert (try RedirectClient()?.SendRawFollowing(RedirectPost(),openai.SdkRedirectPolicy {maxHops:1})) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

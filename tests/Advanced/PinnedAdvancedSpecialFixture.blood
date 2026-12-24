@@ -1,0 +1,90 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedSpecialWire {Json,Sdp,Multipart}
+@derive(Copy)
+priv enum PinnedSpecialPartKind {Text,File,Sdp,Json}
+priv struct PinnedSpecialPart {pub name:str,pub kind:PinnedSpecialPartKind,pub text:str}
+
+priv fn PinnedSpecialPartCheck(actual:str,expected:PinnedSpecialPart)->bool fails {PinnedAdvancedFixtureFailure} {
+    let prefix=match expected.kind {
+        .Text=>"\r\nContent-Disposition: form-data; name=\"${expected.name}\"\r\n\r\n",
+        .File=>"\r\nContent-Disposition: form-data; name=\"${expected.name}\"; filename=\"upload\"\r\nContent-Type: application/octet-stream\r\n\r\n",
+        .Sdp=>"\r\nContent-Disposition: form-data; name=\"${expected.name}\"\r\nContent-Type: application/sdp\r\n\r\n",
+        .Json=>"\r\nContent-Disposition: form-data; name=\"${expected.name}\"\r\nContent-Type: application/json\r\n\r\n",
+    }
+    if !actual.starts_with(prefix) || !actual.ends_with("\r\n") || actual.len()<prefix.len()+2{return false}
+    let value=actual[prefix.len()..actual.len()-2]
+    if expected.kind is .Json {
+        return try {PinnedAdvancedPositiveEqual(std.json.Value.parse(expected.text)?,std.json.Value.parse(value)?)} catch {_=>fail PinnedAdvancedFixtureFailure.Request}
+    }
+    value==expected.text
+}
+
+priv fn PinnedAdvancedSpecialRequest(request:http.ClientRequest,target:str,kind:PinnedSpecialWire,expectedBody:str,parts:Vec<PinnedSpecialPart>,accept:str,clientHeader:bool)->bool fails {PinnedAdvancedFixtureFailure} {
+    try {
+        assert request.method==.Post && request.url==target
+        assert request.headers.get("Authorization")==.Some("Bearer fixture") && request.headers.get("Accept")==.Some(accept.clone())
+        if clientHeader{assert request.headers.get("X-Stainless-Lang")==.Some("blood")}
+        let contentType=request.headers.get("Content-Type") ?? request.body.default_content_type() ?? fail PinnedAdvancedFixtureFailure.Request
+        match kind {
+            .Json=>{
+                let .Json {data}=request.body else{fail PinnedAdvancedFixtureFailure.Request}
+                assert contentType=="application/json" && PinnedAdvancedPositiveEqual(std.json.Value.parse(expectedBody)?,std.json.Value.parse(data)?)
+            },
+            .Sdp=>{
+                let .Text {data}=request.body else{fail PinnedAdvancedFixtureFailure.Request}
+                assert contentType=="application/sdp" && data==expectedBody
+            },
+            .Multipart=>{
+                let prefix="multipart/form-data; boundary="
+                if !contentType.starts_with(prefix){fail PinnedAdvancedFixtureFailure.Request}
+                let boundary=contentType[prefix.len()..contentType.len()]
+                let .Bytes {data}=request.body else{fail PinnedAdvancedFixtureFailure.Request}
+                let body=std.text.from_utf8_slice(data.view_of())?
+                let pieces=body.split("--${boundary}")
+                assert pieces.len()==parts.len()+2 && pieces[0]=="" && pieces[pieces.len()-1]=="--\r\n"
+                for i in 0..parts.len(){assert PinnedSpecialPartCheck(pieces[i+1],parts[i])?}
+            },
+        }
+        true
+    } catch {_=>fail PinnedAdvancedFixtureFailure.Request}
+}
+
+priv fn PinnedAdvancedSpecialCheck<T:std.Json>(call:AdvancedCall,graph:str,binding:str,target:str,bodyKind:PinnedSpecialWire,body:str,
+    parts:Vec<PinnedSpecialPart>,accept:str,responseBody:str,kind:PinnedAdvancedPositiveResult,modes:Vec<PinnedAdvancedPositiveMode>)->bool
+    needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {PinnedAdvancedFixtureFailure} {
+    try {
+        let registry=AdvancedWireRegistry.New(graph)?
+        let client=NewSdkClient(call.config)?
+        let plan=call.Prepared<T>()
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","application/json")?
+        for mode in modes {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post,.Any,200,headers.clone(),std.bytes.of_str(responseBody)))
+            let before=http.ClientStubCtrl.request_count()
+            if mode is .Open {
+                let opened=client.Open(plan)?
+                assert http.ClientStubCtrl.open_body_count()==1
+                {
+                    let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+                    defer http.Client.close_body_quiet(move handle)
+                    let chunk=http.Client.read_body(mut handle,1048576)?
+                    assert status==200 && chunk.done && chunk.data==std.bytes.of_str(responseBody)
+                    assert PinnedAdvancedPositiveDecode<T>(registry,binding,responseBody,std.text.from_utf8_slice(chunk.data.view_of())?,kind)?
+                }
+            } else if mode is .Method && kind is .Json {
+                let value=client.Send(plan)?
+                assert PinnedAdvancedPositiveEqual(std.json.Value.parse(responseBody)?,std.json.Value.parse(std.json.encode(value))?,true)
+            } else {
+                let raw=client.SendRaw(plan)?
+                assert raw.status==200 && raw.body==std.bytes.of_str(responseBody) && http.ClientStubCtrl.open_body_count()==0
+                assert PinnedAdvancedPositiveDecode<T>(registry,binding,responseBody,raw.text()?,kind)?
+            }
+            assert http.ClientStubCtrl.request_count()==before+1 && http.ClientStubCtrl.open_body_count()==0
+            assert PinnedAdvancedSpecialRequest(http.ClientStubCtrl.requests()[before],target,bodyKind,body,parts,accept,true)?
+        }
+        if kind is .Json{assert PinnedAdvancedPositiveDecode<T>(registry,binding,responseBody,responseBody,kind)?}
+        true
+    } catch {_=>fail PinnedAdvancedFixtureFailure.Dispatch}
+}

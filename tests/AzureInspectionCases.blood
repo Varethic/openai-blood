@@ -1,0 +1,79 @@
+namespace openai
+
+priv struct AzurePinnedInspectionCase {
+    pub settings:AzureSettings
+    pub expectedBase:str
+    pub expectedUrl:str
+    pub path:str=""
+    pub body:str="{}"
+    pub realtimeModel:Option<str>=.None
+}
+priv fn AzurePinnedInspectionProbe(cases:Vec<AzurePinnedInspectionCase>)->bool fails {SdkError} {
+    for item in cases {
+        let client=NewAzureClient(item.settings,.ApiKey {value:"fixture-key"})?
+        if client.ConfiguredBaseUrl()? !=item.expectedBase {return false}
+        if client.Connection().ConfiguredBaseUrl()?!=item.expectedBase {return false}
+        if item.realtimeModel is .Some(model) {
+            let plan=client.RealtimeHandshake(AzureRealtimeOptions {model:model.clone()})?
+            if plan.Url()!=item.expectedUrl || plan.headers.len()!=1 || plan.headers[0].0!="api-key" || plan.headers[0].1!="fixture-key" {return false}
+        } else {
+            let op=PreparedRequest<std.json.Value> {method:.Post,path:item.path.clone(),body:.Json {data:item.body.clone()}}
+            let req=client.Build(op)?
+            if req.url!=item.expectedUrl || req.headers.get("api-key")!=.Some("fixture-key") || req.headers.contains("Authorization") {return false}
+            let .Json {data}=req.body else {return false}
+            if data!=item.body {return false}
+        }
+    }
+    true
+}
+priv fn AzurePinnedCopyClient(version:str,deployment:Option<str>=.None)->AzureClient fails {SdkError} {
+    NewAzureClient(AzureSettings {location:.Resource {endpoint:"https://example-resource.azure.openai.com",deployment:deployment.clone()},apiVersion:version.clone(),trustedCustomOrigin:.Some("https://example-resource.azure.openai.com")},.ApiKey {value:"fixture-key"})?
+}
+priv fn AzurePinnedInspectionPost(path:str,body:str="{}")->PreparedRequest<std.json.Value> {
+    PreparedRequest<std.json.Value> {method:.Post,path:path.clone(),body:.Json {data:body.clone()}}
+}
+priv fn AzurePinnedCopyProbe()->bool fails {SdkError} {
+    let client=AzurePinnedCopyClient("2023-07-01")?
+    let implicit=AzurePinnedInspectionPost("/chat/completions",r#"{"model":"my-deployment-model"}"#)
+    if client.Build(implicit)?.url!="https://example-resource.azure.openai.com/openai/deployments/my-deployment-model/chat/completions?api-version=2023-07-01" {return false}
+    let first=client.Copy()?
+    let second=client.WithOptions(AzureCopyOptions {})?
+    let changed=client.Copy(AzureCopyOptions {apiVersion:.Some("2022-05-01")})?
+    for saved in [first,second] {
+        if saved.Connection().ApiVersion()!="2023-07-01" || saved.Build(AzurePinnedInspectionPost("/models"))?.url!="https://example-resource.azure.openai.com/openai/models?api-version=2023-07-01" {return false}
+    }
+    if changed.Connection().ApiVersion()!="2022-05-01" || changed.Build(AzurePinnedInspectionPost("/models"))?.url!="https://example-resource.azure.openai.com/openai/models?api-version=2022-05-01" {return false}
+    let root=AzurePinnedCopyClient("2024-02-01",.Some("my-deployment"))?
+    if root.ConfiguredBaseUrl()? !="https://example-resource.azure.openai.com/openai/deployments/my-deployment/" {return false}
+    let reconfigured=root.WithOptions(AzureCopyOptions {deployment:.Set("different-deployment")})?
+    let prompt=AzurePinnedInspectionPost("/chat/completions",r#"{"model":"placeholder"}"#)
+    if reconfigured.ConfiguredBaseUrl()? !="https://example-resource.azure.openai.com/openai/deployments/different-deployment/" || reconfigured.Build(prompt)?.url!="https://example-resource.azure.openai.com/openai/deployments/different-deployment/chat/completions?api-version=2024-02-01" {return false}
+    if reconfigured.Build(AzurePinnedInspectionPost("/models"))?.url!="https://example-resource.azure.openai.com/openai/models?api-version=2024-02-01" {return false}
+    let cleared=reconfigured.WithOptions(AzureCopyOptions {deployment:.Clear})?
+    if cleared.ConfiguredBaseUrl()? !="https://example-resource.azure.openai.com/openai/" || cleared.Build(AzurePinnedInspectionPost("/chat/completions",r#"{"model":"deployment"}"#))?.url!="https://example-resource.azure.openai.com/openai/deployments/deployment/chat/completions?api-version=2024-02-01" {return false}
+    if cleared.Build(AzurePinnedInspectionPost("/models"))?.url!="https://example-resource.azure.openai.com/openai/models?api-version=2024-02-01" || root.ConfiguredBaseUrl()? !="https://example-resource.azure.openai.com/openai/deployments/my-deployment/" {return false}
+    true
+}
+test "AzurePinnedImplicitCopyVersionAndSameOriginDeploymentReconfiguration" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert AzurePinnedCopyProbe()?
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let got:Option<bool>=try AzurePinnedCopyProbe();got==.Some(true)})
+        assert result==[true]
+    }
+}
+priv fn AzurePinnedMissingCredential()->bool {
+    provide {std.sys.Env.Test} {
+        std.sys.Env.Test.set("AZURE_OPENAI_ENDPOINT","https://example-resource.azure.openai.com")
+        std.sys.Env.Test.set("OPENAI_API_VERSION","2024-02-01")
+        std.sys.Env.Test.set("OPENAI_API_KEY","fixture-generic-not-used")
+        let result=try AzureClientFromEnvironment(.None,.Some("https://example-resource.azure.openai.com"))
+        result is .Err(SdkError.InvalidConfig)
+    }
+}
+test "AzurePinnedCredentialRequiredDirectAndNativeTaskNeverDispatch" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert AzurePinnedMissingCredential()
+        let result=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {AzurePinnedMissingCredential()})
+        assert result==[true] && http.ClientStubCtrl.request_count()==0
+    }
+}

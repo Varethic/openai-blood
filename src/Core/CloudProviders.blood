@@ -32,6 +32,7 @@ pub struct CloudProviderClient {
     priv authMode:CloudProviderAuthMode
     priv awsRegion:Option<str>
     priv endpoint:Option<BedrockEndpoint>
+    priv bedrockRouting:Option<BedrockProviderSettings>=.None
 }
 impl std.Show for CloudProviderClient {
     fn show(_client:Self,mut out:str){out.push("OpenAI cloud provider ([redacted])")}
@@ -196,12 +197,16 @@ pub fn NewVertexProviderClient(settings:VertexProviderSettings,options:SdkClient
 }
 pub fn NewBedrockBearerClient(settings:BedrockProviderSettings,options:SdkClientOptions=SdkClientOptions {}) -> CloudProviderClient fails {SdkError} {
     let resolved=ResolveBedrockProvider(settings)?
-    BuildCloudProvider(resolved.baseUrl,.Bedrock,.Bearer,resolved.awsRegion,.Some(resolved.endpoint),options)?
+    let client=BuildCloudProvider(resolved.baseUrl,.Bedrock,.Bearer,resolved.awsRegion,.Some(resolved.endpoint),options)?
+    client.bedrockRouting=.Some(settings.clone())
+    client
 }
 pub fn NewBedrockSignedClient(settings:BedrockProviderSettings,options:SdkClientOptions=SdkClientOptions {}) -> CloudProviderClient fails {SdkError} {
     let resolved=ResolveBedrockProvider(settings)?
     if resolved.awsRegion.is_none(){fail .InvalidConfig}
-    BuildCloudProvider(resolved.baseUrl,.Bedrock,.SigV4,resolved.awsRegion,.Some(resolved.endpoint),options)?
+    let client=BuildCloudProvider(resolved.baseUrl,.Bedrock,.SigV4,resolved.awsRegion,.Some(resolved.endpoint),options)?
+    client.bedrockRouting=.Some(settings.clone())
+    client
 }
 
 pub fn CloudProviderClient.Origin(client:CloudProviderClient)->str {client.inner.origin.clone()}

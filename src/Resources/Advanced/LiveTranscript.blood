@@ -1,0 +1,492 @@
+namespace openai
+
+// A transport-independent projection of the pinned Live transcript grouping policy.
+// Apache-2.0 upstream reference: src/openai/lib/live/_transcript_state.py,
+// _transcript_grouping.py, _types.py at 3e432ed070623e8b2ea7e131d06b297ca0d36b73.
+@derive(Copy,std.Eq)
+pub enum LiveTranscriptSpeaker { User, Assistant }
+@derive(Copy,std.Eq)
+pub enum LiveTranscriptCloseReason { Manual, SessionClosed, SpeakerChange, Inactivity, TimestampReset }
+@derive(Copy,std.Eq)
+pub enum LiveTranscriptFailure { InvalidOptions, InvalidDelta, InvalidClock, Closed, LimitExceeded }
+
+pub struct LiveTranscriptOptions {
+    pub minTurnSeparationMs: f64 = 500.0
+    pub assistantSilenceMs: f64 = 2000.0
+    pub backchannelMaxDurationMs: f64 = 1000.0
+    pub backchannelIsolationMs: f64 = 2000.0
+    pub additionalAcknowledgments: Vec<str> = []
+    pub maxEvents: u64 = 1000000
+    pub maxRetainedBytes: u64 = 67108864
+}
+pub struct LiveTranscriptFragment {
+    pub speaker: LiveTranscriptSpeaker
+    pub text: str
+    pub startMs: u64
+    pub endMs: u64
+}
+pub struct LiveTranscriptSegment {
+    pub id: str
+    pub previousId: Option<str>
+    pub speaker: LiveTranscriptSpeaker
+    pub text: str
+    pub startMs: u64
+    pub endMs: u64
+}
+pub enum LiveTranscriptUpdate {
+    Segment { value: LiveTranscriptSegment },
+    Closed { value: LiveTranscriptSegment, reason: LiveTranscriptCloseReason }
+}
+priv struct LiveTranscriptTurn {
+    speaker: LiveTranscriptSpeaker
+    text: str
+    startMs: u64
+    endMs: u64
+    id: str
+    previousId: Option<str> = .None
+    emitted: bool = false
+    canDrop: bool = true
+}
+priv struct LiveReceivedFragment {
+    fragment: LiveTranscriptFragment
+    receivedAt: f64
+}
+@derive(Copy)
+priv struct LiveTranscriptAnchor {
+    source: u64
+    local: f64
+}
+pub struct LiveTranscriptState {
+    priv options: LiveTranscriptOptions
+    priv prefix: str
+    priv acknowledgments: Vec<str>
+    priv current: Option<LiveTranscriptTurn> = .None
+    priv buffered: Option<LiveTranscriptTurn> = .None
+    priv lastId: Option<str> = .None
+    priv nextId: u64 = 0
+    priv lastAssistantEnd: Option<u64> = .None
+    priv seenIds: Set<str> = Set.new()
+    priv pending: Vec<LiveReceivedFragment> = []
+    priv anchor: Option<LiveTranscriptAnchor> = .None
+    priv lastStart: Option<u64> = .None
+    priv lastNow: f64 = 0.0
+    priv observedBytes: u64 = 0
+    priv observedEvents: u64 = 0
+    priv revision: u64 = 0
+    priv closed: bool = false
+}
+
+priv fn LiveTranscriptWhitespace(c:u32)->bool {
+    c>=9 && c<=13 || c==32 || c==160 || c==5760 ||
+    c>=8192 && c<=8202 || c==8232 || c==8233 ||
+    c==8239 || c==8287 || c==12288 || c==65279
+}
+priv fn LiveTranscriptTrimChar(c:u32)->bool {
+    LiveTranscriptWhitespace(c) || c==46 || c==44 || c==33 || c==63 ||
+    c==59 || c==58 || c==34 || c==39 || c==40 || c==41 ||
+    c==91 || c==93 || c==123 || c==125
+}
+/// ECMAScript whitespace and punctuation boundaries, matching the pinned policy.
+pub fn NormalizeLiveTranscriptAcknowledgment(value:str)->str {
+    let lower=std.text.replace(std.text.lower(value),"-"," ")
+    let start:u64=lower.len()
+    let end:u64=0
+    for (offset,c) in std.text.char_indices(lower) {
+        if !LiveTranscriptTrimChar(c) {
+            if start==lower.len() { start=offset }
+            end=offset+std.text.scalar_len(lower.byte(offset))
+        }
+    }
+    if end==0 { return "" }
+    let out=""
+    let space=false
+    for (offset,c) in std.text.char_indices(lower) {
+        if offset>=start && offset<end {
+            if LiveTranscriptWhitespace(c) { space=true }
+            else {
+                if space { std.text.push_byte(mut out,32); space=false }
+                std.text.push_char(mut out,c)
+            }
+        }
+    }
+    out
+}
+priv fn LiveTranscriptValidOption(x:f64)->bool { std.f64.is_finite(x) && x>=0.0 && x<=2147483647.0 }
+pub fn LiveTranscriptState.New(prefix:str,options:LiveTranscriptOptions=LiveTranscriptOptions{})->LiveTranscriptState fails {LiveTranscriptFailure} {
+    if prefix.is_empty() || prefix.len()>1024 ||
+        !LiveTranscriptValidOption(options.minTurnSeparationMs) ||
+        !LiveTranscriptValidOption(options.assistantSilenceMs) ||
+        !LiveTranscriptValidOption(options.backchannelMaxDurationMs) ||
+        !LiveTranscriptValidOption(options.backchannelIsolationMs) ||
+        options.maxEvents==0 || options.maxEvents>1000000 ||
+        options.maxRetainedBytes==0 || options.maxRetainedBytes>67108864 ||
+        options.additionalAcknowledgments.len()>4096 { fail .InvalidOptions }
+    let acknowledgments:Vec<str>=["aha","alright","gotcha","hm","hmm","mhm","mm","mm hmm","okay","ok","right","sure","uh huh","yeah","yep","yes"]
+    let bytes:u64=0
+    for phrase in options.additionalAcknowledgments {
+        if phrase.len()>1048576-bytes { fail .InvalidOptions }
+        bytes+=phrase.len()
+        let normalized=NormalizeLiveTranscriptAcknowledgment(phrase)
+        if !normalized.is_empty() { acknowledgments.push(move normalized) }
+    }
+    LiveTranscriptState{options:options.clone(),prefix:prefix.clone(),acknowledgments:move acknowledgments}
+}
+pub fn LiveTranscriptState.IsClosed(s:LiveTranscriptState)->bool { s.closed }
+/// Schedule revisions change on real input/commit/closure, not ignored events.
+pub fn LiveTranscriptState.Revision(s:LiveTranscriptState)->u64 { s.revision }
+priv fn LiveTranscriptCheckClock(s:LiveTranscriptState,now:f64) fails {LiveTranscriptFailure} {
+    if !std.f64.is_finite(now) || now<s.lastNow || now<0.0 || now>9007199254740991.0 { fail .InvalidClock }
+}
+priv fn LiveTranscriptSourceNow(s:LiveTranscriptState,now:f64)->f64 {
+    if s.anchor is .Some(a) {
+        return a.source.to_f64()+if now>a.local {now-a.local}else{0.0}
+    }
+    0.0
+}
+priv fn LiveTranscriptCurrentSpeaker(s:LiveTranscriptState)->Option<LiveTranscriptSpeaker> {
+    if s.current is .Some(turn) { return .Some(turn.speaker) }
+    .None
+}
+priv fn LiveTranscriptSnapshot(turn:LiveTranscriptTurn)->LiveTranscriptSegment {
+    LiveTranscriptSegment{id:turn.id.clone(),previousId:turn.previousId.clone(),speaker:turn.speaker,text:turn.text.clone(),startMs:turn.startMs,endMs:turn.endMs}
+}
+priv fn LiveTranscriptCreateTurn(mut s:LiveTranscriptState,fragment:LiveTranscriptFragment)->LiveTranscriptTurn {
+    let id="${s.prefix}_${s.nextId}"
+    s.nextId+=1
+    LiveTranscriptTurn{speaker:fragment.speaker,text:fragment.text.clone(),startMs:fragment.startMs,endMs:fragment.endMs,id:move id}
+}
+priv fn LiveTranscriptEmit(mut s:LiveTranscriptState,mut turn:LiveTranscriptTurn,mut updates:Vec<LiveTranscriptUpdate>) {
+    if turn.text.is_empty() {return}
+    if !turn.emitted {
+        turn.previousId=s.lastId.clone()
+        s.lastId=.Some(turn.id.clone())
+        turn.emitted=true
+    }
+    updates.push(.Segment{value:LiveTranscriptSnapshot(turn)})
+}
+priv fn LiveTranscriptFinishTurn(mut s:LiveTranscriptState,turn:LiveTranscriptTurn,reason:LiveTranscriptCloseReason,mut updates:Vec<LiveTranscriptUpdate>) {
+    if turn.speaker==.Assistant { s.lastAssistantEnd=.Some(turn.endMs) }
+    if turn.emitted {updates.push(.Closed{value:LiveTranscriptSnapshot(turn),reason:reason})}
+}
+priv fn LiveTranscriptFinishCurrent(mut s:LiveTranscriptState,reason:LiveTranscriptCloseReason,mut updates:Vec<LiveTranscriptUpdate>) {
+    let current=std.mem.take(mut s.current)
+    if current is .Some(turn) {LiveTranscriptFinishTurn(mut s,turn,reason,mut updates)}
+}
+priv fn LiveTranscriptAppend(mut turn:LiveTranscriptTurn,fragment:LiveTranscriptFragment,separate:bool=false) {
+    let join=false
+    if separate && !turn.text.is_empty() && !fragment.text.is_empty() {
+        // Read complete Unicode scalar boundaries, never slice a UTF-8 byte.
+        let last=std.text.decode_char(turn.text,std.text.char_start_before(turn.text,turn.text.len())).c
+        let first=std.text.decode_char(fragment.text,0).c
+        join=std.text.is_alphanumeric(last) && std.text.is_alphanumeric(first)
+    }
+    if join {turn.text="${turn.text} ${fragment.text}"}else{turn.text="${turn.text}${fragment.text}"}
+    if fragment.endMs>turn.endMs {turn.endMs=fragment.endMs}
+}
+priv fn LiveTranscriptBuffer(mut s:LiveTranscriptState,fragment:LiveTranscriptFragment,canDrop:Option<bool>=.None) {
+    let existing=std.mem.take(mut s.buffered)
+    let turn=if existing is .Some(value) {
+        let next=value.clone()
+        LiveTranscriptAppend(mut next,fragment)
+        next
+    } else {LiveTranscriptCreateTurn(mut s,fragment)}
+    if canDrop is .Some(value) {turn.canDrop=value}
+    s.buffered=.Some(move turn)
+}
+priv fn LiveTranscriptPromote(mut s:LiveTranscriptState,mut updates:Vec<LiveTranscriptUpdate>) {
+    let buffered=std.mem.take(mut s.buffered)
+    if buffered is .Some(value) {
+        LiveTranscriptFinishCurrent(mut s,.SpeakerChange,mut updates)
+        let turn=value.clone()
+        LiveTranscriptEmit(mut s,mut turn,mut updates)
+        s.current=.Some(move turn)
+    }
+}
+priv fn LiveTranscriptMightBeBackchannel(s:LiveTranscriptState)->bool {
+    if s.current is .Some(current) && s.buffered is .Some(buffered) {
+        return current.speaker==.User && buffered.speaker==.Assistant &&
+            (buffered.endMs.to_f64()-buffered.startMs.to_f64())<s.options.backchannelMaxDurationMs
+    }
+    false
+}
+priv fn LiveTranscriptUserContinued(s:LiveTranscriptState)->bool {
+    if LiveTranscriptMightBeBackchannel(s) && s.current is .Some(current) && s.buffered is .Some(buffered) {
+        return buffered.canDrop && current.endMs>buffered.endMs
+    }
+    false
+}
+priv fn LiveTranscriptRecentAssistant(s:LiveTranscriptState)->bool {
+    if s.current is .Some(current) && s.buffered is .Some(buffered) && s.lastAssistantEnd is .Some(last) {
+        return buffered.startMs.to_f64()-last.to_f64()<s.options.backchannelIsolationMs &&
+            buffered.startMs<=current.startMs
+    }
+    false
+}
+priv fn LiveTranscriptKeepBackchannel(s:LiveTranscriptState,now:f64)->bool {
+    if LiveTranscriptMightBeBackchannel(s) && s.buffered is .Some(b) {
+        return b.canDrop && !LiveTranscriptUserContinued(s) && !LiveTranscriptRecentAssistant(s) &&
+            now<b.endMs.to_f64()+s.options.backchannelIsolationMs
+    }
+    false
+}
+priv fn LiveTranscriptDropBuffered(s:LiveTranscriptState,now:Option<f64>=.None,next:Option<u64>=.None)->bool {
+    if !LiveTranscriptMightBeBackchannel(s) {return false}
+    let .Some(b)=s.buffered else {return false}
+    if LiveTranscriptUserContinued(s) {return true}
+    if LiveTranscriptRecentAssistant(s) {return false}
+    if next is .Some(start) {
+        if start.to_f64()-b.endMs.to_f64()<s.options.backchannelIsolationMs {return false}
+    } else if now is .Some(time) {
+        if time<b.endMs.to_f64()+s.options.backchannelIsolationMs {return false}
+    } else {return false}
+    b.canDrop
+}
+priv fn LiveTranscriptAcknowledgment(s:LiveTranscriptState,f:LiveTranscriptFragment,useBuffered:bool,possible:bool)->bool {
+    let start=f.startMs
+    let text=f.text.clone()
+    if useBuffered && s.buffered is .Some(b) {start=b.startMs;text="${b.text}${f.text}"}
+    if f.endMs.to_f64()-start.to_f64()>=s.options.backchannelMaxDurationMs {return false}
+    let normalized=NormalizeLiveTranscriptAcknowledgment(text)
+    if normalized.is_empty() {return false}
+    for ack in s.acknowledgments {
+        if ack==normalized || possible && ack.starts_with(normalized) {return true}
+    }
+    false
+}
+priv fn LiveTranscriptDeadline(s:LiveTranscriptState)->Option<f64> {
+    let .Some(current)=s.current else {return .None}
+    if s.buffered is .Some(buffered) {
+        let separation=current.endMs.to_f64()+s.options.minTurnSeparationMs
+        if LiveTranscriptMightBeBackchannel(s) && buffered.canDrop && !LiveTranscriptUserContinued(s) && !LiveTranscriptRecentAssistant(s) {
+            let isolation=buffered.endMs.to_f64()+s.options.backchannelIsolationMs
+            return .Some(if separation>isolation{separation}else{isolation})
+        }
+        return .Some(separation)
+    }
+    if current.speaker==.Assistant {return .Some(current.endMs.to_f64()+s.options.assistantSilenceMs)}
+    .None
+}
+priv fn LiveTranscriptAdvanceGrouping(mut s:LiveTranscriptState,time:f64,incomingUser:bool,mut updates:Vec<LiveTranscriptUpdate>) {
+    if s.current is .Some(current) && s.buffered is .Some(_) &&
+        time>=current.endMs.to_f64()+s.options.minTurnSeparationMs && !LiveTranscriptKeepBackchannel(s,time) {
+        if LiveTranscriptDropBuffered(s,.Some(time)) {s.buffered=.None}
+        if s.buffered is .Some(_) {LiveTranscriptPromote(mut s,mut updates);return}
+    }
+    if s.current is .Some(current) && current.speaker==.Assistant && !incomingUser &&
+        time>=current.endMs.to_f64()+s.options.assistantSilenceMs {
+        LiveTranscriptFinishCurrent(mut s,.Inactivity,mut updates)
+    }
+}
+priv fn LiveTranscriptCloseGrouping(mut s:LiveTranscriptState,time:f64,reason:LiveTranscriptCloseReason,mut updates:Vec<LiveTranscriptUpdate>) {
+    if LiveTranscriptDropBuffered(s,.Some(time)) {s.buffered=.None}
+    LiveTranscriptFinishCurrent(mut s,reason,mut updates)
+    let buffered=std.mem.take(mut s.buffered)
+    if buffered is .Some(value) && !value.text.is_empty() {
+        let turn=value.clone()
+        LiveTranscriptEmit(mut s,mut turn,mut updates)
+        LiveTranscriptFinishTurn(mut s,turn,reason,mut updates)
+    }
+    if reason==.TimestampReset{s.lastAssistantEnd=.None}
+}
+priv fn LiveTranscriptIngest(mut s:LiveTranscriptState,f:LiveTranscriptFragment,mut updates:Vec<LiveTranscriptUpdate>) {
+    let speaker=LiveTranscriptCurrentSpeaker(s)
+    if speaker is .None {
+        let turn=LiveTranscriptCreateTurn(mut s,f)
+        LiveTranscriptEmit(mut s,mut turn,mut updates)
+        s.current=.Some(move turn)
+        return
+    }
+    if speaker==.Some(f.speaker) {
+        let separate=s.buffered is .Some(_)
+        let .Some(value)=std.mem.take(mut s.current) else {return}
+        let turn=value.clone()
+        LiveTranscriptAppend(mut turn,f,separate)
+        LiveTranscriptEmit(mut s,mut turn,mut updates)
+        s.current=.Some(move turn)
+        return
+    }
+    if speaker==.Some(.User) && LiveTranscriptUserContinued(s) {s.buffered=.None}
+    let .Some(current)=s.current else {return}
+    let separation=f.startMs.to_f64()-current.endMs.to_f64()
+    if speaker==.Some(.Assistant) {
+        LiveTranscriptBuffer(mut s,f)
+        LiveTranscriptPromote(mut s,mut updates)
+        return
+    }
+    if separation<s.options.minTurnSeparationMs {
+        let possible=LiveTranscriptAcknowledgment(s,f,true,true)
+        LiveTranscriptBuffer(mut s,f,.Some(possible))
+        return
+    }
+    if s.buffered is .Some(_) && LiveTranscriptAcknowledgment(s,f,true,false) {
+        LiveTranscriptBuffer(mut s,f,.Some(true));return
+    }
+    if s.buffered is .None && LiveTranscriptAcknowledgment(s,f,false,false) {
+        LiveTranscriptBuffer(mut s,f,.Some(false));return
+    }
+    if LiveTranscriptDropBuffered(s,.None,.Some(f.startMs)) {s.buffered=.None}
+    LiveTranscriptFinishCurrent(mut s,.SpeakerChange,mut updates)
+    let old=std.mem.take(mut s.buffered)
+    let turn=if old is .Some(value) {
+        let merged=value.clone()
+        LiveTranscriptAppend(mut merged,f)
+        merged
+    } else {LiveTranscriptCreateTurn(mut s,f)}
+    LiveTranscriptEmit(mut s,mut turn,mut updates)
+    s.current=.Some(move turn)
+}
+priv fn LiveTranscriptCommit(mut s:LiveTranscriptState,fragments:Vec<LiveReceivedFragment>,now:f64,mut updates:Vec<LiveTranscriptUpdate>) {
+    if fragments.is_empty(){return}
+    let first=fragments[0].fragment.startMs
+    if s.lastStart is .Some(last) && first<last {
+        let time=LiveTranscriptSourceNow(s,now)
+        LiveTranscriptCloseGrouping(mut s,time,.TimestampReset,mut updates)
+        s.anchor=.None
+    }
+    s.lastStart=.Some(first)
+    let source:u64=if s.anchor is .Some(a){a.source}else{0}
+    let local:f64=0.0
+    for received in fragments {
+        if received.fragment.endMs>source {source=received.fragment.endMs}
+        if received.receivedAt>local {local=received.receivedAt}
+    }
+    s.anchor=.Some(LiveTranscriptAnchor{source:source,local:local})
+    let speaker=LiveTranscriptCurrentSpeaker(s)
+    let preferred=if speaker is .Some(v){v}else{LiveTranscriptSpeaker.User}
+    let firstIndex:u64=0
+    let hasPreferred=false
+    let hasUser=false
+    for i in 0..fragments.len() {
+        let part=fragments[i].fragment.speaker
+        if part==preferred && !hasPreferred {firstIndex=i;hasPreferred=true}
+        if part==.User {hasUser=true}
+    }
+    let firstTime=fragments[firstIndex].fragment.startMs.to_f64()
+    // At most two turns exist. Each applicable deadline closes/promotes one,
+    // so no user-supplied fractional interval can create an unbounded loop.
+    for _ in 0..3 {
+        let .Some(deadline)=LiveTranscriptDeadline(s) else {break}
+        if deadline>=firstTime {break}
+        LiveTranscriptAdvanceGrouping(mut s,deadline,false,mut updates)
+    }
+    if LiveTranscriptCurrentSpeaker(s) is .Some(current) {
+        let same=false
+        for part in fragments {if part.fragment.speaker==current {same=true}}
+        if !same {LiveTranscriptAdvanceGrouping(mut s,firstTime,hasUser,mut updates)}
+    }
+    for pass in 0..2 {
+        for received in fragments {
+            if (received.fragment.speaker==preferred)==(pass==0) {
+                LiveTranscriptIngest(mut s,received.fragment,mut updates)
+            }
+        }
+    }
+}
+priv fn LiveTranscriptFlush(mut s:LiveTranscriptState,now:f64,mut updates:Vec<LiveTranscriptUpdate>) {
+    let pending=std.mem.take(mut s.pending)
+    LiveTranscriptCommit(mut s,pending,now,mut updates)
+}
+/// Delay until the next caller-scheduled tick; unrelated/duplicate events never move it.
+pub fn LiveTranscriptState.Delay(s:LiveTranscriptState,now:f64)->Option<u64> fails {LiveTranscriptFailure} {
+    LiveTranscriptCheckClock(s,now)?
+    if s.closed {return .None}
+    let delay=if !s.pending.is_empty(){s.pending[0].receivedAt+50.0-now}
+              else if LiveTranscriptDeadline(s) is .Some(deadline){deadline-LiveTranscriptSourceNow(s,now)}
+              else{return .None}
+    .Some(if delay<=0.0{0}else if delay>=2147483647.0{2147483647}else{std.f64.ceil(delay).to_u64()})
+}
+/// Tick is explicit; normally call when Delay() returns zero. No wall clock, task or I/O.
+pub fn LiveTranscriptState.Tick(mut s:LiveTranscriptState,now:f64)->Vec<LiveTranscriptUpdate> fails {LiveTranscriptFailure} {
+    LiveTranscriptCheckClock(s,now)?
+    let updates:Vec<LiveTranscriptUpdate>=[]
+    if s.closed{return updates}
+    s.lastNow=now
+    s.revision=std.u64.saturating_add(s.revision,1)
+    LiveTranscriptFlush(mut s,now,mut updates)
+    let time=LiveTranscriptSourceNow(s,now)
+    LiveTranscriptAdvanceGrouping(mut s,time,false,mut updates)
+    updates
+}
+priv fn LiveTranscriptFinish(mut s:LiveTranscriptState,now:f64,reason:LiveTranscriptCloseReason)->Vec<LiveTranscriptUpdate> fails {LiveTranscriptFailure} {
+    LiveTranscriptCheckClock(s,now)?
+    let updates:Vec<LiveTranscriptUpdate>=[]
+    if s.closed {return updates}
+    s.lastNow=now
+    s.closed=true
+    s.revision=std.u64.saturating_add(s.revision,1)
+    LiveTranscriptFlush(mut s,now,mut updates)
+    let time=LiveTranscriptSourceNow(s,now)
+    LiveTranscriptCloseGrouping(mut s,time,reason,mut updates)
+    s.seenIds.clear()
+    updates
+}
+pub fn LiveTranscriptState.Close(mut s:LiveTranscriptState,now:f64)->Vec<LiveTranscriptUpdate> fails {LiveTranscriptFailure} {
+    LiveTranscriptFinish(mut s,now,.Manual)?
+}
+pub fn LiveTranscriptState.SessionClosed(mut s:LiveTranscriptState,now:f64)->Vec<LiveTranscriptUpdate> fails {LiveTranscriptFailure} {
+    if s.closed {fail .Closed}
+    LiveTranscriptFinish(mut s,now,.SessionClosed)?
+}
+/// Validate before touching deduplication, clock or grouping state.
+pub fn LiveTranscriptState.Push(mut s:LiveTranscriptState,id:str,f:LiveTranscriptFragment,now:f64)->Vec<LiveTranscriptUpdate> fails {LiveTranscriptFailure} {
+    if s.closed {fail .Closed}
+    LiveTranscriptCheckClock(s,now)?
+    if id.is_empty() || f.startMs>9007199254740991 || f.endMs>9007199254740991 || f.endMs<f.startMs {fail .InvalidDelta}
+    let updates:Vec<LiveTranscriptUpdate>=[]
+    if s.seenIds.contains_str(id){return updates}
+    let remaining=s.options.maxRetainedBytes-s.observedBytes
+    if s.observedEvents>=s.options.maxEvents || id.len()>remaining ||
+        f.text.len()>remaining-id.len() {fail .LimitExceeded}
+    s.observedEvents+=1
+    s.observedBytes+=id.len()+f.text.len()
+    let _=s.seenIds.insert_str_view(id)
+    if f.text.is_empty(){return updates}
+    s.lastNow=now
+    s.revision=std.u64.saturating_add(s.revision,1)
+    let received=LiveReceivedFragment{fragment:f.clone(),receivedAt:now}
+    if !s.pending.is_empty() && s.pending[0].fragment.startMs==f.startMs && s.pending[0].fragment.endMs==f.endMs {
+        let mixed=false
+        for part in s.pending {if part.fragment.speaker!=f.speaker {mixed=true}}
+        s.pending.push(move received)
+        if mixed{LiveTranscriptFlush(mut s,now,mut updates)}
+    } else {
+        LiveTranscriptFlush(mut s,now,mut updates)
+        if LiveTranscriptCurrentSpeaker(s)==.Some(f.speaker) {
+            LiveTranscriptCommit(mut s,[move received],now,mut updates)
+        } else{s.pending.push(move received)}
+    }
+    updates
+}
+priv fn LiveTranscriptRawString(event:std.json.Value,key:str)->str fails {LiveTranscriptFailure} {
+    let value=event.get_view(key) ?? fail LiveTranscriptFailure.InvalidDelta
+    value.as_str() ?? fail LiveTranscriptFailure.InvalidDelta
+}
+priv fn LiveTranscriptRawTimestamp(event:std.json.Value,key:str)->u64 fails {LiveTranscriptFailure} {
+    let value=event.get_view(key) ?? fail LiveTranscriptFailure.InvalidDelta
+    let .Number{value:number}=value else{fail .InvalidDelta}
+    let token=number.text
+    if !token.contains(".") && !token.contains("e") && !token.contains("E") {
+        if token=="-0" {return 0}
+        let x=std.num.parse_u64(token) ?? fail LiveTranscriptFailure.InvalidDelta
+        if x>9007199254740991 {fail .InvalidDelta}
+        return x
+    }
+    let x=std.num.parse_f64(token) ?? fail LiveTranscriptFailure.InvalidDelta
+    if !std.f64.is_finite(x) || x<0.0 || x>9007199254740991.0 || std.f64.floor(x)!=x {fail .InvalidDelta}
+    x.to_u64()
+}
+/// Consume only public Live transcript deltas or session.closed. Ignore other event types.
+pub fn LiveTranscriptState.PushEvent(mut s:LiveTranscriptState,event:std.json.Value,now:f64)->Vec<LiveTranscriptUpdate> fails {LiveTranscriptFailure} {
+    if s.closed{fail .Closed}
+    LiveTranscriptCheckClock(s,now)?
+    let kind=LiveTranscriptRawString(event,"type")?
+    if kind=="session.closed"{return s.SessionClosed(now)?}
+    let speaker=if kind=="session.input_transcript.delta"{LiveTranscriptSpeaker.User}
+                else if kind=="session.output_transcript.delta"{LiveTranscriptSpeaker.Assistant}
+                else{return []}
+    let id=LiveTranscriptRawString(event,"event_id")?
+    let text=LiveTranscriptRawString(event,"delta")?
+    let start=LiveTranscriptRawTimestamp(event,"start_ms")?
+    let end=LiveTranscriptRawTimestamp(event,"end_ms")?
+    s.Push(id,LiveTranscriptFragment{speaker:speaker,text:move text,startMs:start,endMs:end},now)?
+}

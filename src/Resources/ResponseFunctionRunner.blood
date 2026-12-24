@@ -1,0 +1,567 @@
+namespace openai
+
+@derive(Copy)
+pub struct ResponseFunctionRunLimits {
+    pub maxSteps:u64=20
+    pub maxItems:u64=1024
+    pub maxBytes:u64=4194304
+    pub maxArgumentBytes:u64=65536
+    pub maxOutputBytes:u64=65536
+}
+
+pub struct ResponseFunctionRegistration {
+    pub name:str
+    pub parameters:std.json.Value
+    pub description:Option<str>=.None
+}
+
+pub struct ResponseFunctionInvocation {
+    pub callId:str
+    pub name:str
+    pub arguments:std.json.Value
+}
+
+@derive(Copy,std.Eq)
+pub enum ResponseFunctionRunIssue {
+    InvalidAdmission,InvalidCheckpoint,InvalidResponse,DuplicateCall,ExcludedFunction,
+    ArgumentRejected,Limit,Cancelled,RequestFailed,RecordFailed,HandlerFailed,Sealed
+}
+
+@derive(Copy,std.Eq)
+pub enum ResponseFunctionRunProgress { Boundary,Final }
+
+@derive(std.Json)
+pub struct ResponseFunctionCheckpoint {
+    pub version:u64=1
+    @std.Json(rename:"run_id")
+    pub runId:str
+    pub revision:u64=0
+    pub phase:str="boundary"
+    @std.Json(rename:"max_steps")
+    pub maxSteps:u64
+    @std.Json(rename:"consumed_requests")
+    pub consumedRequests:u64=0
+    pub tools:Vec<std.json.Value>
+    @std.Json(rename:"output_override_names")
+    pub outputOverrideNames:Vec<str>=[]
+    pub history:Vec<std.json.Value>
+    @std.Json(rename:"attempted_call_ids")
+    pub attemptedCallIds:Vec<str>=[]
+    @std.Json(rename:"returned_call_ids")
+    pub returnedCallIds:Vec<str>=[]
+    @std.Json(rename:"pending_items")
+    pub pendingItems:Vec<std.json.Value>=[]
+    @std.Json(rename:"returned_outputs")
+    pub returnedOutputs:Vec<std.json.Value>=[]
+    @std.Json(rename:"final_response")
+    pub finalResponse:Option<std.json.Value>=.None
+}
+
+pub linear struct ResponseFunctionRun {
+    priv request:std.json.Value
+    priv limits:ResponseFunctionRunLimits
+    priv checkpoint:ResponseFunctionCheckpoint
+    priv selection:Vec<str>
+    priv stopped:bool=false
+}
+
+priv fn RunnerCheckLimits(limits:ResponseFunctionRunLimits) fails {ResponseFunctionRunIssue} {
+    if limits.maxSteps==0 || limits.maxSteps>10000 || limits.maxItems==0 || limits.maxItems>16384 ||
+        limits.maxBytes==0 || limits.maxBytes>4194304 || limits.maxArgumentBytes==0 ||
+        limits.maxArgumentBytes>limits.maxBytes || limits.maxOutputBytes==0 || limits.maxOutputBytes>limits.maxBytes {fail .Limit}
+}
+
+priv fn RunnerCheckTree(value:std.json.Value,depth:u64,mut nodes:u64) fails {ResponseFunctionRunIssue} {
+    if depth>64 || nodes==0 {fail .Limit}
+    nodes-=1
+    if value is .Object {keys,values} {
+        if keys.len()!=values.len() || keys.len()>nodes {fail .InvalidAdmission}
+        let seen:Set<str>=Set.new()
+        for i in 0..keys.len() {
+            if !seen.insert_str_view(keys[i]) {fail .InvalidAdmission}
+            RunnerCheckTree(values[i],depth+1,mut nodes)?
+        }
+    } else if value is .List {items} {
+        if items.len()>nodes {fail .Limit}
+        for i in 0..items.len() {RunnerCheckTree(items[i],depth+1,mut nodes)?}
+    }
+}
+
+priv fn RunnerBound(value:std.json.Value,limit:u64) fails {ResponseFunctionRunIssue} {
+    let nodes:u64=100000
+    RunnerCheckTree(value,0,mut nodes)?
+    if std.json.encode(value).len()>limit {fail .Limit}
+}
+
+priv fn RunnerDecode(text:str,limit:u64) -> std.json.Value fails {ResponseFunctionRunIssue} {
+    if text.len()>limit {fail .Limit}
+    let parsed=try {ParseChatPartialJson(text,ChatPartialJsonLimits {maxBytes:limit,maxDepth:64,maxNodes:100000})?}
+        catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+    if !parsed.complete {fail .InvalidAdmission}
+    let value=try {std.json.decode<std.json.Value>(text)?} catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+    RunnerBound(value,limit)?
+    value
+}
+
+priv fn RunnerText(value:std.json.Value,key:str) -> str fails {ResponseFunctionRunIssue} {
+    let field=SnapshotGet(value,key) ?? fail ResponseFunctionRunIssue.InvalidAdmission
+    field.as_str() ?? fail ResponseFunctionRunIssue.InvalidAdmission
+}
+
+priv fn RunnerOptionalText(value:std.json.Value,key:str) -> Option<str> fails {ResponseFunctionRunIssue} {
+    if SnapshotGet(value,key) is .Some(field) && !(field is .Null) {
+        return .Some(field.as_str() ?? fail ResponseFunctionRunIssue.InvalidAdmission)
+    }
+    .None
+}
+
+priv fn RunnerId(value:str) fails {ResponseFunctionRunIssue} {
+    if value.trim().is_empty() || value.len()>256 {fail .InvalidAdmission}
+}
+
+priv fn RunnerArray(value:std.json.Value) -> Vec<std.json.Value> fails {ResponseFunctionRunIssue} {
+    try {SnapshotArray(value)?} catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+}
+
+priv fn RunnerEncode<T:std.Json>(value:T) -> std.json.Value fails {ResponseFunctionRunIssue} {
+    try {EncodeTypedResponseValue(value)?} catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+}
+
+priv fn RunnerSet(value:std.json.Value,key:str,next:std.json.Value) -> std.json.Value fails {ResponseFunctionRunIssue} {
+    try {SnapshotSet(value,key,next)?} catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+}
+
+priv fn RunnerOptionalBool(value:std.json.Value,key:str) -> Option<bool> fails {ResponseFunctionRunIssue} {
+    if SnapshotGet(value,key) is .Some(field) && !(field is .Null) {
+        return .Some(field.as_bool() ?? fail ResponseFunctionRunIssue.InvalidAdmission)
+    }
+    .None
+}
+
+priv fn RunnerOwned(key:str) -> bool {
+    key=="stream" || key=="store" || key=="background" || key=="conversation" ||
+    key=="previous_response_id" || key=="tools" || key=="input" || key=="include" || key=="tool_choice"
+}
+
+@derive(std.Json)
+priv struct RunnerToolWire {
+    @std.Json(rename:"type")
+    pub wireType:str="function"
+    pub name:str
+    pub parameters:std.json.Value
+    pub strict:bool=true
+    @std.Json(rename:"allowed_callers")
+    pub allowedCallers:Vec<str>=["direct"]
+    @std.Json(omit_empty)
+    pub description:Option<str>=.None
+}
+
+priv fn RunnerToolRegistry(registrations:Vec<ResponseFunctionRegistration>,limits:ResponseFunctionRunLimits) -> Vec<std.json.Value> fails {ResponseFunctionRunIssue} {
+    if registrations.len()>256 {fail .Limit}
+    let tools:Vec<std.json.Value>=[]
+    let names:Set<str>=Set.new()
+    for registration in registrations {
+        try {ValidateResponseFormatName(registration.name)?} catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+        if !names.insert_str_view(registration.name) {fail .InvalidAdmission}
+        RunnerBound(registration.parameters,limits.maxArgumentBytes)?
+        if RunnerText(registration.parameters,"type")?!="object" {fail .InvalidAdmission}
+        let schema=try {NormalizeStrictJsonSchema(registration.parameters,ResponseSchemaLimits {maxBytes:limits.maxArgumentBytes})?}
+            catch {_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+        tools.push(RunnerEncode(RunnerToolWire {name:registration.name.clone(),parameters:schema,description:registration.description.clone()})?)
+    }
+    RunnerBound(RunnerEncode(tools)?,limits.maxBytes)?
+    tools
+}
+
+priv fn RunnerNames(tools:Vec<std.json.Value>) -> Vec<str> fails {ResponseFunctionRunIssue} {
+    let result:Vec<str>=[]
+    for tool in tools {result.push(RunnerText(tool,"name")?)}
+    result
+}
+
+priv fn RunnerContains(values:Vec<str>,value:str) -> bool {
+    for item in values {if item==value {return true}}
+    false
+}
+
+priv fn RunnerSelected(request:std.json.Value,tools:Vec<std.json.Value>) -> Vec<str> fails {ResponseFunctionRunIssue} {
+    let names=RunnerNames(tools)?
+    let choice=SnapshotGet(request,"tool_choice") ?? .Null
+    if choice is .Null || choice.as_str()==.Some("auto") {return names}
+    if choice.as_str()==.Some("none") {return []}
+    if !(choice is .Object {..}) || RunnerText(choice,"type")?!="allowed_tools" || RunnerText(choice,"mode")?!="auto" {fail .InvalidAdmission}
+    let selected:Vec<str>=[]
+    for item in RunnerArray(SnapshotGet(choice,"tools") ?? fail ResponseFunctionRunIssue.InvalidAdmission)? {
+        if RunnerText(item,"type")?!="function" {fail .InvalidAdmission}
+        let name=RunnerText(item,"name")?
+        if !RunnerContains(names,name) || RunnerContains(selected,name) {fail .InvalidAdmission}
+        selected.push(name)
+    }
+    selected
+}
+
+@derive(std.Json)
+priv struct RunnerUserMessage {
+    pub role:str="user"
+    pub content:str
+}
+
+priv fn RunnerHistoryInput(request:std.json.Value) -> Vec<std.json.Value> fails {ResponseFunctionRunIssue} {
+    let input=SnapshotGet(request,"input") ?? fail ResponseFunctionRunIssue.InvalidAdmission
+    if input.as_str() is .Some(text) {return [RunnerEncode(RunnerUserMessage {content:text})?]}
+    RunnerArray(input)?
+}
+
+priv fn RunnerFields(value:std.json.Value,allowed:Vec<str>) fails {ResponseFunctionRunIssue} {
+    let .Object {keys,..}=value else {fail .InvalidAdmission}
+    for i in 0..keys.len() {if !RunnerContains(allowed,keys[i]) {fail .InvalidAdmission}}
+}
+
+priv fn RunnerMessage(item:std.json.Value,output:bool) fails {ResponseFunctionRunIssue} {
+    RunnerFields(item,["type","role","content","id","status","phase"])?
+    let role=RunnerText(item,"role")?
+    if output && role!="assistant" {fail .InvalidResponse}
+    if role!="user" && role!="developer" && role!="system" && role!="assistant" {fail .InvalidAdmission}
+    if output {
+        if RunnerOptionalText(item,"status")?!=.Some("completed") {fail .InvalidResponse}
+        let _=RunnerText(item,"id")?
+        if RunnerOptionalText(item,"phase")? is .Some(phase) && phase!="commentary" && phase!="final_answer" {fail .InvalidResponse}
+    }
+    let content=SnapshotGet(item,"content") ?? fail ResponseFunctionRunIssue.InvalidAdmission
+    if !output && content.as_str().is_some() {return}
+    for part in RunnerArray(content)? {
+        let kind=RunnerText(part,"type")?
+        if kind=="refusal" && role=="assistant" {
+            RunnerFields(part,["type","refusal"])?
+            let _=RunnerText(part,"refusal")?
+        }
+        else if kind=="output_text" && role=="assistant" {
+            RunnerFields(part,["type","text","annotations","logprobs"])?
+            let _=RunnerText(part,"text")?
+            let annotations=RunnerArray(SnapshotGet(part,"annotations") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+            if !annotations.is_empty() {fail .InvalidResponse}
+            if SnapshotGet(part,"logprobs") is .Some(logs) && !(logs is .Null) {
+                if !RunnerArray(logs)?.is_empty() {fail .InvalidResponse}
+            }
+        }
+        else if !output && kind=="input_text" {
+            RunnerFields(part,["type","text"])?
+            let _=RunnerText(part,"text")?
+        }
+        else {fail .InvalidAdmission}
+    }
+}
+
+priv fn RunnerObservation(history:Vec<std.json.Value>) -> bool {
+    for item in history {
+        if (SnapshotGet(item,"type") ?? .Str {value:"message"}).as_str()==.Some("message") &&
+          (SnapshotGet(item,"role") ?? .Null).as_str()==.Some("user") {
+            let content=SnapshotGet(item,"content") ?? .Null
+            if content.as_str() is .Some(text) {if !text.trim().is_empty() {return true}}
+            else if content is .List {items} {
+                for i in 0..items.len() {
+                    let part=items.get(i)
+                    if (SnapshotGet(part,"type") ?? .Null).as_str()==.Some("input_text") {
+                        if (SnapshotGet(part,"text") ?? .Null).as_str() is .Some(text) {
+                            if !text.trim().is_empty() {return true}
+                        }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn RunnerInvocation(item:std.json.Value,names:Vec<str>,limits:ResponseFunctionRunLimits) -> ResponseFunctionInvocation fails {ResponseFunctionRunIssue} {
+    RunnerFields(item,["type","id","call_id","name","arguments","status","namespace","caller","async"])?
+    let callId=RunnerText(item,"call_id")?
+    let name=RunnerText(item,"name")?
+    // Empty opaque call IDs are native strings and still reserve one identity.
+    if callId.len()>256 {fail .Limit}
+    if !RunnerContains(names,name) {fail .ExcludedFunction}
+    if RunnerOptionalText(item,"status")? is .Some(status) && status!="completed" {fail .InvalidResponse}
+    if SnapshotGet(item,"namespace") is .Some(space) {
+        if space.as_str()!=.Some(name.clone()) {fail .ExcludedFunction}
+    }
+    if SnapshotGet(item,"async") is .Some(flag) && flag.as_bool().is_none() {fail .InvalidResponse}
+    if SnapshotGet(item,"caller") is .Some(caller) && !(caller is .Null) {
+        RunnerFields(caller,["type"])?
+        if RunnerText(caller,"type")?!="direct" {fail .ExcludedFunction}
+    }
+    let args=RunnerDecode(RunnerText(item,"arguments")?,limits.maxArgumentBytes)?
+    if !(args is .Object {..}) {fail .ArgumentRejected}
+    ResponseFunctionInvocation {callId,name,arguments:args}
+}
+
+priv fn RunnerNativeItemId(item:std.json.Value,mut ids:Set<str>) fails {ResponseFunctionRunIssue} {
+    if RunnerOptionalText(item,"id")? is .Some(id) && !id.is_empty() {
+        if id.len()>256 {fail .Limit}
+        if !ids.insert_str_view(id) {fail .DuplicateCall}
+    }
+}
+
+priv fn RunnerHistoryCalls(history:Vec<std.json.Value>,tools:Vec<std.json.Value>,limits:ResponseFunctionRunLimits) -> Vec<str> fails {ResponseFunctionRunIssue} {
+    if history.len()>limits.maxItems {fail .Limit}
+    RunnerBound(RunnerEncode(history)?,limits.maxBytes)?
+    let names=RunnerNames(tools)?
+    let ids:Set<str>=Set.new()
+    let calls:Vec<str>=[]
+    let returned:Vec<str>=[]
+    for item in history {
+        if !(item is .Object {..}) {fail .InvalidAdmission}
+        RunnerNativeItemId(item,mut ids)?
+        let kind=RunnerOptionalText(item,"type")? ?? "message"
+        if kind=="message" {RunnerMessage(item,false)?}
+        else if kind=="function_call" {
+            if SnapshotGet(item,"id") is .Some(.Null) {fail .InvalidCheckpoint}
+            let call=RunnerInvocation(item,names,limits)?
+            if RunnerContains(calls,call.callId) {fail .DuplicateCall}
+            calls.push(call.callId)
+        } else if kind=="function_call_output" {
+            RunnerFields(item,["type","id","call_id","name","output","status","namespace","caller"])?
+            let id=RunnerText(item,"call_id")?
+            if !RunnerContains(calls,id) || RunnerContains(returned,id) {fail .InvalidCheckpoint}
+            for field in ["id","name","namespace"] {let _=RunnerOptionalText(item,field)?}
+            if RunnerOptionalText(item,"status")? is .Some(status) && status!="completed" && status!="in_progress" && status!="incomplete" {fail .InvalidCheckpoint}
+            if SnapshotGet(item,"caller") is .Some(caller) && !(caller is .Null) && RunnerText(caller,"type")?!="direct" {fail .InvalidCheckpoint}
+            let output=RunnerText(item,"output")?
+            if output.len()>limits.maxOutputBytes {fail .Limit}
+            returned.push(id)
+        } else {fail .InvalidAdmission}
+    }
+    if returned.len()!=calls.len() {fail .InvalidCheckpoint}
+    calls
+}
+
+priv fn RunnerBoundary(checkpoint:ResponseFunctionCheckpoint,limits:ResponseFunctionRunLimits) fails {ResponseFunctionRunIssue} {
+    if checkpoint.version!=1 || checkpoint.phase!="boundary" || checkpoint.revision>=9007199254740991 ||
+        checkpoint.maxSteps!=limits.maxSteps || checkpoint.consumedRequests>checkpoint.maxSteps ||
+        !checkpoint.outputOverrideNames.is_empty() || !checkpoint.pendingItems.is_empty() ||
+        !checkpoint.returnedOutputs.is_empty() || checkpoint.finalResponse.is_some() ||
+        checkpoint.attemptedCallIds!=checkpoint.returnedCallIds {fail .InvalidCheckpoint}
+    let calls=RunnerHistoryCalls(checkpoint.history,checkpoint.tools,limits)?
+    let seen:Set<str>=Set.new()
+    for id in checkpoint.attemptedCallIds {
+        if !RunnerContains(calls,id) || !seen.insert_str_view(id) {fail .InvalidCheckpoint}
+    }
+    RunnerBound(RunnerEncode(checkpoint)?,limits.maxBytes)?
+}
+
+priv fn RunnerAdmit(requestBody:str,registrations:Vec<ResponseFunctionRegistration>,runId:str,limits:ResponseFunctionRunLimits) -> (std.json.Value,ResponseFunctionCheckpoint,Vec<str>) fails {ResponseFunctionRunIssue} {
+    RunnerCheckLimits(limits)?
+    RunnerId(runId)?
+    let request=RunnerDecode(requestBody,limits.maxBytes)?
+    if !(request is .Object {..}) {fail .InvalidAdmission}
+    if RunnerOptionalBool(request,"stream")?==.Some(true) || RunnerOptionalBool(request,"background")?==.Some(true) {fail .InvalidAdmission}
+    for key in ["conversation","previous_response_id"] {
+        if SnapshotGet(request,key) is .Some(value) && !(value is .Null) {fail .InvalidAdmission}
+    }
+    let _=RunnerOptionalBool(request,"store")?
+    if SnapshotGet(request,"tools") is .Some(value) && !(value is .Null) {
+        if !RunnerArray(value)?.is_empty() {fail .InvalidAdmission}
+    }
+    if SnapshotGet(request,"extra_body") is .Some(extra) {
+        if extra is .Object {keys,..} {
+            for i in 0..keys.len() {if RunnerOwned(keys[i]) {fail .InvalidAdmission}}
+        }
+        fail .InvalidAdmission
+    }
+    for key in ["extra_headers","extra_query","timeout","max_retries"] {
+        if SnapshotGet(request,key).is_some() {fail .InvalidAdmission}
+    }
+    let .Object {keys,..}=request else {fail .InvalidAdmission}
+    let allowed:Vec<str>=["model","input","instructions","temperature","top_p","max_output_tokens","max_tool_calls",
+        "metadata","parallel_tool_calls","store","stream","background","conversation","previous_response_id",
+        "tool_choice","tools","include","reasoning","text","service_tier","truncation","user","safety_identifier",
+        "prompt_cache_key","prompt_cache_retention"]
+    for i in 0..keys.len() {if !RunnerContains(allowed,keys[i]) {fail .InvalidAdmission}}
+    let tools=RunnerToolRegistry(registrations,limits)?
+    let selection=RunnerSelected(request,tools)?
+    let history=RunnerHistoryInput(request)?
+    if history.is_empty() {fail .InvalidAdmission}
+    if (SnapshotGet(request,"input") ?? .Null).as_str() is .Some(text) && text.trim().is_empty() {fail .InvalidAdmission}
+    let checkpoint=ResponseFunctionCheckpoint {runId:runId.clone(),maxSteps:limits.maxSteps,tools,history}
+    RunnerBoundary(checkpoint,limits)?
+    (request,checkpoint,selection)
+}
+
+pub fn NewResponseFunctionRun(requestBody:str,registrations:Vec<ResponseFunctionRegistration>,runId:str,limits:ResponseFunctionRunLimits=ResponseFunctionRunLimits{}) -> ResponseFunctionRun fails {ResponseFunctionRunIssue} {
+    let (request,checkpoint,selection)=RunnerAdmit(requestBody,registrations,runId,limits)?
+    ResponseFunctionRun {request,limits,checkpoint,selection}
+}
+
+pub fn DecodeResponseFunctionCheckpoint(raw:str,maxBytes:u64=4194304) -> ResponseFunctionCheckpoint fails {ResponseFunctionRunIssue} {
+    if maxBytes==0 || maxBytes>4194304 {fail .Limit}
+    let value=RunnerDecode(raw,maxBytes)?
+    let cp=try {std.json.decode<ResponseFunctionCheckpoint>(raw)?} catch {_=>fail ResponseFunctionRunIssue.InvalidCheckpoint}
+    if !ResponseTypedWireExact(value,cp) {fail .InvalidCheckpoint}
+    cp
+}
+
+pub fn ResumeResponseFunctionRun(requestBody:str,registrations:Vec<ResponseFunctionRegistration>,runId:str,saved:ResponseFunctionCheckpoint,limits:ResponseFunctionRunLimits=ResponseFunctionRunLimits{}) -> ResponseFunctionRun fails {ResponseFunctionRunIssue} {
+    let (request,fresh,selection)=RunnerAdmit(requestBody,registrations,runId,limits)?
+    if !RunnerObservation(fresh.history) {fail .InvalidCheckpoint}
+    if saved.runId!=runId || saved.revision==0 || !ResponseTypedWireEqual(RunnerEncode(saved.tools)?,RunnerEncode(fresh.tools)?) {fail .InvalidCheckpoint}
+    RunnerBoundary(saved,limits)?
+    let checkpoint=saved.clone()
+    for item in fresh.history {checkpoint.history.push(item.clone())}
+    RunnerBoundary(checkpoint,limits)?
+    ResponseFunctionRun {request,limits,checkpoint,selection}
+}
+
+pub fn ResponseFunctionRun.Checkpoint(run:ResponseFunctionRun) -> ResponseFunctionCheckpoint {run.checkpoint.clone()}
+
+pub fn ResponseFunctionRun.Close(move run:ResponseFunctionRun) -> ResponseFunctionCheckpoint {
+    let ResponseFunctionRun {request:_,limits:_,checkpoint,selection:_,stopped:_}=move run
+    checkpoint
+}
+
+priv fn RunnerSave(mut run:ResponseFunctionRun,save:|ResponseFunctionCheckpoint|->bool) fails {ResponseFunctionRunIssue} {
+    if run.checkpoint.revision>=9007199254740990 {fail .Limit}
+    run.checkpoint.revision+=1
+    RunnerBound(RunnerEncode(run.checkpoint)?,run.limits.maxBytes)?
+    if !save(run.checkpoint.clone()) {fail .RecordFailed}
+}
+
+@derive(std.Json)
+priv struct RunnerFunctionOutputWire {
+    @std.Json(rename:"type")
+    pub wireType:str="function_call_output"
+    @std.Json(rename:"call_id")
+    pub callId:str
+    pub output:str
+}
+
+priv fn RunnerReplayItem(value:std.json.Value) -> std.json.Value fails {ResponseFunctionRunIssue} {
+    let .Object {keys,values}=value else {fail .InvalidResponse}
+    let kind=RunnerText(value,"type")?
+    let out=std.json.object()
+    for i in 0..keys.len() {
+        let key=keys[i]
+        if key=="created_by" || (kind=="function_call" && (key=="parsed_arguments" || (key=="id" && values[i] is .Null))) {continue}
+        if kind=="message" && key=="content" {
+            let content:Vec<std.json.Value>=[]
+            for item in RunnerArray(values[i])? {
+                if RunnerText(item,"type")?=="output_text" {
+                    let .Object {keys:partKeys,values:parts}=item else {fail .InvalidResponse}
+                    let part=std.json.object()
+                    for j in 0..partKeys.len() {if partKeys[j]!="parsed" {part.push(partKeys[j],parts[j])}}
+                    content.push(std.json.ObjectBuilder.finish(move part))
+                } else {content.push(item.clone())}
+            }
+            out.push(key,RunnerEncode(content)?)
+        } else {out.push(key,values[i])}
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+priv fn RunnerBatch(run:ResponseFunctionRun,response:std.json.Value,validate:|ResponseFunctionInvocation|->bool) -> (Vec<std.json.Value>,Vec<ResponseFunctionInvocation>) fails {ResponseFunctionRunIssue} {
+    RunnerBound(response,run.limits.maxBytes)?
+    if RunnerText(response,"object")?!="response" || RunnerText(response,"status")?!="completed" {fail .InvalidResponse}
+    RunnerId(RunnerText(response,"id")?)?
+    let items:Vec<std.json.Value>=[]
+    for item in RunnerArray(SnapshotGet(response,"output") ?? fail ResponseFunctionRunIssue.InvalidResponse)? {items.push(RunnerReplayItem(item)?)}
+    if run.checkpoint.history.len()+items.len()>run.limits.maxItems {fail .Limit}
+    let calls=RunnerHistoryCalls(run.checkpoint.history,run.checkpoint.tools,run.limits)?
+    let ids:Set<str>=Set.new()
+    for item in run.checkpoint.history {RunnerNativeItemId(item,mut ids)?}
+    let invocations:Vec<ResponseFunctionInvocation>=[]
+    let hasFinal=false
+    for item in items {
+        RunnerNativeItemId(item,mut ids)?
+        let kind=RunnerText(item,"type")?
+        if kind=="message" {
+            RunnerMessage(item,true)?
+            if RunnerOptionalText(item,"phase")?!=.Some("commentary") {hasFinal=true}
+        }
+        else if kind=="function_call" {
+            let call=RunnerInvocation(item,run.selection,run.limits)?
+            if RunnerContains(calls,call.callId) {fail .DuplicateCall}
+            calls.push(call.callId.clone())
+            if !validate(call) {fail .ArgumentRejected}
+            invocations.push(call)
+        } else {fail .InvalidResponse}
+    }
+    if invocations.is_empty() && !hasFinal {fail .InvalidResponse}
+    if !invocations.is_empty() && run.checkpoint.consumedRequests>=run.checkpoint.maxSteps {fail .Limit}
+    if run.checkpoint.history.len()+items.len()+invocations.len()>run.limits.maxItems {fail .Limit}
+    (items,invocations)
+}
+
+priv fn RunnerAdvance(mut run:ResponseFunctionRun,config:SdkConfig,validate:|ResponseFunctionInvocation|->bool,
+    execute:|ResponseFunctionInvocation|->Option<str>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool) -> ResponseFunctionRunProgress
+    needs {http.Client} fails {ResponseFunctionRunIssue} {
+    if run.stopped || run.checkpoint.phase!="boundary" {fail .Sealed}
+    // A fixed caller default key cannot safely identify multiple distinct turns.
+    for header in config.defaultHeaders {
+        if std.text.ascii_lower_str(header.name)=="idempotency-key" {fail .InvalidAdmission}
+    }
+    for query in config.defaultQuery {
+        if query.name=="beta" || RunnerOwned(query.name) {fail .InvalidAdmission}
+    }
+    if stopped() {fail .Cancelled}
+    RunnerBoundary(run.checkpoint,run.limits)?
+    if run.checkpoint.consumedRequests>=run.checkpoint.maxSteps {fail .Limit}
+    let body=RunnerSet(run.request,"input",RunnerEncode(run.checkpoint.history)?)?
+    body=RunnerSet(body,"tools",RunnerEncode(run.checkpoint.tools)?)?
+    body=RunnerSet(body,"stream",.Bool {value:false})?
+    RunnerBound(body,run.limits.maxBytes)?
+    // Reserve this request durably before its uncertain transport outcome.
+    run.checkpoint.phase="pending"
+    run.checkpoint.consumedRequests+=1
+    RunnerSave(mut run,save)?
+    if stopped() {fail .Cancelled}
+    let plan=PreparedRequest<std.json.Value> {method:.Post,path:"/responses",body:.Json {data:std.json.encode(body)},maxResponseBytes:.Some(run.limits.maxBytes)}
+    let raw=try {plan.SendRaw(config)?} catch {_=>fail ResponseFunctionRunIssue.RequestFailed}
+    if stopped() {fail .Cancelled}
+    let text=try {raw.text()?} catch {_=>fail ResponseFunctionRunIssue.InvalidResponse}
+    let response=RunnerDecode(text,run.limits.maxBytes)?
+    let (items,calls)=RunnerBatch(run,response,validate)?
+    if stopped() {fail .Cancelled}
+    if calls.is_empty() {
+        let safeFinal=RunnerSet(response,"tools",RunnerEncode(run.checkpoint.tools)?)?
+        run.checkpoint.finalResponse=.Some(safeFinal)
+        run.checkpoint.phase="final"
+        RunnerSave(mut run,save)?
+        return .Final
+    }
+    run.checkpoint.pendingItems=items.clone()
+    RunnerSave(mut run,save)?
+    for call in calls {
+        if stopped() {fail .Cancelled}
+        run.checkpoint.attemptedCallIds.push(call.callId.clone())
+        RunnerSave(mut run,save)?
+        if stopped() {fail .Cancelled}
+        let output=execute(call) ?? fail ResponseFunctionRunIssue.HandlerFailed
+        if output.len()>run.limits.maxOutputBytes {fail .Limit}
+        let item=RunnerEncode(RunnerFunctionOutputWire {callId:call.callId.clone(),output})?
+        run.checkpoint.returnedOutputs.push(item)
+        run.checkpoint.returnedCallIds.push(call.callId.clone())
+        RunnerSave(mut run,save)?
+    }
+    for item in items {run.checkpoint.history.push(item.clone())}
+    for item in run.checkpoint.returnedOutputs {run.checkpoint.history.push(item.clone())}
+    run.checkpoint.pendingItems=[]
+    run.checkpoint.returnedOutputs=[]
+    run.checkpoint.phase="boundary"
+    RunnerBoundary(run.checkpoint,run.limits)?
+    RunnerSave(mut run,save)?
+    .Boundary
+}
+
+// All callbacks are explicit. Validation must be pure; the handler is never
+// called until every item in the native completed response passed preflight.
+pub fn ResponseFunctionRun.Advance(mut run:ResponseFunctionRun,config:SdkConfig,validate:|ResponseFunctionInvocation|->bool,
+    execute:|ResponseFunctionInvocation|->Option<str>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool) -> ResponseFunctionRunProgress
+    needs {http.Client} fails {ResponseFunctionRunIssue} {
+    try {RunnerAdvance(mut run,config,validate,execute,save,stopped)?} catch {issue=>{run.stopped=true;fail issue}}
+}
+
+pub fn ResponseFunctionRun.Run(mut run:ResponseFunctionRun,config:SdkConfig,validate:|ResponseFunctionInvocation|->bool,
+    execute:|ResponseFunctionInvocation|->Option<str>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool) -> ResponseFunctionCheckpoint
+    needs {http.Client} fails {ResponseFunctionRunIssue} {
+    loop {
+        if run.Advance(config,validate,execute,save,stopped)? is .Final {return run.Checkpoint()}
+    }
+}

@@ -1,0 +1,46 @@
+namespace openai
+
+// An explicit sink is useful when a caller wants the summary but no callback.
+pub layer SilentSdkCallObserver:SdkCallObserver {
+    fn onRetry(_event:RetryEvent)->RetryObservationDecision {.Continue}
+    fn onFinished(_event:CallFinishedEvent) {}
+}
+
+pub struct SummarizedResponse<T> {
+    pub result:Result<T,ObservedFailure>
+    pub summary:CallFinishedEvent
+}
+
+priv fn CompleteSummarized<T>(move result:Result<T,ObservedFailure>,state:RetryObservationState)->SummarizedResponse<T> needs {std.sys.Clock,SdkCallObserver} {
+    let outcome:CallOutcome=match result {.Ok {..}=>.Success,.Err(error)=>if error is .Cancelled{.Cancelled}else{.Error}}
+    let summary=ObservationSummary(state,outcome)
+    SdkCallObserver.onFinished(summary)
+    SummarizedResponse<T> {result:move result,summary:move summary}
+}
+
+pub fn SdkClient.SendRawObservedSummary<T>(client:SdkClient,op:PreparedRequest<T>,observation:SdkObservationOptions,options:SdkCallOptions=SdkCallOptions {})->SummarizedResponse<http.ClientResponse> needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCallObserver} {
+    let state=NewObservation(observation)
+    let result=try ObserveBuffered(client,op,options,observation,mut state)
+    CompleteSummarized(move result,state)
+}
+
+pub fn SdkClient.SendRawWithSummary<T>(client:SdkClient,op:PreparedRequest<T>,observation:SdkObservationOptions,options:SdkCallOptions=SdkCallOptions {})->SummarizedResponse<http.ClientResponse> needs {http.Client,std.sys.Clock,std.tasks.Tasks} {
+    provide {SilentSdkCallObserver} {client.SendRawObservedSummary(op,observation,options)}
+}
+
+pub fn SdkClient.OpenObservedSummary<T>(client:SdkClient,op:PreparedRequest<T>,observation:SdkObservationOptions,options:SdkCallOptions=SdkCallOptions {})->(http.OpenedResponse,CallFinishedEvent) needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCallObserver} fails {ObservedFailure} {
+    let state=NewObservation(observation)
+    let result=try ObserveOpened(client,op,observation,options,mut state)
+    match move result {
+        .Ok(opened)=>{
+            let summary=ObservationSummary(state,.Success)
+            SdkCallObserver.onFinished(summary)
+            (move opened,move summary)
+        },
+        .Err(error)=>{FinishObservation(state,if error is .Cancelled {.Cancelled}else{.Error});fail move error},
+    }
+}
+
+pub fn SdkClient.OpenWithSummary<T>(client:SdkClient,op:PreparedRequest<T>,observation:SdkObservationOptions,options:SdkCallOptions=SdkCallOptions {})->(http.OpenedResponse,CallFinishedEvent) needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {ObservedFailure} {
+    provide {SilentSdkCallObserver} {client.OpenObservedSummary(op,observation,options)?}
+}

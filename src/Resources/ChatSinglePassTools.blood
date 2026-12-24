@@ -1,0 +1,29 @@
+namespace openai
+
+/// Materialize a caller-owned, single-pass native tool source once. This
+/// deliberately does not execute tool functions; it only collects schema
+/// declarations to be reused by request encoding and parse policy.
+pub fn CollectTypedChatTools(next:||->Option<CommonTypedChatCompletionToolUnionParam> fails E,maxTools:u64=4096) -> Vec<CommonTypedChatCompletionToolUnionParam> fails {SdkError,E} {
+    if maxTools==0 || maxTools>4096 {fail .InvalidRequest}
+    let tools:Vec<CommonTypedChatCompletionToolUnionParam>=[]
+    loop {
+        let .Some(tool)=next()? else {break}
+        if tools.len()>=maxTools {fail SdkError.InvalidRequest}
+        tools.push(move tool)
+    }
+    tools
+}
+
+pub fn PrepareParsedTypedChatCompletionFromTools<T>(params:CommonTypedCompletionCreateParamsNonStreaming,next:||->Option<CommonTypedChatCompletionToolUnionParam> fails E,format:Option<ChatStrictResponseSchema>=.None,maxTools:u64=4096) -> TypedChatParsePlan<T> fails {SdkError,TypedChatParseError,E} {
+    if params.tools.is_some(){fail .InvalidRequest}
+    let request=params.clone()
+    request.tools=.Some(CollectTypedChatTools(next,maxTools)?)
+    PrepareParsedTypedChatCompletion<T>(request,format)?
+}
+
+pub fn PrepareParsedTypedChatStreamFromTools<T>(params:CommonTypedCompletionCreateParamsStreaming,next:||->Option<CommonTypedChatCompletionToolUnionParam> fails E,format:Option<ChatStrictResponseSchema>=.None,maxTools:u64=4096) -> TypedChatParsedStreamPlan<T> fails {SdkError,TypedChatParseError,E} {
+    if params.tools.is_some(){fail .InvalidRequest}
+    let request=params.clone()
+    request.tools=.Some(CollectTypedChatTools(next,maxTools)?)
+    PrepareParsedTypedChatStream<T>(request,format)?
+}

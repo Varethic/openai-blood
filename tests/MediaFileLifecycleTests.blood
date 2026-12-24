@@ -1,0 +1,186 @@
+namespace openai
+
+priv fn MediaFileTupleProbe(mode:u64,payload:Vec<u8>)->bool needs {std.sys.Fs} fails {SdkError,std.sys.IoError} {
+    let name=if mode<2 {"README.md"} else {"custom-name.md"}
+    let options=MediaInputOptions {filename:if mode<2 {.Default} else {.Named {value:"custom-name.md"}},
+        contentType:if mode<3 {.Infer} else {.Explicit {value:"text/markdown"}},
+        headers:if mode==4 {[QueryParam {name:"X-Test",value:"1"}]} else {[]}}
+    let file=MediaFileFromPath("/README.md",options)?
+    if file.filename!=name || file.data!=payload || file.contentType!="text/markdown" {return false}
+    if mode==4 {
+        if file.headers.len()!=1 || file.headers[0].name!="X-Test" || file.headers[0].value!="1" {return false}
+    } else if !file.headers.is_empty() {return false}
+    // Both named mappings and ordered pairs are explicit file parts in this SDK.
+    let parts:Vec<MediaPart>=if mode==1 {[.File {name:"file",file:file.clone()}]} else {
+        let result=ExtractMediaAttachments(.Object {fields:[MediaAttachmentField {name:"file",value:.File {file:file.clone()}}]},[[.Key("file")]])?
+        if std.json.encode(MediaAttachmentResidualJson(result.residual)?)!="{}" {return false}
+        result.files
+    }
+    if parts.len()!=1 {return false}
+    let .File {name:partName,file:part}=parts[0] else {return false}
+    if partName!="file" || part.filename!=name || part.data!=payload || part.contentType!=file.contentType || part.headers.len()!=file.headers.len() {return false}
+    if mode==4 && (part.headers[0].name!="X-Test" || part.headers[0].value!="1") {return false}
+    let encoded=EncodeMediaMultipart(parts)?
+    let found=std.bytes.find(encoded.data.view_of(),0,encoded.data.len(),payload.view_of())
+    found<encoded.data.len()
+}
+test "MediaPinnedPathTupleMetadataAndOrderedPairConversionsRunDirectlyAndInNativeTasks" {
+    let payload:Vec<u8>=[35,32,82,69,65,68,77,69,10,0,255]
+    provide {std.sys.MemFs,std.tasks.Tasks=std.tasks.PoolTasks} {
+        std.sys.Fs.write("/README.md",payload)?
+        for mode in 0..5u64 {
+            assert MediaFileTupleProbe(mode,payload)?
+            let result=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let got:Option<bool>=try MediaFileTupleProbe(mode,payload);got==.Some(true)})
+            assert result==[true]
+        }
+        assert std.sys.Fs.read("/README.md")?==payload
+    }
+}
+priv fn ConfiguredUploadTaskProbe(client:SdkClient,kind:str,payload:Vec<u8>)->bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock,std.sys.Fs} fails {ReaderUploadError,SdkError,std.sys.IoError} {
+    let declared=if kind=="path-overrides" {123u64} else {payload.len()}
+    let name=if kind=="path" {"source.bin"} else if kind=="path-overrides" {"override.bin"} else {"example.bin"}
+    let options=ConfiguredUploadOptions()
+    let result=if kind.starts_with("path") {
+        std.sys.Fs.write("/source.bin",payload)?
+        UploadPathWithClient(client,"/source.bin","application/octet-stream","assistants",|_|true,
+            ClientPathUploadOptions {filename:if kind=="path-overrides" {.Some(name.clone())} else {.None},declaredBytes:if kind=="path-overrides" {.Some(declared)} else {.None},upload:options})?
+    } else {
+        let bytes=payload.clone()
+        UploadBytesWithClient(client,move bytes,"application/octet-stream","assistants",.Some(name.clone()),.Some(declared),|_|true,options)?
+    }
+    let .Completed {report}=result else {return false}
+    if report.completed.id!="upload-synthetic" || report.completed.status!="completed" || report.progress.confirmedBytes!=payload.len() || report.declaredBytes!=declared || report.metadataMatchesSource!=(payload.len()==8 && declared==8) {return false}
+    if !InspectConfiguredUploadWire(name,declared,payload)? {return false}
+    let needle=std.bytes.of_str("Content-Disposition: form-data; name=")
+    for req in http.ClientStubCtrl.requests() {
+        if req.url.contains("/parts?") {
+            let .Bytes {data}=req.body else {return false}
+            let start=std.bytes.find(data.view_of(),0,data.len(),needle.view_of())
+            if start>=data.len() || std.bytes.find(data.view_of(),start+needle.len(),data.len(),needle.view_of())<data.len() {return false}
+        }
+    }
+    true
+}
+test "ConfiguredUploadNativeTaskAllFourPinnedMemoryAndPathMetadataCases" {
+    let client=ClientUploadFixtureClient()?
+    for kind in ["bytes","path","path-overrides","empty"] {
+        let payload:Vec<u8>=if kind=="empty" {[]} else {[97,98,0,99,100,255,103,104]}
+        let source=kind.clone()
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),ConfiguredUploadFixture(8,false),std.sys.Clock.Live,std.sys.MemFs,std.tasks.Tasks=std.tasks.PoolTasks} {
+            let result=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let got:Option<bool>=try ConfiguredUploadTaskProbe(client,source,payload);got==.Some(true)})
+            assert result==[true] && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+priv fn ConfiguredUploadMissingTask(client:SdkClient,missing:str)->bool needs {http.Client,std.sys.Clock} {
+    let file=std.bytes.of_str("synthetic")
+    let result=try UploadBytesWithClient(client,move file,"application/octet-stream","assistants",
+        if missing=="filename" {.None} else {.Some("example.bin")},if missing=="bytes" {.None} else {.Some(9)},|_|true)
+    result is .Err(.InvalidInput)
+}
+test "ConfiguredUploadNativeTaskRejectsBothMissingMemoryMetadataBeforeDispatch" {
+    let client=ClientUploadFixtureClient()?
+    for name in ["filename","bytes"] {
+        let missing=name.clone()
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+            let result=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {ConfiguredUploadMissingTask(client,missing)})
+            assert result==[true] && http.ClientStubCtrl.request_count()==0
+        }
+    }
+}
+@derive(Copy)
+priv struct UploadDescriptorTrace {
+    pub opens:u64=0
+    pub closes:u64=0
+    pub parts:u64=0
+    pub completions:u64=0
+    pub violated:bool=false
+}
+priv layer TraceUploadFs(move trace:std.sync.Shared<std.sync.Mutex<UploadDescriptorTrace>>):std.sys.Fs needs {std.sys.Fs} {
+    fn open(path:str,how:std.sys.OpenHow)->std.os.Fd fails {std.sys.IoError} {
+        let fd=std.sys.Fs.open(path,how)?
+        trace.with_mutex(|mut s:UploadDescriptorTrace| {s.opens+=1})
+        move fd
+    }
+    fn close(move fd:std.os.Fd) fails {std.sys.IoError} {
+        std.sys.Fs.close(move fd)?
+        trace.with_mutex(|mut s:UploadDescriptorTrace| {s.closes+=1;if s.closes>s.opens {s.violated=true}})
+    }
+    ..
+}
+priv layer TraceUploadDispatch(move trace:std.sync.Shared<std.sync.Mutex<UploadDescriptorTrace>>):http.Client needs {http.Client} {
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        trace.with_mutex(|mut s:UploadDescriptorTrace| {
+            if req.url.contains("/parts?") {s.parts+=1;if s.opens!=1 || s.closes!=0 {s.violated=true}}
+            if req.url.contains("/complete?") {s.completions+=1;if s.opens!=1 || s.closes!=1 {s.violated=true}}
+        })
+        http.Client.open(req)?
+    }
+    ..
+}
+priv fn UploadDescriptorTimingProbe(client:SdkClient,failPart:bool)->bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock,std.sys.Fs} {
+    let succeeded=try {
+        let got=UploadPathWithClient(client,"/example.bin","application/octet-stream","assistants",|_|true,
+            ClientPathUploadOptions {upload:ClientUploadOptions {transfer:ReaderUploadOptions {partSize:16,readSize:8}}})?
+        !failPart && got is .Completed {report} && report.completed.status=="completed" && report.progress.confirmedBytes==9
+    } catch {
+        ReaderUploadError.Interrupted {phase:.Part,issue:.Api {error:.Status {error}},..}=>failPart && error.statusCode==500 && error.kind==.InternalServer && error.message==.Some("synthetic part failure"),
+        unexpected=>{let _=unexpected;false},
+    }
+    if !succeeded {return false}
+    let requests=http.ClientStubCtrl.requests()
+    if requests.len()!=(if failPart {2u64} else {3u64}) || !requests[0].url.contains("/uploads?") || !requests[1].url.contains("/parts?") {return false}
+    if !failPart {
+        if !requests[2].url.contains("/complete?") {return false}
+        let .Json {data}=requests[2].body else {return false}
+        let completion:Option<UploadCompleteRequest>=try DecodeMediaJson<UploadCompleteRequest>(data)
+        let .Some(value)=completion else {return false}
+        if value.partIds!=["part-1"] || value.md5.is_some() {return false}
+    }
+    http.ClientStubCtrl.open_body_count()==0
+}
+test "ConfiguredUploadOwnedPathDescriptorOpenDuringPartClosedBeforeCompletionOrFailureDirectAndNativeTask" {
+    let client=ClientUploadFixtureClient()?
+    for task in [false,true] {
+        for failPart in [false,true] {
+            let trace=std.sync.Shared.new_mutex<UploadDescriptorTrace>(UploadDescriptorTrace {})
+            defer std.sync.Shared.release_mutex<UploadDescriptorTrace>(move trace)
+            provide {std.sys.MemFs,std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks,http.Client.Stub(http.ClientStubConfig.empty()),ConfiguredUploadFixture(9,failPart)} {
+                std.sys.Fs.write("/example.bin",std.bytes.of_str("synthetic"))?
+                provide {TraceUploadFs(trace.share()),TraceUploadDispatch(trace.share())} {
+                    if task {
+                        let result=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {UploadDescriptorTimingProbe(client,failPart)})
+                        assert result==[true]
+                    } else {assert UploadDescriptorTimingProbe(client,failPart)}
+                }
+                let seen=trace.with_mutex(|mut state:UploadDescriptorTrace|->UploadDescriptorTrace {state})
+                assert seen.opens==1 && seen.closes==1 && seen.parts==1 && seen.completions==(if failPart {0u64} else {1u64}) && !seen.violated
+                assert std.sys.Fs.read("/example.bin")?==std.bytes.of_str("synthetic")
+            }
+        }
+    }
+}
+priv fn VideoSharedDtoProbe(config:SdkConfig,request:VideoCreateOptions,reference:Option<VideoInputReference>)->bool needs {http.Client,std.sys.Clock} fails {SdkError,MediaPollError} {
+    let created=CreateVideo(config,request,reference)?
+    let polled=CreateVideoAndPoll(config,request,reference)?
+    created.id=="video_synthetic" && polled.id==created.id && polled.status=="completed"
+}
+test "PinnedVideoCreateAndPollPublicFunctionsShareEveryCreateDtoFieldDirectAndNativeTask" {
+    let config=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+    let request=VideoCreateOptions {prompt:"Synthetic video",model:.Some("sora-2"),seconds:.Some("4"),size:.Some("720x1280")}
+    let reference:Option<VideoInputReference>=.Some(.File {file:MediaFile {filename:"reference.png",contentType:"image/png",data:std.bytes.of_str("synthetic-reference")}})
+    let body=PollManagedVideoBody("video_synthetic","completed")
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,body)).with_route(http.StubRoute.text(.Get,.Any,200,body))),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert VideoSharedDtoProbe(config,request,reference)?
+        let outcome=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let got:Option<bool>=try VideoSharedDtoProbe(config,request,reference);got==.Some(true)})
+        assert outcome==[true] && http.ClientStubCtrl.open_body_count()==0
+        let count:u64=0
+        for req in http.ClientStubCtrl.requests() {
+            if req.method!=.Post {continue}
+            count+=1
+            let .Bytes {data}=req.body else {assert false;return}
+            for value in ["name=\"prompt\"\r\n\r\nSynthetic video","name=\"model\"\r\n\r\nsora-2","name=\"seconds\"\r\n\r\n4","name=\"size\"\r\n\r\n720x1280","synthetic-reference"] {assert MediaContainsBytes(data.view_of(),value)}
+        }
+        assert count==4
+    }
+}

@@ -1,0 +1,184 @@
+namespace openai
+
+priv struct NativeResponseParamsWire {
+    pub body:std.json.Value
+    pub options:ResponsePreparedOptions
+}
+
+priv fn NativeRequestField(value:std.json.Value,key:str) -> Option<std.json.Value> {
+    if value.get_view(key) is .Some(field) {return .Some(field.to_owned())}
+    .None
+}
+priv fn NativeRequestDecode<T:std.Json>(value:std.json.Value) -> T fails {SdkError} {
+    std.json.decode<T>(std.json.encode(value)) ?? fail SdkError.InvalidRequest
+}
+priv fn NativeRequestOptional<T:std.Json>(body:std.json.Value,key:str) -> Option<T> fails {SdkError} {
+    if NativeRequestField(body,key) is .Some(value) && !(value is .Null) {return .Some(NativeRequestDecode<T>(value)?)}
+    .None
+}
+// The pinned beta parameter object carries a header alias, not a JSON body key.
+priv fn NativeResponseParams<T:std.Json>(params:T,beta:bool) -> NativeResponseParamsWire fails {SdkError} {
+    let value=EncodeTypedResponseValue(params)?
+    let .Object {keys,values}=value else {fail .InvalidRequest}
+    let body=std.json.object()
+    let betas:Vec<str>=[]
+    for i in 0..keys.len() {
+        if keys[i]=="openai-beta" {
+            if !beta {fail .InvalidRequest}
+            betas=NativeRequestDecode<Vec<str>>(values[i])?
+        } else {body.push(keys[i],values[i])}
+    }
+    let options=ResponsePreparedOptions {dialect:if beta {.Beta} else {.Stable},betas}
+    let _=ResponsePreparedHeaders(options)?
+    NativeResponseParamsWire {body:std.json.ObjectBuilder.finish(move body),options}
+}
+priv fn NativeResponsePlan<T>(operation:ResponsePreparedOperation,options:ResponsePreparedOptions) -> PreparedRequest<T> fails {SdkError} {
+    PrepareResponseOperation(SdkConfig {apiKey:""},operation,options)?.Prepared<T>()
+}
+priv fn NativeConversationPlan<T>(operation:ConversationPreparedOperation) -> PreparedRequest<T> fails {SdkError} {
+    PrepareConversationOperation(SdkConfig {apiKey:""},operation)?.Prepared<T>()
+}
+priv fn NativeValidateCreate(body:std.json.Value,streaming:bool) fails {SdkError} {
+    ValidateResponseStreamFlag(std.json.encode(body),streaming)?
+    if NativeRequestOptional<str>(body,"model")? is .Some(model) && model.trim().is_empty() {fail .InvalidRequest}
+    if NativeRequestOptional<i64>(body,"max_output_tokens")? is .Some(tokens) && tokens<=0 {fail .InvalidRequest}
+    if NativeRequestOptional<f64>(body,"temperature")? is .Some(value) && !(value>=0.0 && value<=2.0) {fail .InvalidRequest}
+    if NativeRequestOptional<f64>(body,"top_p")? is .Some(value) && !(value>=0.0 && value<=1.0) {fail .InvalidRequest}
+}
+// Pinned typed query integers forward to the server without importing the
+// lightweight SDK's stricter paging convenience limits. Path safety stays fixed.
+priv fn NativeResponseRetrievePlan<T>(responseId:str,wire:NativeResponseParamsWire,streaming:bool) -> PreparedRequest<T> fails {SdkError} {
+    let query=ResponsesQuery(NativeRequestOptional<Vec<str>>(wire.body,"include")? ?? [],wire.options.dialect is .Beta)
+    if NativeRequestOptional<bool>(wire.body,"include_obfuscation")? is .Some(value) {query.push(QueryParam {name:"include_obfuscation",value:if value {"true"} else {"false"}})}
+    if NativeRequestOptional<i64>(wire.body,"starting_after")? is .Some(value) {query.push(QueryParam {name:"starting_after",value:"$value"})}
+    if NativeRequestOptional<bool>(wire.body,"stream")? is .Some(value) {
+        if value!=streaming {fail .InvalidRequest}
+        query.push(QueryParam {name:"stream",value:if value {"true"} else {"false"}})
+    } else if streaming {fail .InvalidRequest}
+    let headers=ResponsePreparedHeaders(wire.options)?
+    if streaming {headers.push(QueryParam {name:"Accept",value:"text/event-stream"})}
+    PreparedRequest<T> {method:.Get,path:ResponsesPath(responseId)?,query,headers}
+}
+priv fn NativeResponseListPlan<T>(id:str,wire:NativeResponseParamsWire,conversation:bool) -> PreparedRequest<T> fails {SdkError} {
+    let path=if conversation {let base=ConversationsPath(id)?;"$base/items"} else {let base=ResponsesPath(id)?;"$base/input_items"}
+    let query=ResponsesQuery(NativeRequestOptional<Vec<str>>(wire.body,"include")? ?? [],wire.options.dialect is .Beta)
+    if NativeRequestOptional<str>(wire.body,"after")? is .Some(value) {query.push(QueryParam {name:"after",value:value.clone()})}
+    if NativeRequestOptional<i64>(wire.body,"limit")? is .Some(value) {query.push(QueryParam {name:"limit",value:"$value"})}
+    if NativeRequestOptional<str>(wire.body,"order")? is .Some(value) {query.push(QueryParam {name:"order",value:value.clone()})}
+    PreparedRequest<T> {method:.Get,path,query,headers:ResponsePreparedHeaders(wire.options)?}
+}
+
+pub fn PrepareNativeResponseCreate(params:ResponseTypedResponseCreateParamsNonStreaming) -> PreparedRequest<ResponseTypedResponse> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    NativeValidateCreate(wire.body,false)?
+    NativeResponsePlan<ResponseTypedResponse>(.Create {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeResponseRetrieve(responseId:str,params:ResponseTypedResponseRetrieveParamsNonStreaming) -> PreparedRequest<ResponseTypedResponse> fails {SdkError} {
+    NativeResponseRetrievePlan<ResponseTypedResponse>(responseId,NativeResponseParams(params,false)?,false)?
+}
+
+pub fn PrepareNativeResponseCreateStream(params:ResponseTypedResponseCreateParamsStreaming) -> PreparedRequest<ResponseTypedResponseStreamEvent> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    NativeValidateCreate(wire.body,true)?
+    NativeResponsePlan<ResponseTypedResponseStreamEvent>(.CreateStream {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeResponseRetrieveStream(responseId:str,params:ResponseTypedResponseRetrieveParamsStreaming) -> PreparedRequest<ResponseTypedResponseStreamEvent> fails {SdkError} {
+    NativeResponseRetrievePlan<ResponseTypedResponseStreamEvent>(responseId,NativeResponseParams(params,false)?,true)?
+}
+
+pub fn PrepareNativeResponseCompact(params:ResponseTypedResponseCompactParams) -> PreparedRequest<ResponseTypedCompactedResponse> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    if NativeRequestOptional<str>(wire.body,"model")? is .Some(model) && model.trim().is_empty() {fail .InvalidRequest}
+    NativeResponsePlan<ResponseTypedCompactedResponse>(.Compact {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeResponseCountTokens(params:ResponseTypedInputTokenCountParams) -> PreparedRequest<ResponseTypedInputTokenCountResponse> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    NativeResponsePlan<ResponseTypedInputTokenCountResponse>(.CountInputTokens {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeResponseListItems(responseId:str,params:ResponseTypedInputItemListParams) -> PreparedRequest<NativeResponseCursorPage<ResponseTypedResponseItem>> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    NativeResponseListPlan<NativeResponseCursorPage<ResponseTypedResponseItem>>(responseId,wire,false)?
+}
+
+pub fn PrepareNativeResponseCancel(responseId:str) -> PreparedRequest<ResponseTypedResponse> fails {SdkError} {
+    NativeResponsePlan<ResponseTypedResponse>(.Cancel {responseId:responseId.clone()},ResponsePreparedOptions{})?
+}
+
+pub fn PrepareNativeBetaResponseCreate(params:ResponseTypedBetaResponseCreateParamsNonStreaming) -> PreparedRequest<ResponseTypedBetaResponse> fails {SdkError} {
+    let wire=NativeResponseParams(params,true)?
+    NativeValidateCreate(wire.body,false)?
+    NativeResponsePlan<ResponseTypedBetaResponse>(.Create {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeBetaResponseRetrieve(responseId:str,params:ResponseTypedBetaResponseRetrieveParamsNonStreaming) -> PreparedRequest<ResponseTypedBetaResponse> fails {SdkError} {
+    NativeResponseRetrievePlan<ResponseTypedBetaResponse>(responseId,NativeResponseParams(params,true)?,false)?
+}
+
+pub fn PrepareNativeBetaResponseCreateStream(params:ResponseTypedBetaResponseCreateParamsStreaming) -> PreparedRequest<ResponseTypedBetaResponseStreamEvent> fails {SdkError} {
+    let wire=NativeResponseParams(params,true)?
+    NativeValidateCreate(wire.body,true)?
+    NativeResponsePlan<ResponseTypedBetaResponseStreamEvent>(.CreateStream {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeBetaResponseRetrieveStream(responseId:str,params:ResponseTypedBetaResponseRetrieveParamsStreaming) -> PreparedRequest<ResponseTypedBetaResponseStreamEvent> fails {SdkError} {
+    NativeResponseRetrievePlan<ResponseTypedBetaResponseStreamEvent>(responseId,NativeResponseParams(params,true)?,true)?
+}
+
+pub fn PrepareNativeBetaResponseCompact(params:ResponseTypedBetaResponseCompactParams) -> PreparedRequest<ResponseTypedBetaCompactedResponse> fails {SdkError} {
+    let wire=NativeResponseParams(params,true)?
+    if NativeRequestOptional<str>(wire.body,"model")? is .Some(model) && model.trim().is_empty() {fail .InvalidRequest}
+    NativeResponsePlan<ResponseTypedBetaCompactedResponse>(.Compact {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeBetaResponseCountTokens(params:ResponseTypedBetaInputTokenCountParams) -> PreparedRequest<ResponseTypedInputTokenCountResponseA2C802A1> fails {SdkError} {
+    let wire=NativeResponseParams(params,true)?
+    NativeResponsePlan<ResponseTypedInputTokenCountResponseA2C802A1>(.CountInputTokens {body:std.json.encode(wire.body)},wire.options)?
+}
+pub fn PrepareNativeBetaResponseListItems(responseId:str,params:ResponseTypedBetaInputItemListParams) -> PreparedRequest<NativeResponseCursorPage<ResponseTypedBetaResponseItem>> fails {SdkError} {
+    let wire=NativeResponseParams(params,true)?
+    NativeResponseListPlan<NativeResponseCursorPage<ResponseTypedBetaResponseItem>>(responseId,wire,false)?
+}
+
+pub fn PrepareNativeBetaResponseCancel(responseId:str,betas:Vec<str>=[]) -> PreparedRequest<ResponseTypedBetaResponse> fails {SdkError} {
+    NativeResponsePlan<ResponseTypedBetaResponse>(.Cancel {responseId:responseId.clone()},ResponsePreparedOptions {dialect:.Beta,betas:betas.clone()})?
+}
+
+// An empty delete response must use the raw prepared execution path.
+pub fn PrepareNativeResponseDelete(responseId:str,options:ResponsePreparedOptions=ResponsePreparedOptions{}) -> PreparedRequest<std.json.Value> fails {SdkError} {
+    NativeResponsePlan<std.json.Value>(.Delete {responseId:responseId.clone()},options)?
+}
+pub fn PrepareNativeConversationCreate(params:ResponseTypedConversationCreateParams) -> PreparedRequest<ResponseTypedConversation> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    if NativeRequestOptional<Vec<std.json.Value>>(wire.body,"items")? is .Some(items) {ValidateConversationItems(items)?}
+    if NativeRequestField(wire.body,"metadata") is .Some(metadata) {ValidateConversationMetadata(metadata)?}
+    NativeConversationPlan<ResponseTypedConversation>(.Create {body:std.json.encode(wire.body)})?
+}
+pub fn PrepareNativeConversationRetrieve(conversationId:str) -> PreparedRequest<ResponseTypedConversation> fails {SdkError} {
+    NativeConversationPlan<ResponseTypedConversation>(.Retrieve {conversationId:conversationId.clone()})?
+}
+pub fn PrepareNativeConversationUpdate(conversationId:str,params:ResponseTypedConversationUpdateParams) -> PreparedRequest<ResponseTypedConversation> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    ValidateConversationMetadata(NativeRequestField(wire.body,"metadata") ?? fail SdkError.InvalidRequest)?
+    NativeConversationPlan<ResponseTypedConversation>(.Update {conversationId:conversationId.clone(),body:std.json.encode(wire.body)})?
+}
+pub fn PrepareNativeConversationDelete(conversationId:str) -> PreparedRequest<ResponseTypedConversationDeletedResource> fails {SdkError} {
+    NativeConversationPlan<ResponseTypedConversationDeletedResource>(.Delete {conversationId:conversationId.clone()})?
+}
+pub fn PrepareNativeConversationCreateItems(conversationId:str,params:ResponseTypedItemCreateParams) -> PreparedRequest<ResponseTypedConversationItemList> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    let items=NativeRequestOptional<Vec<std.json.Value>>(wire.body,"items")? ?? fail SdkError.InvalidRequest
+    if items.is_empty() {fail .InvalidRequest}
+    ValidateConversationItems(items)?
+    let include=NativeRequestOptional<Vec<str>>(wire.body,"include")? ?? []
+    let body=std.json.encode(ConversationItemCreateParams {items})
+    NativeConversationPlan<ResponseTypedConversationItemList>(.CreateItems {conversationId:conversationId.clone(),body,include})?
+}
+pub fn PrepareNativeConversationRetrieveItem(itemId:str,params:ResponseTypedItemRetrieveParams) -> PreparedRequest<ResponseTypedConversationItem> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    let include=NativeRequestOptional<Vec<str>>(wire.body,"include")? ?? []
+    NativeConversationPlan<ResponseTypedConversationItem>(.RetrieveItem {conversationId:params.conversationId.clone(),itemId:itemId.clone(),include})?
+}
+pub fn PrepareNativeConversationListItems(conversationId:str,params:ResponseTypedItemListParams) -> PreparedRequest<NativeResponseCursorPage<ResponseTypedConversationItem>> fails {SdkError} {
+    let wire=NativeResponseParams(params,false)?
+    NativeResponseListPlan<NativeResponseCursorPage<ResponseTypedConversationItem>>(conversationId,wire,true)?
+}
+pub fn PrepareNativeConversationDeleteItem(conversationId:str,itemId:str) -> PreparedRequest<ResponseTypedConversation> fails {SdkError} {
+    NativeConversationPlan<ResponseTypedConversation>(.DeleteItem {conversationId:conversationId.clone(),itemId:itemId.clone()})?
+}

@@ -1,0 +1,860 @@
+namespace openai
+
+pub struct ResponseTypedResponseVideoFrameOptionsParam {
+    pub fps: f64
+    pub crop: DataOptionalField<ResponseTypedResponseVideoFrameOptionsParamCrop> = .Missing
+    pub size: DataOptionalField<ResponseTypedResponseVideoFrameOptionsParamSize> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseVideoFrameOptionsParamWire {
+    pub fps: f64
+    @std.Json(omit_empty)
+    pub crop: Option<Option<ResponseTypedResponseVideoFrameOptionsParamCrop>> = .None
+    @std.Json(omit_empty)
+    pub size: Option<Option<ResponseTypedResponseVideoFrameOptionsParamSize>> = .None
+}
+
+impl std.Json for ResponseTypedResponseVideoFrameOptionsParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseVideoFrameOptionsParamWire {
+            fps: x.fps,
+            crop: EncodeDataField(x.crop),
+            size: EncodeDataField(x.size),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseVideoFrameOptionsParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseVideoFrameOptionsParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedResponseVideoFrameOptionsParam {
+            fps: wire.fps,
+            crop: ReadDataField<ResponseTypedResponseVideoFrameOptionsParamCrop>(obj, "crop")?,
+            size: ReadDataField<ResponseTypedResponseVideoFrameOptionsParamSize>(obj, "size")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseVideoFrameOptionsParam", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseVideoFrameOptionsParamCrop {
+    pub height: i64
+    pub width: i64
+    pub x: i64
+    pub y: i64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseVideoFrameOptionsParamSize {
+    pub height: i64
+    pub width: i64
+}
+
+pub struct ResponseTypedResponseVideoMetadataCallOutputInputParam {
+    pub callId: str
+    pub output: ResponseTypedResponseVideoMetadataCallOutputInputParamOutput
+    pub wireType: ResponseTypedBetaResponseVideoMetadataCallOutputWireType
+    pub id: DataOptionalField<str> = .Missing
+    pub execution: Option<ResponseTypedBetaResponseReturnedVideoReferenceExecution> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseVideoMetadataCallOutputInputParamWire {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: ResponseTypedResponseVideoMetadataCallOutputInputParamOutput
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseVideoMetadataCallOutputWireType
+    @std.Json(omit_empty)
+    pub id: Option<Option<str>> = .None
+    @std.Json(omit_empty)
+    pub execution: Option<ResponseTypedBetaResponseReturnedVideoReferenceExecution> = .None
+}
+
+impl std.Json for ResponseTypedResponseVideoMetadataCallOutputInputParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseVideoMetadataCallOutputInputParamWire {
+            callId: x.callId.clone(),
+            output: x.output.clone(),
+            wireType: x.wireType,
+            id: EncodeDataField(x.id),
+            execution: x.execution,
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseVideoMetadataCallOutputInputParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseVideoMetadataCallOutputInputParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("execution") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "execution is optional but not nullable", found: .Null } }
+        ResponseTypedResponseVideoMetadataCallOutputInputParam {
+            callId: wire.callId,
+            output: wire.output,
+            wireType: wire.wireType,
+            id: ReadDataField<str>(obj, "id")?,
+            execution: wire.execution,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseVideoMetadataCallOutputInputParam", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseVideoMetadataCallOutputInputParamOutput {
+    ResponseVideoMetadataInputParam(ResponseTypedResponseVideoMetadataInputParam),
+    Str(str),
+}
+
+impl std.Json for ResponseTypedResponseVideoMetadataCallOutputInputParamOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseVideoMetadataInputParam(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseVideoMetadataCallOutputInputParamOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<ResponseTypedResponseVideoMetadataInputParam>(raw)) is .Ok(value) { return .ResponseVideoMetadataInputParam(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseVideoMetadataCallOutputInputParamOutput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseVideoMetadataCallOutputInputParamOutput", found: .Missing } }
+}
+
+@derive(Copy)
+pub struct ResponseTypedResponseVideoMetadataInputParam {
+    pub durationSeconds: f64
+    pub hasAudio: bool
+    pub height: i64
+    pub width: i64
+    pub sourceFps: DataOptionalField<f64> = .Missing
+}
+
+@derive(std.Json, Copy)
+priv struct ResponseTypedResponseVideoMetadataInputParamWire {
+    @std.Json(rename: "duration_seconds")
+    pub durationSeconds: f64
+    @std.Json(rename: "has_audio")
+    pub hasAudio: bool
+    pub height: i64
+    pub width: i64
+    @std.Json(rename: "source_fps", omit_empty)
+    pub sourceFps: Option<Option<f64>> = .None
+}
+
+impl std.Json for ResponseTypedResponseVideoMetadataInputParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseVideoMetadataInputParamWire {
+            durationSeconds: x.durationSeconds,
+            hasAudio: x.hasAudio,
+            height: x.height,
+            width: x.width,
+            sourceFps: EncodeDataField(x.sourceFps),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseVideoMetadataInputParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseVideoMetadataInputParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedResponseVideoMetadataInputParam {
+            durationSeconds: wire.durationSeconds,
+            hasAudio: wire.hasAudio,
+            height: wire.height,
+            width: wire.width,
+            sourceFps: ReadDataField<f64>(obj, "source_fps")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseVideoMetadataInputParam", found: .Missing } }
+}
+
+pub struct ResponseTypedResponseVideoReadCallOutputInputParam {
+    pub callId: str
+    pub execution: ResponseTypedBetaResponseReturnedVideoReferenceExecution
+    pub output: ResponseTypedResponseVideoReadCallOutputInputParamOutput
+    pub status: ResponseTypedBetaResponseVideoReadCallInputStatus
+    pub wireType: ResponseTypedBetaResponseVideoReadCallOutputWireType
+    pub id: DataOptionalField<str> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseVideoReadCallOutputInputParamWire {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub execution: ResponseTypedBetaResponseReturnedVideoReferenceExecution
+    pub output: ResponseTypedResponseVideoReadCallOutputInputParamOutput
+    pub status: ResponseTypedBetaResponseVideoReadCallInputStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseVideoReadCallOutputWireType
+    @std.Json(omit_empty)
+    pub id: Option<Option<str>> = .None
+}
+
+impl std.Json for ResponseTypedResponseVideoReadCallOutputInputParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseVideoReadCallOutputInputParamWire {
+            callId: x.callId.clone(),
+            execution: x.execution,
+            output: x.output.clone(),
+            status: x.status,
+            wireType: x.wireType,
+            id: EncodeDataField(x.id),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseVideoReadCallOutputInputParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseVideoReadCallOutputInputParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedResponseVideoReadCallOutputInputParam {
+            callId: wire.callId,
+            execution: wire.execution,
+            output: wire.output,
+            status: wire.status,
+            wireType: wire.wireType,
+            id: ReadDataField<str>(obj, "id")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseVideoReadCallOutputInputParam", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseVideoReadCallOutputInputParamOutput {
+    ResponseVideoMediaInputParam(ResponseTypedResponseVideoMediaInputParam),
+    Str(str),
+}
+
+impl std.Json for ResponseTypedResponseVideoReadCallOutputInputParamOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseVideoMediaInputParam(v) => v.to_json(mut out, mut at),
+            .Str(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseVideoReadCallOutputInputParamOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<ResponseTypedResponseVideoMediaInputParam>(raw)) is .Ok(value) { return .ResponseVideoMediaInputParam(move value) }
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseVideoReadCallOutputInputParamOutput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseVideoReadCallOutputInputParamOutput", found: .Missing } }
+}
+
+pub struct ResponseTypedResponseVideoMediaInputParam {
+    pub audio: Option<ResponseTypedResponseVideoMediaInputParamAudio> = .None
+    pub frames: Option<Vec<ResponseTypedResponseVideoMediaInputParamFrame>> = .None
+    pub promptCacheBreakpoint: DataOptionalField<ResponseTypedResponseClientVideoReferenceParamPromptCacheBreakpoint> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseVideoMediaInputParamWire {
+    @std.Json(omit_empty)
+    pub audio: Option<ResponseTypedResponseVideoMediaInputParamAudio> = .None
+    @std.Json(omit_empty)
+    pub frames: Option<Vec<ResponseTypedResponseVideoMediaInputParamFrame>> = .None
+    @std.Json(rename: "prompt_cache_breakpoint", omit_empty)
+    pub promptCacheBreakpoint: Option<Option<ResponseTypedResponseClientVideoReferenceParamPromptCacheBreakpoint>> = .None
+}
+
+impl std.Json for ResponseTypedResponseVideoMediaInputParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseVideoMediaInputParamWire {
+            audio: x.audio.clone(),
+            frames: x.frames.clone(),
+            promptCacheBreakpoint: EncodeDataField(x.promptCacheBreakpoint),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseVideoMediaInputParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseVideoMediaInputParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("audio") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "audio is optional but not nullable", found: .Null } }
+        if obj.get_view("frames") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "frames is optional but not nullable", found: .Null } }
+        ResponseTypedResponseVideoMediaInputParam {
+            audio: wire.audio,
+            frames: wire.frames,
+            promptCacheBreakpoint: ReadDataField<ResponseTypedResponseClientVideoReferenceParamPromptCacheBreakpoint>(obj, "prompt_cache_breakpoint")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseVideoMediaInputParam", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseVideoMediaInputParamAudio {
+    @std.Json(rename: "audio_url")
+    pub audioUrl: str
+    @std.Json(rename: "start_seconds")
+    pub startSeconds: f64
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseVideoMediaInputParamFrame {
+    @std.Json(rename: "image_url")
+    pub imageUrl: str
+    @std.Json(rename: "timestamp_seconds")
+    pub timestampSeconds: f64
+}
+
+@derive(Copy)
+pub struct ResponseTypedResponseCompactParamsPromptCacheOptions {
+    pub mode: Option<ResponseTypedBetaResponsePromptCacheOptionsMode> = .None
+    pub ttl: Option<ResponseTypedResponseCompactParamsPromptCacheOptionsTtl> = .None
+}
+
+@derive(std.Json, Copy)
+priv struct ResponseTypedResponseCompactParamsPromptCacheOptionsWire {
+    @std.Json(omit_empty)
+    pub mode: Option<ResponseTypedBetaResponsePromptCacheOptionsMode> = .None
+    @std.Json(omit_empty)
+    pub ttl: Option<ResponseTypedResponseCompactParamsPromptCacheOptionsTtl> = .None
+}
+
+impl std.Json for ResponseTypedResponseCompactParamsPromptCacheOptions {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseCompactParamsPromptCacheOptionsWire {
+            mode: x.mode,
+            ttl: x.ttl,
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseCompactParamsPromptCacheOptions.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseCompactParamsPromptCacheOptionsWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("mode") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "mode is optional but not nullable", found: .Null } }
+        if obj.get_view("ttl") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "ttl is optional but not nullable", found: .Null } }
+        ResponseTypedResponseCompactParamsPromptCacheOptions {
+            mode: wire.mode,
+            ttl: wire.ttl,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseCompactParamsPromptCacheOptions", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseCompactParamsPromptCacheOptionsTtl { Value30m }
+
+impl std.Json for ResponseTypedResponseCompactParamsPromptCacheOptionsTtl {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Value30m => std.json.put_str(mut out, mut at, "30m"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseCompactParamsPromptCacheOptionsTtl.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("30m") { return .Value30m }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseCompactParamsPromptCacheOptionsTtl", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseCompactParamsPromptCacheOptionsTtl", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedResponseCompactParamsServiceTier { Auto, Default, Fast, Flex, Priority }
+
+impl std.Json for ResponseTypedResponseCompactParamsServiceTier {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Auto => std.json.put_str(mut out, mut at, "auto"),
+            .Default => std.json.put_str(mut out, mut at, "default"),
+            .Fast => std.json.put_str(mut out, mut at, "fast"),
+            .Flex => std.json.put_str(mut out, mut at, "flex"),
+            .Priority => std.json.put_str(mut out, mut at, "priority"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseCompactParamsServiceTier.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("auto") { return .Auto }
+        if value.as_str() == .Some("default") { return .Default }
+        if value.as_str() == .Some("fast") { return .Fast }
+        if value.as_str() == .Some("flex") { return .Flex }
+        if value.as_str() == .Some("priority") { return .Priority }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseCompactParamsServiceTier", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseCompactParamsServiceTier", found: .Missing } }
+}
+
+pub enum ResponseTypedToolParam {
+    FunctionToolParam(ResponseTypedBetaFunctionToolParam),
+    FileSearchToolParam(ResponseTypedFileSearchToolParam),
+    ComputerToolParam(ResponseTypedBetaComputerToolParam),
+    ComputerUsePreviewToolParam(ResponseTypedBetaComputerUsePreviewToolParam),
+    WebSearchToolParam(ResponseTypedBetaWebSearchToolParam),
+    Mcp(ResponseTypedToolParamMcp),
+    CodeInterpreter(ResponseTypedToolParamCodeInterpreter),
+    ClockToolParam(ResponseTypedBetaClockToolParam),
+    ProgrammaticToolCalling(ResponseTypedInputTokenCountParamsToolChoiceSpecificProgrammaticToolCallingParam),
+    ImageGeneration(ResponseTypedToolParamImageGeneration),
+    LocalShell(ResponseTypedToolParamLocalShell),
+    FunctionShellToolParam(ResponseTypedFunctionShellToolParam),
+    CustomToolParam(ResponseTypedCustomToolParam),
+    NamespaceToolParam(ResponseTypedNamespaceToolParam),
+    ToolSearchToolParam(ResponseTypedBetaToolSearchToolParam),
+    WebSearchPreviewToolParam(ResponseTypedBetaWebSearchPreviewToolParam),
+    ApplyPatchToolParam(ResponseTypedBetaApplyPatchToolParam),
+    ResponseVideoReadToolParam(ResponseTypedBetaResponseVideoReadToolParam),
+}
+
+impl std.Json for ResponseTypedToolParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .FunctionToolParam(v) => v.to_json(mut out, mut at),
+            .FileSearchToolParam(v) => v.to_json(mut out, mut at),
+            .ComputerToolParam(v) => v.to_json(mut out, mut at),
+            .ComputerUsePreviewToolParam(v) => v.to_json(mut out, mut at),
+            .WebSearchToolParam(v) => v.to_json(mut out, mut at),
+            .Mcp(v) => v.to_json(mut out, mut at),
+            .CodeInterpreter(v) => v.to_json(mut out, mut at),
+            .ClockToolParam(v) => v.to_json(mut out, mut at),
+            .ProgrammaticToolCalling(v) => v.to_json(mut out, mut at),
+            .ImageGeneration(v) => v.to_json(mut out, mut at),
+            .LocalShell(v) => v.to_json(mut out, mut at),
+            .FunctionShellToolParam(v) => v.to_json(mut out, mut at),
+            .CustomToolParam(v) => v.to_json(mut out, mut at),
+            .NamespaceToolParam(v) => v.to_json(mut out, mut at),
+            .ToolSearchToolParam(v) => v.to_json(mut out, mut at),
+            .WebSearchPreviewToolParam(v) => v.to_json(mut out, mut at),
+            .ApplyPatchToolParam(v) => v.to_json(mut out, mut at),
+            .ResponseVideoReadToolParam(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("function") { if (try std.json.decode<ResponseTypedBetaFunctionToolParam>(raw)) is .Ok(value) { return .FunctionToolParam(move value) } }
+        if kind == .Some("file_search") { if (try std.json.decode<ResponseTypedFileSearchToolParam>(raw)) is .Ok(value) { return .FileSearchToolParam(move value) } }
+        if kind == .Some("computer") { if (try std.json.decode<ResponseTypedBetaComputerToolParam>(raw)) is .Ok(value) { return .ComputerToolParam(move value) } }
+        if kind == .Some("computer_use_preview") { if (try std.json.decode<ResponseTypedBetaComputerUsePreviewToolParam>(raw)) is .Ok(value) { return .ComputerUsePreviewToolParam(move value) } }
+        if kind == .Some("web_search") || kind == .Some("web_search_2025_08_26") { if (try std.json.decode<ResponseTypedBetaWebSearchToolParam>(raw)) is .Ok(value) { return .WebSearchToolParam(move value) } }
+        if kind == .Some("mcp") { if (try std.json.decode<ResponseTypedToolParamMcp>(raw)) is .Ok(value) { return .Mcp(move value) } }
+        if kind == .Some("code_interpreter") { if (try std.json.decode<ResponseTypedToolParamCodeInterpreter>(raw)) is .Ok(value) { return .CodeInterpreter(move value) } }
+        if kind == .Some("clock") { if (try std.json.decode<ResponseTypedBetaClockToolParam>(raw)) is .Ok(value) { return .ClockToolParam(move value) } }
+        if kind == .Some("programmatic_tool_calling") { if (try std.json.decode<ResponseTypedInputTokenCountParamsToolChoiceSpecificProgrammaticToolCallingParam>(raw)) is .Ok(value) { return .ProgrammaticToolCalling(move value) } }
+        if kind == .Some("image_generation") { if (try std.json.decode<ResponseTypedToolParamImageGeneration>(raw)) is .Ok(value) { return .ImageGeneration(move value) } }
+        if kind == .Some("local_shell") { if (try std.json.decode<ResponseTypedToolParamLocalShell>(raw)) is .Ok(value) { return .LocalShell(move value) } }
+        if kind == .Some("shell") { if (try std.json.decode<ResponseTypedFunctionShellToolParam>(raw)) is .Ok(value) { return .FunctionShellToolParam(move value) } }
+        if kind == .Some("custom") { if (try std.json.decode<ResponseTypedCustomToolParam>(raw)) is .Ok(value) { return .CustomToolParam(move value) } }
+        if kind == .Some("namespace") { if (try std.json.decode<ResponseTypedNamespaceToolParam>(raw)) is .Ok(value) { return .NamespaceToolParam(move value) } }
+        if kind == .Some("tool_search") { if (try std.json.decode<ResponseTypedBetaToolSearchToolParam>(raw)) is .Ok(value) { return .ToolSearchToolParam(move value) } }
+        if kind == .Some("web_search_preview") || kind == .Some("web_search_preview_2025_03_11") { if (try std.json.decode<ResponseTypedBetaWebSearchPreviewToolParam>(raw)) is .Ok(value) { return .WebSearchPreviewToolParam(move value) } }
+        if kind == .Some("apply_patch") { if (try std.json.decode<ResponseTypedBetaApplyPatchToolParam>(raw)) is .Ok(value) { return .ApplyPatchToolParam(move value) } }
+        if kind == .Some("video_read") { if (try std.json.decode<ResponseTypedBetaResponseVideoReadToolParam>(raw)) is .Ok(value) { return .ResponseVideoReadToolParam(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolParam", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParam", found: .Missing } }
+}
+
+pub struct ResponseTypedToolParamMcp {
+    pub serverLabel: str
+    pub wireType: ResponseTypedBetaMcpToolReferenceWireType
+    pub allowedCallers: DataOptionalField<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>> = .Missing
+    pub allowedTools: DataOptionalField<ResponseTypedToolParamMcpAllowedTools> = .Missing
+    pub authorization: Option<str> = .None
+    pub connectorId: Option<ResponseTypedBetaReplayToolMcpConnectorId> = .None
+    pub deferLoading: Option<bool> = .None
+    pub headers: DataOptionalField<Map<str, str>> = .Missing
+    pub requireApproval: DataOptionalField<ResponseTypedToolParamMcpRequireApproval> = .Missing
+    pub serverDescription: Option<str> = .None
+    pub serverUrl: Option<str> = .None
+    pub tunnelId: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedToolParamMcpWire {
+    @std.Json(rename: "server_label")
+    pub serverLabel: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaMcpToolReferenceWireType
+    @std.Json(rename: "allowed_callers", omit_empty)
+    pub allowedCallers: Option<Option<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>>> = .None
+    @std.Json(rename: "allowed_tools", omit_empty)
+    pub allowedTools: Option<Option<ResponseTypedToolParamMcpAllowedTools>> = .None
+    @std.Json(omit_empty)
+    pub authorization: Option<str> = .None
+    @std.Json(rename: "connector_id", omit_empty)
+    pub connectorId: Option<ResponseTypedBetaReplayToolMcpConnectorId> = .None
+    @std.Json(rename: "defer_loading", omit_empty)
+    pub deferLoading: Option<bool> = .None
+    @std.Json(omit_empty)
+    pub headers: Option<Option<Map<str, str>>> = .None
+    @std.Json(rename: "require_approval", omit_empty)
+    pub requireApproval: Option<Option<ResponseTypedToolParamMcpRequireApproval>> = .None
+    @std.Json(rename: "server_description", omit_empty)
+    pub serverDescription: Option<str> = .None
+    @std.Json(rename: "server_url", omit_empty)
+    pub serverUrl: Option<str> = .None
+    @std.Json(rename: "tunnel_id", omit_empty)
+    pub tunnelId: Option<str> = .None
+}
+
+impl std.Json for ResponseTypedToolParamMcp {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedToolParamMcpWire {
+            serverLabel: x.serverLabel.clone(),
+            wireType: x.wireType,
+            allowedCallers: EncodeDataField(x.allowedCallers),
+            allowedTools: EncodeDataField(x.allowedTools),
+            authorization: x.authorization.clone(),
+            connectorId: x.connectorId,
+            deferLoading: x.deferLoading,
+            headers: EncodeDataField(x.headers),
+            requireApproval: EncodeDataField(x.requireApproval),
+            serverDescription: x.serverDescription.clone(),
+            serverUrl: x.serverUrl.clone(),
+            tunnelId: x.tunnelId.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamMcp.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedToolParamMcpWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("authorization") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "authorization is optional but not nullable", found: .Null } }
+        if obj.get_view("connector_id") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "connector_id is optional but not nullable", found: .Null } }
+        if obj.get_view("defer_loading") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "defer_loading is optional but not nullable", found: .Null } }
+        if obj.get_view("server_description") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "server_description is optional but not nullable", found: .Null } }
+        if obj.get_view("server_url") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "server_url is optional but not nullable", found: .Null } }
+        if obj.get_view("tunnel_id") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "tunnel_id is optional but not nullable", found: .Null } }
+        ResponseTypedToolParamMcp {
+            serverLabel: wire.serverLabel,
+            wireType: wire.wireType,
+            allowedCallers: ReadDataField<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>>(obj, "allowed_callers")?,
+            allowedTools: ReadDataField<ResponseTypedToolParamMcpAllowedTools>(obj, "allowed_tools")?,
+            authorization: wire.authorization,
+            connectorId: wire.connectorId,
+            deferLoading: wire.deferLoading,
+            headers: ReadDataField<Map<str, str>>(obj, "headers")?,
+            requireApproval: ReadDataField<ResponseTypedToolParamMcpRequireApproval>(obj, "require_approval")?,
+            serverDescription: wire.serverDescription,
+            serverUrl: wire.serverUrl,
+            tunnelId: wire.tunnelId,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamMcp", found: .Missing } }
+}
+
+pub enum ResponseTypedToolParamMcpAllowedTools {
+    SequenceNotStr(Vec<str>),
+    McpAllowedToolsMcpToolFilter(ResponseTypedToolParamMcpAllowedToolsMcpToolFilter),
+}
+
+impl std.Json for ResponseTypedToolParamMcpAllowedTools {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .SequenceNotStr(v) => v.to_json(mut out, mut at),
+            .McpAllowedToolsMcpToolFilter(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamMcpAllowedTools.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<Vec<str>>(raw)) is .Ok(value) { return .SequenceNotStr(move value) }
+        if (try std.json.decode<ResponseTypedToolParamMcpAllowedToolsMcpToolFilter>(raw)) is .Ok(value) { return .McpAllowedToolsMcpToolFilter(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolParamMcpAllowedTools", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamMcpAllowedTools", found: .Missing } }
+}
+
+pub struct ResponseTypedToolParamMcpAllowedToolsMcpToolFilter {
+    pub readOnly: Option<bool> = .None
+    pub toolNames: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedToolParamMcpAllowedToolsMcpToolFilterWire {
+    @std.Json(rename: "read_only", omit_empty)
+    pub readOnly: Option<bool> = .None
+    @std.Json(rename: "tool_names", omit_empty)
+    pub toolNames: Option<Vec<str>> = .None
+}
+
+impl std.Json for ResponseTypedToolParamMcpAllowedToolsMcpToolFilter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedToolParamMcpAllowedToolsMcpToolFilterWire {
+            readOnly: x.readOnly,
+            toolNames: x.toolNames.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamMcpAllowedToolsMcpToolFilter.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedToolParamMcpAllowedToolsMcpToolFilterWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("read_only") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "read_only is optional but not nullable", found: .Null } }
+        if obj.get_view("tool_names") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "tool_names is optional but not nullable", found: .Null } }
+        ResponseTypedToolParamMcpAllowedToolsMcpToolFilter {
+            readOnly: wire.readOnly,
+            toolNames: wire.toolNames,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamMcpAllowedToolsMcpToolFilter", found: .Missing } }
+}
+
+pub enum ResponseTypedToolParamMcpRequireApproval {
+    McpRequireApprovalMcpToolApprovalFilter(ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilter),
+    Literal(ResponseTypedBetaReplayToolMcpRequireApprovalLiteral2),
+}
+
+impl std.Json for ResponseTypedToolParamMcpRequireApproval {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .McpRequireApprovalMcpToolApprovalFilter(v) => v.to_json(mut out, mut at),
+            .Literal(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamMcpRequireApproval.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilter>(raw)) is .Ok(value) { return .McpRequireApprovalMcpToolApprovalFilter(move value) }
+        if (try std.json.decode<ResponseTypedBetaReplayToolMcpRequireApprovalLiteral2>(raw)) is .Ok(value) { return .Literal(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolParamMcpRequireApproval", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamMcpRequireApproval", found: .Missing } }
+}
+
+pub struct ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilter {
+    pub always: Option<ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlways> = .None
+    pub never: Option<ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNever> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterWire {
+    @std.Json(omit_empty)
+    pub always: Option<ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlways> = .None
+    @std.Json(omit_empty)
+    pub never: Option<ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNever> = .None
+}
+
+impl std.Json for ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterWire {
+            always: x.always.clone(),
+            never: x.never.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilter.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("always") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "always is optional but not nullable", found: .Null } }
+        if obj.get_view("never") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "never is optional but not nullable", found: .Null } }
+        ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilter {
+            always: wire.always,
+            never: wire.never,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilter", found: .Missing } }
+}
+
+pub struct ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlways {
+    pub readOnly: Option<bool> = .None
+    pub toolNames: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlwaysWire {
+    @std.Json(rename: "read_only", omit_empty)
+    pub readOnly: Option<bool> = .None
+    @std.Json(rename: "tool_names", omit_empty)
+    pub toolNames: Option<Vec<str>> = .None
+}
+
+impl std.Json for ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlways {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlwaysWire {
+            readOnly: x.readOnly,
+            toolNames: x.toolNames.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlways.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlwaysWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("read_only") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "read_only is optional but not nullable", found: .Null } }
+        if obj.get_view("tool_names") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "tool_names is optional but not nullable", found: .Null } }
+        ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlways {
+            readOnly: wire.readOnly,
+            toolNames: wire.toolNames,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterAlways", found: .Missing } }
+}
+
+pub struct ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNever {
+    pub readOnly: Option<bool> = .None
+    pub toolNames: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNeverWire {
+    @std.Json(rename: "read_only", omit_empty)
+    pub readOnly: Option<bool> = .None
+    @std.Json(rename: "tool_names", omit_empty)
+    pub toolNames: Option<Vec<str>> = .None
+}
+
+impl std.Json for ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNever {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNeverWire {
+            readOnly: x.readOnly,
+            toolNames: x.toolNames.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNever.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNeverWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("read_only") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "read_only is optional but not nullable", found: .Null } }
+        if obj.get_view("tool_names") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "tool_names is optional but not nullable", found: .Null } }
+        ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNever {
+            readOnly: wire.readOnly,
+            toolNames: wire.toolNames,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamMcpRequireApprovalMcpToolApprovalFilterNever", found: .Missing } }
+}
+
+pub struct ResponseTypedToolParamCodeInterpreter {
+    pub container: ResponseTypedToolParamCodeInterpreterContainer
+    pub wireType: ResponseTypedBetaReplayToolCodeInterpreterWireType
+    pub allowedCallers: DataOptionalField<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedToolParamCodeInterpreterWire {
+    pub container: ResponseTypedToolParamCodeInterpreterContainer
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaReplayToolCodeInterpreterWireType
+    @std.Json(rename: "allowed_callers", omit_empty)
+    pub allowedCallers: Option<Option<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>>> = .None
+}
+
+impl std.Json for ResponseTypedToolParamCodeInterpreter {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedToolParamCodeInterpreterWire {
+            container: x.container.clone(),
+            wireType: x.wireType,
+            allowedCallers: EncodeDataField(x.allowedCallers),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamCodeInterpreter.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedToolParamCodeInterpreterWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedToolParamCodeInterpreter {
+            container: wire.container,
+            wireType: wire.wireType,
+            allowedCallers: ReadDataField<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>>(obj, "allowed_callers")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamCodeInterpreter", found: .Missing } }
+}
+
+pub enum ResponseTypedToolParamCodeInterpreterContainer {
+    Str(str),
+    CodeInterpreterContainerCodeInterpreterToolAuto(ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAuto),
+}
+
+impl std.Json for ResponseTypedToolParamCodeInterpreterContainer {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .CodeInterpreterContainerCodeInterpreterToolAuto(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamCodeInterpreterContainer.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        if (try std.json.decode<ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAuto>(raw)) is .Ok(value) { return .CodeInterpreterContainerCodeInterpreterToolAuto(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolParamCodeInterpreterContainer", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamCodeInterpreterContainer", found: .Missing } }
+}
+
+pub struct ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAuto {
+    pub wireType: ResponseTypedBetaReplayToolCodeInterpreterContainerCodeInterpreterToolAutoWireType
+    pub fileIds: Option<Vec<str>> = .None
+    pub memoryLimit: DataOptionalField<ResponseTypedBetaContainerAutoMemoryLimit> = .Missing
+    pub networkPolicy: Option<ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAutoWire {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaReplayToolCodeInterpreterContainerCodeInterpreterToolAutoWireType
+    @std.Json(rename: "file_ids", omit_empty)
+    pub fileIds: Option<Vec<str>> = .None
+    @std.Json(rename: "memory_limit", omit_empty)
+    pub memoryLimit: Option<Option<ResponseTypedBetaContainerAutoMemoryLimit>> = .None
+    @std.Json(rename: "network_policy", omit_empty)
+    pub networkPolicy: Option<ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy> = .None
+}
+
+impl std.Json for ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAuto {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAutoWire {
+            wireType: x.wireType,
+            fileIds: x.fileIds.clone(),
+            memoryLimit: EncodeDataField(x.memoryLimit),
+            networkPolicy: x.networkPolicy.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAuto.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAutoWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("file_ids") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "file_ids is optional but not nullable", found: .Null } }
+        if obj.get_view("network_policy") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "network_policy is optional but not nullable", found: .Null } }
+        ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAuto {
+            wireType: wire.wireType,
+            fileIds: wire.fileIds,
+            memoryLimit: ReadDataField<ResponseTypedBetaContainerAutoMemoryLimit>(obj, "memory_limit")?,
+            networkPolicy: wire.networkPolicy,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolParamCodeInterpreterContainerCodeInterpreterToolAuto", found: .Missing } }
+}

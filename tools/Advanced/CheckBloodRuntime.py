@@ -1351,6 +1351,100 @@ Groups.update({'Data pinned SDK options, bulk workflow and native request fixtur
                                                                                               'std.tasks.PoolTasks '
                                                                                               'std.tasks.for_n_bounded')})
 
+# v0.19 actual source and native case areas.
+Groups.update({'Explicit safe redirect following': (['src/Core/RedirectPolicy.blood', 'tests/RedirectPolicyTests.blood'],
+                                      'http.resolve_location http.url_text http.same_origin http.redirects_to_get '
+                                      'http.is_redirect http.is_idempotent_method http.ClientHeaders.new '
+                                      'http.ClientHeaders.entries http.Client.open http.OpenedResponse.close_quiet '
+                                      'std.sys.Clock.now std.u64.saturating_add'),
+ 'Bedrock provenance copies and retry summary': (['src/Core/BedrockCopies.blood',
+                                                  'src/Core/CloudProviders.blood',
+                                                  'src/Core/RetryObservation.blood',
+                                                  'src/Core/RetrySummaries.blood',
+                                                  'tests/BedrockCopyTests.blood',
+                                                  'tests/RetrySummaryParityTests.blood'],
+                                                 'http.parse_url http.Client.open std.json.Value std.json.encode '
+                                                 'std.json.decode std.sys.Clock.now std.tasks.PoolTasks '
+                                                 'std.tasks.for_n_bounded'),
+ 'Native bounded live transcript grouping': (['src/Resources/Advanced/LiveTranscript.blood',
+                                              'tests/Advanced/LiveTranscriptTests.blood'],
+                                             'std.f64.floor std.f64.ceil std.f64.is_finite '
+                                             'std.text.char_start_before std.text.is_alphanumeric std.text.lower '
+                                             'std.text.push_byte std.text.push_char std.text.replace '
+                                             'std.text.scalar_len std.text.char_indices std.text.decode_char '
+                                             'std.mem.take std.num.parse_f64 std.num.parse_u64'),
+ 'Loose embedding and deferred raw Chat projection': (['src/Resources/ChatLazyParse.blood',
+                                                       'src/Resources/ChatPullStream.blood',
+                                                       'src/Resources/ChatSinglePassTools.blood',
+                                                       'src/Resources/LooseEmbeddingWire.blood',
+                                                       'tests/ChatLazyPinnedTests.blood',
+                                                       'tests/ChatPinnedToolDeltaTests.blood',
+                                                       'tests/ChatSinglePassPinnedTests.blood',
+                                                       'tests/LooseEmbeddingPinnedTests.blood',
+                                                       'tests/PinnedModelWireBehaviorTests.blood'],
+                                                      'std.bytes.load_u32_le std.f32.from_bits std.f32.is_finite '
+                                                      'std.enc.base64_decode_vec std.json.Value '
+                                                      'std.json.ObjectBuilder.finish std.json.decode std.json.encode '
+                                                      'std.tasks.for_n_bounded'),
+ 'Typed Response request graph and pure function execution ledger': (['src/Models/ResponseTypedRequests1.blood',
+                                                                      'src/Models/ResponseTypedRequests10.blood',
+                                                                      'src/Models/ResponseTypedRequests2.blood',
+                                                                      'src/Models/ResponseTypedRequests3.blood',
+                                                                      'src/Models/ResponseTypedRequests4.blood',
+                                                                      'src/Models/ResponseTypedRequests5.blood',
+                                                                      'src/Models/ResponseTypedRequests6.blood',
+                                                                      'src/Models/ResponseTypedRequests7.blood',
+                                                                      'src/Models/ResponseTypedRequests8.blood',
+                                                                      'src/Models/ResponseTypedRequests9.blood',
+                                                                      'src/Resources/ResponseFunctionRunner.blood',
+                                                                      'src/Resources/ResponseTypedRequestPlans.blood',
+                                                                      'tests/PinnedResponseFixtureHelpers.blood',
+                                                                      'tests/PinnedResponseResource10Tests.blood',
+                                                                      'tests/PinnedResponseResource1Tests.blood',
+                                                                      'tests/PinnedResponseResource2Tests.blood',
+                                                                      'tests/PinnedResponseResource3Tests.blood',
+                                                                      'tests/PinnedResponseResource4Tests.blood',
+                                                                      'tests/PinnedResponseResource5Tests.blood',
+                                                                      'tests/PinnedResponseResource6Tests.blood',
+                                                                      'tests/PinnedResponseResource7Tests.blood',
+                                                                      'tests/PinnedResponseResource8Tests.blood',
+                                                                      'tests/PinnedResponseResource9Tests.blood',
+                                                                      'tests/ResponseFunctionRunnerTests.blood',
+                                                                      'tests/ResponseTypedRequests10Tests.blood',
+                                                                      'tests/ResponseTypedRequests1Tests.blood',
+                                                                      'tests/ResponseTypedRequests2Tests.blood',
+                                                                      'tests/ResponseTypedRequests3Tests.blood',
+                                                                      'tests/ResponseTypedRequests4Tests.blood',
+                                                                      'tests/ResponseTypedRequests5Tests.blood',
+                                                                      'tests/ResponseTypedRequests6Tests.blood',
+                                                                      'tests/ResponseTypedRequests7Tests.blood',
+                                                                      'tests/ResponseTypedRequests8Tests.blood',
+                                                                      'tests/ResponseTypedRequests9Tests.blood'],
+                                                                     'std.Json std.json.Value std.json.decode '
+                                                                     'std.json.encode std.json.ObjectBuilder.finish '
+                                                                     'http.Client.Stub http.ClientStubCtrl.requests '
+                                                                     'http.ClientStubCtrl.open_body_count '
+                                                                     'std.tasks.PoolTasks std.tasks.for_n_bounded'),
+ 'Exact Advanced specialized and positive wire behavior': (['tests/Advanced/PinnedAdvancedSpecialFixture.blood',
+                                                            'tests/Advanced/PinnedAdvancedSpecialSourceTests.blood',
+                                                            'tests/Advanced/PinnedAdvancedStreamFixture.blood',
+                                                            'tests/Advanced/PinnedAdvancedStreamSourceTests.blood',
+                                                            'tests/Advanced/PinnedPositiveBehavior2Tests.blood',
+                                                            'tests/Advanced/PinnedPositiveBehavior3Tests.blood',
+                                                            'tests/Advanced/PinnedPositiveBehavior4Tests.blood'],
+                                                           'http.Client.Stub http.ClientStubCtrl.requests '
+                                                           'http.ClientStubCtrl.open_body_count std.tasks.PoolTasks '
+                                                           'std.tasks.for_n_bounded std.json.Value std.json.encode '
+                                                           'std.json.decode'),
+ 'Azure inspect and media lifecycle': (['src/Resources/AzureInspection.blood',
+                                        'tests/AzureInspectionCases.blood',
+                                        'tests/AzureInspectionGeneratedTests.blood',
+                                        'tests/MediaFileLifecycleTests.blood',
+                                        'tools/CheckMediaStaticContracts.py',
+                                        'tools/GenerateAzureInspectionTests.py'],
+                                       'std.sys.Env std.sys.Fs.stat_fd std.os.Fd.borrow std.tasks.PoolTasks '
+                                       'std.tasks.for_n_bounded http.Client.Stub http.ClientStubCtrl.requests')})
+
 def collect(compiler, sdk):
     symbols=sorted({n for _, (_, group) in Groups.items() for n in group.split()})
     res=subprocess.run([compiler, "--json", "show", "--sig", *symbols], cwd=sdk, capture_output=True, text=True)

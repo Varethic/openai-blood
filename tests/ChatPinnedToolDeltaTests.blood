@@ -1,0 +1,116 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PinnedListFilesArgs {pub path:str}
+priv fn PinnedToolDeltaChunk(delta:str,index:u64,finish:Option<str>=.None)->str {
+    "{\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gpt-4o-mini\",\"choices\":[{\"index\":$index,\"delta\":$delta,\"finish_reason\":${std.json.encode(finish)}}]}"
+}
+priv fn PinnedToolDeltaChunks(mode:u64)->Vec<str> {
+    let chunks:Vec<str>=[]
+    let choice:u64=if mode==3{1}else{0}
+    let index:u64=if mode==4 || mode==5{1}else{0}
+    if mode==1 || mode==2 || mode==3 {
+        chunks.push(PinnedToolDeltaChunk(if mode==2{r#"{"role":"assistant","tool_calls":[]}"#}else{r#"{"role":"assistant"}"#},0))
+    }
+    let other=r#"{"index":0,"id":"call_other","type":"function","function":{"name":"other","arguments":"{}"}}"#
+    if mode==4{chunks.push(PinnedToolDeltaChunk("{\"role\":\"assistant\",\"tool_calls\":[$other]}",0))}
+    let first=""
+    if mode==5{first.push("$other,")}
+    first.push("{\"index\":$index,\"id\":\"call_files\",\"type\":\"function\",\"function\":{\"name\":\"list_files\"}},{\"index\":$index,\"function\":{\"arguments\":\"{\\\"path\\\"\"}}")
+    chunks.push(PinnedToolDeltaChunk("{\"role\":\"assistant\",\"tool_calls\":[$first]}",choice))
+    chunks.push(PinnedToolDeltaChunk("{\"tool_calls\":[{\"index\":$index,\"function\":{\"arguments\":\": \"}},{\"index\":$index,\"function\":{\"arguments\":\"\\\".\\\"}\"}}]}",choice))
+    chunks.push(PinnedToolDeltaChunk("{}",choice,.Some("tool_calls")))
+    chunks
+}
+priv fn PinnedToolDeltaPlan()->TypedChatParsedStreamPlan<PinnedListFilesArgs> fails {std.json.Bad,SdkError,TypedChatParseError} {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"gpt-4o-mini","messages":[],"stream":true}"#)?
+    let schema=std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}"#)?
+    params.tools=.Some([BuildStrictTypedChatTool("list_files",schema)?])
+    PrepareParsedTypedChatStream<PinnedListFilesArgs>(params)?
+}
+priv fn PinnedToolDeltaBody(chunks:Vec<str>,done:bool=true)->str {
+    let body=""
+    for chunk in chunks{body.push("data: $chunk\n\n")}
+    if done{body.push("data: [DONE]\n\n")}
+    body
+}
+priv fn PinnedToolDeltaConfig()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn PinnedToolDeltaStub(chunks:Vec<str>,done:bool=true)->http.ClientStubConfig fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,move headers,std.bytes.of_str(PinnedToolDeltaBody(chunks,done)))).with_chunk_size(3)
+}
+priv fn PinnedToolDeltaScenario(chunks:Vec<str>,mode:u64)->bool needs {http.Client} fails {std.json.Bad,SdkError,TypedChatParseError,ChatPullError} {
+    let reader=PinnedToolDeltaPlan()?.OpenPull(PinnedToolDeltaConfig())?
+    defer reader.Close()
+    let deltas:Vec<str>=[]
+    let raw:Vec<std.json.Value>=[]
+    let done:u64=0
+    loop {
+        let .Some(envelope)=reader.NextEnvelope()? else {break}
+        match envelope.event {
+            .Chunk {..}=>{
+                let .Some(value)=envelope.rawChunk else {return false}
+                raw.push(value)
+            },
+            .FunctionArgumentsDelta {name,argumentsDelta,..}=>{
+                if envelope.rawChunk.is_some(){return false}
+                if name=="list_files"{deltas.push(argumentsDelta.clone())}
+            },
+            .FunctionArgumentsDone {name,arguments,parsedArguments,..}=>{
+                if envelope.rawChunk.is_some(){return false}
+                if name=="list_files"{
+                    if arguments!=r#"{"path": "."}"#{return false}
+                    let .Some(value)=parsedArguments else {return false}
+                    if std.json.decode<PinnedListFilesArgs>(std.json.encode(value))?.path!="."{return false}
+                    done+=1
+                }
+            },
+            _=>{if envelope.rawChunk.is_some(){return false}},
+        }
+    }
+    if raw.len()!=chunks.len(){return false}
+    for i in 0..raw.len(){if !CommonPinnedValueEqual(raw[i],std.json.decode<std.json.Value>(chunks[i])?){return false}}
+    if deltas!=["",r#"{"path""#,": ",r#""."}"#] || done!=1{return false}
+    let final=reader.FinalSnapshot()?
+    if final.choices.is_empty(){return false}
+    let last=final.choices[final.choices.len()-1]
+    let count:u64=if mode==4 || mode==5{2}else{1}
+    if last.tools.len()!=count || last.finishReason!=.Some("tool_calls"){return false}
+    let tool=last.tools[last.tools.len()-1]
+    if tool.id!=.Some("call_files") || tool.name!=.Some("list_files") || tool.arguments!=.Some(r#"{"path": "."}"#){return false}
+    let .Some(parsed)=tool.parsedArguments else{return false}
+    if std.json.decode<PinnedListFilesArgs>(std.json.encode(parsed))?.path!="."{return false}
+    if count==2 && (last.tools[0].id!=.Some("call_other") || last.tools[0].arguments!=.Some("{}")){return false}
+    if mode==3 {
+        return final.choices.len()==2 && final.choices[0].finishReason.is_none() &&
+            (try {let _=reader.Final()?;false} catch {SdkError.InvalidResponse=>true,_=>?})
+    }
+    let strict=reader.Final()?
+    strict.choices[strict.choices.len()-1].functionCalls.len()==count
+}
+test "PinnedDuplicateToolDeltasAllSixScenariosRawPreservedBothTaskModes" {
+    for mode in 0..6u64 {
+        let chunks=PinnedToolDeltaChunks(mode)
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(PinnedToolDeltaStub(chunks)?)} {
+            assert PinnedToolDeltaScenario(chunks,mode)?
+            assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64|{let result:Option<bool>=try PinnedToolDeltaScenario(chunks,mode);result==.Some(true)})==[true]
+            assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+test "PinnedChatFinalSnapshotRequiresDoneAndNeverFabricatesChoiceFinish" {
+    let chunks=PinnedToolDeltaChunks(3)
+    provide {http.Client.Stub(PinnedToolDeltaStub(chunks)?)} {
+        let reader=PinnedToolDeltaPlan()?.OpenPull(PinnedToolDeltaConfig())?
+        defer reader.Close()
+        assert (try {let _=reader.FinalSnapshot()?;false} catch {ChatPullError.MissingDone=>true,_=>?})
+        let snapshot=reader.GetFinalSnapshot()?
+        assert snapshot.choices.len()==2 && snapshot.choices[0].finishReason.is_none() && snapshot.choices[1].finishReason==.Some("tool_calls")
+    }
+    provide {http.Client.Stub(PinnedToolDeltaStub(chunks,false)?)} {
+        let reader=PinnedToolDeltaPlan()?.OpenPull(PinnedToolDeltaConfig())?
+        defer reader.Close()
+        assert (try {let _=reader.GetFinalSnapshot()?;false} catch {ChatPullError.MissingDone=>true,_=>?})
+    }
+}

@@ -1,0 +1,21 @@
+namespace openai
+
+/// Send the prepared structured Chat call once and retain the buffered
+/// response. Parsing is explicit and uses the original plan's schema policy.
+pub fn TypedChatParsePlan.SendRaw<T>(plan:TypedChatParsePlan<T>,config:SdkConfig)->http.ClientResponse needs {http.Client} fails {PreparedFailure} {
+    plan.request.SendRawDetailed(config)?
+}
+
+/// Interpret a previously buffered result under the original plan's parse
+/// policy, without changing its bytes, resending, or executing tool calls.
+/// Preserve status/request-id/body diagnostics for a malformed response.
+pub fn TypedChatParsePlan.ParseRawResponse<T:std.Json>(plan:TypedChatParsePlan<T>,response:http.ClientResponse)->TypedChatParsedCompletion<T> fails {PreparedFailure,TypedChatParseError} {
+    let limit=plan.request.maxResponseBytes??http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES
+    let requestId=response.headers.get("x-request-id")
+    if response.body.len()>limit {fail PreparedFailure.ResponseTooLarge {statusCode:response.status,requestId,seen:response.body.len(),limit}}
+    if !response.is_ok(){fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    let completion=try {response.json<CommonTypedChatCompletion>()?} catch {
+        _=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId,body:PreparedErrorBody(response.body)}
+    }
+    ParseTypedChatCompletion<T>(completion,plan.policy)?
+}

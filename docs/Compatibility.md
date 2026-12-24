@@ -225,3 +225,27 @@ No full Windows SDK native suite is claimed. The source-qualified SDK-facing
 candidate whole-definition verification floor is 1,359/6,053 (22.451677% including
 documented idiomatic alternatives), not implementation completeness.
 No live API/mTLS/production security assurance.
+
+
+### v0.19.0 exact typed request and SDK behavior
+
+The integrated offline Linux native declaration gate passed 8,542/8,542
+all fresh; separate independent public consumers 51/51; local synthetic
+native TLS/WSS 4/4. The four official locked package fingerprints are
+unchanged. Full check/lint exit0 (190 advice, no warning/error).
+The refreshed runtime baseline resolves 284 compiler symbols across
+63 source groups; every previous 268 signature and definition hash
+is retained, 16 additional concrete names and zero drift.
+
+Regenerate the Responses typed request graph and paired resources, selected
+Advanced positive and special stream/multipart/SDP fixtures, and Azure
+inspection source cases. See [typed request operations](ResponseTypedRequestOperations.md),
+[bounded function runner](ResponseFunctionRunner.md), [live transcript grouping](LiveTranscript.md)
+and [behavioral evidence](BehaviorParity.md). The SDK-facing candidate
+whole-definition floor is 1,853/6,049 (30.633163% including explicit native
+alternates), not overall implementation completeness.
+
+The reviewed Windows portable isolated Core17+45, Common67, Advanced94
+and Media11 test groups passed; compile-negative Media/Azure checker
+verified one positive and three rejected typed contracts. This is not a
+full Windows native SDK suite or an audited production TLS/live-provider claim.

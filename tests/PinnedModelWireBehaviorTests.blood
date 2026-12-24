@@ -1,0 +1,152 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PinnedBasicModelWire {pub foo:str}
+impl DataModelWireShape for PinnedBasicModelWire {
+    fn KnownWireFields(_model:Self)->Vec<str>{["foo"]}
+}
+@derive(std.Json,Copy)
+priv struct PinnedEnabledAlias {
+    @std.Json(rename:"enabled")
+    pub enabledValue:bool
+}
+impl DataModelWireShape for PinnedEnabledAlias {
+    fn KnownWireFields(_model:Self)->Vec<str>{["enabled"]}
+}
+@derive(std.Json)
+priv struct PinnedOverlappingAlias {
+    @std.Json(rename:"wire_name")
+    pub name:bool
+    @std.Json(rename:"name")
+    pub other:str
+}
+impl DataModelWireShape for PinnedOverlappingAlias {
+    fn KnownWireFields(_model:Self)->Vec<str>{["wire_name","name"]}
+}
+@derive(std.Json)
+priv struct PinnedSchemaAlias {
+    @std.Json(rename:"schema")
+    pub schemaValue:Map<str,std.json.Value>
+}
+@derive(std.Json,Copy)
+priv struct PinnedGenericEnvelope<T> {pub data:T}
+
+test "PinnedModelUnknownFieldsKeepExactRawAndTypedProjection" {
+    // test_unknown_fields: both exact loose unknown values, followed by raw
+    // serialization. Unlike Python dynamic members, extras are explicit.
+    let first=ParseOpenAIJsonEnvelope<PinnedBasicModelWire>(r#"{"foo":"foo","unknown":1}"#)?
+    assert first.record.model.foo=="foo"
+    let .Some(extra)=first.record.ModelExtra()?.lookup("unknown") else{assert false;return}
+    assert std.json.encode(extra)=="1"
+    let body=r#"{"foo":"foo","unknown":{"foo_bar":true}}"#
+    let second=ParseOpenAIJsonEnvelope<PinnedBasicModelWire>(body)?
+    assert second.record.model.foo=="foo"
+    let .Some(unknown)=second.record.ModelExtra()?.lookup("unknown") else{assert false;return}
+    assert unknown.get("foo_bar")? is .Bool {value:true}
+    assert second.originalText==body && CommonPinnedValueEqual(second.record.wire.Json(),std.json.decode<std.json.Value>(body)?)
+}
+
+test "PinnedStrictModelUnknownFieldsAreRetainedInSeparateWireView" {
+    let body=r#"{"foo":"hello!","user":"Robert"}"#
+    let value=ParseOpenAIJsonEnvelope<PinnedBasicModelWire>(body)?
+    assert value.record.model.foo=="hello!"
+    let .Some(extra)=value.record.ModelExtra()?.lookup("user") else{assert false;return}
+    assert extra is .Str {value:"Robert"}
+    assert CommonPinnedValueEqual(value.record.wire.Json(),std.json.decode<std.json.Value>(body)?)
+    assert (try ParseOpenAIJsonEnvelope<PinnedBasicModelWire>(r#"{"foo":false,"user":"Robert"}"#)) is .Err(SdkError.InvalidResponse)
+}
+
+test "PinnedValidatedAliasCollisionRetainsApiKeyAndOriginalInput" {
+    let body=r#"{"enabled":true,"enabled_":"future spelling","future":{"nested":[1,2]}}"#
+    let original=std.json.decode<std.json.Value>(body)?
+    let value=ParseOpenAIJsonEnvelope<PinnedEnabledAlias>(std.json.encode(original))?
+    assert value.record.model.enabledValue
+    let .Some(extra)=value.record.ModelExtra()?.lookup("future") else{assert false;return}
+    assert CommonPinnedValueEqual(extra,std.json.decode<std.json.Value>(r#"{"nested":[1,2]}"#)?)
+    assert CommonPinnedValueEqual(original,std.json.decode<std.json.Value>(body)?)
+    let emitted=value.record.wire.Json()
+    assert emitted.get("enabled")? is .Bool {value:true}
+    assert CommonPinnedValueEqual(emitted.get("future")?,extra)
+    // Native typed projection keeps the declared alias; raw wire retains
+    // the provider's colliding future spelling separately.
+    assert std.json.encode(value.record.model)==r#"{"enabled":true}"#
+    assert emitted.get("enabled_")? is .Str {value:"future spelling"}
+}
+test "PinnedValidatedAliasesCanShareNativeAndWireFieldNamesWithoutLoss" {
+    let body=r#"{"wire_name":true,"name":"second field","future":[3]}"#
+    let original=std.json.decode<std.json.Value>(body)?
+    let result=ParseOpenAIJsonEnvelope<PinnedOverlappingAlias>(std.json.encode(original))?
+    assert result.record.model.name && result.record.model.other=="second field"
+    assert CommonPinnedValueEqual(original,std.json.decode<std.json.Value>(body)?)
+    assert CommonPinnedValueEqual(result.record.wire.Json(),original)
+    let extras=result.record.ModelExtra()?
+    assert extras.len()==1 && extras.contains("future")
+    assert !extras.contains("name") && !extras.contains("wire_name")
+}
+test "PinnedValidatedAliasInsideGenericContainerKeepsNestedProviderFields" {
+    let body=r#"{"data":{"schema":{"type":"object"},"schema_":"future","later":{"nested":[4]}}}"#
+    let original=std.json.decode<std.json.Value>(body)?
+    let envelope=ParseOpenAIJsonEnvelope<PinnedGenericEnvelope<PinnedSchemaAlias>>(std.json.encode(original))?
+    let .Some(kind)=envelope.record.model.data.schemaValue.lookup("type") else{assert false;return}
+    assert kind is .Str {value:"object"}
+    assert CommonPinnedValueEqual(original,std.json.decode<std.json.Value>(body)?)
+    let emitted=envelope.record.wire.Json().get("data")?
+    assert CommonPinnedValueEqual(emitted.get("schema")?,std.json.decode<std.json.Value>(r#"{"type":"object"}"#)?)
+    assert CommonPinnedValueEqual(emitted.get("later")?,std.json.decode<std.json.Value>(r#"{"nested":[4]}"#)?)
+    assert emitted.get("schema_")? is .Str {value:"future"}
+}
+
+@derive(std.Json)
+priv struct PinnedResourceOptional {
+    @std.Json(rename:"resource_id")
+    pub resourceId:Option<str>=.None
+}
+@derive(std.Json)
+priv struct PinnedFreshDefaults {pub items:Vec<i64>=[1]}
+
+test "PinnedOmittedOptionalModelFieldAndExplicitNullMembership" {
+    let missing=ParseOpenAIJsonEnvelope<PinnedResourceOptional>("{}")?
+    assert missing.record.model.resourceId.is_none() && !missing.record.wire.FieldsSet()?.contains_str("resource_id")
+    let null=ParseOpenAIJsonEnvelope<PinnedResourceOptional>(r#"{"resource_id":null}"#)?
+    assert null.record.model.resourceId.is_none() && null.record.wire.FieldsSet()?.contains_str("resource_id")
+    let actual=ParseOpenAIJsonEnvelope<PinnedResourceOptional>(r#"{"resource_id":"foo"}"#)?
+    assert actual.record.model.resourceId==.Some("foo") && actual.record.wire.FieldsSet()?.contains_str("resource_id")
+    assert missing.record.wire.Field("resource_id")? is .Missing && null.record.wire.Field("resource_id")? is .Null
+}
+test "PinnedMutableModelDefaultIndependentNativeConstruction" {
+    let first=PinnedFreshDefaults {}
+    first.items.push(2)
+    assert first.items==[1,2]
+    assert PinnedFreshDefaults {}.items==[1]
+    let decoded=std.json.decode<PinnedFreshDefaults>("{}")?
+    decoded.items.push(3)
+    assert decoded.items==[1,3]
+    assert std.json.decode<PinnedFreshDefaults>("{}")?.items==[1]
+}
+
+@derive(std.Json)
+priv struct PinnedRawMetadata {pub metadata:std.json.Value}
+@derive(std.Json)
+priv struct PinnedRawItems {pub items:std.json.Value}
+test "PinnedBareDictionaryAnnotationKeepsExactUntypedJsonValues" {
+    let model=std.json.decode<PinnedRawMetadata>(r#"{"metadata":{"key":"value"}}"#)?
+    assert CommonPinnedValueEqual(model.metadata,std.json.decode<std.json.Value>(r#"{"key":"value"}"#)?)
+    // Bare native JSON Value is the explicit untyped dictionary/list
+    // alternative. Invalid container input remains an unchanged scalar.
+    for body in [r#"{"key":"value"}"#,"{}",r#""not a dict""#] {
+        let node=std.json.decode<std.json.Value>(body)?
+        let round=std.json.decode<std.json.Value>(std.json.encode(node))?
+        assert CommonPinnedValueEqual(node,round)
+        assert std.json.encode(round)==body
+    }
+}
+test "PinnedBareListAnnotationKeepsExactUntypedJsonValues" {
+    let model=std.json.decode<PinnedRawItems>(r#"{"items":[{"key":"value"},1]}"#)?
+    assert CommonPinnedValueEqual(model.items,std.json.decode<std.json.Value>(r#"[{"key":"value"},1]"#)?)
+    for body in ["[1,2]","[]",r#""not a list""#] {
+        let raw=std.json.decode<std.json.Value>(body)?
+        let round=std.json.decode<std.json.Value>(std.json.encode(raw))?
+        assert CommonPinnedValueEqual(raw,round)
+        assert std.json.encode(round)==body
+    }
+}

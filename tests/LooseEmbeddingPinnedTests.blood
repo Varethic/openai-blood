@@ -1,0 +1,81 @@
+namespace openai
+
+priv fn LoosePinnedBody(vectors:Vec<str>)->str {
+    let data=""
+    for i in 0..vectors.len(){
+        if i>0{data.push(",")}
+        data.push("{\"embedding\":${vectors[i]},\"index\":$i,\"object\":\"embedding\"}")
+    }
+    "{\"data\":[$data],\"model\":\"text-embedding-3-small\",\"object\":\"list\",\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1},\"provider_extra\":true}"
+}
+
+test "LoosePinnedEmbeddingExplicitFormatDoesNotTouchOpaqueOrEmptyVectors" {
+    let inputs:Vec<Vec<str>>=[[r#""AAAAPgAAIMAAAHBA""#],[r#""abc""#],[]]
+    for mode in [LooseEmbeddingWireMode.ExplicitFloat,.ExplicitBase64,.ExplicitNull] {
+        for vectors in inputs {
+            let text=LoosePinnedBody(vectors)
+            let value=ParseLooseEmbeddingWire(text,mode)?
+            assert value.originalText==text && value.normalizedVectors==0
+            assert CommonPinnedValueEqual(value.original,value.parsed)
+            assert std.json.encode(value.original)==std.json.encode(std.json.decode<std.json.Value>(text)?)
+        }
+    }
+    let invalid=ParseLooseEmbeddingWire(LoosePinnedBody([r#""abc""#]),.ExplicitBase64)?
+    assert (try invalid.Strict()) is .Err(SdkError.InvalidResponse)
+}
+
+test "LoosePinnedEmbeddingImplicitMixedVectorsPreservesRawAndUnchangedNonstring" {
+    let text=LoosePinnedBody([r#""AAAAPgAAIMAAAHBA""#,"[4.0,5.0]",r#""AAAAPgAAIMAAAHBA""#])
+    let reply=ParseLooseEmbeddingWire(text,.Implicit)?
+    assert reply.originalText==text && reply.normalizedVectors==2
+    let original=reply.original.get("data")?
+    let parsed=reply.parsed.get("data")?
+    let .List {items}=parsed else{assert false;return}
+    let .List {items:before}=original else{assert false;return}
+    assert items.len()==3 && before.len()==3
+    assert std.json.encode(items[0].get("embedding")?)=="[0.125,-2.5,3.75]"
+    assert std.json.encode(items[2].get("embedding")?)=="[0.125,-2.5,3.75]"
+    assert std.json.encode(items[1].get("embedding")?)==std.json.encode(before[1].get("embedding")?)
+    assert before[0].get("embedding")? is .Str {value:"AAAAPgAAIMAAAHBA"}
+    assert reply.parsed.get("model")? is .Str {value:"text-embedding-3-small"}
+    assert CommonPinnedValueEqual(reply.parsed.get("usage")?,reply.original.get("usage")?) && reply.parsed.get("provider_extra")? is .Bool {value:true}
+    assert reply.Strict()?.data[2].embedding.GetFloats()?==[0.125,-2.5,3.75]
+    let precise=ParseLooseEmbeddingWire(LoosePinnedBody(["[0.5,1,9007199254740993]","[]",r#""""#]),.Implicit)?
+    let .List {items:preciseData}=precise.parsed.get("data")? else{assert false;return}
+    assert std.json.encode(preciseData[0].get("embedding")?)=="[0.5,1,9007199254740993]"
+    assert std.json.encode(preciseData[1].get("embedding")?)=="[]" && std.json.encode(preciseData[2].get("embedding")?)=="[]"
+}
+
+test "LoosePinnedEmbeddingMissingDataAndDistinctDecoderFailures" {
+    for body in [r#"{"data":[]}"#,r#"{"data":null}"#,"{}"]{
+        assert (try ParseLooseEmbeddingWire(body,.Implicit)) is .Err(LooseEmbeddingWireError.NoEmbeddingData)
+        assert ParseLooseEmbeddingWire(body,.ExplicitFloat)?.normalizedVectors==0
+    }
+    let text=""
+    LooseEmbeddingWireError.NoEmbeddingData.show(mut text)
+    assert text=="No embedding data received"
+    assert (try ParseLooseEmbeddingWire(LoosePinnedBody([r#""abc""#]),.Implicit)) is .Err(LooseEmbeddingWireError.InvalidBase64)
+    assert (try ParseLooseEmbeddingWire(LoosePinnedBody([r#""YWJj""#]),.Implicit)) is .Err(LooseEmbeddingWireError.InvalidFloatBuffer)
+    assert (try ParseLooseEmbeddingWire(LoosePinnedBody([r#""AACAfw==""#]),.Implicit)) is .Err(LooseEmbeddingWireError.NonFinite)
+    assert (try ParseLooseEmbeddingWire(r#"{"data":[{"embedding":"abc","embedding":"AAAAPgAAIMAAAHBA"}]}"#,.Implicit)) is .Err(LooseEmbeddingWireError.AmbiguousObject)
+}
+test "LoosePinnedEmbeddingWireLimitsAndPreparedOriginalContextNoReplay" {
+    let text=LoosePinnedBody([r#""AAAAPgAAIMAAAHBA""#])
+    assert (try ParseLooseEmbeddingWire(text,.Implicit,LooseEmbeddingWireLimits {maxTextBytes:2})) is .Err(LooseEmbeddingWireError.LimitExceeded)
+    assert (try ParseLooseEmbeddingWire(text,.Implicit,LooseEmbeddingWireLimits {maxDecodedValues:2})) is .Err(LooseEmbeddingWireError.LimitExceeded)
+    assert (try ParseLooseEmbeddingWire(text,.ExplicitFloat,LooseEmbeddingWireLimits {maxVectors:0})) is .Err(LooseEmbeddingWireError.InvalidLimits)
+    let omitted=std.json.decode<CommonTypedEmbeddingCreateParams>(r#"{"model":"text-embedding-3-small","input":"hello"}"#)?
+    let plan=PrepareTypedEmbedding(omitted)
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/embeddings"},200,text))
+    provide {http.Client.Stub(move stub)} {
+        let raw=plan.SendRaw(config)?
+        let normalized=plan.ParseLooseRawResponse(raw)?
+        assert normalized.normalizedVectors==1
+        let explicit=omitted.clone()
+        explicit.encodingFormat=.Some(.Float)
+        let untouched=PrepareTypedEmbedding(explicit).ParseLooseRawResponse(raw)?
+        assert untouched.normalizedVectors==0 && CommonPinnedValueEqual(untouched.original,untouched.parsed)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

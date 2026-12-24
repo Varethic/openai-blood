@@ -1,0 +1,115 @@
+namespace openai
+
+// Redirect following is a separate explicit operation. Ordinary SDK and signed/provider
+// clients retain the fail-closed default; no native implicit retry is enabled here.
+pub struct SdkRedirectPolicy {
+    pub maxHops:u64=5
+    pub maxElapsedMs:u64=120_000
+    // Cross-origin targets are opt-in exact HTTPS origins. Only GET/HEAD without
+    // a body are ever forwarded cross-origin, with a new credential-free header set.
+    pub allowedCrossOrigins:Vec<str>=[]
+    pub allowKeyedMutationReplay:bool=false
+}
+priv fn CheckRedirectPolicy(policy:SdkRedirectPolicy) fails {PreparedFailure} {
+    if policy.maxHops>10 || policy.maxElapsedMs==0 || policy.maxElapsedMs>3_600_000 || policy.allowedCrossOrigins.len()>16 {fail .InvalidRequest}
+    let seen:Set<str>=Set.new()
+    for origin in policy.allowedCrossOrigins {
+        let parsed=try {http.parse_url(origin)?} catch {_=>fail PreparedFailure.InvalidRequest}
+        let canonical=try {CanonicalSdkOrigin(origin)?} catch {_=>fail PreparedFailure.InvalidRequest}
+        if parsed.target!="/" || origin!=canonical || !seen.insert_str_view(origin) {fail PreparedFailure.InvalidRequest}
+    }
+}
+priv fn RedirectLocation(headers:http.ClientHeaders)->Option<str> fails {PreparedFailure} {
+    let count:u64=0
+    for h in headers.entries(){if std.text.ascii_lower_str(h.name)=="location"{count+=1}}
+    if count>1{fail .InvalidRequest}
+    let location=headers.get("Location")
+    if location is .Some(v){
+        if v.is_empty(){return .None}
+        if v.len()>8192 || v.contains("\\") || v.contains("#"){fail .InvalidRequest}
+        for i in 0..v.len(){let b=v.byte(i);if b<32 || b==127{fail .InvalidRequest}}
+    }
+    location
+}
+priv fn RedirectNextRequest(client:SdkClient,request:http.ClientRequest,status:u16,location:str,policy:SdkRedirectPolicy)->http.ClientRequest fails {PreparedFailure} {
+    let from=try {http.parse_url(request.url)?} catch {_=>fail PreparedFailure.InvalidRequest}
+    let next=try {http.resolve_location(from,location)?} catch {_=>fail PreparedFailure.InvalidRequest}
+    let url=http.url_text(next)
+    let origin=try {CanonicalSdkOrigin(url)?} catch {_=>fail PreparedFailure.InvalidRequest}
+    let same=http.same_origin(from,next)
+    let original=try {CanonicalSdkOrigin(client.configuration.baseUrl)?} catch {_=>fail PreparedFailure.InvalidConfig}
+    // Apply strict path and query validation even after RFC resolution.
+    let target=next.target
+    let at:Option<u64>=try target.find("?")
+    let path=if at is .Some(q){target[..q].clone()}else{target.clone()}
+    try {ValidateRelativePath(path)?;if at is .Some(q){let _=PageQueryFromTarget(target[q+1..target.len()])?}} catch {_=>fail PreparedFailure.InvalidRequest}
+    let rewrite=http.redirects_to_get(status,request.method)
+    let method=if rewrite{http.Method.Get}else{request.method}
+    let redirected=request.clone()
+    redirected.url=move url
+    redirected.method=method
+    if rewrite {
+        redirected.body=.Empty
+        for name in ["Content-Length","Content-Type","Content-Encoding","Content-Language","Content-Location","Expect","Trailer","Transfer-Encoding","Idempotency-Key"]{redirected.headers.remove(name)}
+    }
+    if !same {
+        // Explicit target origin authorization does not authorize sending any credential,
+        // custom/auth/account header, or original request body there.
+        if !policy.allowedCrossOrigins.contains(origin) || !(method==.Get || method==.Head) || !(redirected.body is .Empty){fail .InvalidRequest}
+        let safe=http.ClientHeaders.new()
+        if redirected.headers.get("Accept") is .Some(value){
+            if value=="application/json" || value=="text/event-stream" || value=="application/octet-stream" {safe.set("Accept",value) ?? ()}
+        }
+        redirected.headers=move safe
+    } else {
+        if origin==original {
+            let prefix=try {PageBasePrefix(client.configuration)?} catch {_=>fail PreparedFailure.InvalidConfig}
+            if !path.starts_with("$prefix/"){fail .InvalidRequest}
+        }
+        if !http.is_idempotent_method(method) && !rewrite {
+            let key=redirected.headers.get("Idempotency-Key")
+            if !policy.allowKeyedMutationReplay || key.is_none() || (key ?? "").trim().is_empty(){fail .InvalidRequest}
+        }
+    }
+    redirected
+}
+priv fn OpenSdkRedirects<T>(client:SdkClient,op:PreparedRequest<T>,policy:SdkRedirectPolicy,options:SdkCallOptions)->(http.ClientRequest,http.OpenedResponse,u64) needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    CheckRedirectPolicy(policy)?
+    let request=try {client.Build(op,options)?} catch {e=>match e{.InvalidConfig=>fail PreparedFailure.InvalidConfig,_=>fail PreparedFailure.InvalidRequest}}
+    let deadline=std.u64.saturating_add(std.sys.Clock.now(),policy.maxElapsedMs*1_000_000u64)
+    let visited:Set<str>=Set.new()
+    let _=visited.insert_str_view(request.url)
+    let hops:u64=0
+    loop {
+        let remaining=RetryRemainingNs(deadline)
+        if remaining==0{fail .Timeout {phase:.Total}}
+        let opened=try {http.Client.open(BoundRetryRequest(request,remaining))?} catch {e=>fail PreparedTransportFailure(e)}
+        if !http.is_redirect(opened.status) || policy.maxHops==0 {return (move request,move opened,deadline)}
+        let located=try RedirectLocation(opened.headers)
+        match located {
+            .Err(error)=>{http.OpenedResponse.close_quiet(move opened);fail error},
+            .Ok(.None)=>return (move request,move opened,deadline),
+            .Ok(.Some(location))=>{
+                let step=try RedirectNextRequest(client,request,opened.status,location,policy)
+                http.OpenedResponse.close_quiet(move opened)
+                let .Ok(next)=step else{fail PreparedFailure.InvalidRequest}
+                if hops>=policy.maxHops || !visited.insert_str_view(next.url){fail .InvalidRequest}
+                request=move next;hops+=1
+            },
+        }
+    }
+}
+pub fn SdkClient.SendRawFollowing<T>(client:SdkClient,op:PreparedRequest<T>,policy:SdkRedirectPolicy,options:SdkCallOptions=SdkCallOptions {})->http.ClientResponse needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let (request,opened,deadline)=OpenSdkRedirects(client,op,policy,options)?
+    let response=BufferRetryResponse(request,move opened,deadline)?
+    if !response.is_ok(){fail .Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    response
+}
+pub fn SdkClient.OpenFollowing<T>(client:SdkClient,op:PreparedRequest<T>,policy:SdkRedirectPolicy,options:SdkCallOptions=SdkCallOptions {})->http.OpenedResponse needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let (request,opened,deadline)=OpenSdkRedirects(client,op,policy,options)?
+    if opened.is_ok(){return move opened}
+    let cap=std.num.min<u64>(request.max_response_bytes,65_536)
+    let limited=request.with_max_response_bytes(cap)
+    let response=BufferRetryResponse(limited,move opened,deadline)?
+    fail .Status {error:PreparedStatus(response.status,response.headers,response.body)}
+}

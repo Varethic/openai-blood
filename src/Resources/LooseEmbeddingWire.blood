@@ -1,0 +1,146 @@
+namespace openai
+
+/// Parser policy only: explicit null here is not an additional API request
+/// encoding value. Each explicit format deliberately leaves wire values alone.
+@derive(Copy,std.Eq)
+pub enum LooseEmbeddingWireMode { Implicit, ExplicitFloat, ExplicitBase64, ExplicitNull }
+
+@derive(Copy)
+pub struct LooseEmbeddingWireLimits {
+    pub maxTextBytes:u64=16777216
+    pub maxVectors:u64=20000
+    pub maxDecodedValues:u64=4194304
+}
+
+@derive(Copy,std.Eq)
+pub enum LooseEmbeddingWireError {
+    InvalidLimits,
+    LimitExceeded,
+    InvalidJson,
+    InvalidResponseShape,
+    NoEmbeddingData,
+    AmbiguousObject,
+    InvalidBase64,
+    InvalidFloatBuffer,
+    NonFinite,
+}
+
+impl std.Show for LooseEmbeddingWireError {
+    fn show(error:Self,mut out:str) {
+        match error {
+            .InvalidLimits=>out.push("Invalid embedding wire parser limits"),
+            .LimitExceeded=>out.push("Embedding wire parser limit exceeded"),
+            .InvalidJson=>out.push("Invalid embedding JSON"),
+            .InvalidResponseShape=>out.push("Invalid embedding response shape"),
+            .NoEmbeddingData=>out.push("No embedding data received"),
+            .AmbiguousObject=>out.push("Ambiguous embedding JSON object"),
+            .InvalidBase64=>out.push("Invalid embedding base64"),
+            .InvalidFloatBuffer=>out.push("Invalid float32 buffer length"),
+            .NonFinite=>out.push("Nonfinite embedding vector"),
+        }
+    }
+}
+
+/// Explicit loose wire projection, not a validated EmbeddingResponse.
+/// Original JSON and unknown fields remain available; use Strict to request
+/// the normal independently validated typed response.
+pub struct LooseEmbeddingWireReply {
+    pub originalText:str
+    pub original:std.json.Value
+    pub parsed:std.json.Value
+    pub normalizedVectors:u64=0
+}
+
+priv fn CheckLooseEmbeddingLimits(limits:LooseEmbeddingWireLimits) fails {LooseEmbeddingWireError} {
+    if limits.maxTextBytes==0 || limits.maxTextBytes>67108864 ||
+       limits.maxVectors==0 || limits.maxVectors>200000 ||
+       limits.maxDecodedValues==0 || limits.maxDecodedValues>16777216 {fail .InvalidLimits}
+}
+
+priv fn LooseEmbeddingUniqueKeys(value:std.json.Value) fails {LooseEmbeddingWireError} {
+    let .Object {keys,values}=value else {fail .InvalidResponseShape}
+    if keys.len()!=values.len(){fail .InvalidResponseShape}
+    let seen:Set<str>=Set.new()
+    for i in 0..keys.len() {
+        let key=keys[i]
+        if seen.contains_str(key){fail .AmbiguousObject}
+        let _=seen.insert_str_view(key)
+    }
+}
+
+priv fn LooseEmbeddingReplace(value:std.json.Value,key:str,replacement:std.json.Value)->std.json.Value fails {LooseEmbeddingWireError} {
+    let .Object {keys,values}=value else {fail .InvalidResponseShape}
+    let object=std.json.object()
+    for i in 0..keys.len() {
+        if keys[i]==key {object.push(keys[i],replacement)} else {object.push(keys[i],values[i])}
+    }
+    std.json.ObjectBuilder.finish(move object)
+}
+
+priv fn DecodeLooseEmbeddingVector(encoded:str,maxValues:u64)->(std.json.Value,u64) fails {LooseEmbeddingWireError} {
+    let bytes=try {std.enc.base64_decode_vec(encoded,std.enc.Base64.Standard)?} catch {
+        std.Malformed {..}=>fail LooseEmbeddingWireError.InvalidBase64
+    }
+    if bytes.len()%4!=0{fail .InvalidFloatBuffer}
+    let count=bytes.len()/4
+    if count>maxValues{fail .LimitExceeded}
+    let floats:Vec<f64>=[]
+    for i in 0..count {
+        let value=std.f32.from_bits(std.bytes.load_u32_le(bytes.view_of(),i*4))
+        if !std.f32.is_finite(value){fail .NonFinite}
+        floats.push(value.to_f64())
+    }
+    let node=try {std.json.decode<std.json.Value>(std.json.encode(floats))?} catch {
+        _=>fail LooseEmbeddingWireError.InvalidResponseShape
+    }
+    (node,count)
+}
+
+/// Emulates the pinned *post-parser* distinction without weakening strict
+/// native models. Implicit mode changes encoded strings only; other JSON
+/// values remain precisely the provider's raw values, even unusual shapes.
+pub fn ParseLooseEmbeddingWire(text:str,mode:LooseEmbeddingWireMode,limits:LooseEmbeddingWireLimits=LooseEmbeddingWireLimits {}) -> LooseEmbeddingWireReply fails {LooseEmbeddingWireError} {
+    CheckLooseEmbeddingLimits(limits)?
+    if text.len()>limits.maxTextBytes {fail .LimitExceeded}
+    let raw=try {std.json.decode<std.json.Value>(text)?} catch {_=>fail LooseEmbeddingWireError.InvalidJson}
+    if mode!=.Implicit {return LooseEmbeddingWireReply {originalText:text.clone(),original:raw.clone(),parsed:raw.clone()}}
+    LooseEmbeddingUniqueKeys(raw)?
+    let data=raw.get_view("data")
+    if data.is_none() || data is .Some(std.json.Value.Null){fail .NoEmbeddingData}
+    let .Some(.List {items})=data else {fail .InvalidResponseShape}
+    if items.len()==0{fail .NoEmbeddingData}
+    if items.len()>limits.maxVectors{fail .LimitExceeded}
+    let normalized:Vec<std.json.Value>=[]
+    let vectors:u64=0
+    let totalValues:u64=0
+    for i in 0..items.len() {
+        let item=items[i].clone()
+        LooseEmbeddingUniqueKeys(item)?
+        let .Some(embedding)=item.get_view("embedding") else{fail .InvalidResponseShape}
+        if embedding is .Str {value:encoded} {
+            let (value,count)=DecodeLooseEmbeddingVector(encoded,limits.maxDecodedValues-totalValues)?
+            totalValues+=count
+            vectors+=1
+            normalized.push(LooseEmbeddingReplace(item,"embedding",value)?)
+        }else{normalized.push(item.clone())}
+    }
+    let dataValue=try {std.json.decode<std.json.Value>(std.json.encode(normalized))?} catch {_=>fail LooseEmbeddingWireError.InvalidResponseShape}
+    LooseEmbeddingWireReply {originalText:text.clone(),original:raw.clone(),
+        parsed:LooseEmbeddingReplace(raw,"data",dataValue)?,normalizedVectors:vectors}
+}
+
+pub fn LooseEmbeddingWireReply.Strict(reply:LooseEmbeddingWireReply)->EmbeddingResponse fails {SdkError} {
+    DecodeEmbeddingResponse(std.json.encode(reply.parsed))?
+}
+
+/// Original prepared request context selects the loose post-parser policy.
+/// This does not send another request, and does not bypass response byte caps.
+pub fn TypedEmbeddingPlan.ParseLooseRawResponse(plan:TypedEmbeddingPlan,response:http.ClientResponse,limits:LooseEmbeddingWireLimits=LooseEmbeddingWireLimits {}) -> LooseEmbeddingWireReply fails {PreparedFailure,LooseEmbeddingWireError} {
+    let limit=plan.request.maxResponseBytes??http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES
+    if response.body.len()>limit {fail PreparedFailure.ResponseTooLarge {statusCode:response.status,requestId:response.headers.get("x-request-id"),seen:response.body.len(),limit}}
+    if !response.is_ok(){fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    let text=try {response.text()?} catch {_=>fail LooseEmbeddingWireError.InvalidJson}
+    // Explicit float and base64 have identical passthrough semantics.
+    let mode=if plan.normalizeImplicit{LooseEmbeddingWireMode.Implicit}else{LooseEmbeddingWireMode.ExplicitBase64}
+    ParseLooseEmbeddingWire(text,mode,limits)?
+}

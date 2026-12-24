@@ -1,0 +1,10 @@
+# Media file and upload lifecycle checks
+
+Five focused native Windows Blood 0.0.21 declarations executed and passed on these exact test bytes, no skipped/refused/failures. Scoped `blood check` and `blood lint` passed, lint zero findings. They extend the pinned Python behavior audit without changing the SDK's public implementation:
+
+- Exact path basename, ordered file pairs, explicit filename, MIME and extra header options; synthetic binary file, direct and native task, immutable typed extraction/framing and original file intact. This substitutes explicit typed path/part values for Python pathlib/anyio.Path and tuple/map conventions.
+- All four pinned chunked upload source/metadata cases through actual native tasks, supplementing direct tests. Exact part payload/count/order, inherited headers/query and MD5, explicit declared-metadata mismatch preserved as a report, no opened HTTP body handles remain. Both missing filename and byte count refused before dispatch.
+- Actual forwarding filesystem and HTTP tracing layers count owned descriptor opens/closes during real SDK upload in the in-memory test filesystem: one open before the part, open while part dispatched, closed before completion, closed even when part fails; no completion after part failure; both direct and native task with success/failure cases. The returned rich error's status, classification and explicit server message are checked; intentionally redacted display differs from Python exception formatting. Caller-owned file bytes unchanged.
+- The same complete `VideoCreateOptions` and `VideoInputReference` values compile and run through public `CreateVideo` and `CreateVideoAndPoll` directly and within a native task. Actual POST requests verify prompt, model, seconds, size and input-reference data, with terminal GET success. This proves typed create request parameter reuse, not Python signature reflection or warning behavior.
+
+All fixture resources and bytes are synthetic; no real provider credential, external API, caller file discovery or local file modifications outside isolated tests. Integrated Linux release gate remains separate.

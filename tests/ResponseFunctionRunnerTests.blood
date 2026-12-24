@@ -1,0 +1,471 @@
+namespace openai
+
+priv fn FunctionRunnerCloseQuiet(move run:ResponseFunctionRun) {
+    let _=run.Close()
+}
+
+priv fn FunctionRunnerConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn FunctionRunnerParams() -> str {r#"{"model":"fixture-model","input":"Initial observation"}"#}
+priv fn FunctionRunnerTools() -> Vec<ResponseFunctionRegistration> {
+    [ResponseFunctionRegistration {name:"record",parameters:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"text":{"type":"string"}}}"#) ?? .Null}]
+}
+priv fn FunctionRunnerCall(id:str,text:str) -> std.json.Value fails {ResponseFunctionRunIssue} {
+    let value=RunnerDecode(r#"{"type":"function_call","id":"fc","call_id":"call","name":"record","status":"completed","arguments":"{}"}"#,65536)?
+    let item=RunnerSet(value,"id",.Str {value:"fc_$id"})?
+    item=RunnerSet(item,"call_id",.Str {value:id.clone()})?
+    let args=RunnerSet(RunnerDecode("{}",65536)?,"text",.Str {value:text.clone()})?
+    RunnerSet(item,"arguments",.Str {value:std.json.encode(args)})?
+}
+priv fn FunctionRunnerReply(items:Vec<std.json.Value>,id:str="resp_first") -> str fails {ResponseFunctionRunIssue} {
+    let response=RunnerDecode(r#"{"object":"response","id":"r","status":"completed","output":[]}"#,65536)?
+    response=RunnerSet(response,"id",.Str {value:id.clone()})?
+    std.json.encode(RunnerSet(response,"output",RunnerEncode(items)?)?)
+}
+priv fn FunctionRunnerFinal() -> str {
+    r#"{"object":"response","id":"resp_final","status":"completed","output":[{"type":"message","id":"msg_final","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done","annotations":[]}]}]}"#
+}
+priv fn FunctionRunnerRoute(body:str) needs {http.ClientStubCtrl} {
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.on(.Post,.Target {target:"/v1/responses"},200,body)
+}
+priv fn FunctionRunnerValid(call:ResponseFunctionInvocation) -> bool {
+    call.name=="record" && (SnapshotGet(call.arguments,"text") ?? .Null).as_str().is_some() && call.arguments.len()==1
+}
+priv fn FunctionRunnerBody(index:u64) -> std.json.Value needs {http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    let .Json {data}=http.ClientStubCtrl.requests()[index].body else {fail .InvalidResponse}
+    RunnerDecode(data,4194304)?
+}
+
+priv fn FunctionRunnerCompletes() -> bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue} {
+    http.ClientStubCtrl.clear_requests()
+    FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,FunctionRunnerCall("two","second")?])?)
+    let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",ResponseFunctionRunLimits {maxSteps:2})?
+    defer FunctionRunnerCloseQuiet(move run)
+    let effects:Vec<str>=[]
+    let records:Vec<ResponseFunctionCheckpoint>=[]
+    let progress=run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool {FunctionRunnerValid(call)},
+        |call:ResponseFunctionInvocation|->Option<str> {
+            effects.push((SnapshotGet(call.arguments,"text") ?? .Null).as_str() ?? "")
+            .Some("fixture")
+        },|checkpoint:ResponseFunctionCheckpoint|->bool {records.push(checkpoint.clone());true},||->bool {false})?
+    assert progress is .Boundary && effects==["first","second"]
+    assert records.len()==7
+    let reservation=records[0].clone()
+    let inspected=records[1].clone()
+    let firstAttempt=records[2].clone()
+    let firstReturn=records[3].clone()
+    let secondAttempt=records[4].clone()
+    let secondReturn=records[5].clone()
+    let boundary=records[6].clone()
+    assert reservation.phase=="pending" && reservation.consumedRequests==1
+    assert inspected.pendingItems.len()==2 && firstAttempt.attemptedCallIds==["one"] && firstAttempt.returnedCallIds.is_empty()
+    assert firstReturn.returnedCallIds==["one"] && secondAttempt.attemptedCallIds==["one","two"]
+    assert secondReturn.returnedCallIds==["one","two"] && boundary.phase=="boundary" && boundary.history.len()==5
+    let first=FunctionRunnerBody(0)?
+    assert RunnerOptionalBool(first,"stream")?==.Some(false)
+    let tools=RunnerArray(SnapshotGet(first,"tools") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    assert tools.len()==1 && RunnerText(tools[0],"name")?=="record" && RunnerOptionalBool(tools[0],"strict")?==.Some(true)
+    assert (SnapshotGet(tools[0],"parameters") ?? .Null).get_view("required").is_some()
+    assert (SnapshotGet(first,"input") ?? .Null).len()==1
+    FunctionRunnerRoute(FunctionRunnerFinal())
+    let final=run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool {FunctionRunnerValid(call)},
+        |_call:ResponseFunctionInvocation|->Option<str> {effects.push("unexpected");.None},
+        |checkpoint:ResponseFunctionCheckpoint|->bool {records.push(checkpoint.clone());true},||->bool {false})?
+    assert final is .Final && effects==["first","second"]
+    let saved=run.Checkpoint()
+    assert saved.phase=="final" && saved.consumedRequests==2 && saved.maxSteps==2 && saved.returnedCallIds==["one","two"]
+    assert (SnapshotGet(saved.finalResponse ?? .Null,"id") ?? .Null).as_str()==.Some("resp_final")
+    let second=FunctionRunnerBody(1)?
+    assert ResponseTypedWireEqual(SnapshotGet(second,"input") ?? .Null,RunnerEncode(boundary.history)?)
+    assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    true
+}
+
+test "ResponseFunctionRunnerNativeReplayReceiptsAndBoundedTask" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        assert FunctionRunnerCompletes()?
+        let task=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|->bool {(try FunctionRunnerCompletes()) is .Ok(true)})
+        assert task==[true]
+    }
+}
+
+priv fn FunctionRunnerRejected(raw:str,tools:Vec<ResponseFunctionRegistration>) -> bool {
+    let result=try NewResponseFunctionRun(raw,tools,"run")
+    match move result {
+        .Ok(run)=>{let _=run.Close();false},
+        .Err(_)=>true,
+    }
+}
+
+test "ResponseFunctionRunnerAdmissionRejectsProtectedOverridesAndDuplicateRegistry" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        for body in [
+            r#"{"model":"m","input":"obs","stream":true}"#,
+            r#"{"model":"m","input":"obs","background":true}"#,
+            r#"{"model":"m","input":"obs","conversation":"conv"}"#,
+            r#"{"model":"m","input":"obs","previous_response_id":"resp"}"#,
+            r#"{"model":"m","input":"obs","tools":[{"type":"function","name":"other"}]}"#,
+            r#"{"model":"m","input":"obs","tools":[{"type":"web_search"}]}"#,
+            r#"{"model":"m","input":[{"role":"user","content":"obs"},{"role":"developer","content":"tools","additional_tools":[{"type":"web_search"}]}]}"#,
+            r#"{"model":"m","input":"obs","tool_choice":"required"}"#,
+            r#"{"model":"m","input":"obs","tool_choice":{"type":"function","name":"record"}}"#,
+            r#"{"model":"m","input":"obs","tool_choice":{"type":"allowed_tools","mode":"required","tools":[{"type":"function","name":"record"}]}}"#,
+            r#"{"model":"m","input":"obs","extra_body":{"store":false}}"#,
+            r#"{"model":"m","input":"obs","extra_body":{"input":"hidden"}}"#,
+            r#"{"model":"m","input":"obs","extra_headers":{"authorization":"fixture"}}"#,
+            r#"{"model":"m","input":" "}"#,
+            r#"{"model":"m","input":"obs","stream":"false"}"#
+        ] {assert FunctionRunnerRejected(body,FunctionRunnerTools())}
+        let duplicated=FunctionRunnerTools()
+        duplicated.push(FunctionRunnerTools()[0].clone())
+        assert FunctionRunnerRejected(FunctionRunnerParams(),duplicated)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "ResponseFunctionRunnerCompleteBatchPreflightStopsEveryEffect" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let call=FunctionRunnerCall("two","never")?
+        let invalid:Vec<std.json.Value>=[
+            RunnerSet(call,"name",.Str {value:"unknown"})?,
+            RunnerSet(call,"arguments",.Str {value:"[]"})?,
+            RunnerSet(call,"arguments",.Str {value:"{}"})?,
+            RunnerSet(call,"call_id",.Str {value:"one"})?,
+            RunnerSet(call,"id",.Str {value:"fc_one"})?,
+            RunnerSet(call,"status",.Str {value:"in_progress"})?,
+            RunnerSet(call,"namespace",.Str {value:"other"})?,
+            RunnerSet(call,"caller",RunnerDecode(r#"{"type":"program"}"#,65536)?)?,
+            RunnerSet(call,"async",.Str {value:"true"})?,
+            RunnerSet(call,"unknown",.Bool {value:true})?,
+            RunnerDecode(r#"{"type":"computer_call","id":"computer","call_id":"foreign"}"#,65536)?
+        ]
+        for item in invalid {
+            http.ClientStubCtrl.clear_requests()
+            FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,item.clone()])?)
+            let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+            defer FunctionRunnerCloseQuiet(move run)
+            let effects:u64=0
+            let result=try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+                |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})
+            assert result is .Err(_) && effects==0 && http.ClientStubCtrl.request_count()==1
+            assert run.Checkpoint().phase=="pending" && run.Checkpoint().attemptedCallIds.is_empty()
+            let repeat=try run.Advance(FunctionRunnerConfig(),|_c:ResponseFunctionInvocation|->bool {true},
+                |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})
+            assert repeat is .Err(ResponseFunctionRunIssue.Sealed) && effects==0 && http.ClientStubCtrl.request_count()==1
+        }
+    }
+}
+
+test "ResponseFunctionRunnerBudgetSelectionAndCancellationFailBeforeEffects" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","never")?])?)
+        let effects:u64=0
+        let last=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",ResponseFunctionRunLimits {maxSteps:1})?
+        defer FunctionRunnerCloseQuiet(move last)
+        assert (try last.Advance(FunctionRunnerConfig(),|_c:ResponseFunctionInvocation|->bool {true},|_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})) is .Err(ResponseFunctionRunIssue.Limit)
+        assert effects==0 && http.ClientStubCtrl.request_count()==1
+        let none=NewResponseFunctionRun(r#"{"model":"m","input":"obs","tool_choice":"none"}"#,FunctionRunnerTools(),"none")?
+        defer FunctionRunnerCloseQuiet(move none)
+        assert (try none.Advance(FunctionRunnerConfig(),|_c:ResponseFunctionInvocation|->bool {true},|_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})) is .Err(ResponseFunctionRunIssue.ExcludedFunction)
+        assert effects==0 && http.ClientStubCtrl.request_count()==2
+        let cancelled=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"cancelled")?
+        defer FunctionRunnerCloseQuiet(move cancelled)
+        assert (try cancelled.Advance(FunctionRunnerConfig(),|_c:ResponseFunctionInvocation|->bool {true},|_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {true})) is .Err(ResponseFunctionRunIssue.Cancelled)
+        assert effects==0 && http.ClientStubCtrl.request_count()==2
+    }
+}
+
+priv fn FunctionRunnerResumeRejectedWith(saved:ResponseFunctionCheckpoint,body:str,tools:Vec<ResponseFunctionRegistration>,id:str,limits:ResponseFunctionRunLimits) -> bool {
+    let result=try ResumeResponseFunctionRun(body,tools,id,saved,limits)
+    match move result {
+        .Ok(run)=>{let _=run.Close();false},
+        .Err(_)=>true,
+    }
+}
+
+priv fn FunctionRunnerResumeRejected(saved:ResponseFunctionCheckpoint) -> bool {
+    FunctionRunnerResumeRejectedWith(saved,FunctionRunnerParams(),FunctionRunnerTools(),"run",ResponseFunctionRunLimits{})
+}
+
+test "ResponseFunctionRunnerUncertainHandlerRetainsPendingAndRejectsResume" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,FunctionRunnerCall("two","never")?])?)
+        let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+        defer FunctionRunnerCloseQuiet(move run)
+        let effects:Vec<str>=[]
+        let durable:Vec<ResponseFunctionCheckpoint>=[]
+        let result=try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |c:ResponseFunctionInvocation|->Option<str> {effects.push(c.callId.clone());.None},
+            |cp:ResponseFunctionCheckpoint|->bool {durable.push(cp.clone());true},||->bool {false})
+        assert result is .Err(ResponseFunctionRunIssue.HandlerFailed) && effects==["one"]
+        let pending=durable[durable.len()-1]
+        assert pending.phase=="pending" && pending.attemptedCallIds==["one"] && pending.returnedCallIds.is_empty()
+        assert FunctionRunnerResumeRejected(pending) && http.ClientStubCtrl.request_count()==1
+    }
+}
+
+test "ResponseFunctionRunnerRecorderBeforeAfterLostAckNeverRunsLaterHandler" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        for when in ["before","after","lost-ack"] {
+            http.ClientStubCtrl.clear_requests()
+            FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,FunctionRunnerCall("two","never")?])?)
+            let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+            defer FunctionRunnerCloseQuiet(move run)
+            let effects:Vec<str>=[]
+            let durable:Vec<ResponseFunctionCheckpoint>=[]
+            let result=try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+                |c:ResponseFunctionInvocation|->Option<str> {effects.push(c.callId.clone());.Some("ok")},
+                |cp:ResponseFunctionCheckpoint|->bool {
+                    let attempted=cp.attemptedCallIds==["one"]
+                    let returned=cp.returnedCallIds==["one"]
+                    if attempted && ((when=="before" && !returned) || (when!="before" && returned)) {
+                        if when=="lost-ack" {durable.push(cp.clone())}
+                        return false
+                    }
+                    durable.push(cp.clone())
+                    true
+                },||->bool {false})
+            assert result is .Err(ResponseFunctionRunIssue.RecordFailed)
+            assert effects==(if when=="before" {[]} else {["one"]})
+            let pending=durable[durable.len()-1]
+            assert pending.phase=="pending" && pending.returnedCallIds==(if when=="lost-ack" {["one"]} else {[]})
+            assert FunctionRunnerResumeRejected(pending) && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "ResponseFunctionRunnerBoundaryResumePreservesPairsAndOriginalBudget" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","once")?])?)
+        let limits=ResponseFunctionRunLimits {maxSteps:2}
+        let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",limits)?
+        defer FunctionRunnerCloseQuiet(move run)
+        let effects:Vec<str>=[]
+        let durable:Vec<ResponseFunctionCheckpoint>=[]
+        assert (try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |c:ResponseFunctionInvocation|->Option<str> {effects.push(c.callId.clone());.Some("ok")},
+            |cp:ResponseFunctionCheckpoint|->bool {
+                durable.push(cp.clone())
+                !(cp.phase=="boundary" && !cp.returnedCallIds.is_empty())
+            },||->bool {false})) is .Err(ResponseFunctionRunIssue.RecordFailed)
+        let boundary=durable[durable.len()-1].clone()
+        assert boundary.phase=="boundary" && boundary.consumedRequests==1 && boundary.maxSteps==2 && effects==["one"]
+        let encoded=std.json.encode(boundary)
+        let decoded=DecodeResponseFunctionCheckpoint(encoded)?
+        assert ResponseTypedWireEqual(RunnerEncode(boundary)?,RunnerEncode(decoded)?)
+        assert FunctionRunnerResumeRejectedWith(boundary,FunctionRunnerParams(),FunctionRunnerTools(),"different",limits)
+        assert FunctionRunnerResumeRejectedWith(boundary,FunctionRunnerParams(),FunctionRunnerTools(),"run",ResponseFunctionRunLimits {maxSteps:3})
+        let malformed=boundary.clone()
+        malformed.returnedCallIds=[]
+        assert FunctionRunnerResumeRejectedWith(malformed,FunctionRunnerParams(),FunctionRunnerTools(),"run",limits)
+        let restarted=ResumeResponseFunctionRun(r#"{"model":"fixture-model","input":"Fresh current observation"}"#,FunctionRunnerTools(),"run",decoded,limits)?
+        defer FunctionRunnerCloseQuiet(move restarted)
+        FunctionRunnerRoute(FunctionRunnerFinal())
+        let final=restarted.Run(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |c:ResponseFunctionInvocation|->Option<str> {effects.push(c.callId.clone());.Some("unexpected")},
+            |cp:ResponseFunctionCheckpoint|->bool {durable.push(cp.clone());true},||->bool {false})?
+        assert final.phase=="final" && final.consumedRequests==2 && final.maxSteps==2 && effects==["one"]
+        let history=RunnerArray(SnapshotGet(FunctionRunnerBody(1)?,"input") ?? .Null)?
+        assert history.len()==4 && RunnerText(history[1],"call_id")?=="one" && RunnerText(history[2],"call_id")?=="one"
+        assert RunnerText(history[3],"role")?=="user" && RunnerText(history[3],"content")?=="Fresh current observation"
+        let exhausted=boundary.clone()
+        exhausted.consumedRequests=2
+        let noRequests=ResumeResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",exhausted,limits)?
+        defer FunctionRunnerCloseQuiet(move noRequests)
+        assert (try noRequests.Advance(FunctionRunnerConfig(),|_c:ResponseFunctionInvocation|->bool {true},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects.push("unexpected");.None},
+            |_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})) is .Err(ResponseFunctionRunIssue.Limit)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseFunctionRunnerImportedPairsCannotBecomeReceiptsOrRepeat" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let body=r#"{"model":"m","input":[{"type":"function_call","name":"record","id":"fc_one","call_id":"old","arguments":"{\"text\":\"prior\"}"},{"type":"function_call_output","call_id":"old","output":"done"}]}"#
+        let run=NewResponseFunctionRun(body,FunctionRunnerTools(),"run")?
+        defer FunctionRunnerCloseQuiet(move run)
+        assert run.Checkpoint().attemptedCallIds.is_empty() && run.Checkpoint().returnedCallIds.is_empty()
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("old","never")?])?)
+        let effects:u64=0
+        let result=try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},|_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})
+        assert result is .Err(ResponseFunctionRunIssue.DuplicateCall) && effects==0 && http.ClientStubCtrl.request_count()==1
+        assert FunctionRunnerRejected(r#"{"model":"m","input":[{"role":"user","content":"obs"},{"type":"function_call","name":"record","call_id":"old","arguments":"{}"}]}"#,FunctionRunnerTools())
+    }
+}
+
+test "ResponseFunctionRunnerRequestReservationAndCancelAfterReceiptSave" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","never")?])?)
+        let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+        defer FunctionRunnerCloseQuiet(move run)
+        let records:Vec<ResponseFunctionCheckpoint>=[]
+        let effects:u64=0
+        let result=try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},
+            |cp:ResponseFunctionCheckpoint|->bool {records.push(cp.clone());false},||->bool {false})
+        assert result is .Err(ResponseFunctionRunIssue.RecordFailed) && effects==0
+        assert records[0].phase=="pending" && records[0].consumedRequests==1 && http.ClientStubCtrl.request_count()==0
+        let next=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+        defer FunctionRunnerCloseQuiet(move next)
+        let cancelSource=std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move cancelSource)
+        let cancelToken=cancelSource.token()
+        let result2=try next.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},
+            |cp:ResponseFunctionCheckpoint|->bool {if cp.attemptedCallIds==["one"] {cancelSource.cancel()};true},||->bool {cancelToken.is_cancelled()})
+        assert result2 is .Err(ResponseFunctionRunIssue.Cancelled) && effects==0
+        assert next.Checkpoint().phase=="pending" && next.Checkpoint().attemptedCallIds==["one"] && next.Checkpoint().returnedCallIds.is_empty()
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseFunctionRunnerNullableNativeItemIdAndOpaqueEmptyCallId" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let raw=RunnerSet(FunctionRunnerCall("","once")?,"id",.Null)?
+        let enriched=RunnerSet(raw,"parsed_arguments",RunnerDecode(r#"{"private":"synthetic"}"#,65536)?)?
+        FunctionRunnerRoute(FunctionRunnerReply([enriched])?)
+        let limits=ResponseFunctionRunLimits {maxSteps:2}
+        let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",limits)?
+        defer FunctionRunnerCloseQuiet(move run)
+        let effects:Vec<str>=[]
+        let records:Vec<ResponseFunctionCheckpoint>=[]
+        assert run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |c:ResponseFunctionInvocation|->Option<str> {effects.push(c.callId.clone());.Some("once")},
+            |cp:ResponseFunctionCheckpoint|->bool {records.push(cp.clone());true},||->bool {false})? is .Boundary
+        let boundary=run.Checkpoint()
+        assert boundary.returnedCallIds==[""] && effects==[""]
+        assert SnapshotGet(boundary.history[1],"id").is_none() && SnapshotGet(boundary.history[1],"parsed_arguments").is_none()
+        let resumed=ResumeResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",boundary,limits)?
+        defer FunctionRunnerCloseQuiet(move resumed)
+        FunctionRunnerRoute(FunctionRunnerReply([raw])?)
+        assert (try resumed.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |c:ResponseFunctionInvocation|->Option<str> {effects.push(c.callId.clone());.Some("repeated")},
+            |_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})) is .Err(ResponseFunctionRunIssue.DuplicateCall)
+        assert effects==[""] && http.ClientStubCtrl.request_count()==2
+        assert FunctionRunnerRejected(r#"{"model":"m","input":[{"type":"function_call","name":"record","id":null,"call_id":"old","arguments":"{}"},{"type":"function_call_output","call_id":"old","output":"done"}]}"#,FunctionRunnerTools())
+    }
+}
+
+test "ResponseFunctionRunnerRequiresCompletedNonCommentaryFinalMessage" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let commentary=r#"{"object":"response","id":"resp","status":"completed","output":[{"type":"message","id":"msg","role":"assistant","status":"completed","phase":"commentary","content":[{"type":"output_text","text":"not final","annotations":[]}]}]}"#
+        let empty=r#"{"object":"response","id":"resp","status":"completed","output":[]}"#
+        for body in [commentary,empty] {
+            FunctionRunnerRoute(body)
+            let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+            defer FunctionRunnerCloseQuiet(move run)
+            let effects:u64=0
+            assert (try run.Advance(FunctionRunnerConfig(),|_c:ResponseFunctionInvocation|->bool {true},
+                |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},
+                |_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})) is .Err(ResponseFunctionRunIssue.InvalidResponse)
+            assert effects==0 && run.Checkpoint().phase=="pending" && run.Checkpoint().finalResponse.is_none()
+        }
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseFunctionRunnerBoundsAndDuplicateFieldsBeforeDispatch" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert FunctionRunnerRejected(r#"{"model":"m","input":"obs","stream":true,"stream":false}"#,FunctionRunnerTools())
+        let bad=RunnerSet(FunctionRunnerCall("two","never")?,"arguments",.Str {value:r#"{"text":"first","text":"second"}"#})?
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,bad])?)
+        let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+        defer FunctionRunnerCloseQuiet(move run)
+        let effects:u64=0
+        assert (try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},
+            |_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})) is .Err(_)
+        assert effects==0 && http.ClientStubCtrl.request_count()==1
+    }
+}
+
+test "ResponseFunctionRunnerBoundsRequestBodyArgumentsAndUncertainOutput" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let long:str=""
+        for _i in 0..6000 {long.push("x")}
+        let limits=ResponseFunctionRunLimits {maxBytes:4096,maxArgumentBytes:1024,maxOutputBytes:1024}
+        let oversized=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",limits)?
+        defer FunctionRunnerCloseQuiet(move oversized)
+        FunctionRunnerRoute(long)
+        let effects:u64=0
+        let tooLarge=try oversized.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},
+            |_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})
+        assert tooLarge is .Err(_) && effects==0 && oversized.Checkpoint().phase=="pending"
+        assert http.ClientStubCtrl.requests()[0].max_response_bytes==4096 && http.ClientStubCtrl.open_body_count()==0
+        let many:str=""
+        for _i in 0..1200 {many.push("x")}
+        let malformed=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",limits)?
+        defer FunctionRunnerCloseQuiet(move malformed)
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,FunctionRunnerCall("two",many)?])?)
+        assert (try malformed.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some("unsafe")},
+            |_cp:ResponseFunctionCheckpoint|->bool {true},||->bool {false})) is .Err(ResponseFunctionRunIssue.Limit)
+        assert effects==0
+        let output=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",limits)?
+        defer FunctionRunnerCloseQuiet(move output)
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,FunctionRunnerCall("two","never")?])?)
+        let durable:Vec<ResponseFunctionCheckpoint>=[]
+        assert (try output.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool {FunctionRunnerValid(c)},
+            |_c:ResponseFunctionInvocation|->Option<str> {effects+=1;.Some(many.clone())},
+            |cp:ResponseFunctionCheckpoint|->bool {durable.push(cp.clone());true},||->bool {false})) is .Err(ResponseFunctionRunIssue.Limit)
+        let pending=durable[durable.len()-1].clone()
+        assert effects==1 && pending.attemptedCallIds==["one"] && pending.returnedCallIds.is_empty()
+        assert http.ClientStubCtrl.request_count()==3
+    }
+}
+
+test "ResponseFunctionRunnerCheckpointStrictShapeAndReceiptGuards" {
+    let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+    defer FunctionRunnerCloseQuiet(move run)
+    let cp=run.Checkpoint()
+    cp.revision=1
+    let encoded=RunnerEncode(cp)?
+    let forged=RunnerSet(encoded,"unknown",.Bool {value:true})?
+    assert (try DecodeResponseFunctionCheckpoint(std.json.encode(forged))) is .Err(_)
+    let .Object {keys,values}=encoded else {fail ResponseFunctionRunIssue.InvalidResponse}
+    let out=std.json.object()
+    for i in 0..keys.len() {if keys[i]!="version" {out.push(keys[i],values[i])}}
+    let missing=std.json.ObjectBuilder.finish(move out)
+    assert (try DecodeResponseFunctionCheckpoint(std.json.encode(missing))) is .Err(_)
+    let altered=FunctionRunnerTools()
+    altered[0].description=.Some("changed")
+    assert FunctionRunnerResumeRejectedWith(cp,FunctionRunnerParams(),altered,"run",ResponseFunctionRunLimits{})
+    let bad=cp.clone()
+    bad.revision=9007199254740991
+    assert FunctionRunnerResumeRejected(bad)
+    bad.revision=1
+    bad.consumedRequests=21
+    assert FunctionRunnerResumeRejected(bad)
+    bad.consumedRequests=0
+    bad.attemptedCallIds=["forged"]
+    bad.returnedCallIds=["forged"]
+    assert FunctionRunnerResumeRejected(bad)
+    for fresh in [
+        r#"{"model":"m","input":""}"#,r#"{"model":"m","input":" "}"#,r#"{"model":"m","input":[]}"#,
+        r#"{"model":"m","input":[{"role":"user","content":[]}]}"#,
+        r#"{"model":"m","input":[{"role":"user","content":[{"type":"input_text","text":""}]}]}"#,
+        r#"{"model":"m","input":[{"role":"system","content":"not observation"}]}"#,
+        r#"{"model":"m","input":[{"role":"developer","content":"not observation"}]}"#,
+        r#"{"model":"m","input":[{"role":"assistant","content":"not observation"}]}"#,
+        r#"{"model":"m","input":[{"role":"user","content":[{"type":"output_text","text":"old","annotations":[]}]}]}"#
+    ] {assert FunctionRunnerResumeRejectedWith(cp,fresh,FunctionRunnerTools(),"run",ResponseFunctionRunLimits{})}
+}
+
+test "ResponseFunctionRunnerRejectsReusedIdempotencyKeyAndOwnedQueryDefaults" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        for header in [true,false] {
+            let config=FunctionRunnerConfig()
+            if header {config.defaultHeaders=[QueryParam {name:"Idempotency-Key",value:"fixed-fixture"}]}
+            else {config.defaultQuery=[QueryParam {name:"stream",value:"true"}]}
+            let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run")?
+            defer FunctionRunnerCloseQuiet(move run)
+            let saved:u64=0
+            assert (try run.Advance(config,|_c:ResponseFunctionInvocation|->bool {true},
+                |_c:ResponseFunctionInvocation|->Option<str> {.Some("unexpected")},
+                |_cp:ResponseFunctionCheckpoint|->bool {saved+=1;true},||->bool {false})) is .Err(ResponseFunctionRunIssue.InvalidAdmission)
+            assert saved==0 && http.ClientStubCtrl.request_count()==0
+        }
+    }
+}

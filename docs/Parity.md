@@ -13,7 +13,7 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.18.0)
+## Verified coverage (v0.19.0)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
@@ -21,8 +21,8 @@ before moving this pin.
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
 | Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,216 distinct direct mappings + 36 verified alternate representations; zero unreconciled. Complete indexed name reconciliation, not field-level equivalence. |
-| Test gates | 7,836/7,836 offline native SDK and 41/41 external consumer; 4/4 synthetic local native TLS/WSS | Local trust-boundary test only; no general live provider or audited production security. |
-| Whole pinned behavioral test declarations | [6,422 exact definitions, 4,920 reviewed](BehaviorParity.md) | 6 equivalent +1,353 alternate out of 6,397 applicable/unknown (21.244333% complete verified floor); 2,962 partial. [SDK-facing candidate stratum](BehaviorScopes.md): 1,359/6,053 (22.451677% verified floor), 2,957 partial. These are not estimated SDK parity rates. |
+| Test gates | 8,542/8,542 offline native SDK and 51/51 external consumer; 4/4 synthetic local native TLS/WSS | Local trust-boundary test only; no general live provider or audited production security. |
+| Whole pinned behavioral test declarations | [6,422 exact definitions, 5,067 reviewed](BehaviorParity.md) | 6 equivalent +1,847 alternate out of 6,393 applicable/unknown (28.984827% complete verified floor); 2,643 partial. [SDK-facing candidate stratum](BehaviorScopes.md): 1,853/6,049 (30.633163% verified floor), 2,638 partial. These are not estimated SDK parity rates. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable

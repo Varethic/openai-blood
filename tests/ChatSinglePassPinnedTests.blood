@@ -1,0 +1,73 @@
+namespace openai
+
+@derive(std.Json)
+priv struct SinglePassIgnoredAnswer {pub value:str}
+priv fn PinnedSinglePassTool(strict:bool)->CommonTypedChatCompletionToolUnionParam fails {std.json.Bad} {
+    std.json.decode<CommonTypedChatCompletionToolUnionParam>("{\"type\":\"function\",\"function\":{\"name\":\"get_weather\",\"parameters\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"}},\"required\":[\"city\"],\"additionalProperties\":false},\"strict\":$strict}}")?
+}
+priv fn PinnedSinglePassConfig()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn PinnedSinglePassResponse(stream:bool)->str {
+    let call=r#"{"id":"call-test","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"San Francisco\"}"}}"#
+    if stream {
+        let indexed=r#"{"id":"call-test","type":"function","function":{"name":"get_weather","arguments":"{\"city\":\"San Francisco\"}"},"index":0}"#
+        return "data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$indexed]},\"finish_reason\":\"tool_calls\"}]}\n\ndata: [DONE]\n\n"
+    }
+    "{\"id\":\"chatcmpl-test\",\"object\":\"chat.completion\",\"created\":0,\"model\":\"gpt-test\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$call]},\"finish_reason\":\"tool_calls\"}]}"
+}
+priv fn PinnedSinglePassResult(value:TypedChatParsedCompletion<SinglePassIgnoredAnswer>,strict:bool)->bool {
+    if value.choices.len()!=1 || value.choices[0].functionCalls.len()!=1{return false}
+    let parsed=value.choices[0].functionCalls[0].parsedArguments
+    if !strict{return parsed.is_none()}
+    let .Some(node)=parsed else{return false}
+    node.get_view("city") is .Some(std.json.Value.Str {value:"San Francisco"})
+}
+priv fn PinnedSinglePassOnce(stream:bool,strict:bool)->bool needs {http.Client,http.ClientStubCtrl} fails {std.json.Bad,SdkError,TypedChatParseError} {
+    let tool=PinnedSinglePassTool(strict)?
+    let collected:u64=0
+    let before=http.ClientStubCtrl.request_count()
+    let output=if stream {
+        let params=std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"gpt-test","messages":[],"stream":true}"#)?
+        let plan=PrepareParsedTypedChatStreamFromTools<SinglePassIgnoredAnswer>(params,|| -> Option<CommonTypedChatCompletionToolUnionParam> {collected+=1;if collected==1{return .Some(tool.clone())};.None})?
+        let .Some(value)=plan.Stream(PinnedSinglePassConfig()) {event=>let _=event;true}? else{return false}
+        value
+    } else {
+        let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-test","messages":[]}"#)?
+        PrepareParsedTypedChatCompletionFromTools<SinglePassIgnoredAnswer>(params,|| -> Option<CommonTypedChatCompletionToolUnionParam> {collected+=1;if collected==1{return .Some(tool.clone())};.None})?.Send(PinnedSinglePassConfig())?
+    }
+    if collected!=2 || http.ClientStubCtrl.request_count()!=before+1{return false}
+    let .Json {data}=http.ClientStubCtrl.requests()[before].body else{return false}
+    let toolList:Vec<CommonTypedChatCompletionToolUnionParam>=[tool.clone()]
+    let expected=std.json.decode<std.json.Value>(std.json.encode(toolList))?
+    let .Some(actual)=std.json.decode<std.json.Value>(data)?.get_view("tools") else{return false}
+    PinnedSinglePassResult(output,strict) && CommonPinnedValueEqual(expected,actual.to_owned())
+}
+priv fn PinnedSinglePassStub(stream:bool)->http.ClientStubConfig fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type",if stream{"text/event-stream"}else{"application/json"})?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,move headers,std.bytes.of_str(PinnedSinglePassResponse(stream)))).with_chunk_size(3)
+}
+test "PinnedSinglePassChatParseToolSourceBothTaskModes" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(PinnedSinglePassStub(false)?)} {
+        assert PinnedSinglePassOnce(false,true)?
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64|{let result:Option<bool>=try PinnedSinglePassOnce(false,true); result==.Some(true)})==[true]
+        assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==2
+    }
+}
+test "PinnedSinglePassChatStreamStrictAndNonstrictBothTaskModes" {
+    for strict in [false,true] {
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(PinnedSinglePassStub(true)?)} {
+            assert PinnedSinglePassOnce(true,strict)?
+            assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64|{let result:Option<bool>=try PinnedSinglePassOnce(true,strict); result==.Some(true)})==[true]
+            assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==2
+        }
+    }
+}
+test "PinnedSinglePassToolSourceRejectsAmbiguousOrOverboundInputBeforeDispatch" {
+    let tool=PinnedSinglePassTool(true)?
+    let called:u64=0
+    assert (try CollectTypedChatTools(||{called+=1;.Some(tool.clone())},1)) is .Err(SdkError.InvalidRequest)
+    assert called==2
+    let params=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-test","messages":[],"tools":[]}"#)?
+    assert (try {let _=PrepareParsedTypedChatCompletionFromTools<SinglePassIgnoredAnswer>(params,||{called+=1;.Some(tool.clone())})?;false} catch {SdkError.InvalidRequest=>true,_=>?})
+    assert called==2
+}

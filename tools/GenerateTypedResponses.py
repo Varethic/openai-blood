@@ -199,7 +199,8 @@ class Spec:
     typedDict: bool = False
 
 class Catalog:
-    def __init__(self, source, earlier, reuseLiterals=False, scoreAmbiguous=False, deduplicate=False, semanticDeduplicate=False):
+    def __init__(self, source, earlier, reuseLiterals=False, scoreAmbiguous=False, deduplicate=False, semanticDeduplicate=False, qualifyBetaNames=False):
+        self.qualifyBetaNames=qualifyBetaNames
         self.source=source
         self.reuseLiterals=reuseLiterals
         self.scoreAmbiguous=scoreAmbiguous
@@ -220,6 +221,8 @@ class Catalog:
     def Name(self,module,name,key):
         stem=Pascal(module.split(".")[-1])
         text=name if stem.lower()==name.lower() or name.lower().startswith(stem.lower()) else stem+name
+        if self.qualifyBetaNames and module.startswith("openai.types.beta.") and not text.startswith("Beta"):
+            text="Beta"+text
         return self.Unique("ResponseTyped"+Pascal(text),key)
 
     def Unique(self,name,key):
@@ -887,6 +890,7 @@ def Main():
     cli.add_argument("--score-ambiguous",action="store_true")
     cli.add_argument("--deduplicate",action="store_true")
     cli.add_argument("--semantic-deduplicate",action="store_true")
+    cli.add_argument("--qualify-beta-names",action="store_true")
     args=cli.parse_args()
     if not re.fullmatch("[A-Za-z0-9]+",args.label):
         raise ValueError("Label must be alphanumeric")
@@ -902,7 +906,7 @@ def Main():
                 copied["_reuseLiterals"]=document.get("generationOptions",{}).get("reuseLiterals",False)
             earlier.append(copied)
     src=Source(args.archive)
-    catalog=Catalog(src,earlier,args.reuse_literals,args.score_ambiguous,args.deduplicate,args.semantic_deduplicate)
+    catalog=Catalog(src,earlier,args.reuse_literals,args.score_ambiguous,args.deduplicate,args.semantic_deduplicate,args.qualify_beta_names)
     public=[]
     protected=set()
     roots=json.loads(args.roots.read_text())
@@ -945,6 +949,8 @@ def Main():
         doc["generationOptions"]={"reuseLiterals":args.reuse_literals,"scoreAmbiguous":args.score_ambiguous,"deduplicate":args.deduplicate}
         if args.semantic_deduplicate:
             doc["generationOptions"]["semanticDeduplicate"]=True
+        if args.qualify_beta_names:
+            doc["generationOptions"]["qualifyBetaNames"]=True
         doc["equivalentAliases"]=catalog.AliasEntries()
     Write(args.output,Path("docs/ResponseTyped"+args.label+".json"),json.dumps(doc,ensure_ascii=False,indent=2))
     print(f"{len(public)} public references, {len(items)} models, {len(catalog.fallbacks)} explicit dynamic fallbacks")
