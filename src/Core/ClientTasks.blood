@@ -1,0 +1,89 @@
+namespace openai
+
+pub struct SdkClientTask<T> {
+    pub operation:PreparedRequest<T>
+    pub options:SdkCallOptions=SdkCallOptions {}
+}
+
+pub struct SdkProviderTask<T> {
+    pub operation:PreparedRequest<T>
+    pub scope:SdkCredentialScope=.Bearer
+    pub options:SdkCallOptions=SdkCallOptions {}
+}
+
+pub struct SdkObservedTask<T> {
+    pub operation:PreparedRequest<T>
+    pub callId:str
+    pub options:SdkCallOptions=SdkCallOptions {}
+    pub rateLimitBudget:Option<SdkRateLimitBudget>=.None
+}
+
+/// Structured Blood tasks for configured clients; no detached request remains when this returns.
+pub fn RunSdkClientTasks<T:std.Json+std.Portable>(client:SdkClient,requests:Vec<SdkClientTask<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken>=.None) -> Vec<RequestOutcome<T>> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<RequestOutcome<T>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<T> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) {return .NotStarted(reason)}
+        let item=requests[i]
+        MarkRequestResult(try client.Send(item.operation,item.options),failure,options)
+    })
+}
+
+pub fn RunSdkClientRawTasks<T>(client:SdkClient,requests:Vec<SdkClientTask<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken>=.None) -> Vec<RequestOutcome<http.ClientResponse>> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<RequestOutcome<http.ClientResponse>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<http.ClientResponse> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) {return .NotStarted(reason)}
+        let item=requests[i]
+        MarkRequestResult(try client.SendRaw(item.operation,item.options),failure,options)
+    })
+}
+
+pub fn RunSdkProviderTasks<T:std.Json+std.Portable>(client:SdkProviderClient,requests:Vec<SdkProviderTask<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken>=.None) -> Vec<RequestOutcome<T>> needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCredentialProvider} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<RequestOutcome<T>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<T> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) {return .NotStarted(reason)}
+        let item=requests[i]
+        MarkRequestResult(try client.Send(item.operation,item.scope,item.options),failure,options)
+    })
+}
+
+pub fn RunSdkProviderRawTasks<T>(client:SdkProviderClient,requests:Vec<SdkProviderTask<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken>=.None) -> Vec<RequestOutcome<http.ClientResponse>> needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCredentialProvider} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<RequestOutcome<http.ClientResponse>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<http.ClientResponse> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) {return .NotStarted(reason)}
+        let item=requests[i]
+        MarkRequestResult(try client.SendRaw(item.operation,item.scope,item.options),failure,options)
+    })
+}
+
+/// The call IDs are unique within this batch so interleaved observer callbacks remain correlated.
+/// Cancellation of an already started observed call is a failed/cancelled slot, not an unstarted one.
+pub fn RunSdkObservedTasks<T:std.Json+std.Portable>(client:SdkClient,requests:Vec<SdkObservedTask<T>>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken>=.None) -> Vec<RequestOutcome<T>> needs {http.Client,std.sys.Clock,std.tasks.Tasks,SdkCallObserver} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let ids:Set<str>=Set.new()
+    for item in requests {
+        try {ValidateObservation(SdkObservationOptions {callId:item.callId.clone()})?} catch {_=>fail PreparedFailure.InvalidRequest}
+        if !ids.insert_str_view(item.callId){fail .InvalidRequest}
+    }
+    let failure=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<RequestOutcome<T>>(requests.len(),options.maxConcurrency,|i:u64| -> RequestOutcome<T> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) {return .NotStarted(reason)}
+        let item=requests[i]
+        let observation=SdkObservationOptions {callId:item.callId.clone(),cancellation:cancel,rateLimitBudget:item.rateLimitBudget}
+        let result:Result<T,PreparedFailure>=try {
+            try {client.SendObserved(item.operation,observation,item.options)?} catch {
+                ObservedFailure.Cancelled=>fail PreparedFailure.Cancelled,
+                ObservedFailure.Failure(error)=>fail error,
+            }
+        }
+        MarkRequestResult(move result,failure,options)
+    })
+}

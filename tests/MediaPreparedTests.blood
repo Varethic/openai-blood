@@ -1,0 +1,112 @@
+namespace openai
+
+priv fn PreparedMediaConfig(custom:bool=false)->SdkConfig {
+    SdkConfig {apiKey:"fixture-client",baseUrl:"https://sdk.test/v1",allowCustomHeaders:custom,defaultQuery:[QueryParam {name:"provider",value:"fixture"},QueryParam {name:"scope",value:"original"}]}
+}
+priv fn PreparedMediaFile()->MediaFile {MediaFile {filename:"sample.wav",contentType:"audio/wav",data:[0,255,13,10,7]}}
+priv fn VerifyPreparedMedia(plan:MediaPlan,options:MediaCallOptions=MediaCallOptions {}) fails {SdkError} {
+    let op=plan.Prepared<std.json.Value>(options)?
+    let config=PreparedMediaConfig(true)
+    let direct=BuildMediaCall(config,plan,options)?
+    let converted=BuildPreparedRequest(op,config)?
+    assert op.path==plan.path && !op.path.contains("://")
+    assert direct.url==converted.url && direct.method==converted.method
+    assert direct.headers.get("Content-Type")==converted.headers.get("Content-Type")
+    assert direct.headers.get("Accept")==converted.headers.get("Accept")
+    assert direct.headers.get("X-Client-Request-Id")==converted.headers.get("X-Client-Request-Id")
+    assert direct.headers.get("X-Vendor")==converted.headers.get("X-Vendor")
+    assert direct.headers.get("Authorization")==converted.headers.get("Authorization")
+    assert direct.timeout.total_ms==converted.timeout.total_ms && direct.max_response_bytes==converted.max_response_bytes
+    assert EqualMediaBody(direct.body,converted.body)
+    for h in op.headers {assert std.text.ascii_lower_str(h.name)!="authorization" && std.text.ascii_lower_str(h.name)!="api-key"}
+}
+
+test "MediaPreparedRetainsExactBinaryMultipartAndEffectiveOptions" {
+    let plan=PrepareCreateTranscription(PreparedMediaFile(),TranscriptionRequest {model:"whisper-1",language:.Some("en")})?
+    let opts=MediaCallOptions {
+        extraBody:.Some(std.json.decode<std.json.Value>(r#"{"language":"th","temperature":0.2}"#)?),
+        extraHeaders:[QueryParam {name:"X-Client-Request-Id",value:"fixture-one"},QueryParam {name:"X-Vendor",value:"example"}],
+        extraQuery:[QueryParam {name:"scope",value:"new"},QueryParam {name:"multi",value:"a"},QueryParam {name:"multi",value:"b"}],
+        timeout:.Some(http.ClientTimeout {total_ms:3456}),maxResponseBytes:.Some(12345),
+    }
+    VerifyPreparedMedia(plan,opts)?
+    let op=plan.Prepared<ExactMediaAudioTranscription>(opts)?
+    assert op.contentType.is_some() && op.method==http.Method.Post
+    let built=BuildPreparedRequest(op,PreparedMediaConfig(true))?
+    assert built.url=="https://sdk.test/v1/audio/transcriptions?provider=fixture&scope=new&multi=a&multi=b"
+    let .Bytes {data}=built.body else {assert false;return}
+    assert MediaContainsBytes(data,"filename=\"sample.wav\"") && MediaContainsBytes(data,"\r\n\r\nth\r\n")
+    assert built.headers.get("Authorization")==.Some("Bearer fixture-client")
+}
+test "MediaPreparedPreservesJsonEmptyBodyBinaryAcceptQueryAndDelete" {
+    VerifyPreparedMedia(PrepareGenerateImages(ImageGenerationRequest {prompt:"fixture",stream:.Some(true)})?)?
+    VerifyPreparedMedia(PrepareCreateSpeech(SpeechRequest {model:"tts-1",input:"fixture",voice:std.json.Value.Str {value:"alloy"}})?)?
+    VerifyPreparedMedia(PrepareFileContent("f/1")?)?
+    VerifyPreparedMedia(PrepareListFiles(FileListOptions {limit:.Some(2)})?)?
+    VerifyPreparedMedia(PrepareDeleteFile("f/1")?)?
+    VerifyPreparedMedia(PrepareListVideos(.None,.Some(3))?)?
+}
+test "MediaPreparedCustomHeaderPolicyIsEnforcedAtActualClientAndProtectedNamesNeverRender" {
+    let p=PrepareFileContent("f")?
+    let opts=MediaCallOptions {extraHeaders:[QueryParam {name:"X-Vendor",value:"extension"}]}
+    let op=p.Prepared<std.json.Value>(opts)?
+    assert (try BuildPreparedRequest(op,PreparedMediaConfig())) is .Err(.InvalidRequest)
+    assert BuildPreparedRequest(op,PreparedMediaConfig(true))?.headers.get("X-Vendor")==.Some("extension")
+    let client=NewSdkClient(PreparedMediaConfig())?
+    assert client.Build(op)?.headers.get("X-Vendor")==.Some("extension")
+    let strict=client.WithOptions(SdkClientOptions {allowCustomHeaders:.Some(false)})?
+    assert (try strict.Build(op)) is .Err(.InvalidRequest)
+    for name in ["Authorization","api-key","Host","Content-Length","Content-Type","Connection","Transfer-Encoding","X-Forwarded-Host"] {
+        let bad=MediaCallOptions {extraHeaders:[QueryParam {name:name.clone(),value:"fixture"}]}
+        assert (try p.Prepared<std.json.Value>(bad)) is .Err(.InvalidRequest)
+    }
+}
+test "MediaPreparedCanReadTypedAndRawViaClientWithAccurateMetadata" {
+    let client=NewSdkClient(PreparedMediaConfig())?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+    let checked=PrepareCheckedGenerateImages(ImageGenerationRequest {prompt:"fixture"})?
+    let typed=checked.Prepared<ExactMediaImagesResponse>()?
+    let raw=PrepareFileContent("file")?.Prepared<std.json.Value>()?
+    let cfg=http.ClientStubConfig.empty()
+    cfg=cfg.with_route(http.StubRoute.text(.Post,.Target {target:"/v1/images/generations?provider=fixture&scope=original"},200,r#"{"created":30,"data":[]}"#))
+    cfg=cfg.with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/files/file/content?provider=fixture&scope=original"},200,http.ClientHeaders.new(),[0,255,1]))
+    provide {http.Client.Stub(move cfg),std.sim.SimClockStore,std.sim.SimClock} {
+        assert client.Send(typed)?.created==30
+        assert client.SendRaw(raw)?.body==[0,255,1]
+        let req=http.ClientStubCtrl.requests()
+        assert req.len()==2 && http.ClientStubCtrl.open_body_count()==0
+        assert req[1].headers.get("Accept")==.Some("application/binary")
+        assert req[0].headers.get("X-Stainless-Lang")==.Some("blood")
+    }
+}
+test "MediaPreparedCheckedBodyAndQueryRemainExactAtConversionAndGenericOverridesAreExplicit" {
+    let opts=MediaCallOptions {extraBody:.Some(std.json.decode<std.json.Value>(r#"{"stream":true}"#)?)}
+    let checked=PrepareCheckedGenerateImages(ImageGenerationRequest {prompt:"fixture"},opts)?
+    let config=PreparedMediaConfig()
+    let p=checked.Prepared<std.json.Value>()?
+    let original=checked.Build(config)?
+    let converted=BuildPreparedRequest(p,config)?
+    assert original.headers.get("Accept")==converted.headers.get("Accept") && converted.headers.get("Accept")==.Some("text/event-stream")
+    assert EqualMediaBody(original.body,converted.body)
+    let checkedQuery=PrepareCheckedListFiles(FileListOptions {limit:.Some(2)})?
+    let qp=checkedQuery.Prepared<std.json.Value>()?
+    assert checkedQuery.Build(config)?.url==BuildPreparedRequest(qp,config)?.url
+    let changed=qp.WithOptions(RequestOptions {query:[QueryParam {name:"limit",value:"custom"}]})?
+    assert BuildPreparedRequest(changed,config)?.url.ends_with("limit=custom")
+}
+test "MediaPreparedBatchRetainsOrderedBinaryFailuresLimitsAndCancellation" {
+    let op=PrepareFileContent("a")?.Prepared<std.json.Value>()?
+    let tiny=PrepareFileContent("a")?.Prepared<std.json.Value>(MediaCallOptions {maxResponseBytes:.Some(2)})?
+    let missing=PrepareFileContent("missing")?.Prepared<std.json.Value>()?
+    let config=SdkConfig {apiKey:"fixture",baseUrl:"https://sdk.test/v1"}
+    let routes=http.ClientStubConfig.empty()
+    routes=routes.with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/files/a/content"},200,http.ClientHeaders.new(),[0,254,1]))
+    routes=routes.with_route(http.StubRoute.text(.Get,.Target {target:"/v1/files/missing/content"},404,r#"{"error":{"message":"fixture missing"}}"#))
+    provide {http.Client.Stub(move routes),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let ops:Vec<PreparedRequest<std.json.Value>>=[op,tiny,missing]
+        let results=RunPreparedRawRequests(config,ops,ConcurrentRequestOptions {maxConcurrency:2})?
+        if results[0] is .Succeeded(reply) {assert reply.body==[0,254,1]} else {assert false}
+        assert results[1] is .Failed(.ResponseTooLarge {limit:2,..})
+        if results[2] is .Failed(.Status {error}) {assert error.statusCode==404 && error.message==.Some("fixture missing")} else {assert false}
+        assert http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

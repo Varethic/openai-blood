@@ -1,0 +1,233 @@
+namespace openai
+
+/// An explicitly implemented schema contract for a native Blood type.
+/// No source inspection, runtime reflection, provider request or code execution
+/// is performed by schema composition.
+pub trait OpenAIJsonSchema {
+    fn Schema() -> std.json.Value fails { SdkError }
+}
+
+pub struct OpenAIJsonSchemaField {
+    pub name:str
+    pub schema:std.json.Value
+    pub description:Option<str> = .None
+    pub required:bool = true
+}
+
+@derive(Copy)
+pub enum OpenAIJsonScalarType {
+    String,
+    Boolean,
+    Integer,
+    Number,
+    Null,
+}
+
+pub fn OpenAIJsonSchemaOf<T:OpenAIJsonSchema>() -> std.json.Value fails {SdkError} {
+    T.Schema()?
+}
+
+priv fn OpenAIRequireSchemaObject(value:std.json.Value) fails {SdkError} {
+    if !value.is_object(){fail .InvalidRequest}
+}
+
+pub fn OpenAIJsonScalar(kind:OpenAIJsonScalarType) -> std.json.Value {
+    let wire=match kind {
+        .String=>"string",
+        .Boolean=>"boolean",
+        .Integer=>"integer",
+        .Number=>"number",
+        .Null=>"null",
+    }
+    let object=std.json.object()
+    object.push("type",.Str {value:wire})
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonDescribe(schema:std.json.Value,description:str) -> std.json.Value fails {SdkError} {
+    let .Object {keys,values}=schema else {fail .InvalidRequest}
+    let object=std.json.object()
+    let seen=false
+    for i in 0..keys.len() {
+        if keys[i]=="description" {
+            if seen{fail .InvalidRequest}
+            seen=true
+            object.push("description",.Str {value:description.clone()})
+        }else{object.push(keys[i],values[i])}
+    }
+    if !seen {object.push("description",.Str {value:description.clone()})}
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonFieldOf<T:OpenAIJsonSchema>(name:str,description:Option<str>=.None) -> OpenAIJsonSchemaField fails {SdkError} {
+    let schema=T.Schema()?
+    OpenAIRequireSchemaObject(schema)?
+    OpenAIJsonSchemaField {name:name.clone(),schema,description:description.clone()}
+}
+
+pub fn OpenAIOptionalJsonFieldOf<T:OpenAIJsonSchema>(name:str,description:Option<str>=.None) -> OpenAIJsonSchemaField fails {SdkError} {
+    let field=OpenAIJsonFieldOf<T>(name,description)?
+    field.required=false
+    field
+}
+
+/// Compose an object schema from explicit wire field names. In the strict
+/// normalization pass, all fields become required as in the pinned SDK;
+/// nullable values should use Option<T> or an explicit nullable schema.
+pub fn OpenAIJsonObject(fields:Vec<OpenAIJsonSchemaField>,allowAdditional:bool=false) -> std.json.Value fails {SdkError} {
+    let properties=std.json.object()
+    let required:Vec<str>=[]
+    let names=Map.new<str,bool>()
+    for field in fields {
+        if names.contains(field.name){fail .InvalidRequest}
+        names.insert(field.name.clone(),true)
+        OpenAIRequireSchemaObject(field.schema)?
+        let schema=if field.description is .Some(description) {OpenAIJsonDescribe(field.schema,description)?}else{field.schema.clone()}
+        properties.push(field.name,schema)
+        if field.required{required.push(field.name.clone())}
+    }
+    let object=std.json.object()
+    object.push("type",.Str {value:"object"})
+    object.push("properties",std.json.ObjectBuilder.finish(move properties))
+    object.push("required",EncodeTypedResponseValue(required)?)
+    object.push("additionalProperties",.Bool {value:allowAdditional})
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonArray(items:std.json.Value) -> std.json.Value fails {SdkError} {
+    OpenAIRequireSchemaObject(items)?
+    let object=std.json.object()
+    object.push("type",.Str {value:"array"})
+    object.push("items",items)
+    std.json.ObjectBuilder.finish(move object)
+}
+
+/// Free-key dictionaries are represented faithfully as additionalProperties.
+/// A strict API provider may reject some map schemas; no server claim is implied.
+pub fn OpenAIJsonMap(values:std.json.Value) -> std.json.Value fails {SdkError} {
+    OpenAIRequireSchemaObject(values)?
+    let object=std.json.object()
+    object.push("type",.Str {value:"object"})
+    object.push("additionalProperties",values)
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonAnyOf(arms:Vec<std.json.Value>) -> std.json.Value fails {SdkError} {
+    if arms.is_empty(){fail .InvalidRequest}
+    for arm in arms{OpenAIRequireSchemaObject(arm)?}
+    let object=std.json.object()
+    object.push("anyOf",EncodeTypedResponseValue(arms)?)
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonAllOf(arms:Vec<std.json.Value>) -> std.json.Value fails {SdkError} {
+    if arms.is_empty(){fail .InvalidRequest}
+    for arm in arms{OpenAIRequireSchemaObject(arm)?}
+    let object=std.json.object()
+    object.push("allOf",EncodeTypedResponseValue(arms)?)
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonNullable(value:std.json.Value) -> std.json.Value fails {SdkError} {
+    OpenAIJsonAnyOf([value.clone(),OpenAIJsonScalar(.Null)])?
+}
+
+pub fn OpenAIJsonStringEnum(values:Vec<str>) -> std.json.Value fails {SdkError} {
+    if values.is_empty(){fail .InvalidRequest}
+    let seen=Map.new<str,bool>()
+    for value in values {
+        if seen.contains(value){fail .InvalidRequest}
+        seen.insert(value.clone(),true)
+    }
+    let object=std.json.object()
+    object.push("type",.Str {value:"string"})
+    object.push("enum",EncodeTypedResponseValue(values)?)
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonConstant(value:std.json.Value) -> std.json.Value {
+    let object=std.json.object()
+    object.push("const",value)
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonLocalRef(pointer:str) -> std.json.Value fails {SdkError} {
+    if pointer!="#" && !pointer.starts_with("#/"){fail .InvalidRequest}
+    let object=std.json.object()
+    object.push(r#"$ref"#,.Str {value:pointer.clone()})
+    std.json.ObjectBuilder.finish(move object)
+}
+
+pub fn OpenAIJsonWithDefinitions(schema:std.json.Value,definitions:Map<str,std.json.Value>) -> std.json.Value fails {SdkError} {
+    let .Object {keys,values}=schema else {fail .InvalidRequest}
+    let defs=std.json.object()
+    for name in definitions.keys_view() {
+        let .Some(value)=definitions.lookup(name) else {fail .InvalidRequest}
+        OpenAIRequireSchemaObject(value)?
+        defs.push(name,value)
+    }
+    let object=std.json.object()
+    for i in 0..keys.len() {
+        if keys[i]==r#"$defs"# {fail .InvalidRequest}
+        object.push(keys[i],values[i])
+    }
+    object.push(r#"$defs"#,std.json.ObjectBuilder.finish(move defs))
+    std.json.ObjectBuilder.finish(move object)
+}
+
+impl OpenAIJsonSchema for str {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.String)}
+}
+
+impl OpenAIJsonSchema for bool {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Boolean)}
+}
+
+impl OpenAIJsonSchema for i8 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for i16 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for i32 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for i64 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for u8 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for u16 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for u32 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for u64 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Integer)}
+}
+impl OpenAIJsonSchema for f32 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Number)}
+}
+impl OpenAIJsonSchema for f64 {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonScalar(.Number)}
+}
+impl OpenAIJsonSchema for std.json.Value {
+    fn Schema() -> std.json.Value fails {SdkError} {
+        let object=std.json.object()
+        std.json.ObjectBuilder.finish(move object)
+    }
+}
+impl<T:OpenAIJsonSchema> OpenAIJsonSchema for Vec<T> {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonArray(T.Schema()?)?}
+}
+impl<T:OpenAIJsonSchema> OpenAIJsonSchema for Option<T> {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonNullable(T.Schema()?)?}
+}
+impl<T:OpenAIJsonSchema> OpenAIJsonSchema for Map<str,T> {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonMap(T.Schema()?)?}
+}
+impl<T:OpenAIJsonSchema> OpenAIJsonSchema for DataRequiredNullable<T> {
+    fn Schema() -> std.json.Value fails {SdkError} {OpenAIJsonNullable(T.Schema()?)?}
+}

@@ -1,0 +1,171 @@
+namespace openai
+
+@derive(Copy, std.Eq)
+pub enum AgentFunctionToolError { InvalidDefinition, InvalidArguments, InvalidOutput, WrongTool, LimitExceeded }
+
+@derive(Copy)
+pub struct AgentFunctionToolOptions {
+    pub deferLoading: Option<bool> = .None
+    pub asynchronous: Option<bool> = .None
+    pub maxArgumentBytes: u64 = 1048576
+    pub maxOutputBytes: u64 = 4194304
+}
+
+pub struct AgentFunctionTool {
+    priv definition: AdvBetaAgentToolParamAgentToolConfigParamFunction
+    priv options: AgentFunctionToolOptions
+}
+
+priv fn AgentToolBounded(raw: std.json.Value, maxBytes: u64, argument: bool) fails { AgentFunctionToolError } {
+    let budget:u64=100000
+    try { WireTree(raw,0,64,"",mut budget)? }
+    catch {
+        AdvancedWireError.ResourceLimit => fail AgentFunctionToolError.LimitExceeded,
+        _ => fail if argument { AgentFunctionToolError.InvalidArguments } else { AgentFunctionToolError.InvalidOutput },
+    }
+    let wire=raw.encode()
+    if wire.len()>maxBytes { fail .LimitExceeded }
+    AgentToolFinite(raw,argument)?
+}
+
+priv fn AgentToolFinite(raw: std.json.Value, argument: bool) fails { AgentFunctionToolError } {
+    match raw {
+        .Number {value} => {
+            // Python integers need not fit a float. Only fractional or exponent tokens
+            // can be interpreted as floating point and must remain finite.
+            let token=value.text
+            if token.contains(".") || token.contains("e") || token.contains("E") {
+                let failure=if argument { AgentFunctionToolError.InvalidArguments } else { AgentFunctionToolError.InvalidOutput }
+                let number=std.num.parse_f64(token) ?? fail failure
+                if !std.f64.is_finite(number) { fail failure }
+            }
+        },
+        .Object {values,..} => for i in 0..values.len() { AgentToolFinite(values[i],argument)? },
+        .List {items} => for i in 0..items.len() { AgentToolFinite(items[i],argument)? },
+        _ => (),
+    }
+}
+
+// Input tool schemas are nonstrict at the source pin. Preserve the caller's explicit
+// schema, including defaults and references; never fetch references or run a callback.
+priv fn AgentToolSchemaRoot(schema: std.json.Value) -> std.json.Value fails { AgentFunctionToolError } {
+    let current=schema.clone()
+    let seen:Set<str>=Set.new()
+    for _ in 0..64u64 {
+        if !(current is .Object {..}) { fail .InvalidDefinition }
+        let ref=current.get_view(r##"$ref"##)
+        if ref is .None {
+            if current.get_view("type") is .Some(std.json.Value.Str {value:"object"}) { return current }
+            fail .InvalidDefinition
+        }
+        let .Some(std.json.Value.Str {value})=ref else { fail .InvalidDefinition }
+        if !value.starts_with("#/") || value.len()<=2 || !seen.insert(value.clone()) { fail .InvalidDefinition }
+        let target=schema.clone()
+        let path=value[2..value.len()].clone()
+        for part in path.split("/") {
+            // Resolve ordinary local JSON pointers and their two defined escapes.
+            let i:u64=0
+            while i<part.len() {
+                if part.byte(i)==126 {
+                    if i+1>=part.len() || (part.byte(i+1)!=48 && part.byte(i+1)!=49) { fail AgentFunctionToolError.InvalidDefinition }
+                    i+=1
+                }
+                i+=1
+            }
+            let key=part.replace("~1","/").replace("~0","~")
+            if !(target is .Object {..}) { fail AgentFunctionToolError.InvalidDefinition }
+            target=target.get(key) ?? fail AgentFunctionToolError.InvalidDefinition
+        }
+        current=move target
+    }
+    fail .LimitExceeded
+}
+
+pub fn AgentFunctionTool.New(name: str,description: str,schema: std.json.Value,options: AgentFunctionToolOptions=AgentFunctionToolOptions {})
+    -> AgentFunctionTool fails { AgentFunctionToolError } {
+    if name.is_empty() || name.len()>1024 || description.len()>65536 || options.maxArgumentBytes==0 ||
+       options.maxArgumentBytes>16777216 || options.maxOutputBytes==0 || options.maxOutputBytes>16777216 { fail .InvalidDefinition }
+    let _=try { AgentToolBounded(schema,1048576,false)? }
+          catch { AgentFunctionToolError.LimitExceeded => fail AgentFunctionToolError.LimitExceeded, _ => fail AgentFunctionToolError.InvalidDefinition }
+    let _=AgentToolSchemaRoot(schema)?
+    let parameters=std.json.decode<Map<str,std.json.Value>>(schema.encode()) ?? fail AgentFunctionToolError.InvalidDefinition
+    AgentFunctionTool {definition:AdvBetaAgentToolParamAgentToolConfigParamFunction {
+        name:name.clone(),description:description.clone(),parameters:move parameters,typeValue:"function",
+        deferLoading:options.deferLoading,asyncValue:options.asynchronous
+    },options:options}
+}
+
+pub fn AgentFunctionTool.Definition(tool: AgentFunctionTool) -> AdvBetaAgentToolParamAgentToolConfigParamFunction {
+    tool.definition.clone()
+}
+pub fn AgentFunctionTool.Wire(tool: AgentFunctionTool) -> AdvBetaAgentToolParam fails { AgentFunctionToolError } {
+    let value=std.json.Value.parse(std.json.encode(tool.definition)) ?? fail AgentFunctionToolError.InvalidDefinition
+    AdvBetaAgentToolParam {value:move value}
+}
+
+priv fn AgentToolArgumentDom(tool: AgentFunctionTool,name: str,callId: str,turnId: str,typeValue: str,raw: std.json.Value)
+    -> std.json.Value fails { AgentFunctionToolError } {
+    if name!=tool.definition.name { fail .WrongTool }
+    if typeValue!="function_call" || callId.is_empty() || turnId.is_empty() || callId.len()>1024 || turnId.len()>1024 { fail .InvalidArguments }
+    let input=if raw is .Str {value} {
+        try { WireTextBounds(value,tool.options.maxArgumentBytes,64)? }
+        catch {
+            AdvancedWireError.ResourceLimit => fail AgentFunctionToolError.LimitExceeded,
+            _ => fail AgentFunctionToolError.InvalidArguments,
+        }
+        std.json.Value.parse(value) ?? fail AgentFunctionToolError.InvalidArguments
+    } else { raw.clone() }
+    if !(input is .Object {..}) { fail .InvalidArguments }
+    AgentToolBounded(input,tool.options.maxArgumentBytes,true)?
+    input
+}
+
+// Explicit typed decoding only. The application owns schema-specific validators,
+// authorization, side effects and any actual tool invocation.
+pub fn AgentFunctionTool.DecodeArguments<T: std.Json>(tool: AgentFunctionTool,call: AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall)
+    -> T fails { AgentFunctionToolError } {
+    let value=AgentToolArgumentDom(tool,call.name,call.callId,call.turnId,call.typeValue,call.arguments)?
+    std.json.decode<T>(value.encode()) ?? fail AgentFunctionToolError.InvalidArguments
+}
+pub fn AgentFunctionTool.DecodeItemArguments<T: std.Json>(tool: AgentFunctionTool,call: AdvBetaAgentFunctionCallItem)
+    -> T fails { AgentFunctionToolError } {
+    let value=AgentToolArgumentDom(tool,call.name,call.callId,call.turnId,call.typeValue,call.arguments)?
+    std.json.decode<T>(value.encode()) ?? fail AgentFunctionToolError.InvalidArguments
+}
+
+// Mirror the source convenience conversion: null/string, an exact nonempty text/image
+// part list, or compact JSON text. Never execute an application callback.
+pub fn AgentFunctionTool.OutputFromValue(tool: AgentFunctionTool,value: std.json.Value) -> AgentFunctionOutput fails { AgentFunctionToolError } {
+    AgentToolBounded(value,tool.options.maxOutputBytes,false)?
+    if value is .Null { return .Null }
+    if value is .Str {value:text} { return .Text {text:text.clone()} }
+    if value is .List {items} && items.len()>0 {
+        let parts:Vec<AgentFunctionOutputPart>=[]
+        for i in 0..items.len() {
+            let item=items[i]
+            if !(item is .Object {keys,..}) || keys.len()!=2 { return .Text {text:value.encode()} }
+            if item.get_view("type") is .Some(std.json.Value.Str {value:"input_text"}) &&
+               item.get_view("text") is .Some(std.json.Value.Str {value:text}) {
+                parts.push(.Text {text:text.clone()})
+            } else if item.get_view("type") is .Some(std.json.Value.Str {value:"input_image"}) &&
+                      item.get_view("image_url") is .Some(std.json.Value.Str {value:url}) && !url.is_empty() {
+                parts.push(.Image {imageUrl:url.clone()})
+            } else { return .Text {text:value.encode()} }
+        }
+        return .Parts {parts:move parts}
+    }
+    .Text {text:value.encode()}
+}
+
+pub fn AgentFunctionTool.OutputFromJson<T: std.Json>(tool: AgentFunctionTool,value: T) -> AgentFunctionOutput fails { AgentFunctionToolError } {
+    let wire=std.json.encode(value)
+    if wire.len()>tool.options.maxOutputBytes { fail .LimitExceeded }
+    let raw=std.json.Value.parse(wire) ?? fail AgentFunctionToolError.InvalidOutput
+    tool.OutputFromValue(raw)?
+}
+
+// The upstream convenience runner sends a generic error, not exception text that
+// could reveal secrets. A caller can still choose an explicit custom result.
+pub fn SafeAgentFunctionFailure(callId: str,turnId: str) -> AgentFunctionSubmission {
+    AgentFunctionSubmission {callId:callId.clone(),turnId:turnId.clone(),completion:.Failed {error:"Tool handler failed."}}
+}

@@ -1,0 +1,28 @@
+namespace openai
+
+priv fn ResponseTypedWireEqual(left: std.json.Value, right: std.json.Value, depth: u64 = 0) -> bool {
+    if depth>=128 { return false }
+    if left is .Object {keys,values} {
+        if !right.is_object() || right.len()!=keys.len() { return false }
+        for i in 0..keys.len() {
+            let .Some(value)=right.get_view(keys[i]) else { return false }
+            if !ResponseTypedWireEqual(values[i],value.to_owned(),depth+1) { return false }
+        }
+        return true
+    }
+    if left is .List {items} {
+        if !right.is_array() || right.len()!=items.len() { return false }
+        for i in 0..items.len() {
+            let .Some(value)=right.at_view(i) else { return false }
+            if !ResponseTypedWireEqual(items.get(i),value.to_owned(),depth+1) { return false }
+        }
+        return true
+    }
+    std.json.encode(left)==std.json.encode(right)
+}
+
+priv fn ResponseTypedWireExact<T: std.Json>(original: std.json.Value, value: T) -> bool {
+    let encoded=try std.json.decode<std.json.Value>(std.json.encode(value))
+    if encoded is .Ok(logical) { return ResponseTypedWireEqual(original,logical) }
+    false
+}

@@ -1,0 +1,564 @@
+namespace openai
+
+@derive(std.Json)
+pub struct ResponseTypedResponse {
+    pub id: str
+    @std.Json(rename: "access_programs")
+    pub accessPrograms: Option<ResponseTypedBetaResponseAccessPrograms> = .None
+    @std.Json(rename: "created_at")
+    pub createdAt: f64
+    pub error: Option<ResponseTypedResponseError> = .None
+    @std.Json(rename: "incomplete_details")
+    pub incompleteDetails: Option<ResponseTypedBetaResponseIncompleteDetails> = .None
+    pub instructions: Option<ResponseTypedResponseInstructions> = .None
+    pub metadata: Option<ResponseTypedMetadata> = .None
+    pub model: ResponseTypedResponsesModel
+    pub object: ResponseTypedBetaResponseObject
+    pub output: Vec<ResponseTypedResponseOutputItem>
+    @std.Json(rename: "parallel_tool_calls")
+    pub parallelToolCalls: bool
+    pub temperature: Option<f64> = .None
+    @std.Json(rename: "tool_choice")
+    pub toolChoice: ResponseTypedResponseToolChoice
+    pub tools: Vec<ResponseTypedTool>
+    @std.Json(rename: "top_p")
+    pub topP: Option<f64> = .None
+    pub background: Option<bool> = .None
+    @std.Json(rename: "completed_at")
+    pub completedAt: Option<f64> = .None
+    pub conversation: Option<ResponseTypedBetaResponseConversation> = .None
+    pub image: Option<ResponseTypedBetaCompactedResponseImage> = .None
+    @std.Json(rename: "input_transformations")
+    pub inputTransformations: Option<Vec<ResponseTypedBetaResponseInputTransformation>> = .None
+    @std.Json(rename: "max_output_tokens")
+    pub maxOutputTokens: Option<i64> = .None
+    @std.Json(rename: "max_tool_calls")
+    pub maxToolCalls: Option<i64> = .None
+    pub moderation: Option<ResponseTypedBetaResponseModeration> = .None
+    @std.Json(rename: "previous_response_id")
+    pub previousResponseId: Option<str> = .None
+    pub prompt: Option<ResponseTypedResponsePrompt> = .None
+    @std.Json(rename: "prompt_cache_diagnostics")
+    pub promptCacheDiagnostics: Option<ResponseTypedBetaResponsePromptCacheDiagnostics> = .None
+    @std.Json(rename: "prompt_cache_key")
+    pub promptCacheKey: Option<str> = .None
+    @std.Json(rename: "prompt_cache_options")
+    pub promptCacheOptions: Option<ResponseTypedBetaResponsePromptCacheOptions> = .None
+    @std.Json(rename: "prompt_cache_retention")
+    pub promptCacheRetention: Option<ResponseTypedBetaResponsePromptCacheRetention> = .None
+    pub reasoning: Option<ResponseTypedReasoning> = .None
+    @std.Json(rename: "safety_identifier")
+    pub safetyIdentifier: Option<str> = .None
+    @std.Json(rename: "service_tier")
+    pub serviceTier: Option<ResponseTypedServiceTier> = .None
+    pub status: Option<ResponseTypedResponseStatus> = .None
+    pub text: Option<ResponseTypedResponseTextConfig> = .None
+    @std.Json(rename: "tool_usage")
+    pub toolUsage: Option<ResponseTypedBetaResponseToolUsage> = .None
+    @std.Json(rename: "top_logprobs")
+    pub topLogprobs: Option<i64> = .None
+    pub truncation: Option<ResponseTypedBetaResponseTruncation> = .None
+    pub usage: Option<ResponseTypedResponseUsage> = .None
+    pub user: Option<str> = .None
+}
+
+pub enum ResponseTypedResponseInstructions {
+    Str(str),
+    List(Vec<ResponseTypedResponseInputItem>),
+}
+
+impl std.Json for ResponseTypedResponseInstructions {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .List(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInstructions.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        if (try std.json.decode<Vec<ResponseTypedResponseInputItem>>(raw)) is .Ok(value) { return .List(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInstructions", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInstructions", found: .Missing } }
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ResponseTypedMetadata {
+    pub value: Map<str, str>
+}
+
+pub enum ResponseTypedResponsesModel {
+    Str(str),
+    ChatModel(ResponseTypedChatModel),
+}
+
+impl std.Json for ResponseTypedResponsesModel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .ChatModel(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponsesModel.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        if (try std.json.decode<ResponseTypedChatModel>(raw)) is .Ok(value) { return .ChatModel(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponsesModel", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponsesModel", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedChatModel { Gpt6Astra, Gpt62Astra, Gpt63Astra, Gpt61Sol, Gpt62Sol, Gpt61Terra, Gpt6Sol, Gpt6Luna, Gpt56Sol, Gpt56Terra, Gpt56Luna, Gpt55, Gpt5520260423, Gpt54, Gpt54Mini, Gpt54Nano, Gpt54Mini20260317, Gpt54Nano20260317, Gpt53ChatLatest, Gpt52, Gpt5220251211, Gpt52ChatLatest, Gpt52Pro, Gpt52Pro20251211, Gpt51, Gpt5120251113, Gpt51Codex, Gpt51Mini, Gpt51ChatLatest, Gpt5, Gpt5Mini, Gpt5Nano, Gpt520250807, Gpt5Mini20250807, Gpt5Nano20250807, Gpt5ChatLatest, Gpt41, Gpt41Mini, Gpt41Nano, Gpt4120250414, Gpt41Mini20250414, Gpt41Nano20250414, O4Mini, O4Mini20250416, O3, O320250416, O3Mini, O3Mini20250131, O1, O120241217, O1Preview, O1Preview20240912, O1Mini, O1Mini20240912, Gpt4o, Gpt4o20241120, Gpt4o20240806, Gpt4o20240513, GptAudioMini, GptAudioMini20251215, Gpt4oAudioPreview, Gpt4oAudioPreview20241001, Gpt4oAudioPreview20241217, Gpt4oAudioPreview20250603, Gpt4oMiniAudioPreview, Gpt4oMiniAudioPreview20241217, Gpt4oSearchPreview, Gpt4oMiniSearchPreview, Gpt4oSearchPreview20250311, Gpt4oMiniSearchPreview20250311, Chatgpt4oLatest, CodexMiniLatest, Gpt4oMini, Gpt4oMini20240718, Gpt4Turbo, Gpt4Turbo20240409, Gpt40125Preview, Gpt4TurboPreview, Gpt41106Preview, Gpt4VisionPreview, Gpt4, Gpt40314, Gpt40613, Gpt432k, Gpt432k0314, Gpt432k0613, Gpt35Turbo, Gpt35Turbo16k, Gpt35Turbo0301, Gpt35Turbo0613, Gpt35Turbo1106, Gpt35Turbo0125, Gpt35Turbo16k0613 }
+
+impl std.Json for ResponseTypedChatModel {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Gpt6Astra => std.json.put_str(mut out, mut at, "gpt-6-astra"),
+            .Gpt62Astra => std.json.put_str(mut out, mut at, "gpt-6.2-astra"),
+            .Gpt63Astra => std.json.put_str(mut out, mut at, "gpt-6.3-astra"),
+            .Gpt61Sol => std.json.put_str(mut out, mut at, "gpt-6.1-sol"),
+            .Gpt62Sol => std.json.put_str(mut out, mut at, "gpt-6.2-sol"),
+            .Gpt61Terra => std.json.put_str(mut out, mut at, "gpt-6.1-terra"),
+            .Gpt6Sol => std.json.put_str(mut out, mut at, "gpt-6-sol"),
+            .Gpt6Luna => std.json.put_str(mut out, mut at, "gpt-6-luna"),
+            .Gpt56Sol => std.json.put_str(mut out, mut at, "gpt-5.6-sol"),
+            .Gpt56Terra => std.json.put_str(mut out, mut at, "gpt-5.6-terra"),
+            .Gpt56Luna => std.json.put_str(mut out, mut at, "gpt-5.6-luna"),
+            .Gpt55 => std.json.put_str(mut out, mut at, "gpt-5.5"),
+            .Gpt5520260423 => std.json.put_str(mut out, mut at, "gpt-5.5-2026-04-23"),
+            .Gpt54 => std.json.put_str(mut out, mut at, "gpt-5.4"),
+            .Gpt54Mini => std.json.put_str(mut out, mut at, "gpt-5.4-mini"),
+            .Gpt54Nano => std.json.put_str(mut out, mut at, "gpt-5.4-nano"),
+            .Gpt54Mini20260317 => std.json.put_str(mut out, mut at, "gpt-5.4-mini-2026-03-17"),
+            .Gpt54Nano20260317 => std.json.put_str(mut out, mut at, "gpt-5.4-nano-2026-03-17"),
+            .Gpt53ChatLatest => std.json.put_str(mut out, mut at, "gpt-5.3-chat-latest"),
+            .Gpt52 => std.json.put_str(mut out, mut at, "gpt-5.2"),
+            .Gpt5220251211 => std.json.put_str(mut out, mut at, "gpt-5.2-2025-12-11"),
+            .Gpt52ChatLatest => std.json.put_str(mut out, mut at, "gpt-5.2-chat-latest"),
+            .Gpt52Pro => std.json.put_str(mut out, mut at, "gpt-5.2-pro"),
+            .Gpt52Pro20251211 => std.json.put_str(mut out, mut at, "gpt-5.2-pro-2025-12-11"),
+            .Gpt51 => std.json.put_str(mut out, mut at, "gpt-5.1"),
+            .Gpt5120251113 => std.json.put_str(mut out, mut at, "gpt-5.1-2025-11-13"),
+            .Gpt51Codex => std.json.put_str(mut out, mut at, "gpt-5.1-codex"),
+            .Gpt51Mini => std.json.put_str(mut out, mut at, "gpt-5.1-mini"),
+            .Gpt51ChatLatest => std.json.put_str(mut out, mut at, "gpt-5.1-chat-latest"),
+            .Gpt5 => std.json.put_str(mut out, mut at, "gpt-5"),
+            .Gpt5Mini => std.json.put_str(mut out, mut at, "gpt-5-mini"),
+            .Gpt5Nano => std.json.put_str(mut out, mut at, "gpt-5-nano"),
+            .Gpt520250807 => std.json.put_str(mut out, mut at, "gpt-5-2025-08-07"),
+            .Gpt5Mini20250807 => std.json.put_str(mut out, mut at, "gpt-5-mini-2025-08-07"),
+            .Gpt5Nano20250807 => std.json.put_str(mut out, mut at, "gpt-5-nano-2025-08-07"),
+            .Gpt5ChatLatest => std.json.put_str(mut out, mut at, "gpt-5-chat-latest"),
+            .Gpt41 => std.json.put_str(mut out, mut at, "gpt-4.1"),
+            .Gpt41Mini => std.json.put_str(mut out, mut at, "gpt-4.1-mini"),
+            .Gpt41Nano => std.json.put_str(mut out, mut at, "gpt-4.1-nano"),
+            .Gpt4120250414 => std.json.put_str(mut out, mut at, "gpt-4.1-2025-04-14"),
+            .Gpt41Mini20250414 => std.json.put_str(mut out, mut at, "gpt-4.1-mini-2025-04-14"),
+            .Gpt41Nano20250414 => std.json.put_str(mut out, mut at, "gpt-4.1-nano-2025-04-14"),
+            .O4Mini => std.json.put_str(mut out, mut at, "o4-mini"),
+            .O4Mini20250416 => std.json.put_str(mut out, mut at, "o4-mini-2025-04-16"),
+            .O3 => std.json.put_str(mut out, mut at, "o3"),
+            .O320250416 => std.json.put_str(mut out, mut at, "o3-2025-04-16"),
+            .O3Mini => std.json.put_str(mut out, mut at, "o3-mini"),
+            .O3Mini20250131 => std.json.put_str(mut out, mut at, "o3-mini-2025-01-31"),
+            .O1 => std.json.put_str(mut out, mut at, "o1"),
+            .O120241217 => std.json.put_str(mut out, mut at, "o1-2024-12-17"),
+            .O1Preview => std.json.put_str(mut out, mut at, "o1-preview"),
+            .O1Preview20240912 => std.json.put_str(mut out, mut at, "o1-preview-2024-09-12"),
+            .O1Mini => std.json.put_str(mut out, mut at, "o1-mini"),
+            .O1Mini20240912 => std.json.put_str(mut out, mut at, "o1-mini-2024-09-12"),
+            .Gpt4o => std.json.put_str(mut out, mut at, "gpt-4o"),
+            .Gpt4o20241120 => std.json.put_str(mut out, mut at, "gpt-4o-2024-11-20"),
+            .Gpt4o20240806 => std.json.put_str(mut out, mut at, "gpt-4o-2024-08-06"),
+            .Gpt4o20240513 => std.json.put_str(mut out, mut at, "gpt-4o-2024-05-13"),
+            .GptAudioMini => std.json.put_str(mut out, mut at, "gpt-audio-mini"),
+            .GptAudioMini20251215 => std.json.put_str(mut out, mut at, "gpt-audio-mini-2025-12-15"),
+            .Gpt4oAudioPreview => std.json.put_str(mut out, mut at, "gpt-4o-audio-preview"),
+            .Gpt4oAudioPreview20241001 => std.json.put_str(mut out, mut at, "gpt-4o-audio-preview-2024-10-01"),
+            .Gpt4oAudioPreview20241217 => std.json.put_str(mut out, mut at, "gpt-4o-audio-preview-2024-12-17"),
+            .Gpt4oAudioPreview20250603 => std.json.put_str(mut out, mut at, "gpt-4o-audio-preview-2025-06-03"),
+            .Gpt4oMiniAudioPreview => std.json.put_str(mut out, mut at, "gpt-4o-mini-audio-preview"),
+            .Gpt4oMiniAudioPreview20241217 => std.json.put_str(mut out, mut at, "gpt-4o-mini-audio-preview-2024-12-17"),
+            .Gpt4oSearchPreview => std.json.put_str(mut out, mut at, "gpt-4o-search-preview"),
+            .Gpt4oMiniSearchPreview => std.json.put_str(mut out, mut at, "gpt-4o-mini-search-preview"),
+            .Gpt4oSearchPreview20250311 => std.json.put_str(mut out, mut at, "gpt-4o-search-preview-2025-03-11"),
+            .Gpt4oMiniSearchPreview20250311 => std.json.put_str(mut out, mut at, "gpt-4o-mini-search-preview-2025-03-11"),
+            .Chatgpt4oLatest => std.json.put_str(mut out, mut at, "chatgpt-4o-latest"),
+            .CodexMiniLatest => std.json.put_str(mut out, mut at, "codex-mini-latest"),
+            .Gpt4oMini => std.json.put_str(mut out, mut at, "gpt-4o-mini"),
+            .Gpt4oMini20240718 => std.json.put_str(mut out, mut at, "gpt-4o-mini-2024-07-18"),
+            .Gpt4Turbo => std.json.put_str(mut out, mut at, "gpt-4-turbo"),
+            .Gpt4Turbo20240409 => std.json.put_str(mut out, mut at, "gpt-4-turbo-2024-04-09"),
+            .Gpt40125Preview => std.json.put_str(mut out, mut at, "gpt-4-0125-preview"),
+            .Gpt4TurboPreview => std.json.put_str(mut out, mut at, "gpt-4-turbo-preview"),
+            .Gpt41106Preview => std.json.put_str(mut out, mut at, "gpt-4-1106-preview"),
+            .Gpt4VisionPreview => std.json.put_str(mut out, mut at, "gpt-4-vision-preview"),
+            .Gpt4 => std.json.put_str(mut out, mut at, "gpt-4"),
+            .Gpt40314 => std.json.put_str(mut out, mut at, "gpt-4-0314"),
+            .Gpt40613 => std.json.put_str(mut out, mut at, "gpt-4-0613"),
+            .Gpt432k => std.json.put_str(mut out, mut at, "gpt-4-32k"),
+            .Gpt432k0314 => std.json.put_str(mut out, mut at, "gpt-4-32k-0314"),
+            .Gpt432k0613 => std.json.put_str(mut out, mut at, "gpt-4-32k-0613"),
+            .Gpt35Turbo => std.json.put_str(mut out, mut at, "gpt-3.5-turbo"),
+            .Gpt35Turbo16k => std.json.put_str(mut out, mut at, "gpt-3.5-turbo-16k"),
+            .Gpt35Turbo0301 => std.json.put_str(mut out, mut at, "gpt-3.5-turbo-0301"),
+            .Gpt35Turbo0613 => std.json.put_str(mut out, mut at, "gpt-3.5-turbo-0613"),
+            .Gpt35Turbo1106 => std.json.put_str(mut out, mut at, "gpt-3.5-turbo-1106"),
+            .Gpt35Turbo0125 => std.json.put_str(mut out, mut at, "gpt-3.5-turbo-0125"),
+            .Gpt35Turbo16k0613 => std.json.put_str(mut out, mut at, "gpt-3.5-turbo-16k-0613"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedChatModel.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("gpt-6-astra") { return .Gpt6Astra }
+        if value.as_str() == .Some("gpt-6.2-astra") { return .Gpt62Astra }
+        if value.as_str() == .Some("gpt-6.3-astra") { return .Gpt63Astra }
+        if value.as_str() == .Some("gpt-6.1-sol") { return .Gpt61Sol }
+        if value.as_str() == .Some("gpt-6.2-sol") { return .Gpt62Sol }
+        if value.as_str() == .Some("gpt-6.1-terra") { return .Gpt61Terra }
+        if value.as_str() == .Some("gpt-6-sol") { return .Gpt6Sol }
+        if value.as_str() == .Some("gpt-6-luna") { return .Gpt6Luna }
+        if value.as_str() == .Some("gpt-5.6-sol") { return .Gpt56Sol }
+        if value.as_str() == .Some("gpt-5.6-terra") { return .Gpt56Terra }
+        if value.as_str() == .Some("gpt-5.6-luna") { return .Gpt56Luna }
+        if value.as_str() == .Some("gpt-5.5") { return .Gpt55 }
+        if value.as_str() == .Some("gpt-5.5-2026-04-23") { return .Gpt5520260423 }
+        if value.as_str() == .Some("gpt-5.4") { return .Gpt54 }
+        if value.as_str() == .Some("gpt-5.4-mini") { return .Gpt54Mini }
+        if value.as_str() == .Some("gpt-5.4-nano") { return .Gpt54Nano }
+        if value.as_str() == .Some("gpt-5.4-mini-2026-03-17") { return .Gpt54Mini20260317 }
+        if value.as_str() == .Some("gpt-5.4-nano-2026-03-17") { return .Gpt54Nano20260317 }
+        if value.as_str() == .Some("gpt-5.3-chat-latest") { return .Gpt53ChatLatest }
+        if value.as_str() == .Some("gpt-5.2") { return .Gpt52 }
+        if value.as_str() == .Some("gpt-5.2-2025-12-11") { return .Gpt5220251211 }
+        if value.as_str() == .Some("gpt-5.2-chat-latest") { return .Gpt52ChatLatest }
+        if value.as_str() == .Some("gpt-5.2-pro") { return .Gpt52Pro }
+        if value.as_str() == .Some("gpt-5.2-pro-2025-12-11") { return .Gpt52Pro20251211 }
+        if value.as_str() == .Some("gpt-5.1") { return .Gpt51 }
+        if value.as_str() == .Some("gpt-5.1-2025-11-13") { return .Gpt5120251113 }
+        if value.as_str() == .Some("gpt-5.1-codex") { return .Gpt51Codex }
+        if value.as_str() == .Some("gpt-5.1-mini") { return .Gpt51Mini }
+        if value.as_str() == .Some("gpt-5.1-chat-latest") { return .Gpt51ChatLatest }
+        if value.as_str() == .Some("gpt-5") { return .Gpt5 }
+        if value.as_str() == .Some("gpt-5-mini") { return .Gpt5Mini }
+        if value.as_str() == .Some("gpt-5-nano") { return .Gpt5Nano }
+        if value.as_str() == .Some("gpt-5-2025-08-07") { return .Gpt520250807 }
+        if value.as_str() == .Some("gpt-5-mini-2025-08-07") { return .Gpt5Mini20250807 }
+        if value.as_str() == .Some("gpt-5-nano-2025-08-07") { return .Gpt5Nano20250807 }
+        if value.as_str() == .Some("gpt-5-chat-latest") { return .Gpt5ChatLatest }
+        if value.as_str() == .Some("gpt-4.1") { return .Gpt41 }
+        if value.as_str() == .Some("gpt-4.1-mini") { return .Gpt41Mini }
+        if value.as_str() == .Some("gpt-4.1-nano") { return .Gpt41Nano }
+        if value.as_str() == .Some("gpt-4.1-2025-04-14") { return .Gpt4120250414 }
+        if value.as_str() == .Some("gpt-4.1-mini-2025-04-14") { return .Gpt41Mini20250414 }
+        if value.as_str() == .Some("gpt-4.1-nano-2025-04-14") { return .Gpt41Nano20250414 }
+        if value.as_str() == .Some("o4-mini") { return .O4Mini }
+        if value.as_str() == .Some("o4-mini-2025-04-16") { return .O4Mini20250416 }
+        if value.as_str() == .Some("o3") { return .O3 }
+        if value.as_str() == .Some("o3-2025-04-16") { return .O320250416 }
+        if value.as_str() == .Some("o3-mini") { return .O3Mini }
+        if value.as_str() == .Some("o3-mini-2025-01-31") { return .O3Mini20250131 }
+        if value.as_str() == .Some("o1") { return .O1 }
+        if value.as_str() == .Some("o1-2024-12-17") { return .O120241217 }
+        if value.as_str() == .Some("o1-preview") { return .O1Preview }
+        if value.as_str() == .Some("o1-preview-2024-09-12") { return .O1Preview20240912 }
+        if value.as_str() == .Some("o1-mini") { return .O1Mini }
+        if value.as_str() == .Some("o1-mini-2024-09-12") { return .O1Mini20240912 }
+        if value.as_str() == .Some("gpt-4o") { return .Gpt4o }
+        if value.as_str() == .Some("gpt-4o-2024-11-20") { return .Gpt4o20241120 }
+        if value.as_str() == .Some("gpt-4o-2024-08-06") { return .Gpt4o20240806 }
+        if value.as_str() == .Some("gpt-4o-2024-05-13") { return .Gpt4o20240513 }
+        if value.as_str() == .Some("gpt-audio-mini") { return .GptAudioMini }
+        if value.as_str() == .Some("gpt-audio-mini-2025-12-15") { return .GptAudioMini20251215 }
+        if value.as_str() == .Some("gpt-4o-audio-preview") { return .Gpt4oAudioPreview }
+        if value.as_str() == .Some("gpt-4o-audio-preview-2024-10-01") { return .Gpt4oAudioPreview20241001 }
+        if value.as_str() == .Some("gpt-4o-audio-preview-2024-12-17") { return .Gpt4oAudioPreview20241217 }
+        if value.as_str() == .Some("gpt-4o-audio-preview-2025-06-03") { return .Gpt4oAudioPreview20250603 }
+        if value.as_str() == .Some("gpt-4o-mini-audio-preview") { return .Gpt4oMiniAudioPreview }
+        if value.as_str() == .Some("gpt-4o-mini-audio-preview-2024-12-17") { return .Gpt4oMiniAudioPreview20241217 }
+        if value.as_str() == .Some("gpt-4o-search-preview") { return .Gpt4oSearchPreview }
+        if value.as_str() == .Some("gpt-4o-mini-search-preview") { return .Gpt4oMiniSearchPreview }
+        if value.as_str() == .Some("gpt-4o-search-preview-2025-03-11") { return .Gpt4oSearchPreview20250311 }
+        if value.as_str() == .Some("gpt-4o-mini-search-preview-2025-03-11") { return .Gpt4oMiniSearchPreview20250311 }
+        if value.as_str() == .Some("chatgpt-4o-latest") { return .Chatgpt4oLatest }
+        if value.as_str() == .Some("codex-mini-latest") { return .CodexMiniLatest }
+        if value.as_str() == .Some("gpt-4o-mini") { return .Gpt4oMini }
+        if value.as_str() == .Some("gpt-4o-mini-2024-07-18") { return .Gpt4oMini20240718 }
+        if value.as_str() == .Some("gpt-4-turbo") { return .Gpt4Turbo }
+        if value.as_str() == .Some("gpt-4-turbo-2024-04-09") { return .Gpt4Turbo20240409 }
+        if value.as_str() == .Some("gpt-4-0125-preview") { return .Gpt40125Preview }
+        if value.as_str() == .Some("gpt-4-turbo-preview") { return .Gpt4TurboPreview }
+        if value.as_str() == .Some("gpt-4-1106-preview") { return .Gpt41106Preview }
+        if value.as_str() == .Some("gpt-4-vision-preview") { return .Gpt4VisionPreview }
+        if value.as_str() == .Some("gpt-4") { return .Gpt4 }
+        if value.as_str() == .Some("gpt-4-0314") { return .Gpt40314 }
+        if value.as_str() == .Some("gpt-4-0613") { return .Gpt40613 }
+        if value.as_str() == .Some("gpt-4-32k") { return .Gpt432k }
+        if value.as_str() == .Some("gpt-4-32k-0314") { return .Gpt432k0314 }
+        if value.as_str() == .Some("gpt-4-32k-0613") { return .Gpt432k0613 }
+        if value.as_str() == .Some("gpt-3.5-turbo") { return .Gpt35Turbo }
+        if value.as_str() == .Some("gpt-3.5-turbo-16k") { return .Gpt35Turbo16k }
+        if value.as_str() == .Some("gpt-3.5-turbo-0301") { return .Gpt35Turbo0301 }
+        if value.as_str() == .Some("gpt-3.5-turbo-0613") { return .Gpt35Turbo0613 }
+        if value.as_str() == .Some("gpt-3.5-turbo-1106") { return .Gpt35Turbo1106 }
+        if value.as_str() == .Some("gpt-3.5-turbo-0125") { return .Gpt35Turbo0125 }
+        if value.as_str() == .Some("gpt-3.5-turbo-16k-0613") { return .Gpt35Turbo16k0613 }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedChatModel", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedChatModel", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseOutputItem {
+    ResponseOutputMessage(ResponseTypedResponseOutputMessage),
+    ResponseFileSearchToolCall(ResponseTypedResponseFileSearchToolCall),
+    ResponseFunctionToolCall(ResponseTypedResponseFunctionToolCall),
+    ResponseFunctionToolCallOutputItem(ResponseTypedResponseFunctionToolCallOutputItem),
+    ResponseFunctionWebSearch(ResponseTypedResponseFunctionWebSearch),
+    ResponseComputerToolCall(ResponseTypedResponseComputerToolCall),
+    ResponseComputerToolCallOutputItem(ResponseTypedResponseComputerToolCallOutputItem),
+    ResponseReasoningItem(ResponseTypedResponseReasoningItem),
+    ResponseReasoningDeadline(ResponseTypedBetaResponseReasoningDeadlineParam),
+    ResponseCurrentTimeReminder(ResponseTypedBetaResponseCurrentTimeReminderParam),
+    ResponseClockCall(ResponseTypedBetaResponseClockCallParam),
+    ResponseClockCallOutput(ResponseTypedBetaResponseClockCallOutputParam),
+    Program(ResponseTypedResponseInputItemProgram),
+    ProgramOutput(ResponseTypedResponseInputItemProgramOutput),
+    ResponseToolSearchCall(ResponseTypedResponseToolSearchCall),
+    ResponseToolSearchOutputItem(ResponseTypedResponseToolSearchOutputItem),
+    AdditionalTools(ResponseTypedConversationItemAdditionalTools),
+    ResponseCompactionItem(ResponseTypedResponseCompactionItem),
+    ImageGenerationCall(ResponseTypedResponseInputItemImageGenerationCall),
+    ResponseCodeInterpreterToolCall(ResponseTypedResponseCodeInterpreterToolCall),
+    LocalShellCall(ResponseTypedResponseInputItemLocalShellCall),
+    LocalShellCallOutput(ResponseTypedResponseInputItemLocalShellCallOutput),
+    ResponseFunctionShellToolCall(ResponseTypedResponseFunctionShellToolCall),
+    ResponseFunctionShellToolCallOutput(ResponseTypedResponseFunctionShellToolCallOutput),
+    ResponseApplyPatchToolCall(ResponseTypedResponseApplyPatchToolCall),
+    ResponseApplyPatchToolCallOutput(ResponseTypedResponseApplyPatchToolCallOutput),
+    McpCall(ResponseTypedResponseInputItemMcpCall),
+    McpListTools(ResponseTypedResponseInputItemMcpListTools),
+    McpApprovalRequest(ResponseTypedResponseInputItemMcpApprovalRequest),
+    McpApprovalResponse(ResponseTypedConversationItemMcpApprovalResponse),
+    ResponseCustomToolCall(ResponseTypedResponseCustomToolCall),
+    ResponseCustomToolCallOutputItem(ResponseTypedResponseCustomToolCallOutputItem),
+    ResponseVideoMetadataCall(ResponseTypedResponseVideoMetadataCallInput),
+    ResponseVideoMetadataCallOutput(ResponseTypedResponseVideoMetadataCallOutput),
+    ResponseVideoReadCall(ResponseTypedResponseVideoReadCall),
+    ResponseVideoReadCallOutput(ResponseTypedResponseVideoReadCallOutput),
+    ResponseConfigurationUpdateItem(ResponseTypedResponseConfigurationUpdateItem),
+}
+
+impl std.Json for ResponseTypedResponseOutputItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseOutputMessage(v) => v.to_json(mut out, mut at),
+            .ResponseFileSearchToolCall(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionToolCall(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionToolCallOutputItem(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionWebSearch(v) => v.to_json(mut out, mut at),
+            .ResponseComputerToolCall(v) => v.to_json(mut out, mut at),
+            .ResponseComputerToolCallOutputItem(v) => v.to_json(mut out, mut at),
+            .ResponseReasoningItem(v) => v.to_json(mut out, mut at),
+            .ResponseReasoningDeadline(v) => v.to_json(mut out, mut at),
+            .ResponseCurrentTimeReminder(v) => v.to_json(mut out, mut at),
+            .ResponseClockCall(v) => v.to_json(mut out, mut at),
+            .ResponseClockCallOutput(v) => v.to_json(mut out, mut at),
+            .Program(v) => v.to_json(mut out, mut at),
+            .ProgramOutput(v) => v.to_json(mut out, mut at),
+            .ResponseToolSearchCall(v) => v.to_json(mut out, mut at),
+            .ResponseToolSearchOutputItem(v) => v.to_json(mut out, mut at),
+            .AdditionalTools(v) => v.to_json(mut out, mut at),
+            .ResponseCompactionItem(v) => v.to_json(mut out, mut at),
+            .ImageGenerationCall(v) => v.to_json(mut out, mut at),
+            .ResponseCodeInterpreterToolCall(v) => v.to_json(mut out, mut at),
+            .LocalShellCall(v) => v.to_json(mut out, mut at),
+            .LocalShellCallOutput(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionShellToolCall(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionShellToolCallOutput(v) => v.to_json(mut out, mut at),
+            .ResponseApplyPatchToolCall(v) => v.to_json(mut out, mut at),
+            .ResponseApplyPatchToolCallOutput(v) => v.to_json(mut out, mut at),
+            .McpCall(v) => v.to_json(mut out, mut at),
+            .McpListTools(v) => v.to_json(mut out, mut at),
+            .McpApprovalRequest(v) => v.to_json(mut out, mut at),
+            .McpApprovalResponse(v) => v.to_json(mut out, mut at),
+            .ResponseCustomToolCall(v) => v.to_json(mut out, mut at),
+            .ResponseCustomToolCallOutputItem(v) => v.to_json(mut out, mut at),
+            .ResponseVideoMetadataCall(v) => v.to_json(mut out, mut at),
+            .ResponseVideoMetadataCallOutput(v) => v.to_json(mut out, mut at),
+            .ResponseVideoReadCall(v) => v.to_json(mut out, mut at),
+            .ResponseVideoReadCallOutput(v) => v.to_json(mut out, mut at),
+            .ResponseConfigurationUpdateItem(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseOutputItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("message") { if (try std.json.decode<ResponseTypedResponseOutputMessage>(raw)) is .Ok(value) { return .ResponseOutputMessage(move value) } }
+        if kind == .Some("file_search_call") { if (try std.json.decode<ResponseTypedResponseFileSearchToolCall>(raw)) is .Ok(value) { return .ResponseFileSearchToolCall(move value) } }
+        if kind == .Some("function_call") { if (try std.json.decode<ResponseTypedResponseFunctionToolCall>(raw)) is .Ok(value) { return .ResponseFunctionToolCall(move value) } }
+        if kind == .Some("function_call_output") { if (try std.json.decode<ResponseTypedResponseFunctionToolCallOutputItem>(raw)) is .Ok(value) { return .ResponseFunctionToolCallOutputItem(move value) } }
+        if kind == .Some("web_search_call") { if (try std.json.decode<ResponseTypedResponseFunctionWebSearch>(raw)) is .Ok(value) { return .ResponseFunctionWebSearch(move value) } }
+        if kind == .Some("computer_call") { if (try std.json.decode<ResponseTypedResponseComputerToolCall>(raw)) is .Ok(value) { return .ResponseComputerToolCall(move value) } }
+        if kind == .Some("computer_call_output") { if (try std.json.decode<ResponseTypedResponseComputerToolCallOutputItem>(raw)) is .Ok(value) { return .ResponseComputerToolCallOutputItem(move value) } }
+        if kind == .Some("reasoning") { if (try std.json.decode<ResponseTypedResponseReasoningItem>(raw)) is .Ok(value) { return .ResponseReasoningItem(move value) } }
+        if kind == .Some("reasoning_deadline") { if (try std.json.decode<ResponseTypedBetaResponseReasoningDeadlineParam>(raw)) is .Ok(value) { return .ResponseReasoningDeadline(move value) } }
+        if kind == .Some("current_time_reminder") { if (try std.json.decode<ResponseTypedBetaResponseCurrentTimeReminderParam>(raw)) is .Ok(value) { return .ResponseCurrentTimeReminder(move value) } }
+        if kind == .Some("clock_call") { if (try std.json.decode<ResponseTypedBetaResponseClockCallParam>(raw)) is .Ok(value) { return .ResponseClockCall(move value) } }
+        if kind == .Some("clock_call_output") { if (try std.json.decode<ResponseTypedBetaResponseClockCallOutputParam>(raw)) is .Ok(value) { return .ResponseClockCallOutput(move value) } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedResponseInputItemProgram>(raw)) is .Ok(value) { return .Program(move value) } }
+        if kind == .Some("program_output") { if (try std.json.decode<ResponseTypedResponseInputItemProgramOutput>(raw)) is .Ok(value) { return .ProgramOutput(move value) } }
+        if kind == .Some("tool_search_call") { if (try std.json.decode<ResponseTypedResponseToolSearchCall>(raw)) is .Ok(value) { return .ResponseToolSearchCall(move value) } }
+        if kind == .Some("tool_search_output") { if (try std.json.decode<ResponseTypedResponseToolSearchOutputItem>(raw)) is .Ok(value) { return .ResponseToolSearchOutputItem(move value) } }
+        if kind == .Some("additional_tools") { if (try std.json.decode<ResponseTypedConversationItemAdditionalTools>(raw)) is .Ok(value) { return .AdditionalTools(move value) } }
+        if kind == .Some("compaction") { if (try std.json.decode<ResponseTypedResponseCompactionItem>(raw)) is .Ok(value) { return .ResponseCompactionItem(move value) } }
+        if kind == .Some("image_generation_call") { if (try std.json.decode<ResponseTypedResponseInputItemImageGenerationCall>(raw)) is .Ok(value) { return .ImageGenerationCall(move value) } }
+        if kind == .Some("code_interpreter_call") { if (try std.json.decode<ResponseTypedResponseCodeInterpreterToolCall>(raw)) is .Ok(value) { return .ResponseCodeInterpreterToolCall(move value) } }
+        if kind == .Some("local_shell_call") { if (try std.json.decode<ResponseTypedResponseInputItemLocalShellCall>(raw)) is .Ok(value) { return .LocalShellCall(move value) } }
+        if kind == .Some("local_shell_call_output") { if (try std.json.decode<ResponseTypedResponseInputItemLocalShellCallOutput>(raw)) is .Ok(value) { return .LocalShellCallOutput(move value) } }
+        if kind == .Some("shell_call") { if (try std.json.decode<ResponseTypedResponseFunctionShellToolCall>(raw)) is .Ok(value) { return .ResponseFunctionShellToolCall(move value) } }
+        if kind == .Some("shell_call_output") { if (try std.json.decode<ResponseTypedResponseFunctionShellToolCallOutput>(raw)) is .Ok(value) { return .ResponseFunctionShellToolCallOutput(move value) } }
+        if kind == .Some("apply_patch_call") { if (try std.json.decode<ResponseTypedResponseApplyPatchToolCall>(raw)) is .Ok(value) { return .ResponseApplyPatchToolCall(move value) } }
+        if kind == .Some("apply_patch_call_output") { if (try std.json.decode<ResponseTypedResponseApplyPatchToolCallOutput>(raw)) is .Ok(value) { return .ResponseApplyPatchToolCallOutput(move value) } }
+        if kind == .Some("mcp_call") { if (try std.json.decode<ResponseTypedResponseInputItemMcpCall>(raw)) is .Ok(value) { return .McpCall(move value) } }
+        if kind == .Some("mcp_list_tools") { if (try std.json.decode<ResponseTypedResponseInputItemMcpListTools>(raw)) is .Ok(value) { return .McpListTools(move value) } }
+        if kind == .Some("mcp_approval_request") { if (try std.json.decode<ResponseTypedResponseInputItemMcpApprovalRequest>(raw)) is .Ok(value) { return .McpApprovalRequest(move value) } }
+        if kind == .Some("mcp_approval_response") { if (try std.json.decode<ResponseTypedConversationItemMcpApprovalResponse>(raw)) is .Ok(value) { return .McpApprovalResponse(move value) } }
+        if kind == .Some("custom_tool_call") { if (try std.json.decode<ResponseTypedResponseCustomToolCall>(raw)) is .Ok(value) { return .ResponseCustomToolCall(move value) } }
+        if kind == .Some("custom_tool_call_output") { if (try std.json.decode<ResponseTypedResponseCustomToolCallOutputItem>(raw)) is .Ok(value) { return .ResponseCustomToolCallOutputItem(move value) } }
+        if kind == .Some("video_metadata_call") { if (try std.json.decode<ResponseTypedResponseVideoMetadataCallInput>(raw)) is .Ok(value) { return .ResponseVideoMetadataCall(move value) } }
+        if kind == .Some("video_metadata_call_output") { if (try std.json.decode<ResponseTypedResponseVideoMetadataCallOutput>(raw)) is .Ok(value) { return .ResponseVideoMetadataCallOutput(move value) } }
+        if kind == .Some("video_read_call") { if (try std.json.decode<ResponseTypedResponseVideoReadCall>(raw)) is .Ok(value) { return .ResponseVideoReadCall(move value) } }
+        if kind == .Some("video_read_call_output") { if (try std.json.decode<ResponseTypedResponseVideoReadCallOutput>(raw)) is .Ok(value) { return .ResponseVideoReadCallOutput(move value) } }
+        if kind == .Some("configuration_update") { if (try std.json.decode<ResponseTypedResponseConfigurationUpdateItem>(raw)) is .Ok(value) { return .ResponseConfigurationUpdateItem(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseOutputItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseOutputItem", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponsePrompt {
+    pub id: str
+    pub variables: Option<Map<str, ResponseTypedResponsePromptVariables>> = .None
+    pub version: Option<str> = .None
+}
+
+pub enum ResponseTypedResponsePromptVariables {
+    Str(str),
+    ResponseInputText(ResponseTypedResponseInputText),
+    ResponseInputImage(ResponseTypedResponseInputImage),
+    ResponseInputFile(ResponseTypedResponseInputFile),
+}
+
+impl std.Json for ResponseTypedResponsePromptVariables {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .ResponseInputText(v) => v.to_json(mut out, mut at),
+            .ResponseInputImage(v) => v.to_json(mut out, mut at),
+            .ResponseInputFile(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponsePromptVariables.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedResponsePromptVariables> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if (try std.json.decode<str>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, []); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.Str(move value)); bestScore = score; bestExact = exact } }
+        if kind == .Some("input_text") { if (try std.json.decode<ResponseTypedResponseInputText>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["text","type","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputText(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_image") { if (try std.json.decode<ResponseTypedResponseInputImage>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["detail","type","file_id","image_url","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputImage(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_file") { if (try std.json.decode<ResponseTypedResponseInputFile>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","detail","file_data","file_id","file_url","filename","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputFile(move value)); bestScore = score; bestExact = exact } } }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponsePromptVariables", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponsePromptVariables", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedReasoning {
+    pub context: Option<ResponseTypedBetaResponseReasoningContext> = .None
+    pub effort: Option<ResponseTypedReasoningEffort> = .None
+    pub experimental: Option<ResponseTypedReasoningExperimental> = .None
+    @std.Json(rename: "generate_summary")
+    pub generateSummary: Option<ResponseTypedBetaResponseReasoningGenerateSummary> = .None
+    pub mode: Option<str> = .None
+    pub summary: Option<ResponseTypedBetaResponseReasoningGenerateSummary> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedReasoningExperimental {
+    pub persistent: Option<ResponseTypedReasoningExperimentalPersistent> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedReasoningExperimentalPersistent {
+    pub deadline: ResponseTypedBetaResponseConfigurationUpdateItemReasoningExperimentalPersistentDeadline
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseUsage {
+    @std.Json(rename: "input_tokens")
+    pub inputTokens: i64
+    @std.Json(rename: "input_tokens_details")
+    pub inputTokensDetails: ResponseTypedResponseUsageInputTokensDetails
+    @std.Json(rename: "output_tokens")
+    pub outputTokens: i64
+    @std.Json(rename: "output_tokens_details")
+    pub outputTokensDetails: ResponseTypedResponseUsageOutputTokensDetails
+    @std.Json(rename: "total_tokens")
+    pub totalTokens: i64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseUsageInputTokensDetails {
+    @std.Json(rename: "cache_write_tokens")
+    pub cacheWriteTokens: i64
+    @std.Json(rename: "cached_tokens")
+    pub cachedTokens: i64
+    @std.Json(rename: "cache_write_tokens_details")
+    pub cacheWriteTokensDetails: Option<ResponseTypedResponseUsageInputTokensDetailsCacheWriteTokensDetails> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseUsageInputTokensDetailsCacheWriteTokensDetails {
+    @std.Json(rename: "ttl_12h_tokens")
+    pub ttl12hTokens: i64
+    @std.Json(rename: "ttl_30m_tokens")
+    pub ttl30mTokens: i64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseUsageOutputTokensDetails {
+    @std.Json(rename: "reasoning_tokens")
+    pub reasoningTokens: i64
+}
+
+@derive(std.Json)
+pub struct ResponseTypedCompactedResponse {
+    pub id: str
+    @std.Json(rename: "created_at")
+    pub createdAt: i64
+    pub object: ResponseTypedBetaCompactedResponseObject
+    pub output: Vec<ResponseTypedResponseOutputItem>
+    pub usage: ResponseTypedResponseUsage
+    pub image: Option<ResponseTypedBetaCompactedResponseImage> = .None
+    @std.Json(rename: "safety_identifier")
+    pub safetyIdentifier: Option<str> = .None
+    @std.Json(rename: "service_tier")
+    pub serviceTier: Option<str> = .None
+}

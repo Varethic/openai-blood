@@ -1,0 +1,379 @@
+namespace openai
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseConfigurationUpdateItemParamReasoning {
+    pub effort: Option<ResponseTypedBetaReplayToolImageGenerationSvgReasoningEffort> = .None
+    pub experimental: Option<ResponseTypedBetaResponseConfigurationUpdateItemParamReasoningExperimental> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseConfigurationUpdateItemParamReasoningExperimental {
+    pub persistent: Option<ResponseTypedBetaResponseConfigurationUpdateItemReasoningExperimentalPersistent> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseReasoningDeadlineParam {
+    pub id: str
+    pub deadline: str
+    pub reason: ResponseTypedBetaResponseReasoningDeadlineReason
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseReasoningDeadlineWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseCurrentTimeReminderParam {
+    pub id: str
+    @std.Json(rename: "current_time")
+    pub currentTime: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCurrentTimeReminderWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseClockCallParam {
+    pub id: str
+    @std.Json(rename: "call_id")
+    pub callId: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseClockCallWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseClockCallOutputParam {
+    pub id: str
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseClockCallOutputWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseCompactionItemParam {
+    @std.Json(rename: "encrypted_content")
+    pub encryptedContent: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCompactionItemWireType
+    pub id: Option<str> = .None
+    pub agent: Option<ResponseTypedBetaResponseOutputMessageAgent> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemShellCall {
+    pub action: ResponseTypedBetaResponseInputItemShellCallAction
+    @std.Json(rename: "call_id")
+    pub callId: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallWireType
+    pub id: Option<str> = .None
+    pub agent: Option<ResponseTypedBetaResponseInputItemShellCallAgent> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemShellCallCaller> = .None
+    pub environment: Option<ResponseTypedBetaResponseInputItemShellCallEnvironment> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemShellCallAction {
+    pub commands: Vec<str>
+    @std.Json(rename: "max_output_length")
+    pub maxOutputLength: Option<i64> = .None
+    @std.Json(rename: "timeout_ms")
+    pub timeoutMs: Option<i64> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemShellCallAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub enum ResponseTypedBetaResponseInputItemShellCallCaller {
+    ShellCallCallerDirect(ResponseTypedBetaResponseFunctionToolCallCallerDirect),
+    ShellCallCallerProgram(ResponseTypedBetaResponseFunctionToolCallCallerProgram),
+    Null,
+}
+
+impl std.Json for ResponseTypedBetaResponseInputItemShellCallCaller {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ShellCallCallerDirect(v) => v.to_json(mut out, mut at),
+            .ShellCallCallerProgram(v) => v.to_json(mut out, mut at),
+            .Null => std.json.Value.Null.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseInputItemShellCallCaller.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedBetaResponseInputItemShellCallCaller> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("direct") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerDirect>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ShellCallCallerDirect(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerProgram>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["caller_id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ShellCallCallerProgram(move value)); bestScore = score; bestExact = exact } } }
+        if raw == "null" { return .Null }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseInputItemShellCallCaller", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseInputItemShellCallCaller", found: .Missing } }
+}
+
+pub enum ResponseTypedBetaResponseInputItemShellCallEnvironment {
+    BetaLocalEnvironment(ResponseTypedBetaLocalEnvironment),
+    BetaContainerReference(ResponseTypedBetaContainerReference),
+    Null,
+}
+
+impl std.Json for ResponseTypedBetaResponseInputItemShellCallEnvironment {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .BetaLocalEnvironment(v) => v.to_json(mut out, mut at),
+            .BetaContainerReference(v) => v.to_json(mut out, mut at),
+            .Null => std.json.Value.Null.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseInputItemShellCallEnvironment.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedBetaResponseInputItemShellCallEnvironment> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("local") { if (try std.json.decode<ResponseTypedBetaLocalEnvironment>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","skills"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.BetaLocalEnvironment(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("container_reference") { if (try std.json.decode<ResponseTypedBetaContainerReference>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["container_id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.BetaContainerReference(move value)); bestScore = score; bestExact = exact } } }
+        if raw == "null" { return .Null }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseInputItemShellCallEnvironment", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseInputItemShellCallEnvironment", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemShellCallOutput {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: Vec<ResponseTypedBetaResponseFunctionShellCallOutputContent>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallOutputWireType
+    pub id: Option<str> = .None
+    pub agent: Option<ResponseTypedBetaResponseInputItemShellCallOutputAgent> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemShellCallOutputCaller> = .None
+    @std.Json(rename: "max_output_length")
+    pub maxOutputLength: Option<i64> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseFunctionShellCallOutputContent {
+    pub outcome: ResponseTypedBetaResponseFunctionShellCallOutputContentOutcome
+    pub stderr: str
+    pub stdout: str
+}
+
+pub enum ResponseTypedBetaResponseFunctionShellCallOutputContentOutcome {
+    OutcomeTimeout(ResponseTypedBetaResponseFunctionShellToolCallOutputOutputOutcomeTimeout),
+    OutcomeExit(ResponseTypedBetaResponseFunctionShellToolCallOutputOutputOutcomeExit),
+}
+
+impl std.Json for ResponseTypedBetaResponseFunctionShellCallOutputContentOutcome {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .OutcomeTimeout(v) => v.to_json(mut out, mut at),
+            .OutcomeExit(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseFunctionShellCallOutputContentOutcome.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("timeout") { if (try std.json.decode<ResponseTypedBetaResponseFunctionShellToolCallOutputOutputOutcomeTimeout>(raw)) is .Ok(value) { return .OutcomeTimeout(move value) } }
+        if kind == .Some("exit") { if (try std.json.decode<ResponseTypedBetaResponseFunctionShellToolCallOutputOutputOutcomeExit>(raw)) is .Ok(value) { return .OutcomeExit(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseFunctionShellCallOutputContentOutcome", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseFunctionShellCallOutputContentOutcome", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemShellCallOutputAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub enum ResponseTypedBetaResponseInputItemShellCallOutputCaller {
+    ShellCallOutputCallerDirect(ResponseTypedBetaResponseFunctionToolCallCallerDirect),
+    ShellCallOutputCallerProgram(ResponseTypedBetaResponseFunctionToolCallCallerProgram),
+    Null,
+}
+
+impl std.Json for ResponseTypedBetaResponseInputItemShellCallOutputCaller {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ShellCallOutputCallerDirect(v) => v.to_json(mut out, mut at),
+            .ShellCallOutputCallerProgram(v) => v.to_json(mut out, mut at),
+            .Null => std.json.Value.Null.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseInputItemShellCallOutputCaller.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedBetaResponseInputItemShellCallOutputCaller> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("direct") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerDirect>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ShellCallOutputCallerDirect(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerProgram>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["caller_id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ShellCallOutputCallerProgram(move value)); bestScore = score; bestExact = exact } } }
+        if raw == "null" { return .Null }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseInputItemShellCallOutputCaller", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseInputItemShellCallOutputCaller", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemApplyPatchCall {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub operation: ResponseTypedBetaResponseInputItemApplyPatchCallOperation
+    pub status: ResponseTypedBetaResponseApplyPatchToolCallStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseApplyPatchToolCallWireType
+    pub id: Option<str> = .None
+    pub agent: Option<ResponseTypedBetaResponseInputItemApplyPatchCallAgent> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemApplyPatchCallCaller> = .None
+}
+
+pub enum ResponseTypedBetaResponseInputItemApplyPatchCallOperation {
+    ApplyPatchCallOperationCreateFile(ResponseTypedBetaResponseApplyPatchToolCallOperationCreateFile),
+    ApplyPatchCallOperationDeleteFile(ResponseTypedBetaResponseApplyPatchToolCallOperationDeleteFile),
+    ApplyPatchCallOperationUpdateFile(ResponseTypedBetaResponseApplyPatchToolCallOperationUpdateFile),
+}
+
+impl std.Json for ResponseTypedBetaResponseInputItemApplyPatchCallOperation {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ApplyPatchCallOperationCreateFile(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCallOperationDeleteFile(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCallOperationUpdateFile(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseInputItemApplyPatchCallOperation.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("create_file") { if (try std.json.decode<ResponseTypedBetaResponseApplyPatchToolCallOperationCreateFile>(raw)) is .Ok(value) { return .ApplyPatchCallOperationCreateFile(move value) } }
+        if kind == .Some("delete_file") { if (try std.json.decode<ResponseTypedBetaResponseApplyPatchToolCallOperationDeleteFile>(raw)) is .Ok(value) { return .ApplyPatchCallOperationDeleteFile(move value) } }
+        if kind == .Some("update_file") { if (try std.json.decode<ResponseTypedBetaResponseApplyPatchToolCallOperationUpdateFile>(raw)) is .Ok(value) { return .ApplyPatchCallOperationUpdateFile(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseInputItemApplyPatchCallOperation", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseInputItemApplyPatchCallOperation", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemApplyPatchCallAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub enum ResponseTypedBetaResponseInputItemApplyPatchCallCaller {
+    ApplyPatchCallCallerDirect(ResponseTypedBetaResponseFunctionToolCallCallerDirect),
+    ApplyPatchCallCallerProgram(ResponseTypedBetaResponseFunctionToolCallCallerProgram),
+    Null,
+}
+
+impl std.Json for ResponseTypedBetaResponseInputItemApplyPatchCallCaller {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ApplyPatchCallCallerDirect(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCallCallerProgram(v) => v.to_json(mut out, mut at),
+            .Null => std.json.Value.Null.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseInputItemApplyPatchCallCaller.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedBetaResponseInputItemApplyPatchCallCaller> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("direct") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerDirect>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ApplyPatchCallCallerDirect(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerProgram>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["caller_id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ApplyPatchCallCallerProgram(move value)); bestScore = score; bestExact = exact } } }
+        if raw == "null" { return .Null }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseInputItemApplyPatchCallCaller", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseInputItemApplyPatchCallCaller", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemApplyPatchCallOutput {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub status: ResponseTypedBetaResponseApplyPatchToolCallOutputStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseApplyPatchToolCallOutputWireType
+    pub id: Option<str> = .None
+    pub agent: Option<ResponseTypedBetaResponseInputItemApplyPatchCallOutputAgent> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller> = .None
+    pub output: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemApplyPatchCallOutputAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub enum ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller {
+    ApplyPatchCallOutputCallerDirect(ResponseTypedBetaResponseFunctionToolCallCallerDirect),
+    ApplyPatchCallOutputCallerProgram(ResponseTypedBetaResponseFunctionToolCallCallerProgram),
+    Null,
+}
+
+impl std.Json for ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ApplyPatchCallOutputCallerDirect(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCallOutputCallerProgram(v) => v.to_json(mut out, mut at),
+            .Null => std.json.Value.Null.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("direct") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerDirect>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ApplyPatchCallOutputCallerDirect(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallCallerProgram>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["caller_id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ApplyPatchCallOutputCallerProgram(move value)); bestScore = score; bestExact = exact } } }
+        if raw == "null" { return .Null }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseInputItemMcpApprovalResponse {
+    @std.Json(rename: "approval_request_id")
+    pub approvalRequestId: str
+    pub approve: bool
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemMcpApprovalResponseWireType
+    pub id: Option<str> = .None
+    pub agent: Option<ResponseTypedBetaResponseOutputItemMcpApprovalResponseAgent> = .None
+    pub reason: Option<str> = .None
+}

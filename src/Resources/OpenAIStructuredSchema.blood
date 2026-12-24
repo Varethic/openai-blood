@@ -1,0 +1,29 @@
+namespace openai
+
+pub fn OpenAIStrictJsonSchemaOf<T:OpenAIJsonSchema>(limits:ResponseSchemaLimits=ResponseSchemaLimits {}) -> std.json.Value fails {SdkError} {
+    NormalizeStrictJsonSchema(OpenAIJsonSchemaOf<T>()?,limits)?
+}
+
+pub fn BuildTypedChatSchema<T:OpenAIJsonSchema>(name:str,description:Option<str>=.None) -> ChatStrictResponseSchema fails {SdkError} {
+    ChatStrictResponseSchema {name:name.clone(),schema:OpenAIJsonSchemaOf<T>()?,description:description.clone()}
+}
+
+pub fn BuildTypedChatResponseFormat<T:OpenAIJsonSchema>(name:str,description:Option<str>=.None) -> CommonTypedCompletionCreateParamsResponseFormat fails {SdkError} {
+    BuildStrictChatResponseFormat(BuildTypedChatSchema<T>(name,description)?)?
+}
+
+pub fn BuildTypedChatFunctionTool<T:OpenAIJsonSchema>(name:str,description:Option<str>=.None) -> CommonTypedChatCompletionToolUnionParam fails {SdkError} {
+    BuildStrictTypedChatTool(name,OpenAIJsonSchemaOf<T>()?,description)?
+}
+
+pub fn PrepareSchemaTypedChatCompletion<T:std.Json + OpenAIJsonSchema>(params:CommonTypedCompletionCreateParamsNonStreaming,name:str,description:Option<str>=.None) -> TypedChatParsePlan<T> fails {SdkError,TypedChatParseError} {
+    PrepareParsedTypedChatCompletion<T>(params,.Some(BuildTypedChatSchema<T>(name,description)?))?
+}
+
+pub fn CreateSchemaTypedChatCompletion<T:std.Json + OpenAIJsonSchema>(config:SdkConfig,params:CommonTypedCompletionCreateParamsNonStreaming,name:str,description:Option<str>=.None) -> TypedChatParsedCompletion<T> needs {http.Client} fails {SdkError,TypedChatParseError} {
+    PrepareSchemaTypedChatCompletion<T>(params,name,description)?.Send(config)?
+}
+
+pub fn PrepareSchemaTypedChatStream<T:std.Json + OpenAIJsonSchema>(params:CommonTypedCompletionCreateParamsStreaming,name:str,description:Option<str>=.None) -> TypedChatParsedStreamPlan<T> fails {SdkError,TypedChatParseError} {
+    PrepareParsedTypedChatStream<T>(params,.Some(BuildTypedChatSchema<T>(name,description)?))?
+}

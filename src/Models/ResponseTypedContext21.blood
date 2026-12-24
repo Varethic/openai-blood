@@ -1,0 +1,667 @@
+namespace openai
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContextInputItemParamImageGenerationCallErrorModerationDetails {
+    pub categories: Vec<str>
+    @std.Json(rename: "moderation_stage")
+    pub moderationStage: ResponseTypedBetaResponseOutputItemImageGenerationCallErrorModerationDetailsModerationStage
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContextInputItemParamImageGenerationCallSvgUsage {
+    @std.Json(rename: "input_tokens")
+    pub inputTokens: i64
+    pub model: str
+    @std.Json(rename: "output_tokens")
+    pub outputTokens: i64
+    @std.Json(rename: "reasoning_tokens")
+    pub reasoningTokens: i64
+    @std.Json(rename: "total_tokens")
+    pub totalTokens: i64
+}
+
+pub struct ResponseTypedBetaResponseCodeInterpreterToolCallParam {
+    pub id: str
+    pub code: DataRequiredNullable<str>
+    pub containerId: str
+    pub outputs: DataRequiredNullable<Vec<ResponseTypedBetaResponseCodeInterpreterToolCallParamOutput>>
+    pub status: ResponseTypedBetaResponseCodeInterpreterToolCallStatus
+    pub wireType: ResponseTypedBetaResponseCodeInterpreterToolCallWireType
+    pub agent: DataOptionalField<ResponseTypedBetaResponseOutputMessageParamAgent> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseCodeInterpreterToolCallParamWire {
+    pub id: str
+    pub code: DataRequiredNullable<str>
+    @std.Json(rename: "container_id")
+    pub containerId: str
+    pub outputs: DataRequiredNullable<Vec<ResponseTypedBetaResponseCodeInterpreterToolCallParamOutput>>
+    pub status: ResponseTypedBetaResponseCodeInterpreterToolCallStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCodeInterpreterToolCallWireType
+    @std.Json(omit_empty)
+    pub agent: Option<Option<ResponseTypedBetaResponseOutputMessageParamAgent>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseCodeInterpreterToolCallParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseCodeInterpreterToolCallParamWire {
+            id: x.id.clone(),
+            code: x.code.clone(),
+            containerId: x.containerId.clone(),
+            outputs: x.outputs.clone(),
+            status: x.status,
+            wireType: x.wireType,
+            agent: EncodeDataField(x.agent),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseCodeInterpreterToolCallParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseCodeInterpreterToolCallParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseCodeInterpreterToolCallParam {
+            id: wire.id,
+            code: wire.code,
+            containerId: wire.containerId,
+            outputs: wire.outputs,
+            status: wire.status,
+            wireType: wire.wireType,
+            agent: ReadDataField<ResponseTypedBetaResponseOutputMessageParamAgent>(obj, "agent")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseCodeInterpreterToolCallParam", found: .Missing } }
+}
+
+pub enum ResponseTypedBetaResponseCodeInterpreterToolCallParamOutput {
+    OutputLogs(ResponseTypedBetaResponseCodeInterpreterToolCallParamOutputLogs),
+    OutputImage(ResponseTypedBetaResponseCodeInterpreterToolCallParamOutputImage),
+}
+
+impl std.Json for ResponseTypedBetaResponseCodeInterpreterToolCallParamOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .OutputLogs(v) => v.to_json(mut out, mut at),
+            .OutputImage(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseCodeInterpreterToolCallParamOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("logs") { if (try std.json.decode<ResponseTypedBetaResponseCodeInterpreterToolCallParamOutputLogs>(raw)) is .Ok(value) { return .OutputLogs(move value) } }
+        if kind == .Some("image") { if (try std.json.decode<ResponseTypedBetaResponseCodeInterpreterToolCallParamOutputImage>(raw)) is .Ok(value) { return .OutputImage(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseCodeInterpreterToolCallParamOutput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseCodeInterpreterToolCallParamOutput", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseCodeInterpreterToolCallParamOutputLogs {
+    pub logs: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCodeInterpreterToolCallOutputLogsWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseCodeInterpreterToolCallParamOutputImage {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCodeInterpreterToolCallOutputImageWireType
+    pub url: str
+}
+
+pub struct ResponseTypedBetaResponseContextInputItemParamLocalShellCall {
+    pub id: str
+    pub action: ResponseTypedBetaResponseContextInputItemParamLocalShellCallAction
+    pub callId: str
+    pub status: ResponseTypedBetaResponseOutputMessageStatus
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallWireType
+    pub agent: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamLocalShellCallAgent> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseContextInputItemParamLocalShellCallWire {
+    pub id: str
+    pub action: ResponseTypedBetaResponseContextInputItemParamLocalShellCallAction
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub status: ResponseTypedBetaResponseOutputMessageStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallWireType
+    @std.Json(omit_empty)
+    pub agent: Option<Option<ResponseTypedBetaResponseContextInputItemParamLocalShellCallAgent>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamLocalShellCall {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseContextInputItemParamLocalShellCallWire {
+            id: x.id.clone(),
+            action: x.action.clone(),
+            callId: x.callId.clone(),
+            status: x.status,
+            wireType: x.wireType,
+            agent: EncodeDataField(x.agent),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamLocalShellCall.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseContextInputItemParamLocalShellCallWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseContextInputItemParamLocalShellCall {
+            id: wire.id,
+            action: wire.action,
+            callId: wire.callId,
+            status: wire.status,
+            wireType: wire.wireType,
+            agent: ReadDataField<ResponseTypedBetaResponseContextInputItemParamLocalShellCallAgent>(obj, "agent")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamLocalShellCall", found: .Missing } }
+}
+
+pub struct ResponseTypedBetaResponseContextInputItemParamLocalShellCallAction {
+    pub command: Vec<str>
+    pub env: Map<str, str>
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallActionWireType
+    pub timeoutMs: DataOptionalField<i64> = .Missing
+    pub user: DataOptionalField<str> = .Missing
+    pub workingDirectory: DataOptionalField<str> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseContextInputItemParamLocalShellCallActionWire {
+    pub command: Vec<str>
+    pub env: Map<str, str>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallActionWireType
+    @std.Json(rename: "timeout_ms", omit_empty)
+    pub timeoutMs: Option<Option<i64>> = .None
+    @std.Json(omit_empty)
+    pub user: Option<Option<str>> = .None
+    @std.Json(rename: "working_directory", omit_empty)
+    pub workingDirectory: Option<Option<str>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamLocalShellCallAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseContextInputItemParamLocalShellCallActionWire {
+            command: x.command.clone(),
+            env: x.env.clone(),
+            wireType: x.wireType,
+            timeoutMs: EncodeDataField(x.timeoutMs),
+            user: EncodeDataField(x.user),
+            workingDirectory: EncodeDataField(x.workingDirectory),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamLocalShellCallAction.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseContextInputItemParamLocalShellCallActionWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseContextInputItemParamLocalShellCallAction {
+            command: wire.command,
+            env: wire.env,
+            wireType: wire.wireType,
+            timeoutMs: ReadDataField<i64>(obj, "timeout_ms")?,
+            user: ReadDataField<str>(obj, "user")?,
+            workingDirectory: ReadDataField<str>(obj, "working_directory")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamLocalShellCallAction", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContextInputItemParamLocalShellCallAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub struct ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutput {
+    pub id: str
+    pub output: str
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallOutputWireType
+    pub agent: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutputAgent> = .Missing
+    pub status: DataOptionalField<ResponseTypedBetaResponseOutputMessageStatus> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutputWire {
+    pub id: str
+    pub output: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallOutputWireType
+    @std.Json(omit_empty)
+    pub agent: Option<Option<ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutputAgent>> = .None
+    @std.Json(omit_empty)
+    pub status: Option<Option<ResponseTypedBetaResponseOutputMessageStatus>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutputWire {
+            id: x.id.clone(),
+            output: x.output.clone(),
+            wireType: x.wireType,
+            agent: EncodeDataField(x.agent),
+            status: EncodeDataField(x.status),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutputWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutput {
+            id: wire.id,
+            output: wire.output,
+            wireType: wire.wireType,
+            agent: ReadDataField<ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutputAgent>(obj, "agent")?,
+            status: ReadDataField<ResponseTypedBetaResponseOutputMessageStatus>(obj, "status")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutput", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContextInputItemParamLocalShellCallOutputAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub struct ResponseTypedBetaResponseContextInputItemParamShellCall {
+    pub action: ResponseTypedBetaResponseContextInputItemParamShellCallAction
+    pub callId: str
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallWireType
+    pub id: DataOptionalField<str> = .Missing
+    pub agent: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamShellCallAgent> = .Missing
+    pub caller: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamShellCallCaller> = .Missing
+    pub environment: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment> = .Missing
+    pub status: DataOptionalField<ResponseTypedBetaResponseOutputMessageStatus> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseContextInputItemParamShellCallWire {
+    pub action: ResponseTypedBetaResponseContextInputItemParamShellCallAction
+    @std.Json(rename: "call_id")
+    pub callId: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallWireType
+    @std.Json(omit_empty)
+    pub id: Option<Option<str>> = .None
+    @std.Json(omit_empty)
+    pub agent: Option<Option<ResponseTypedBetaResponseContextInputItemParamShellCallAgent>> = .None
+    @std.Json(omit_empty)
+    pub caller: Option<Option<ResponseTypedBetaResponseContextInputItemParamShellCallCaller>> = .None
+    @std.Json(omit_empty)
+    pub environment: Option<Option<ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment>> = .None
+    @std.Json(omit_empty)
+    pub status: Option<Option<ResponseTypedBetaResponseOutputMessageStatus>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamShellCall {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseContextInputItemParamShellCallWire {
+            action: x.action.clone(),
+            callId: x.callId.clone(),
+            wireType: x.wireType,
+            id: EncodeDataField(x.id),
+            agent: EncodeDataField(x.agent),
+            caller: EncodeDataField(x.caller),
+            environment: EncodeDataField(x.environment),
+            status: EncodeDataField(x.status),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamShellCall.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseContextInputItemParamShellCallWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseContextInputItemParamShellCall {
+            action: wire.action,
+            callId: wire.callId,
+            wireType: wire.wireType,
+            id: ReadDataField<str>(obj, "id")?,
+            agent: ReadDataField<ResponseTypedBetaResponseContextInputItemParamShellCallAgent>(obj, "agent")?,
+            caller: ReadDataField<ResponseTypedBetaResponseContextInputItemParamShellCallCaller>(obj, "caller")?,
+            environment: ReadDataField<ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment>(obj, "environment")?,
+            status: ReadDataField<ResponseTypedBetaResponseOutputMessageStatus>(obj, "status")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamShellCall", found: .Missing } }
+}
+
+pub struct ResponseTypedBetaResponseContextInputItemParamShellCallAction {
+    pub commands: Vec<str>
+    pub maxOutputLength: DataOptionalField<i64> = .Missing
+    pub timeoutMs: DataOptionalField<i64> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseContextInputItemParamShellCallActionWire {
+    pub commands: Vec<str>
+    @std.Json(rename: "max_output_length", omit_empty)
+    pub maxOutputLength: Option<Option<i64>> = .None
+    @std.Json(rename: "timeout_ms", omit_empty)
+    pub timeoutMs: Option<Option<i64>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamShellCallAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseContextInputItemParamShellCallActionWire {
+            commands: x.commands.clone(),
+            maxOutputLength: EncodeDataField(x.maxOutputLength),
+            timeoutMs: EncodeDataField(x.timeoutMs),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamShellCallAction.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseContextInputItemParamShellCallActionWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseContextInputItemParamShellCallAction {
+            commands: wire.commands,
+            maxOutputLength: ReadDataField<i64>(obj, "max_output_length")?,
+            timeoutMs: ReadDataField<i64>(obj, "timeout_ms")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallAction", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContextInputItemParamShellCallAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub enum ResponseTypedBetaResponseContextInputItemParamShellCallCaller {
+    ShellCallCallerDirect(ResponseTypedBetaResponseFunctionToolCallParamCallerDirect),
+    ShellCallCallerProgram(ResponseTypedBetaResponseFunctionToolCallParamCallerProgram),
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamShellCallCaller {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ShellCallCallerDirect(v) => v.to_json(mut out, mut at),
+            .ShellCallCallerProgram(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamShellCallCaller.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("direct") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallParamCallerDirect>(raw)) is .Ok(value) { return .ShellCallCallerDirect(move value) } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallParamCallerProgram>(raw)) is .Ok(value) { return .ShellCallCallerProgram(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallCaller", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallCaller", found: .Missing } }
+}
+
+pub enum ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment {
+    BetaLocalEnvironmentParam(ResponseTypedBetaLocalEnvironmentParam),
+    BetaContainerReferenceParam(ResponseTypedBetaContainerReferenceParam),
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .BetaLocalEnvironmentParam(v) => v.to_json(mut out, mut at),
+            .BetaContainerReferenceParam(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("local") { if (try std.json.decode<ResponseTypedBetaLocalEnvironmentParam>(raw)) is .Ok(value) { return .BetaLocalEnvironmentParam(move value) } }
+        if kind == .Some("container_reference") { if (try std.json.decode<ResponseTypedBetaContainerReferenceParam>(raw)) is .Ok(value) { return .BetaContainerReferenceParam(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallEnvironment", found: .Missing } }
+}
+
+pub struct ResponseTypedBetaResponseContextInputItemParamShellCallOutput {
+    pub callId: str
+    pub output: Vec<ResponseTypedBetaResponseFunctionShellCallOutputContentParam>
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallOutputWireType
+    pub id: DataOptionalField<str> = .Missing
+    pub agent: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamShellCallOutputAgent> = .Missing
+    pub caller: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller> = .Missing
+    pub maxOutputLength: DataOptionalField<i64> = .Missing
+    pub status: DataOptionalField<ResponseTypedBetaResponseOutputMessageStatus> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseContextInputItemParamShellCallOutputWire {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: Vec<ResponseTypedBetaResponseFunctionShellCallOutputContentParam>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallOutputWireType
+    @std.Json(omit_empty)
+    pub id: Option<Option<str>> = .None
+    @std.Json(omit_empty)
+    pub agent: Option<Option<ResponseTypedBetaResponseContextInputItemParamShellCallOutputAgent>> = .None
+    @std.Json(omit_empty)
+    pub caller: Option<Option<ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller>> = .None
+    @std.Json(rename: "max_output_length", omit_empty)
+    pub maxOutputLength: Option<Option<i64>> = .None
+    @std.Json(omit_empty)
+    pub status: Option<Option<ResponseTypedBetaResponseOutputMessageStatus>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamShellCallOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseContextInputItemParamShellCallOutputWire {
+            callId: x.callId.clone(),
+            output: x.output.clone(),
+            wireType: x.wireType,
+            id: EncodeDataField(x.id),
+            agent: EncodeDataField(x.agent),
+            caller: EncodeDataField(x.caller),
+            maxOutputLength: EncodeDataField(x.maxOutputLength),
+            status: EncodeDataField(x.status),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamShellCallOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseContextInputItemParamShellCallOutputWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseContextInputItemParamShellCallOutput {
+            callId: wire.callId,
+            output: wire.output,
+            wireType: wire.wireType,
+            id: ReadDataField<str>(obj, "id")?,
+            agent: ReadDataField<ResponseTypedBetaResponseContextInputItemParamShellCallOutputAgent>(obj, "agent")?,
+            caller: ReadDataField<ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller>(obj, "caller")?,
+            maxOutputLength: ReadDataField<i64>(obj, "max_output_length")?,
+            status: ReadDataField<ResponseTypedBetaResponseOutputMessageStatus>(obj, "status")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallOutput", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseFunctionShellCallOutputContentParam {
+    pub outcome: ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcome
+    pub stderr: str
+    pub stdout: str
+}
+
+pub enum ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcome {
+    OutcomeTimeout(ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcomeTimeout),
+    OutcomeExit(ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcomeExit),
+}
+
+impl std.Json for ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcome {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .OutcomeTimeout(v) => v.to_json(mut out, mut at),
+            .OutcomeExit(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcome.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("timeout") { if (try std.json.decode<ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcomeTimeout>(raw)) is .Ok(value) { return .OutcomeTimeout(move value) } }
+        if kind == .Some("exit") { if (try std.json.decode<ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcomeExit>(raw)) is .Ok(value) { return .OutcomeExit(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcome", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcome", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcomeTimeout {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallOutputOutputOutcomeTimeoutWireType
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseFunctionShellCallOutputContentParamOutcomeExit {
+    @std.Json(rename: "exit_code")
+    pub exitCode: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallOutputOutputOutcomeExitWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContextInputItemParamShellCallOutputAgent {
+    @std.Json(rename: "agent_name")
+    pub agentName: str
+}
+
+pub enum ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller {
+    ShellCallOutputCallerDirect(ResponseTypedBetaResponseFunctionToolCallParamCallerDirect),
+    ShellCallOutputCallerProgram(ResponseTypedBetaResponseFunctionToolCallParamCallerProgram),
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ShellCallOutputCallerDirect(v) => v.to_json(mut out, mut at),
+            .ShellCallOutputCallerProgram(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("direct") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallParamCallerDirect>(raw)) is .Ok(value) { return .ShellCallOutputCallerDirect(move value) } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedBetaResponseFunctionToolCallParamCallerProgram>(raw)) is .Ok(value) { return .ShellCallOutputCallerProgram(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamShellCallOutputCaller", found: .Missing } }
+}
+
+pub struct ResponseTypedBetaResponseContextInputItemParamApplyPatchCall {
+    pub callId: str
+    pub operation: ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperation
+    pub status: ResponseTypedBetaResponseApplyPatchToolCallStatus
+    pub wireType: ResponseTypedBetaResponseApplyPatchToolCallWireType
+    pub id: DataOptionalField<str> = .Missing
+    pub agent: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallAgent> = .Missing
+    pub caller: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallCaller> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedBetaResponseContextInputItemParamApplyPatchCallWire {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub operation: ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperation
+    pub status: ResponseTypedBetaResponseApplyPatchToolCallStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseApplyPatchToolCallWireType
+    @std.Json(omit_empty)
+    pub id: Option<Option<str>> = .None
+    @std.Json(omit_empty)
+    pub agent: Option<Option<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallAgent>> = .None
+    @std.Json(omit_empty)
+    pub caller: Option<Option<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallCaller>> = .None
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamApplyPatchCall {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedBetaResponseContextInputItemParamApplyPatchCallWire {
+            callId: x.callId.clone(),
+            operation: x.operation.clone(),
+            status: x.status,
+            wireType: x.wireType,
+            id: EncodeDataField(x.id),
+            agent: EncodeDataField(x.agent),
+            caller: EncodeDataField(x.caller),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamApplyPatchCall.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedBetaResponseContextInputItemParamApplyPatchCallWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedBetaResponseContextInputItemParamApplyPatchCall {
+            callId: wire.callId,
+            operation: wire.operation,
+            status: wire.status,
+            wireType: wire.wireType,
+            id: ReadDataField<str>(obj, "id")?,
+            agent: ReadDataField<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallAgent>(obj, "agent")?,
+            caller: ReadDataField<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallCaller>(obj, "caller")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamApplyPatchCall", found: .Missing } }
+}
+
+pub enum ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperation {
+    ApplyPatchCallOperationCreateFile(ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperationCreateFile),
+    ApplyPatchCallOperationDeleteFile(ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperationDeleteFile),
+    ApplyPatchCallOperationUpdateFile(ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperationUpdateFile),
+}
+
+impl std.Json for ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperation {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ApplyPatchCallOperationCreateFile(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCallOperationDeleteFile(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCallOperationUpdateFile(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperation.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("create_file") { if (try std.json.decode<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperationCreateFile>(raw)) is .Ok(value) { return .ApplyPatchCallOperationCreateFile(move value) } }
+        if kind == .Some("delete_file") { if (try std.json.decode<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperationDeleteFile>(raw)) is .Ok(value) { return .ApplyPatchCallOperationDeleteFile(move value) } }
+        if kind == .Some("update_file") { if (try std.json.decode<ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperationUpdateFile>(raw)) is .Ok(value) { return .ApplyPatchCallOperationUpdateFile(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperation", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContextInputItemParamApplyPatchCallOperation", found: .Missing } }
+}

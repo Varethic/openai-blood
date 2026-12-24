@@ -1,0 +1,118 @@
+namespace schemaconsumer
+
+@derive(std.Json)
+pub struct Address {
+    pub city:str
+    pub postcode:Option<str>
+}
+
+impl openai.OpenAIJsonSchema for Address {
+    fn Schema() -> std.json.Value fails {openai.SdkError} {
+        openai.OpenAIJsonObject([
+            openai.OpenAIJsonFieldOf<str>("city",.Some("City name"))?,
+            openai.OpenAIOptionalJsonFieldOf<Option<str>>("postcode")?,
+        ])?
+    }
+}
+
+@derive(std.Json)
+pub struct Answer {
+    pub answer:str
+    pub address:Address
+    pub tags:Vec<str>
+}
+
+impl openai.OpenAIJsonSchema for Answer {
+    fn Schema() -> std.json.Value fails {openai.SdkError} {
+        openai.OpenAIJsonObject([
+            openai.OpenAIJsonFieldOf<str>("answer")?,
+            openai.OpenAIJsonFieldOf<Address>("address")?,
+            openai.OpenAIJsonFieldOf<Vec<str>>("tags")?,
+        ])?
+    }
+}
+
+test "OpenAIJsonSchemaConsumerTraitNestedAndNullable" {
+    let raw=openai.OpenAIJsonSchemaOf<Address>()?
+    let req=raw.get("required")?
+    assert std.json.encode(req)==r#"["city"]"#
+    let schema=openai.OpenAIStrictJsonSchemaOf<Answer>()?
+    let props=schema.get("properties")?
+    let address=props.get("address")?
+    assert address.get("additionalProperties")?.as_bool()==.Some(false)
+    assert std.json.encode(address.get("required")?)==r#"["city","postcode"]"#
+    let postcode=address.get("properties")?.get("postcode")?
+    assert (postcode.get("anyOf")?).len()==2
+    let tags=props.get("tags")?
+    assert tags.get("type")?.as_str()==.Some("array")
+    assert tags.get("items")?.get("type")?.as_str()==.Some("string")
+    let nullable=openai.OpenAIJsonSchemaOf<openai.DataRequiredNullable<i64>>()?
+    assert (nullable.get("anyOf")?).len()==2
+    let dictionary=openai.OpenAIJsonSchemaOf<Map<str,Option<u64>>>()?
+    assert dictionary.get("additionalProperties")?.get("anyOf")?.len()==2
+    assert openai.OpenAIJsonSchemaOf<bool>()?.get("type")?.as_str()==.Some("boolean")
+    assert openai.OpenAIJsonSchemaOf<f64>()?.get("type")?.as_str()==.Some("number")
+}
+
+test "OpenAIJsonSchemaComposeLocalRefAndStrictUnion" {
+    let definitions=Map.new<str,std.json.Value>()
+    definitions.insert("Address",openai.OpenAIJsonSchemaOf<Address>()?)
+    let local=openai.OpenAIJsonLocalRef(r#"#/$defs/Address"#)?
+    let root=openai.OpenAIJsonObject([
+        openai.OpenAIJsonSchemaField {name:"address",schema:local,description:.Some("Resolved address")},
+        openai.OpenAIJsonSchemaField {name:"state",schema:openai.OpenAIJsonStringEnum(["ready","pending"])?},
+        openai.OpenAIJsonSchemaField {name:"choice",schema:openai.OpenAIJsonAnyOf([openai.OpenAIJsonScalar(.String),openai.OpenAIJsonScalar(.Null)])?},
+    ])?
+    let full=openai.OpenAIJsonWithDefinitions(root,definitions)?
+    let normalized=openai.NormalizeStrictJsonSchema(full)?
+    let address=normalized.get("properties")?.get("address")?
+    assert address.get("description")?.as_str()==.Some("Resolved address")
+    assert address.get("type")?.as_str()==.Some("object")
+    assert address.get_view(r#"$ref"#).is_none()
+    assert normalized.get(r#"$defs"#)?.get("Address")?.get("additionalProperties")?.as_bool()==.Some(false)
+    assert normalized.get("properties")?.get("state")?.get("enum")?.len()==2
+    let merged=openai.OpenAIJsonAllOf([openai.OpenAIJsonScalar(.String)])?
+    assert openai.NormalizeStrictJsonSchema(merged)?.get("type")?.as_str()==.Some("string")
+    let constant=openai.OpenAIJsonConstant(.Str {value:"fixture"})
+    assert constant.get("const")?.as_str()==.Some("fixture")
+}
+
+test "OpenAIJsonSchemaRejectsDuplicateInvalidAndRemoteReferences" {
+    let prop=openai.OpenAIJsonFieldOf<str>("x")?
+    assert (try openai.OpenAIJsonObject([prop.clone(),prop.clone()])) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.OpenAIJsonStringEnum(["a","a"])) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.OpenAIJsonStringEnum([])) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.OpenAIJsonAnyOf([])) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.OpenAIJsonArray(.Null)) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.OpenAIJsonLocalRef("https://example.test/schema")) is .Err(openai.SdkError.InvalidRequest)
+    assert (try openai.OpenAIJsonMap(.Bool {value:true})) is .Err(openai.SdkError.InvalidRequest)
+}
+
+test "OpenAIJsonSchemaTraitBuildsRealTypedChatRequest" {
+    let params=std.json.decode<openai.CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"test"}]}"#)?
+    let tool=openai.BuildTypedChatFunctionTool<Address>("address")?
+    assert std.json.encode(tool).contains(r#""strict":true"#)
+    let format=openai.BuildTypedChatResponseFormat<Answer>("Answer")?
+    assert std.json.encode(format).contains(r#""json_schema""#)
+    let response=r##"{"id":"chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"answer\":\"ok\",\"address\":{\"city\":\"Bangkok\",\"postcode\":null},\"tags\":[\"test\"]}"}}]}"##
+    let route=http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,response)
+    let stub=http.ClientStubConfig.empty().with_route(move route)
+    let config=openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    provide {http.Client.Stub(move stub)} {
+        let result=openai.CreateSchemaTypedChatCompletion<Answer>(config,params,"Answer")?
+        let .Some(answer)=result.choices[0].parsed else {assert false;return}
+        assert answer.answer=="ok"
+        assert answer.address.city=="Bangkok"
+        assert answer.address.postcode.is_none()
+        let sent=http.ClientStubCtrl.requests()[0]
+        assert sent.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        if sent.body is .Json(body) {
+            assert body.contains(r#""required":["city","postcode"]"#)
+            assert body.contains(r#""strict":true"#)
+        }else{assert false}
+        let streaming=std.json.decode<openai.CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"fixture","messages":[],"stream":true}"#)?
+        let plan=openai.PrepareSchemaTypedChatStream<Answer>(streaming,"Answer")?
+        assert plan.policy.parseContent
+        assert plan.request.headers[1].value=="chat.completions.stream"
+    }
+}

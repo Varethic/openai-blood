@@ -1,0 +1,49 @@
+namespace exactpaging
+
+test "ExactVectorSearchSinglePageDoesNotReplayPostEvenWhenProviderAddsNextCursor" {
+    let catalog=openai.LoadPinnedDataContracts()?
+    let input=std.json.decode<openai.DataExactVectorStoreSearchParams>(r#"{"query":"fixture"}"#)?
+    let items=openai.IterateExactVectorStoreSearch("v",input)?
+    let raw=r#"{"data":[{"content":[{"text":"a","type":"text"}],"file_id":"f","filename":"fixture","score":0.5,"future":true},{"content":[{"text":"b","type":"text"}],"file_id":"f","filename":"fixture","score":0.25}],"object":"list","has_more":true,"next":"future-cursor"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/vector_stores/v/search"},200,raw))
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let part=items.Take(PageConfig(),catalog,1)
+        assert part.items.len()==1 && !part.exhausted && part.error is .None
+        assert part.items[0].model.score==0.5 && part.items[0].wire.Field("future")? is .Value(_)
+        let rest=items.Take(PageConfig(),catalog,5)
+        assert rest.items.len()==1 && rest.exhausted && rest.error is .None
+        assert rest.items[0].model.score==0.25
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactVectorFileContentSinglePageKeepsEveryRawItem" {
+    let catalog=openai.LoadPinnedDataContracts()?
+    let items=openai.IterateExactVectorStoreFileContent("v","f")?
+    let raw=r#"{"data":[{"text":"a","type":"text","future":7},{}],"object":"list"}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/vector_stores/v/files/f/content"},200,raw))
+    provide {http.Client.Stub(move stub)} {
+        let result=items.Take(PageConfig(),catalog,10)
+        assert result.items.len()==2 && result.exhausted && result.error is .None
+        assert result.items[0].wire.Field("future")? is .Value(_)
+        assert result.items[1].model.text is .Missing
+        assert items.Next(PageConfig(),catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPermissionCreationMaterializedItemsCannotReplayMutation" {
+    let catalog=openai.LoadPinnedDataContracts()?
+    let input=std.json.decode<openai.DataExactPermissionCreateParams>(r#"{"project_ids":["p"]}"#)?
+    let operation=openai.PrepareExactCreateCheckpointPermissions("checkpoint",input)?
+    let raw=r#"{"data":[{"created_at":1,"id":"permission","project_id":"p","object":"checkpoint.permission","future":true}],"object":"list"}"#
+    let route=http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/fine_tuning/checkpoints/checkpoint/permissions"},200,raw)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let page=operation.SendVerifiedDetailedRecord(PageConfig(),catalog)?
+        let records=openai.TakeExactPageRecords<openai.DataExactCheckpointPermission,openai.DataExactClientFineTuningCheckpointsPermissionsCreatePage>(move page)?
+        assert records.len()==1 && records[0].model.projectId=="p"
+        assert records[0].statusCode==.Some(200) && records[0].wire.Field("future")? is .Value(_)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

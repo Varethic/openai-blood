@@ -1,0 +1,71 @@
+namespace openai
+
+@derive(std.Json)
+priv struct AgentToolFixtureArgs { pub count:i64 }
+priv fn AgentToolFixture(name: str="lookup") -> AgentFunctionTool fails { AgentFunctionToolError, std.json.Bad } {
+    let schema=std.json.Value.parse(r#"{"type":"object","properties":{"count":{"type":"integer","default":3}},"required":["count"]}"#)?
+    AgentFunctionTool.New(name,"Explicit fixture",schema,AgentFunctionToolOptions {deferLoading:.Some(true),asynchronous:.Some(false)})?
+}
+priv fn AgentToolCall(value: std.json.Value,name:str="lookup") -> AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall {
+    AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall {arguments:value.clone(),callId:"call",name:name.clone(),turnId:"turn",typeValue:"function_call"}
+}
+
+test "Agent function definition preserves explicit schema, local reference and source reserved async flag" {
+    let tool=AgentToolFixture()?
+    let definition=tool.Definition()
+    assert definition.name=="lookup" && definition.description=="Explicit fixture" && definition.typeValue=="function"
+    assert definition.deferLoading is .Some(true) && definition.asyncValue is .Some(false)
+    let wire=tool.Wire()?.value
+    assert wire.get("async")? is .Bool {value:false}
+    assert wire.get("parameters")?.get("properties")?.get("count")?.get("default")?==std.json.Value.parse("3")?
+    let referenced=std.json.Value.parse(r##"{"$ref":"#/$defs/A~1B","$defs":{"A/B":{"type":"object","properties":{}}}}"##)?
+    let refTool=AgentFunctionTool.New("referenced","",referenced)?
+    assert refTool.Wire()?.value.get("parameters")?==referenced
+    for schema in [
+        r#"{"type":"array"}"#,
+        r##"{"$ref":"https://example.test/schema"}"##,
+        r##"{"$ref":"#/$defs/loop","$defs":{"loop":{"$ref":"#/$defs/loop"}}}"##,
+        r#"{"type":"object","type":"array"}"#,
+    ] {
+        assert try { let _=AgentFunctionTool.New("fixture","",std.json.Value.parse(schema)?)?;false }
+               catch { AgentFunctionToolError.InvalidDefinition => true,other => fail other }
+    }
+}
+
+test "Agent explicit typed argument decoding accepts source JSON objects and encoded objects without dispatch" {
+    let tool=AgentToolFixture()?
+    let object=AgentToolCall(std.json.Value.parse(r#"{"count":7}"#)?)
+    assert tool.DecodeArguments<AgentToolFixtureArgs>(object)?.count==7
+    let encoded=AgentToolCall(std.json.Value.Str {value:r#"{"count":9}"#})
+    assert tool.DecodeArguments<AgentToolFixtureArgs>(encoded)?.count==9
+    let item=std.json.decode<AdvBetaAgentFunctionCallItem>(r#"{"id":"i","arguments":{"count":11},"call_id":"call","name":"lookup","status":"completed","turn_id":"turn","type":"function_call"}"#)?
+    assert tool.DecodeItemArguments<AgentToolFixtureArgs>(item)?.count==11
+    assert try { let _=tool.DecodeArguments<AgentToolFixtureArgs>(AgentToolCall(std.json.Value.parse(r#"{"count":7}"#)?,"other"))?;false }
+           catch { AgentFunctionToolError.WrongTool => true,other => fail other }
+    for raw in [r#"{}"#,r#"{"count":"7"}"#,r#"{"count":7,"count":8}"#,"[]","null",r#"{"count":1,"extra":1e9999}"#] {
+        let call=AgentToolCall(std.json.Value.Str {value:raw.clone()})
+        assert try { let _=tool.DecodeArguments<AgentToolFixtureArgs>(call)?;false }
+               catch { AgentFunctionToolError.InvalidArguments => true,other => fail other }
+    }
+    let tiny=AgentFunctionTool.New("lookup","",std.json.Value.parse(r#"{"type":"object"}"#)?,AgentFunctionToolOptions {maxArgumentBytes:5})?
+    assert try { let _=tiny.DecodeArguments<AgentToolFixtureArgs>(encoded)?;false }
+           catch { AgentFunctionToolError.LimitExceeded => true,other => fail other }
+}
+
+test "Agent function output conversion matches null, plain text, typed parts and compact JSON text" {
+    let tool=AgentToolFixture()?
+    assert tool.OutputFromValue(std.json.Value.Null)? is .Null
+    assert tool.OutputFromJson("answer")? is .Text {text:"answer"}
+    assert tool.OutputFromValue(std.json.Value.parse(r#"{"answer":7}"#)?)? is .Text {text:r#"{"answer":7}"#}
+    assert tool.OutputFromValue(std.json.Value.parse(r#"[1,2]"#)?)? is .Text {text:"[1,2]"}
+    let parts=tool.OutputFromValue(std.json.Value.parse(r#"[{"type":"input_text","text":"fixture"},{"type":"input_image","image_url":"https://example.test/image"}]"#)?)?
+    assert parts is .Parts {parts:entries} && entries.len()==2 && entries[0] is .Text {text:"fixture"} && entries[1] is .Image {imageUrl:"https://example.test/image"}
+    let nullEvent=EncodeAgentFunctionSubmission(AgentFunctionSubmission {callId:"c",turnId:"t",completion:.Succeeded {output:.Null}})?
+    assert nullEvent.value.get_view("output") is .Some(std.json.Value.Null)
+    assert nullEvent.value.get_view("success") is .Some(std.json.Value.Bool {value:true})
+    let safe=EncodeAgentFunctionSubmission(SafeAgentFunctionFailure("c","t"))?
+    assert safe.value.get("error")? is .Str {value:"Tool handler failed."}
+    assert safe.value.get_view("output") is .None
+    let tiny=AgentFunctionTool.New("lookup","",std.json.Value.parse(r#"{"type":"object"}"#)?,AgentFunctionToolOptions {maxOutputBytes:5})?
+    assert try { let _=tiny.OutputFromJson("too big")?;false } catch { AgentFunctionToolError.LimitExceeded => true,other => fail other }
+}

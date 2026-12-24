@@ -1,0 +1,383 @@
+namespace openai
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponsePrompt {
+    pub id: str
+    pub variables: Option<Map<str, ResponseTypedBetaResponsePromptVariables>> = .None
+    pub version: Option<str> = .None
+}
+
+pub enum ResponseTypedBetaResponsePromptVariables {
+    Str(str),
+    BetaResponseInputText(ResponseTypedBetaResponseInputText),
+    BetaResponseInputImage(ResponseTypedBetaResponseInputImage),
+    BetaResponseInputFile(ResponseTypedBetaResponseInputFile),
+}
+
+impl std.Json for ResponseTypedBetaResponsePromptVariables {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .BetaResponseInputText(v) => v.to_json(mut out, mut at),
+            .BetaResponseInputImage(v) => v.to_json(mut out, mut at),
+            .BetaResponseInputFile(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptVariables.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedBetaResponsePromptVariables> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if (try std.json.decode<str>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, []); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.Str(move value)); bestScore = score; bestExact = exact } }
+        if kind == .Some("input_text") { if (try std.json.decode<ResponseTypedBetaResponseInputText>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["text","type","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.BetaResponseInputText(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_image") { if (try std.json.decode<ResponseTypedBetaResponseInputImage>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["detail","type","file_id","image_url","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.BetaResponseInputImage(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_file") { if (try std.json.decode<ResponseTypedBetaResponseInputFile>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","detail","file_data","file_id","file_url","filename","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.BetaResponseInputFile(move value)); bestScore = score; bestExact = exact } } }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptVariables", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptVariables", found: .Missing } }
+}
+
+pub enum ResponseTypedBetaResponsePromptCacheDiagnostics {
+    PromptCacheDiagnosticsCacheMiss(ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMiss),
+    PromptCacheDiagnosticsCacheHit(ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHit),
+    PromptCacheDiagnosticsComparisonResponseNotFound(ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFound),
+    PromptCacheDiagnosticsUnavailable(ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailable),
+}
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheDiagnostics {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .PromptCacheDiagnosticsCacheMiss(v) => v.to_json(mut out, mut at),
+            .PromptCacheDiagnosticsCacheHit(v) => v.to_json(mut out, mut at),
+            .PromptCacheDiagnosticsComparisonResponseNotFound(v) => v.to_json(mut out, mut at),
+            .PromptCacheDiagnosticsUnavailable(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheDiagnostics.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("cache_miss") { if (try std.json.decode<ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMiss>(raw)) is .Ok(value) { return .PromptCacheDiagnosticsCacheMiss(move value) } }
+        if kind == .Some("cache_hit") { if (try std.json.decode<ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHit>(raw)) is .Ok(value) { return .PromptCacheDiagnosticsCacheHit(move value) } }
+        if kind == .Some("comparison_response_not_found") { if (try std.json.decode<ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFound>(raw)) is .Ok(value) { return .PromptCacheDiagnosticsComparisonResponseNotFound(move value) } }
+        if kind == .Some("unavailable") { if (try std.json.decode<ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailable>(raw)) is .Ok(value) { return .PromptCacheDiagnosticsUnavailable(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheDiagnostics", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheDiagnostics", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMiss {
+    @std.Json(rename: "cache_missed_tokens")
+    pub cacheMissedTokens: i64
+    pub reason: ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissReason
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissWireType
+    @std.Json(rename: "comparison_reusable_tokens")
+    pub comparisonReusableTokens: Option<i64> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissReason { ModelChanged, PromptCacheKeyChanged, ToolsChanged, TextFormatChanged, ReasoningEffortChanged, VerbosityChanged, ContextCompacted, InputChanged, ServiceTierChanged }
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissReason {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ModelChanged => std.json.put_str(mut out, mut at, "model_changed"),
+            .PromptCacheKeyChanged => std.json.put_str(mut out, mut at, "prompt_cache_key_changed"),
+            .ToolsChanged => std.json.put_str(mut out, mut at, "tools_changed"),
+            .TextFormatChanged => std.json.put_str(mut out, mut at, "text_format_changed"),
+            .ReasoningEffortChanged => std.json.put_str(mut out, mut at, "reasoning_effort_changed"),
+            .VerbosityChanged => std.json.put_str(mut out, mut at, "verbosity_changed"),
+            .ContextCompacted => std.json.put_str(mut out, mut at, "context_compacted"),
+            .InputChanged => std.json.put_str(mut out, mut at, "input_changed"),
+            .ServiceTierChanged => std.json.put_str(mut out, mut at, "service_tier_changed"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissReason.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("model_changed") { return .ModelChanged }
+        if value.as_str() == .Some("prompt_cache_key_changed") { return .PromptCacheKeyChanged }
+        if value.as_str() == .Some("tools_changed") { return .ToolsChanged }
+        if value.as_str() == .Some("text_format_changed") { return .TextFormatChanged }
+        if value.as_str() == .Some("reasoning_effort_changed") { return .ReasoningEffortChanged }
+        if value.as_str() == .Some("verbosity_changed") { return .VerbosityChanged }
+        if value.as_str() == .Some("context_compacted") { return .ContextCompacted }
+        if value.as_str() == .Some("input_changed") { return .InputChanged }
+        if value.as_str() == .Some("service_tier_changed") { return .ServiceTierChanged }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissReason", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissReason", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissWireType { CacheMiss }
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .CacheMiss => std.json.put_str(mut out, mut at, "cache_miss"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("cache_miss") { return .CacheMiss }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsCacheMissWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHit {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHitWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHitWireType { CacheHit }
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHitWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .CacheHit => std.json.put_str(mut out, mut at, "cache_hit"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHitWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("cache_hit") { return .CacheHit }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHitWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsCacheHitWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFound {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFoundWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFoundWireType { ComparisonResponseNotFound }
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFoundWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ComparisonResponseNotFound => std.json.put_str(mut out, mut at, "comparison_response_not_found"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFoundWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("comparison_response_not_found") { return .ComparisonResponseNotFound }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFoundWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsComparisonResponseNotFoundWireType", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailable {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailableWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailableWireType { Unavailable }
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailableWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Unavailable => std.json.put_str(mut out, mut at, "unavailable"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailableWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("unavailable") { return .Unavailable }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailableWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheDiagnosticsUnavailableWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponsePromptCacheOptions {
+    pub mode: ResponseTypedBetaResponsePromptCacheOptionsMode
+    pub ttl: ResponseTypedBetaResponseClientVideoReferencePromptCacheBreakpointTtl
+    @std.Json(rename: "comparison_response_id")
+    pub comparisonResponseId: Option<str> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponsePromptCacheOptionsMode { Implicit, Explicit }
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheOptionsMode {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Implicit => std.json.put_str(mut out, mut at, "implicit"),
+            .Explicit => std.json.put_str(mut out, mut at, "explicit"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheOptionsMode.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("implicit") { return .Implicit }
+        if value.as_str() == .Some("explicit") { return .Explicit }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheOptionsMode", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheOptionsMode", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponsePromptCacheRetention { InMemory, Value24h }
+
+impl std.Json for ResponseTypedBetaResponsePromptCacheRetention {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .InMemory => std.json.put_str(mut out, mut at, "in_memory"),
+            .Value24h => std.json.put_str(mut out, mut at, "24h"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponsePromptCacheRetention.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("in_memory") { return .InMemory }
+        if value.as_str() == .Some("24h") { return .Value24h }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponsePromptCacheRetention", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponsePromptCacheRetention", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseReasoning {
+    pub context: Option<ResponseTypedBetaResponseReasoningContext> = .None
+    pub effort: Option<ResponseTypedBetaReplayToolImageGenerationSvgReasoningEffort> = .None
+    pub experimental: Option<ResponseTypedBetaResponseConfigurationUpdateItemParamReasoningExperimental> = .None
+    @std.Json(rename: "generate_summary")
+    pub generateSummary: Option<ResponseTypedBetaResponseReasoningGenerateSummary> = .None
+    pub mode: Option<str> = .None
+    pub summary: Option<ResponseTypedBetaResponseReasoningGenerateSummary> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseReasoningContext { Auto, CurrentTurn, AllTurns }
+
+impl std.Json for ResponseTypedBetaResponseReasoningContext {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Auto => std.json.put_str(mut out, mut at, "auto"),
+            .CurrentTurn => std.json.put_str(mut out, mut at, "current_turn"),
+            .AllTurns => std.json.put_str(mut out, mut at, "all_turns"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseReasoningContext.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("auto") { return .Auto }
+        if value.as_str() == .Some("current_turn") { return .CurrentTurn }
+        if value.as_str() == .Some("all_turns") { return .AllTurns }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseReasoningContext", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseReasoningContext", found: .Missing } }
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseReasoningGenerateSummary { Auto, Concise, Detailed }
+
+impl std.Json for ResponseTypedBetaResponseReasoningGenerateSummary {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Auto => std.json.put_str(mut out, mut at, "auto"),
+            .Concise => std.json.put_str(mut out, mut at, "concise"),
+            .Detailed => std.json.put_str(mut out, mut at, "detailed"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseReasoningGenerateSummary.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("auto") { return .Auto }
+        if value.as_str() == .Some("concise") { return .Concise }
+        if value.as_str() == .Some("detailed") { return .Detailed }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseReasoningGenerateSummary", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseReasoningGenerateSummary", found: .Missing } }
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ResponseTypedBetaServiceTier {
+    pub value: Option<ResponseTypedServiceTierValue>
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseToolUsage {
+    @std.Json(rename: "image_gen")
+    pub imageGen: ResponseTypedBetaResponseToolUsageImageGen
+    @std.Json(rename: "web_search")
+    pub webSearch: ResponseTypedBetaResponseToolUsageWebSearch
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseToolUsageImageGen {
+    @std.Json(rename: "input_tokens")
+    pub inputTokens: i64
+    @std.Json(rename: "input_tokens_details")
+    pub inputTokensDetails: ResponseTypedBetaResponseToolUsageImageGenInputTokensDetails
+    @std.Json(rename: "output_tokens")
+    pub outputTokens: i64
+    @std.Json(rename: "total_tokens")
+    pub totalTokens: i64
+    @std.Json(rename: "cached_tokens")
+    pub cachedTokens: Option<i64> = .None
+    @std.Json(rename: "cached_tokens_details")
+    pub cachedTokensDetails: Option<ResponseTypedBetaResponseToolUsageImageGenCachedTokensDetails> = .None
+    @std.Json(rename: "output_tokens_details")
+    pub outputTokensDetails: Option<ResponseTypedBetaResponseToolUsageImageGenOutputTokensDetails> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseToolUsageImageGenInputTokensDetails {
+    @std.Json(rename: "image_tokens")
+    pub imageTokens: i64
+    @std.Json(rename: "text_tokens")
+    pub textTokens: i64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseToolUsageImageGenCachedTokensDetails {
+    @std.Json(rename: "cached_image_tokens")
+    pub cachedImageTokens: i64
+    @std.Json(rename: "cached_text_tokens")
+    pub cachedTextTokens: i64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseToolUsageImageGenOutputTokensDetails {
+    @std.Json(rename: "image_tokens")
+    pub imageTokens: i64
+    @std.Json(rename: "text_tokens")
+    pub textTokens: i64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedBetaResponseToolUsageWebSearch {
+    @std.Json(rename: "num_requests")
+    pub numRequests: i64
+}

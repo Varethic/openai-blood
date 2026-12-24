@@ -1,0 +1,125 @@
+namespace verifiedflow
+
+priv fn Catalog() -> openai.DataContractCatalog fails {openai.DataContractFailure} { openai.LoadPinnedDataContracts()? }
+priv fn Config() -> openai.SdkConfig { openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"} }
+priv fn BatchJson() -> str { r#"{"id":"b","completion_window":"24h","created_at":1,"endpoint":"/v1/responses","input_file_id":"f","object":"batch","status":"completed"}"# }
+
+test "VerifiedDetailedPreflightAndResponseReportDifferentPhases" {
+    let catalog = Catalog()?
+    let invalid = openai.PrepareCreateBatch(openai.CreateBatchRequest {completionWindow:"48h",endpoint:"/v1/responses",inputFileId:"f"})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let result = try invalid.SendVerifiedDetailedRecord(Config(),catalog)
+        if result is .Err(.Contract(error)) {
+            assert error.phase == .Request && error.issue.kind == .WrongLiteral && error.statusCode is .None
+        } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+    let hdr=http.ClientHeaders.new()
+    hdr.set("X-Request-ID","req-invalid")?
+    let body=BatchJson().replace("completed","unexpected")
+    let response=http.StubRoute.ok(.Get,.Any,200,move hdr,std.bytes.of_str(body))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move response))} {
+        let result=try openai.PrepareGetBatch("b")?.SendVerifiedDetailedRecord(Config(),catalog)
+        if result is .Err(.Contract(error)) {
+            assert error.phase == .Response && error.issue.kind == .WrongLiteral
+            assert error.issue.path == "/status" && error.statusCode == .Some(200) && error.requestId == .Some("req-invalid")
+        } else { assert false }
+        assert http.ClientStubCtrl.request_count() == 1 && http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "DetailedHTTPStatusesAndBufferBoundsUseExistingPreparedFailures" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetBatch("b")?
+    let headers=http.ClientHeaders.new()
+    headers.set("x-request-id","req-status")?
+    let route=http.StubRoute.ok(.Get,.Any,429,move headers,std.bytes.of_str(r#"{"error":{"code":"rate_limit","message":"fixture"}}"#))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let failed=try op.SendVerifiedDetailedRecord(Config(),catalog)
+        if failed is .Err(.Transport(.Status {error})) {
+            assert error.statusCode == 429 && error.code == .Some("rate_limit") && error.requestId == .Some("req-status")
+        } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    let large=http.StubRoute.text(.Get,.Any,200,BatchJson())
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move large))} {
+        let failed=try op.SendVerifiedDetailedRecord(Config(),catalog,openai.DataVerificationOptions {maxResponseBytes:.Some(2)})
+        assert failed is .Err(.Transport(.ResponseTooLarge {limit:2,..}))
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+    let malformed=http.StubRoute.text(.Get,.Any,200,"{")
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move malformed))} {
+        let failed=try op.SendVerifiedDetailedRecord(Config(),catalog)
+        if failed is .Err(.Contract(error)) { assert error.issue.kind == .InvalidJson && error.phase == .Response } else { assert false }
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+priv layer Scripted(move replies:Vec<http.StubReply>):http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let n=http.ClientStubCtrl.request_count()
+        if http.ClientStubCtrl.open_body_count()!=0 { fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"previous body left open"}} }
+        if n<replies.len() {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.set_default_reply(.Some(replies[n].clone()))
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} { http.Client.read_body(mut h,max_bytes)? }
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} { http.Client.close_body(move h)? }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> { http.Client.execute_all(reqs,max_in_flight) }
+}
+
+test "VerifiedRetryRetriesTransportOnceButNotContractDecodeOrMutationByDefault" {
+    let catalog=Catalog()?
+    let error:http.StubReply=.Ok {status:500,body:std.bytes.of_str(r#"{"error":{"code":"fixture"}}"#)}
+    let ok:http.StubReply=.Ok {status:200,body:std.bytes.of_str(BatchJson())}
+    let malformed:http.StubReply=.Ok {status:200,body:std.bytes.of_str(BatchJson().replace("completed","unknown"))}
+    let get=openai.PrepareExactGetBatch("b")?
+    let policy=openai.OpenAIRetryPolicy {jitter:false}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted([error.clone(),ok.clone()]),std.sim.SimClockStore,std.sim.SimClock} {
+        let result=get.SendVerifiedWithRetry(Config(),catalog,policy)?
+        assert result.model.status == .Completed
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0 && std.sim.ClockCtrl.sleeps()==1
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted([malformed,ok.clone()]),std.sim.SimClockStore,std.sim.SimClock} {
+        let failed=try get.SendVerifiedWithRetry(Config(),catalog,policy)
+        assert failed is .Err(.Contract(_)) && http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.sleeps()==0
+    }
+    let post=openai.PrepareExactCreateBatch(openai.DataExactBatchCreateParams {completionWindow:.Hours24,endpoint:.V1Responses,inputFileId:"f"})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted([error,ok]),std.sim.SimClockStore,std.sim.SimClock} {
+        let failed=try post.SendVerifiedWithRetry(Config(),catalog,policy)
+        assert failed is .Err(.Transport(.Status {..})) && http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.sleeps()==0
+    }
+}
+
+test "VerifiedConcurrentResultsRemainOrderedWithContractFailuresAndStopAfterError" {
+    let catalog=Catalog()?
+    let valid=http.StubRoute.text(.Get,.Exact {path:"/v1/batches/a"},200,BatchJson())
+    let bad=http.StubRoute.text(.Get,.Exact {path:"/v1/batches/b"},200,BatchJson().replace("completed","unknown"))
+    let later=http.StubRoute.text(.Get,.Exact {path:"/v1/batches/c"},200,BatchJson())
+    let stub=http.ClientStubConfig.empty().with_route(move valid).with_route(move bad).with_route(move later)
+    let ops:Vec<openai.DataOperation<openai.DataExactBatch>>=[openai.PrepareExactGetBatch("a")?,openai.PrepareExactGetBatch("b")?,openai.PrepareExactGetBatch("c")?]
+    provide {http.Client.Stub(move stub),std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let outcomes=openai.RunVerifiedDataOperations(Config(),catalog,ops,openai.ConcurrentRequestOptions {maxConcurrency:1,stopAfterFailure:true})?
+        assert outcomes.len()==3
+        if outcomes[0] is .Succeeded(record) { assert record.model.status==.Completed } else { assert false }
+        assert outcomes[1] is .Failed(.Contract(_)) && outcomes[2] is .NotStarted(.EarlierFailure)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "VerifiedConcurrentCancellationAndInvalidBoundDispatchNothing" {
+    let catalog=Catalog()?
+    let ops:Vec<openai.DataOperation<openai.DataExactBatch>>=[openai.PrepareExactGetBatch("a")?,openai.PrepareExactGetBatch("b")?]
+    let stop=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    stop.cancel()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let outcomes=openai.RunVerifiedDataOperations(Config(),catalog,ops,openai.ConcurrentRequestOptions {maxConcurrency:1},openai.DataVerificationOptions {},.Some(stop.token()))?
+        assert outcomes.len()==2 && outcomes[0] is .NotStarted(.Cancelled) && outcomes[1] is .NotStarted(.Cancelled)
+        let invalid=try openai.RunVerifiedDataOperations(Config(),catalog,ops,openai.ConcurrentRequestOptions {maxConcurrency:0})
+        assert invalid is .Err(.Transport(.InvalidRequest))
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

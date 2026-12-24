@@ -1,0 +1,409 @@
+namespace openai
+
+pub enum ResponseTypedBetaResponseContentPartAddedEventPart {
+    BetaResponseOutputText(ResponseTypedBetaResponseOutputText),
+    BetaResponseOutputRefusal(ResponseTypedBetaResponseOutputRefusal),
+    PartReasoningText(ResponseTypedBetaResponseContentPartAddedEventPartReasoningText),
+}
+
+impl std.Json for ResponseTypedBetaResponseContentPartAddedEventPart {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .BetaResponseOutputText(v) => v.to_json(mut out, mut at),
+            .BetaResponseOutputRefusal(v) => v.to_json(mut out, mut at),
+            .PartReasoningText(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContentPartAddedEventPart.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("output_text") { if (try std.json.decode<ResponseTypedBetaResponseOutputText>(raw)) is .Ok(value) { return .BetaResponseOutputText(move value) } }
+        if kind == .Some("refusal") { if (try std.json.decode<ResponseTypedBetaResponseOutputRefusal>(raw)) is .Ok(value) { return .BetaResponseOutputRefusal(move value) } }
+        if kind == .Some("reasoning_text") { if (try std.json.decode<ResponseTypedBetaResponseContentPartAddedEventPartReasoningText>(raw)) is .Ok(value) { return .PartReasoningText(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseContentPartAddedEventPart", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContentPartAddedEventPart", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContentPartAddedEventPartReasoningText {
+    pub text: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemAgentMessageContentReasoningTextWireType
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseContentPartAddedEventWireType { ResponseContentPartAdded }
+
+impl std.Json for ResponseTypedBetaResponseContentPartAddedEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseContentPartAdded => std.json.put_str(mut out, mut at, "response.content_part.added"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContentPartAddedEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.content_part.added") { return .ResponseContentPartAdded }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseContentPartAddedEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContentPartAddedEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseContentPartDoneEvent {
+    @std.Json(rename: "content_index")
+    pub contentIndex: i64
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    pub part: ResponseTypedBetaResponseContentPartAddedEventPart
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseContentPartDoneEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseContentPartDoneEventWireType { ResponseContentPartDone }
+
+impl std.Json for ResponseTypedBetaResponseContentPartDoneEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseContentPartDone => std.json.put_str(mut out, mut at, "response.content_part.done"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseContentPartDoneEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.content_part.done") { return .ResponseContentPartDone }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseContentPartDoneEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseContentPartDoneEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseCreatedEvent {
+    pub response: ResponseTypedBetaResponse
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCreatedEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseCreatedEventWireType { ResponseCreated }
+
+impl std.Json for ResponseTypedBetaResponseCreatedEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseCreated => std.json.put_str(mut out, mut at, "response.created"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseCreatedEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.created") { return .ResponseCreated }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseCreatedEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseCreatedEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseErrorEvent {
+    pub code: Option<str> = .None
+    pub message: str
+    pub param: Option<str> = .None
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseModerationInputErrorWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseFileSearchCallCompletedEvent {
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFileSearchCallCompletedEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseFileSearchCallCompletedEventWireType { ResponseFileSearchCallCompleted }
+
+impl std.Json for ResponseTypedBetaResponseFileSearchCallCompletedEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseFileSearchCallCompleted => std.json.put_str(mut out, mut at, "response.file_search_call.completed"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseFileSearchCallCompletedEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.file_search_call.completed") { return .ResponseFileSearchCallCompleted }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseFileSearchCallCompletedEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseFileSearchCallCompletedEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseFileSearchCallInProgressEvent {
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFileSearchCallInProgressEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseFileSearchCallInProgressEventWireType { ResponseFileSearchCallInProgress }
+
+impl std.Json for ResponseTypedBetaResponseFileSearchCallInProgressEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseFileSearchCallInProgress => std.json.put_str(mut out, mut at, "response.file_search_call.in_progress"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseFileSearchCallInProgressEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.file_search_call.in_progress") { return .ResponseFileSearchCallInProgress }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseFileSearchCallInProgressEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseFileSearchCallInProgressEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseFileSearchCallSearchingEvent {
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFileSearchCallSearchingEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseFileSearchCallSearchingEventWireType { ResponseFileSearchCallSearching }
+
+impl std.Json for ResponseTypedBetaResponseFileSearchCallSearchingEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseFileSearchCallSearching => std.json.put_str(mut out, mut at, "response.file_search_call.searching"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseFileSearchCallSearchingEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.file_search_call.searching") { return .ResponseFileSearchCallSearching }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseFileSearchCallSearchingEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseFileSearchCallSearchingEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseFunctionCallArgumentsDeltaEvent {
+    pub delta: str
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionCallArgumentsDeltaEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseFunctionCallArgumentsDeltaEventWireType { ResponseFunctionCallArgumentsDelta }
+
+impl std.Json for ResponseTypedBetaResponseFunctionCallArgumentsDeltaEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseFunctionCallArgumentsDelta => std.json.put_str(mut out, mut at, "response.function_call_arguments.delta"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseFunctionCallArgumentsDeltaEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.function_call_arguments.delta") { return .ResponseFunctionCallArgumentsDelta }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseFunctionCallArgumentsDeltaEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseFunctionCallArgumentsDeltaEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseFunctionCallArgumentsDoneEvent {
+    pub arguments: str
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionCallArgumentsDoneEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseFunctionCallArgumentsDoneEventWireType { ResponseFunctionCallArgumentsDone }
+
+impl std.Json for ResponseTypedBetaResponseFunctionCallArgumentsDoneEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseFunctionCallArgumentsDone => std.json.put_str(mut out, mut at, "response.function_call_arguments.done"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseFunctionCallArgumentsDoneEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.function_call_arguments.done") { return .ResponseFunctionCallArgumentsDone }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseFunctionCallArgumentsDoneEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseFunctionCallArgumentsDoneEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseShellCallCommandAddedEvent {
+    pub command: str
+    @std.Json(rename: "command_index")
+    pub commandIndex: i64
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseShellCallCommandAddedEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseShellCallCommandAddedEventWireType { ResponseShellCallCommandAdded }
+
+impl std.Json for ResponseTypedBetaResponseShellCallCommandAddedEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseShellCallCommandAdded => std.json.put_str(mut out, mut at, "response.shell_call_command.added"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseShellCallCommandAddedEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.shell_call_command.added") { return .ResponseShellCallCommandAdded }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseShellCallCommandAddedEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseShellCallCommandAddedEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseShellCallCommandDeltaEvent {
+    @std.Json(rename: "command_index")
+    pub commandIndex: i64
+    pub delta: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseShellCallCommandDeltaEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+    pub obfuscation: Option<str> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseShellCallCommandDeltaEventWireType { ResponseShellCallCommandDelta }
+
+impl std.Json for ResponseTypedBetaResponseShellCallCommandDeltaEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseShellCallCommandDelta => std.json.put_str(mut out, mut at, "response.shell_call_command.delta"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseShellCallCommandDeltaEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.shell_call_command.delta") { return .ResponseShellCallCommandDelta }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseShellCallCommandDeltaEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseShellCallCommandDeltaEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseShellCallCommandDoneEvent {
+    pub command: str
+    @std.Json(rename: "command_index")
+    pub commandIndex: i64
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseShellCallCommandDoneEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}
+
+@derive(std.Eq, Copy)
+pub enum ResponseTypedBetaResponseShellCallCommandDoneEventWireType { ResponseShellCallCommandDone }
+
+impl std.Json for ResponseTypedBetaResponseShellCallCommandDoneEventWireType {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseShellCallCommandDone => std.json.put_str(mut out, mut at, "response.shell_call_command.done"),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedBetaResponseShellCallCommandDoneEventWireType.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let value = std.json.Value.from_json_at(bytes, mut at, depth)?
+        if value.as_str() == .Some("response.shell_call_command.done") { return .ResponseShellCallCommandDone }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedBetaResponseShellCallCommandDoneEventWireType", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedBetaResponseShellCallCommandDoneEventWireType", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedBetaResponseShellCallOutputContentDeltaEvent {
+    @std.Json(rename: "command_index")
+    pub commandIndex: i64
+    pub delta: ResponseTypedBetaResponseShellCallOutputContentDeltaEventDelta
+    @std.Json(rename: "item_id")
+    pub itemId: str
+    @std.Json(rename: "output_index")
+    pub outputIndex: i64
+    @std.Json(rename: "sequence_number")
+    pub sequenceNumber: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseShellCallOutputContentDeltaEventWireType
+    pub agent: Option<ResponseTypedBetaResponseAudioDeltaEventAgent> = .None
+}

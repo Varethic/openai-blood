@@ -1,0 +1,329 @@
+namespace openai
+
+pub enum ResponseTypedToolReference {
+    FunctionToolReference(ResponseTypedFunctionToolReference),
+    CustomToolReference(ResponseTypedCustomToolReference),
+    NamespaceToolReference(ResponseTypedNamespaceToolReference),
+    McpToolReference(ResponseTypedMcpToolReference),
+    HostedToolReference(ResponseTypedHostedToolReference),
+}
+
+impl std.Json for ResponseTypedToolReference {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .FunctionToolReference(v) => v.to_json(mut out, mut at),
+            .CustomToolReference(v) => v.to_json(mut out, mut at),
+            .NamespaceToolReference(v) => v.to_json(mut out, mut at),
+            .McpToolReference(v) => v.to_json(mut out, mut at),
+            .HostedToolReference(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolReference.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("function") { if (try std.json.decode<ResponseTypedFunctionToolReference>(raw)) is .Ok(value) { return .FunctionToolReference(move value) } }
+        if kind == .Some("custom") { if (try std.json.decode<ResponseTypedCustomToolReference>(raw)) is .Ok(value) { return .CustomToolReference(move value) } }
+        if kind == .Some("namespace") { if (try std.json.decode<ResponseTypedNamespaceToolReference>(raw)) is .Ok(value) { return .NamespaceToolReference(move value) } }
+        if kind == .Some("mcp") { if (try std.json.decode<ResponseTypedMcpToolReference>(raw)) is .Ok(value) { return .McpToolReference(move value) } }
+        if kind == .Some("code_interpreter") || kind == .Some("programmatic_tool_calling") || kind == .Some("clock") || kind == .Some("tool_search") || kind == .Some("file_search") || kind == .Some("web_search") || kind == .Some("web_search_preview") || kind == .Some("web_search_preview_2025_03_11") || kind == .Some("web_search_2025_08_26") || kind == .Some("image_generation") || kind == .Some("computer") || kind == .Some("computer_use_preview") || kind == .Some("shell") || kind == .Some("apply_patch") { if (try std.json.decode<ResponseTypedHostedToolReference>(raw)) is .Ok(value) { return .HostedToolReference(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolReference", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolReference", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedFunctionToolReference {
+    pub name: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaFunctionToolReferenceWireType
+    @std.Json(rename: "namespace")
+    pub namespaceValue: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedCustomToolReference {
+    pub name: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaCustomToolReferenceWireType
+    @std.Json(rename: "namespace")
+    pub namespaceValue: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedNamespaceToolReference {
+    pub name: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaNamespaceToolReferenceWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedMcpToolReference {
+    @std.Json(rename: "server_label")
+    pub serverLabel: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaMcpToolReferenceWireType
+    pub name: Option<str> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedHostedToolReference {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaHostedToolReferenceWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedIncrementalToolUpdate {
+    pub add: Option<Vec<ResponseTypedToolUpdateEntry>> = .None
+    pub remove: Option<Vec<ResponseTypedToolReference>> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseReasoningItem {
+    pub id: str
+    pub summary: Vec<ResponseTypedBetaResponseOutputItemAgentMessageContentSummaryText>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseReasoningItemWireType
+    pub content: Option<Vec<ResponseTypedBetaResponseOutputItemAgentMessageContentReasoningText>> = .None
+    @std.Json(rename: "encrypted_content")
+    pub encryptedContent: Option<str> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseCompactionItemParam {
+    @std.Json(rename: "encrypted_content")
+    pub encryptedContent: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCompactionItemWireType
+    pub id: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemImageGenerationCall {
+    pub id: str
+    pub result: Option<str> = .None
+    pub status: ResponseTypedBetaResponseOutputItemImageGenerationCallStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemImageGenerationCallWireType
+    pub action: Option<ResponseTypedBetaReplayToolImageGenerationAction> = .None
+    pub background: Option<ResponseTypedBetaReplayToolImageGenerationBackground> = .None
+    pub error: Option<ResponseTypedBetaResponseOutputItemImageGenerationCallError> = .None
+    @std.Json(rename: "output_format")
+    pub outputFormat: Option<ResponseTypedBetaReplayToolImageGenerationOutputFormat> = .None
+    pub quality: Option<ResponseTypedBetaReplayToolImageGenerationQuality> = .None
+    @std.Json(rename: "revised_prompt")
+    pub revisedPrompt: Option<str> = .None
+    pub size: Option<str> = .None
+    @std.Json(rename: "svg_usage")
+    pub svgUsage: Option<ResponseTypedBetaResponseOutputItemImageGenerationCallSvgUsage> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseCodeInterpreterToolCall {
+    pub id: str
+    pub code: Option<str> = .None
+    @std.Json(rename: "container_id")
+    pub containerId: str
+    pub outputs: Option<Vec<ResponseTypedBetaResponseCodeInterpreterToolCallOutput>> = .None
+    pub status: ResponseTypedBetaResponseCodeInterpreterToolCallStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCodeInterpreterToolCallWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemLocalShellCall {
+    pub id: str
+    pub action: ResponseTypedBetaResponseOutputItemLocalShellCallAction
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub status: ResponseTypedBetaResponseOutputMessageStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemLocalShellCallOutput {
+    pub id: str
+    pub output: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemLocalShellCallOutputWireType
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemShellCall {
+    pub action: ResponseTypedBetaResponseInputItemShellCallAction
+    @std.Json(rename: "call_id")
+    pub callId: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallWireType
+    pub id: Option<str> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemShellCallCaller> = .None
+    pub environment: Option<ResponseTypedResponseInputItemShellCallEnvironment> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+pub enum ResponseTypedResponseInputItemShellCallEnvironment {
+    LocalEnvironment(ResponseTypedLocalEnvironment),
+    ContainerReference(ResponseTypedContainerReference),
+    Null,
+}
+
+impl std.Json for ResponseTypedResponseInputItemShellCallEnvironment {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .LocalEnvironment(v) => v.to_json(mut out, mut at),
+            .ContainerReference(v) => v.to_json(mut out, mut at),
+            .Null => std.json.Value.Null.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputItemShellCallEnvironment.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedResponseInputItemShellCallEnvironment> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("local") { if (try std.json.decode<ResponseTypedLocalEnvironment>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","skills"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.LocalEnvironment(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("container_reference") { if (try std.json.decode<ResponseTypedContainerReference>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["container_id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ContainerReference(move value)); bestScore = score; bestExact = exact } } }
+        if raw == "null" { return .Null }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputItemShellCallEnvironment", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputItemShellCallEnvironment", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemShellCallOutput {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: Vec<ResponseTypedBetaResponseFunctionShellCallOutputContent>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionShellToolCallOutputWireType
+    pub id: Option<str> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemShellCallOutputCaller> = .None
+    @std.Json(rename: "max_output_length")
+    pub maxOutputLength: Option<i64> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemApplyPatchCall {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub operation: ResponseTypedBetaResponseInputItemApplyPatchCallOperation
+    pub status: ResponseTypedBetaResponseApplyPatchToolCallStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseApplyPatchToolCallWireType
+    pub id: Option<str> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemApplyPatchCallCaller> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemApplyPatchCallOutput {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub status: ResponseTypedBetaResponseApplyPatchToolCallOutputStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseApplyPatchToolCallOutputWireType
+    pub id: Option<str> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemApplyPatchCallOutputCaller> = .None
+    pub output: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemMcpListTools {
+    pub id: str
+    @std.Json(rename: "server_label")
+    pub serverLabel: str
+    pub tools: Vec<ResponseTypedBetaResponseOutputItemMcpListToolsTool>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemMcpListToolsWireType
+    pub error: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemMcpApprovalRequest {
+    pub id: str
+    pub arguments: str
+    pub name: str
+    @std.Json(rename: "server_label")
+    pub serverLabel: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemMcpApprovalRequestWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemMcpApprovalResponse {
+    @std.Json(rename: "approval_request_id")
+    pub approvalRequestId: str
+    pub approve: bool
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemMcpApprovalResponseWireType
+    pub id: Option<str> = .None
+    pub reason: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemMcpCall {
+    pub id: str
+    pub arguments: str
+    pub name: str
+    @std.Json(rename: "server_label")
+    pub serverLabel: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemMcpCallWireType
+    @std.Json(rename: "approval_request_id")
+    pub approvalRequestId: Option<str> = .None
+    pub error: Option<ResponseTypedMcpToolCallError> = .None
+    pub output: Option<str> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputItemMcpCallStatus> = .None
+}
+
+pub enum ResponseTypedMcpToolCallError {
+    McpProtocolError(ResponseTypedMcpToolCallErrorMcpProtocolError),
+    McpToolExecutionError(ResponseTypedMcpToolCallErrorMcpToolExecutionError),
+    HTTPError(ResponseTypedMcpToolCallErrorHTTPError),
+}
+
+impl std.Json for ResponseTypedMcpToolCallError {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .McpProtocolError(v) => v.to_json(mut out, mut at),
+            .McpToolExecutionError(v) => v.to_json(mut out, mut at),
+            .HTTPError(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedMcpToolCallError.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("mcp_protocol_error") { if (try std.json.decode<ResponseTypedMcpToolCallErrorMcpProtocolError>(raw)) is .Ok(value) { return .McpProtocolError(move value) } }
+        if kind == .Some("mcp_tool_execution_error") { if (try std.json.decode<ResponseTypedMcpToolCallErrorMcpToolExecutionError>(raw)) is .Ok(value) { return .McpToolExecutionError(move value) } }
+        if kind == .Some("http_error") { if (try std.json.decode<ResponseTypedMcpToolCallErrorHTTPError>(raw)) is .Ok(value) { return .HTTPError(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedMcpToolCallError", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedMcpToolCallError", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedMcpToolCallErrorMcpProtocolError {
+    pub code: i64
+    pub message: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaMcpToolCallErrorMcpProtocolErrorWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedMcpToolCallErrorMcpToolExecutionError {
+    pub content: std.json.Value
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaMcpToolCallErrorMcpToolExecutionErrorWireType
+}

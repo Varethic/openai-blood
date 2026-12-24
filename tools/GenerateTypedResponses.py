@@ -199,11 +199,12 @@ class Spec:
     typedDict: bool = False
 
 class Catalog:
-    def __init__(self, source, earlier, reuseLiterals=False, scoreAmbiguous=False, deduplicate=False):
+    def __init__(self, source, earlier, reuseLiterals=False, scoreAmbiguous=False, deduplicate=False, semanticDeduplicate=False):
         self.source=source
         self.reuseLiterals=reuseLiterals
         self.scoreAmbiguous=scoreAmbiguous
         self.deduplicate=deduplicate
+        self.semanticDeduplicate=semanticDeduplicate
         self.literalPool={}
         self.equivalentAliases=[]
         self.specs={}
@@ -366,6 +367,14 @@ class Catalog:
         if un is not None:
             nodes=[x for x in un if not (isinstance(x,ast.Constant) and x.value is None)]
             nullable=len(nodes)!=len(un)
+            if self.semanticDeduplicate:
+                # An unrestricted scalar/object already includes its literal
+                # subset. Do not create or reuse a misleading semantically
+                # unrelated transparent wrapper for an anonymous open field.
+                if any(ast.unparse(x) in ("object","Any","builtins.object") for x in nodes):
+                    return Type("std.json.Value",nullable)
+                if any(ast.unparse(x)=="str" for x in nodes) and all(ast.unparse(x)=="str" or (Op(x)=="Literal" and all(isinstance(ast.literal_eval(y),str) for y in Args(x))) for x in nodes):
+                    return Type("str",nullable)
             if len(nodes)==1:
                 value=self.Annotation(module,nodes[0],scope,key)
                 return Type(value.blood,nullable or value.nullable,value.kind,value.key,value.args)
@@ -440,6 +449,8 @@ class Catalog:
                 return True
             if self.reuseLiterals and item and item.mode=="record" and item.key not in trail:
                 return len(item.fields)<=3 and all(Small(k,trail|{item.key}) for k in item.fields)
+            if self.semanticDeduplicate and before:
+                return self.TypeCopies(t)
             return False
         return bool(spec.fields) and len(spec.fields)<=8 and all(Small(f,{spec.key}) for f in spec.fields)
 
@@ -456,6 +467,28 @@ class Catalog:
             return False
         if before.get("mode")=="literal" or before.get("literals"):
             return True
+        if self.semanticDeduplicate:
+            target=before
+            if before.get("equivalentTo"):
+                target=self.past.get(before["equivalentTo"],before)
+            if "copyDeclared" in target:
+                return target["copyDeclared"]
+            if target.get("_reuseLiterals") and target.get("mode")=="record":
+                byBlood={e["blood"]:e for e in self.past.values() if e.get("mode")!="wire-equivalent"}
+                def SmallPrevious(f,trail):
+                    name=f["blood"]
+                    while any(name.startswith(w) and name.endswith(">") for w in ("Option<","DataRequiredNullable<","DataOptionalField<")):
+                        name=name[name.index("<")+1:-1]
+                    if name in ("i64","u64","f64","bool"):
+                        return True
+                    candidate=byBlood.get(name)
+                    if not candidate:
+                        return False
+                    if candidate.get("mode")=="literal" or candidate.get("literals"):
+                        return True
+                    return candidate.get("mode")=="record" and candidate.get("_origin")==target.get("_origin") and name not in trail and len(candidate.get("fields",[]))<=3 and all(SmallPrevious(item,trail|{name}) for item in candidate["fields"])
+                fields=target.get("fields",[])
+                return bool(fields) and len(fields)<=8 and all(SmallPrevious(f,{target["blood"]}) for f in fields)
         if before.get("mode")=="record":
             fields=before.get("fields",[])
             # Previously emitted, non-custom primitive/literal records used the
@@ -561,6 +594,33 @@ class Catalog:
         prev=self.past.get(value.key)
         return prev.get("wireTags",[]) if prev else []
 
+    def PossibleTags(self,t):
+        current=self.specs.get(t.key)
+        if current and current.mode=="record":
+            for f in current.fields:
+                if f["wire"]=="type":
+                    lit=self.specs.get(f["type"].key)
+                    if lit and lit.mode=="literal" and all(isinstance(v,str) for v in lit.values):
+                        return lit.values
+                    before=self.past.get(f["type"].key)
+                    if before and before.get("literals") and all(isinstance(v,str) for v in before["literals"]):
+                        return before["literals"]
+        previous=self.past.get(t.key)
+        if previous:
+            if previous.get("possibleWireTags"):
+                return previous["possibleWireTags"]
+            if previous.get("wireTags"):
+                return previous["wireTags"]
+            for f in previous.get("fields",[]):
+                if f["wire"]=="type":
+                    name=f["blood"]
+                    while any(name.startswith(w) and name.endswith(">") for w in ("Option<","DataRequiredNullable<","DataOptionalField<")):
+                        name=name[name.index("<")+1:-1]
+                    for other in self.past.values():
+                        if other["blood"]==name and other.get("literals") and all(isinstance(v,str) for v in other["literals"]):
+                            return other["literals"]
+        return self.Tags(t)
+
     def WireFields(self,t):
         current=self.specs.get(t.key)
         if current and current.mode=="record":
@@ -590,10 +650,12 @@ class Catalog:
         score=self.scoreAmbiguous and ((allTags and any(v>1 for v in tagCount.values())) or (not allTags and sum(bool(self.WireFields(t)) for _,t,_ in tagged)>1))
         if allTags or score:
             lines.append("        let obj = std.json.decode<std.json.Value>(raw)?")
-        if allTags:
+        if allTags or (score and self.semanticDeduplicate and any(self.PossibleTags(t) for _,t,_ in tagged)):
             lines.append("        let kind: Option<str> = match obj.get_view(\"type\") { .Some(v) => v.as_str(), .None => .None }")
         if score:
             lines+=["        let best: Option<"+n+"> = .None","        let bestScore: u64 = 0"]
+            if self.semanticDeduplicate:
+                lines.append("        let bestExact: bool = false")
         for variant,t,tags in tagged:
             if t.kind=="null":
                 lines.append("        if raw == \"null\" { return .Null }");continue
@@ -601,11 +663,17 @@ class Catalog:
                 fields=self.WireFields(t)
                 fieldNames=Quote(fields)
                 conditional="let score = ResponseTypedMatchFields(obj, "+fieldNames+")"
-                attempt="if (try std.json.decode<"+t.blood+">(raw)) is .Ok(value) { "+conditional+"; if best.is_none() || score > bestScore { best = .Some(."+variant+"(move value)); bestScore = score } }"
+                if self.semanticDeduplicate:
+                    attempt="if (try std.json.decode<"+t.blood+">(raw)) is .Ok(value) { "+conditional+"; let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(."+variant+"(move value)); bestScore = score; bestExact = exact } }"
+                else:
+                    attempt="if (try std.json.decode<"+t.blood+">(raw)) is .Ok(value) { "+conditional+"; if best.is_none() || score > bestScore { best = .Some(."+variant+"(move value)); bestScore = score } }"
             else:
                 attempt="if (try std.json.decode<"+t.blood+">(raw)) is .Ok(value) { return ."+variant+"(move value) }"
-            if allTags:
-                cond=" || ".join("kind == .Some("+Quote(v)+")" for v in tags)
+            possible=self.PossibleTags(t) if self.semanticDeduplicate else tags
+            if allTags or (score and self.semanticDeduplicate and possible):
+                cond=" || ".join("kind == .Some("+Quote(v)+")" for v in possible)
+                if not tags:
+                    cond="kind.is_none() || "+cond
                 lines.append("        if "+cond+" { "+attempt+" }")
             else:
                 lines.append("        "+attempt)
@@ -644,6 +712,19 @@ class Catalog:
         groups={}
         for spec in self.specs.values():
             signature=self.Fingerprint(spec,cache,set())
+            if self.semanticDeduplicate:
+                # Identical wire structure alone does not make an image-size
+                # alias an appropriate model-ID type. For untagged shapes
+                # additionally require corresponding semantic source names.
+                tag=self.Tags(Type(spec.name,False,"ref",spec.key))
+                if tag:
+                    semantic=("tag",tuple(tag))
+                else:
+                    sourceName=spec.source.split("#")[-1]
+                    semantic=("named",re.sub(r"^(?:Beta)?(?:Response)?","",sourceName))
+                    if spec.mode=="transparent" and spec.key.endswith("#union"):
+                        semantic=("anonymous",spec.key)
+                signature=(semantic,signature)
             groups.setdefault(signature,[]).append(spec)
         replacements={}
         for group in groups.values():
@@ -734,21 +815,28 @@ class Catalog:
                         null=dict(fixtures[0]);null[f["wire"]]=None;fixtures.append(null)
         lines=["test "+Quote(n+"Codec")+" {"]
         seen=set()
+        cases=0
+        chunk=1
         for i,fixture in enumerate(fixtures):
             raw=Quote(fixture)
             if raw in seen:
                 continue
             seen.add(raw)
+            if self.semanticDeduplicate and cases>0 and cases%12==0:
+                lines += ["}",""]
+                chunk+=1
+                lines.append("test "+Quote(n+"Codec"+str(chunk))+" {")
+            cases+=1
             lines += ["    let raw"+str(i)+" = r##\""+raw+"\"##",
                 "    let value"+str(i)+" = std.json.decode<"+n+">(raw"+str(i)+")?",
                 "    let encoded"+str(i)+" = std.json.encode(value"+str(i)+")",
                 "    let again"+str(i)+" = std.json.decode<"+n+">(encoded"+str(i)+")?",
                 "    assert std.json.encode(again"+str(i)+") == encoded"+str(i),
-                "    assert std.json.encode(std.json.decode<std.json.Value>(encoded"+str(i)+")?) == std.json.encode(std.json.decode<std.json.Value>(raw"+str(i)+")?)"]
+                ("    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded"+str(i)+")?,std.json.decode<std.json.Value>(raw"+str(i)+")?)" if self.semanticDeduplicate else "    assert std.json.encode(std.json.decode<std.json.Value>(encoded"+str(i)+")?) == std.json.encode(std.json.decode<std.json.Value>(raw"+str(i)+")?)")]
             if spec.mode=="literal":
                 lines.append("    assert encoded"+str(i)+" == raw"+str(i))
             elif spec.mode=="union" and isinstance(fixture,dict) and "type" in fixture:
-                matching=[v for v,t in spec.arms if fixture["type"] in self.Tags(t)]
+                matching=[v for v,t in spec.arms if fixture["type"] in (self.PossibleTags(t) if self.semanticDeduplicate else self.Tags(t))]
                 if len(matching)==1:
                     lines.append("    assert value"+str(i)+" is ."+matching[0]+"(_)")
         lines += ["}",""]
@@ -765,15 +853,22 @@ class Catalog:
             if invalid:
                 lines.append("test "+Quote(n+"Required")+" {")
                 for i,bad in enumerate(invalid):
+                    if self.semanticDeduplicate and i>0 and i%24==0:
+                        lines+=["}",""]
+                        lines.append("test "+Quote(n+"Required"+str(i//24+1))+" {")
                     lines += ['    let result'+str(i)+' = try std.json.decode<'+n+'>(r##"'+Quote(bad)+'"##)', "    assert result"+str(i)+" is .Err(_)"]
                 lines += ["}",""]
         return lines
 
     def Entry(self,spec):
         t=Type(spec.name,False,"ref",spec.key)
-        return {"key":spec.key,"canonical":spec.source,"blood":spec.name,"mode":spec.mode,"sample":self.Example(t),"wireTags":self.Tags(t),
+        entry={"key":spec.key,"canonical":spec.source,"blood":spec.name,"mode":spec.mode,"sample":self.Example(t),"wireTags":self.Tags(t),
                 "fields":[{"wire":f["wire"],"blood":self.FieldType(f),"required":f["required"],"request":f["request"],"nullable":f["type"].nullable} for f in spec.fields],
                 "arms":[{"variant":v,"blood":a.blood,"wireTags":self.Tags(a)} for v,a in spec.arms],"literals":spec.values}
+        if self.semanticDeduplicate:
+            entry["copyDeclared"]=(spec.mode=="literal" or (spec.mode=="record" and self.CopyRecord(spec) and (self.reuseLiterals or not self.NeedsImpl(spec))))
+            entry["possibleWireTags"]=self.PossibleTags(t)
+        return entry
 
 def Write(root,path,content):
     p=root/path
@@ -791,6 +886,7 @@ def Main():
     cli.add_argument("--reuse-literals",action="store_true")
     cli.add_argument("--score-ambiguous",action="store_true")
     cli.add_argument("--deduplicate",action="store_true")
+    cli.add_argument("--semantic-deduplicate",action="store_true")
     args=cli.parse_args()
     if not re.fullmatch("[A-Za-z0-9]+",args.label):
         raise ValueError("Label must be alphanumeric")
@@ -799,10 +895,14 @@ def Main():
     earlier=[]
     for p in args.previous:
         document=json.loads(p.read_text())
-        earlier.extend(document["models"])
-        earlier.extend(document.get("equivalentAliases",[]))
+        for entry in document["models"]+document.get("equivalentAliases",[]):
+            copied=dict(entry)
+            if args.semantic_deduplicate:
+                copied["_origin"]=str(p)
+                copied["_reuseLiterals"]=document.get("generationOptions",{}).get("reuseLiterals",False)
+            earlier.append(copied)
     src=Source(args.archive)
-    catalog=Catalog(src,earlier,args.reuse_literals,args.score_ambiguous,args.deduplicate)
+    catalog=Catalog(src,earlier,args.reuse_literals,args.score_ambiguous,args.deduplicate,args.semantic_deduplicate)
     public=[]
     protected=set()
     roots=json.loads(args.roots.read_text())
@@ -824,10 +924,27 @@ def Main():
             models+=catalog.Render(spec)
             tests+=catalog.Tests(spec)
         Write(args.output,Path("src/Models/ResponseTyped"+suffix+".blood"),"\n".join(models))
-        Write(args.output,Path("tests/ResponseTyped"+suffix+"Tests.blood"),"\n".join(tests))
+        if not args.semantic_deduplicate:
+            Write(args.output,Path("tests/ResponseTyped"+suffix+"Tests.blood"),"\n".join(tests))
+    if args.semantic_deduplicate:
+        testLines=["namespace openai",""]
+        testCount=0
+        testShard=1
+        for spec in items:
+            block=catalog.Tests(spec)
+            amount=sum(line.startswith("test ") for line in block)
+            if testCount and testCount+amount>48:
+                Write(args.output,Path("tests/ResponseTyped"+args.label+str(testShard)+"Tests.blood"),"\n".join(testLines))
+                testLines=["namespace openai",""];testCount=0;testShard+=1
+            testLines+=block
+            testCount+=amount
+        if testCount:
+            Write(args.output,Path("tests/ResponseTyped"+args.label+str(testShard)+"Tests.blood"),"\n".join(testLines))
     doc={"upstreamCommit":Pin,"scope":"Native typed wire records, literals, unions and explicit field-presence models. Recursive back edges and unresolved annotations are documented dynamic JSON, not claimed full equivalence.","publicReferences":public,"models":[catalog.Entry(s) for s in items],"fallbacks":catalog.fallbacks}
-    if args.reuse_literals or args.score_ambiguous or args.deduplicate:
+    if args.reuse_literals or args.score_ambiguous or args.deduplicate or args.semantic_deduplicate:
         doc["generationOptions"]={"reuseLiterals":args.reuse_literals,"scoreAmbiguous":args.score_ambiguous,"deduplicate":args.deduplicate}
+        if args.semantic_deduplicate:
+            doc["generationOptions"]["semanticDeduplicate"]=True
         doc["equivalentAliases"]=catalog.AliasEntries()
     Write(args.output,Path("docs/ResponseTyped"+args.label+".json"),json.dumps(doc,ensure_ascii=False,indent=2))
     print(f"{len(public)} public references, {len(items)} models, {len(catalog.fallbacks)} explicit dynamic fallbacks")

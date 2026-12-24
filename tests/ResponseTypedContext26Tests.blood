@@ -1,0 +1,869 @@
+namespace openai
+
+test "ResponseTypedResponseInputItemCodec" {
+    let raw0 = r##"{"content":"fixture","role":"user","phase":"commentary","type":"message"}"##
+    let value0 = std.json.decode<ResponseTypedResponseInputItem>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseInputItem>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"content":[],"role":"user","status":"in_progress","type":"message"}"##
+    let value1 = std.json.decode<ResponseTypedResponseInputItem>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseInputItem>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+    let raw2 = r##"{"id":"fixture","content":[{"annotations":[],"text":"fixture","type":"output_text","logprobs":null}],"role":"assistant","status":"in_progress","type":"message","phase":"commentary"}"##
+    let value2 = std.json.decode<ResponseTypedResponseInputItem>(raw2)?
+    let encoded2 = std.json.encode(value2)
+    let again2 = std.json.decode<ResponseTypedResponseInputItem>(encoded2)?
+    assert std.json.encode(again2) == encoded2
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded2)?,std.json.decode<std.json.Value>(raw2)?)
+    let raw3 = r##"{"id":"fixture","queries":["fixture"],"status":"in_progress","type":"file_search_call","results":[{"attributes":null,"file_id":null,"filename":null,"score":null,"text":null}]}"##
+    let value3 = std.json.decode<ResponseTypedResponseInputItem>(raw3)?
+    let encoded3 = std.json.encode(value3)
+    let again3 = std.json.decode<ResponseTypedResponseInputItem>(encoded3)?
+    assert std.json.encode(again3) == encoded3
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded3)?,std.json.decode<std.json.Value>(raw3)?)
+    assert value3 is .ResponseFileSearchToolCall(_)
+    let raw4 = r##"{"id":"fixture","call_id":"fixture","pending_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress","type":"computer_call","action":{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]},"actions":[]}"##
+    let value4 = std.json.decode<ResponseTypedResponseInputItem>(raw4)?
+    let encoded4 = std.json.encode(value4)
+    let again4 = std.json.decode<ResponseTypedResponseInputItem>(encoded4)?
+    assert std.json.encode(again4) == encoded4
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded4)?,std.json.decode<std.json.Value>(raw4)?)
+    assert value4 is .ResponseComputerToolCall(_)
+    let raw5 = r##"{"call_id":"fixture","output":{"type":"computer_screenshot","file_id":"fixture","image_url":"fixture"},"type":"computer_call_output","id":"fixture","acknowledged_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress"}"##
+    let value5 = std.json.decode<ResponseTypedResponseInputItem>(raw5)?
+    let encoded5 = std.json.encode(value5)
+    let again5 = std.json.decode<ResponseTypedResponseInputItem>(encoded5)?
+    assert std.json.encode(again5) == encoded5
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded5)?,std.json.decode<std.json.Value>(raw5)?)
+    assert value5 is .ComputerCallOutput(_)
+    let raw6 = r##"{"id":"fixture","action":{"type":"search","queries":["fixture"],"query":"fixture","sources":[{"type":"url","url":"fixture"}]},"status":"in_progress","type":"web_search_call","results":[{"type":"text_result","snippet":null,"title":null,"url":null}]}"##
+    let value6 = std.json.decode<ResponseTypedResponseInputItem>(raw6)?
+    let encoded6 = std.json.encode(value6)
+    let again6 = std.json.decode<ResponseTypedResponseInputItem>(encoded6)?
+    assert std.json.encode(again6) == encoded6
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded6)?,std.json.decode<std.json.Value>(raw6)?)
+    assert value6 is .ResponseFunctionWebSearch(_)
+    let raw7 = r##"{"arguments":"fixture","call_id":"fixture","name":"fixture","type":"function_call","id":"fixture","async":true,"caller":{"type":"direct"},"namespace":"fixture","status":"in_progress"}"##
+    let value7 = std.json.decode<ResponseTypedResponseInputItem>(raw7)?
+    let encoded7 = std.json.encode(value7)
+    let again7 = std.json.decode<ResponseTypedResponseInputItem>(encoded7)?
+    assert std.json.encode(again7) == encoded7
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded7)?,std.json.decode<std.json.Value>(raw7)?)
+    assert value7 is .ResponseFunctionToolCall(_)
+    let raw8 = r##"{"output":"fixture","type":"function_call_output","id":"fixture","call_id":"fixture","caller":{"type":"direct"},"name":"fixture","namespace":"fixture","status":"in_progress"}"##
+    let value8 = std.json.decode<ResponseTypedResponseInputItem>(raw8)?
+    let encoded8 = std.json.encode(value8)
+    let again8 = std.json.decode<ResponseTypedResponseInputItem>(encoded8)?
+    assert std.json.encode(again8) == encoded8
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded8)?,std.json.decode<std.json.Value>(raw8)?)
+    assert value8 is .FunctionCallOutput(_)
+    let raw9 = r##"{"arguments":{"fixture":true},"type":"tool_search_call","id":"fixture","call_id":"fixture","execution":"server","status":"in_progress"}"##
+    let value9 = std.json.decode<ResponseTypedResponseInputItem>(raw9)?
+    let encoded9 = std.json.encode(value9)
+    let again9 = std.json.decode<ResponseTypedResponseInputItem>(encoded9)?
+    assert std.json.encode(again9) == encoded9
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded9)?,std.json.decode<std.json.Value>(raw9)?)
+    assert value9 is .ToolSearchCall(_)
+    let raw10 = r##"{"tools":[{"name":"fixture","parameters":null,"strict":null,"type":"function","allowed_callers":null,"async":null,"defer_loading":null,"description":null,"output_schema":null}],"type":"tool_search_output","id":"fixture","call_id":"fixture","execution":"server","status":"in_progress"}"##
+    let value10 = std.json.decode<ResponseTypedResponseInputItem>(raw10)?
+    let encoded10 = std.json.encode(value10)
+    let again10 = std.json.decode<ResponseTypedResponseInputItem>(encoded10)?
+    assert std.json.encode(again10) == encoded10
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded10)?,std.json.decode<std.json.Value>(raw10)?)
+    assert value10 is .ResponseToolSearchOutputItemParam(_)
+    let raw11 = r##"{"role":"developer","tools":[{"name":"fixture","parameters":null,"strict":null,"type":"function","allowed_callers":null,"async":null,"defer_loading":null,"description":null,"output_schema":null}],"type":"additional_tools","id":"fixture"}"##
+    let value11 = std.json.decode<ResponseTypedResponseInputItem>(raw11)?
+    let encoded11 = std.json.encode(value11)
+    let again11 = std.json.decode<ResponseTypedResponseInputItem>(encoded11)?
+    assert std.json.encode(again11) == encoded11
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded11)?,std.json.decode<std.json.Value>(raw11)?)
+    assert value11 is .AdditionalTools(_)
+}
+
+test "ResponseTypedResponseInputItemCodec2" {
+    let raw12 = r##"{"type":"configuration_update","id":"fixture","reasoning":{"effort":"none","experimental":{"persistent":{"deadline":"24h"}}},"text":{"format":{"type":"text"}},"tools":{"replace":[{"definition":{"name":"fixture","type":"function","allowed_callers":null,"async":null,"defer_loading":null,"description":null,"output_schema":null,"parameters":null,"strict":null}}]}}"##
+    let value12 = std.json.decode<ResponseTypedResponseInputItem>(raw12)?
+    let encoded12 = std.json.encode(value12)
+    let again12 = std.json.decode<ResponseTypedResponseInputItem>(encoded12)?
+    assert std.json.encode(again12) == encoded12
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded12)?,std.json.decode<std.json.Value>(raw12)?)
+    assert value12 is .ResponseConfigurationUpdateItemParam(_)
+    let raw13 = r##"{"id":"fixture","summary":[{"text":"fixture","type":"summary_text"}],"type":"reasoning","content":[{"text":"fixture","type":"reasoning_text"}],"encrypted_content":"fixture","status":"in_progress"}"##
+    let value13 = std.json.decode<ResponseTypedResponseInputItem>(raw13)?
+    let encoded13 = std.json.encode(value13)
+    let again13 = std.json.decode<ResponseTypedResponseInputItem>(encoded13)?
+    assert std.json.encode(again13) == encoded13
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded13)?,std.json.decode<std.json.Value>(raw13)?)
+    assert value13 is .ResponseReasoningItem(_)
+    let raw14 = r##"{"id":"fixture","deadline":"fixture","reason":"activated","type":"reasoning_deadline"}"##
+    let value14 = std.json.decode<ResponseTypedResponseInputItem>(raw14)?
+    let encoded14 = std.json.encode(value14)
+    let again14 = std.json.decode<ResponseTypedResponseInputItem>(encoded14)?
+    assert std.json.encode(again14) == encoded14
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded14)?,std.json.decode<std.json.Value>(raw14)?)
+    assert value14 is .ResponseReasoningDeadlineParam(_)
+    let raw15 = r##"{"id":"fixture","current_time":"fixture","type":"current_time_reminder"}"##
+    let value15 = std.json.decode<ResponseTypedResponseInputItem>(raw15)?
+    let encoded15 = std.json.encode(value15)
+    let again15 = std.json.decode<ResponseTypedResponseInputItem>(encoded15)?
+    assert std.json.encode(again15) == encoded15
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded15)?,std.json.decode<std.json.Value>(raw15)?)
+    assert value15 is .ResponseCurrentTimeReminderParam(_)
+    let raw16 = r##"{"id":"fixture","call_id":"fixture","type":"clock_call"}"##
+    let value16 = std.json.decode<ResponseTypedResponseInputItem>(raw16)?
+    let encoded16 = std.json.encode(value16)
+    let again16 = std.json.decode<ResponseTypedResponseInputItem>(encoded16)?
+    assert std.json.encode(again16) == encoded16
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded16)?,std.json.decode<std.json.Value>(raw16)?)
+    assert value16 is .ResponseClockCallParam(_)
+    let raw17 = r##"{"id":"fixture","call_id":"fixture","output":"fixture","type":"clock_call_output"}"##
+    let value17 = std.json.decode<ResponseTypedResponseInputItem>(raw17)?
+    let encoded17 = std.json.encode(value17)
+    let again17 = std.json.decode<ResponseTypedResponseInputItem>(encoded17)?
+    assert std.json.encode(again17) == encoded17
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded17)?,std.json.decode<std.json.Value>(raw17)?)
+    assert value17 is .ResponseClockCallOutputParam(_)
+    let raw18 = r##"{"encrypted_content":"fixture","type":"compaction","id":"fixture"}"##
+    let value18 = std.json.decode<ResponseTypedResponseInputItem>(raw18)?
+    let encoded18 = std.json.encode(value18)
+    let again18 = std.json.decode<ResponseTypedResponseInputItem>(encoded18)?
+    assert std.json.encode(again18) == encoded18
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded18)?,std.json.decode<std.json.Value>(raw18)?)
+    assert value18 is .ResponseCompactionItemParam(_)
+    let raw19 = r##"{"id":"fixture","result":"fixture","status":"in_progress","type":"image_generation_call","action":"generate","background":"transparent","error":{"code":"fixture","message":"fixture","param":"fixture","type":"fixture","moderation_details":{"categories":["fixture"],"moderation_stage":"input"}},"output_format":"png","quality":"low","revised_prompt":"fixture","size":"fixture","svg_usage":{"input_tokens":7,"model":"fixture","output_tokens":7,"reasoning_tokens":7,"total_tokens":7}}"##
+    let value19 = std.json.decode<ResponseTypedResponseInputItem>(raw19)?
+    let encoded19 = std.json.encode(value19)
+    let again19 = std.json.decode<ResponseTypedResponseInputItem>(encoded19)?
+    assert std.json.encode(again19) == encoded19
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded19)?,std.json.decode<std.json.Value>(raw19)?)
+    assert value19 is .ImageGenerationCall(_)
+    let raw20 = r##"{"id":"fixture","code":"fixture","container_id":"fixture","outputs":[{"logs":"fixture","type":"logs"}],"status":"in_progress","type":"code_interpreter_call"}"##
+    let value20 = std.json.decode<ResponseTypedResponseInputItem>(raw20)?
+    let encoded20 = std.json.encode(value20)
+    let again20 = std.json.decode<ResponseTypedResponseInputItem>(encoded20)?
+    assert std.json.encode(again20) == encoded20
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded20)?,std.json.decode<std.json.Value>(raw20)?)
+    assert value20 is .ResponseCodeInterpreterToolCall(_)
+    let raw21 = r##"{"id":"fixture","action":{"command":["fixture"],"env":{"fixture":"fixture"},"type":"exec","timeout_ms":7,"user":"fixture","working_directory":"fixture"},"call_id":"fixture","status":"in_progress","type":"local_shell_call"}"##
+    let value21 = std.json.decode<ResponseTypedResponseInputItem>(raw21)?
+    let encoded21 = std.json.encode(value21)
+    let again21 = std.json.decode<ResponseTypedResponseInputItem>(encoded21)?
+    assert std.json.encode(again21) == encoded21
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded21)?,std.json.decode<std.json.Value>(raw21)?)
+    assert value21 is .LocalShellCall(_)
+    let raw22 = r##"{"id":"fixture","output":"fixture","type":"local_shell_call_output","status":"in_progress"}"##
+    let value22 = std.json.decode<ResponseTypedResponseInputItem>(raw22)?
+    let encoded22 = std.json.encode(value22)
+    let again22 = std.json.decode<ResponseTypedResponseInputItem>(encoded22)?
+    assert std.json.encode(again22) == encoded22
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded22)?,std.json.decode<std.json.Value>(raw22)?)
+    assert value22 is .LocalShellCallOutput(_)
+    let raw23 = r##"{"action":{"commands":["fixture"],"max_output_length":7,"timeout_ms":7},"call_id":"fixture","type":"shell_call","id":"fixture","caller":{"type":"direct"},"environment":{"type":"local","skills":[{"description":"fixture","name":"fixture","path":"fixture"}]},"status":"in_progress"}"##
+    let value23 = std.json.decode<ResponseTypedResponseInputItem>(raw23)?
+    let encoded23 = std.json.encode(value23)
+    let again23 = std.json.decode<ResponseTypedResponseInputItem>(encoded23)?
+    assert std.json.encode(again23) == encoded23
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded23)?,std.json.decode<std.json.Value>(raw23)?)
+    assert value23 is .ShellCall(_)
+}
+
+test "ResponseTypedResponseInputItemCodec3" {
+    let raw24 = r##"{"call_id":"fixture","output":[{"outcome":{"type":"timeout"},"stderr":"fixture","stdout":"fixture"}],"type":"shell_call_output","id":"fixture","caller":{"type":"direct"},"max_output_length":7,"status":"in_progress"}"##
+    let value24 = std.json.decode<ResponseTypedResponseInputItem>(raw24)?
+    let encoded24 = std.json.encode(value24)
+    let again24 = std.json.decode<ResponseTypedResponseInputItem>(encoded24)?
+    assert std.json.encode(again24) == encoded24
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded24)?,std.json.decode<std.json.Value>(raw24)?)
+    assert value24 is .ShellCallOutput(_)
+    let raw25 = r##"{"call_id":"fixture","operation":{"diff":"fixture","path":"fixture","type":"create_file"},"status":"in_progress","type":"apply_patch_call","id":"fixture","caller":{"type":"direct"}}"##
+    let value25 = std.json.decode<ResponseTypedResponseInputItem>(raw25)?
+    let encoded25 = std.json.encode(value25)
+    let again25 = std.json.decode<ResponseTypedResponseInputItem>(encoded25)?
+    assert std.json.encode(again25) == encoded25
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded25)?,std.json.decode<std.json.Value>(raw25)?)
+    assert value25 is .ApplyPatchCall(_)
+    let raw26 = r##"{"call_id":"fixture","status":"completed","type":"apply_patch_call_output","id":"fixture","caller":{"type":"direct"},"output":"fixture"}"##
+    let value26 = std.json.decode<ResponseTypedResponseInputItem>(raw26)?
+    let encoded26 = std.json.encode(value26)
+    let again26 = std.json.decode<ResponseTypedResponseInputItem>(encoded26)?
+    assert std.json.encode(again26) == encoded26
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded26)?,std.json.decode<std.json.Value>(raw26)?)
+    assert value26 is .ApplyPatchCallOutput(_)
+    let raw27 = r##"{"id":"fixture","server_label":"fixture","tools":[{"input_schema":{"fixture":true},"name":"fixture","annotations":null,"description":null}],"type":"mcp_list_tools","error":"fixture"}"##
+    let value27 = std.json.decode<ResponseTypedResponseInputItem>(raw27)?
+    let encoded27 = std.json.encode(value27)
+    let again27 = std.json.decode<ResponseTypedResponseInputItem>(encoded27)?
+    assert std.json.encode(again27) == encoded27
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded27)?,std.json.decode<std.json.Value>(raw27)?)
+    assert value27 is .McpListTools(_)
+    let raw28 = r##"{"id":"fixture","arguments":"fixture","name":"fixture","server_label":"fixture","type":"mcp_approval_request"}"##
+    let value28 = std.json.decode<ResponseTypedResponseInputItem>(raw28)?
+    let encoded28 = std.json.encode(value28)
+    let again28 = std.json.decode<ResponseTypedResponseInputItem>(encoded28)?
+    assert std.json.encode(again28) == encoded28
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded28)?,std.json.decode<std.json.Value>(raw28)?)
+    assert value28 is .McpApprovalRequest(_)
+    let raw29 = r##"{"approval_request_id":"fixture","approve":true,"type":"mcp_approval_response","id":"fixture","reason":"fixture"}"##
+    let value29 = std.json.decode<ResponseTypedResponseInputItem>(raw29)?
+    let encoded29 = std.json.encode(value29)
+    let again29 = std.json.decode<ResponseTypedResponseInputItem>(encoded29)?
+    assert std.json.encode(again29) == encoded29
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded29)?,std.json.decode<std.json.Value>(raw29)?)
+    assert value29 is .McpApprovalResponse(_)
+    let raw30 = r##"{"id":"fixture","arguments":"fixture","name":"fixture","server_label":"fixture","type":"mcp_call","approval_request_id":"fixture","error":{"code":7,"message":"fixture","type":"mcp_protocol_error"},"output":"fixture","status":"in_progress"}"##
+    let value30 = std.json.decode<ResponseTypedResponseInputItem>(raw30)?
+    let encoded30 = std.json.encode(value30)
+    let again30 = std.json.decode<ResponseTypedResponseInputItem>(encoded30)?
+    assert std.json.encode(again30) == encoded30
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded30)?,std.json.decode<std.json.Value>(raw30)?)
+    assert value30 is .McpCall(_)
+    let raw31 = r##"{"call_id":"fixture","output":"fixture","type":"custom_tool_call_output","id":"fixture","caller":{"type":"direct"}}"##
+    let value31 = std.json.decode<ResponseTypedResponseInputItem>(raw31)?
+    let encoded31 = std.json.encode(value31)
+    let again31 = std.json.decode<ResponseTypedResponseInputItem>(encoded31)?
+    assert std.json.encode(again31) == encoded31
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded31)?,std.json.decode<std.json.Value>(raw31)?)
+    let raw32 = r##"{"call_id":"fixture","input":"fixture","name":"fixture","type":"custom_tool_call","id":"fixture","async":true,"caller":{"type":"direct"},"namespace":"fixture"}"##
+    let value32 = std.json.decode<ResponseTypedResponseInputItem>(raw32)?
+    let encoded32 = std.json.encode(value32)
+    let again32 = std.json.decode<ResponseTypedResponseInputItem>(encoded32)?
+    assert std.json.encode(again32) == encoded32
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded32)?,std.json.decode<std.json.Value>(raw32)?)
+    assert value32 is .ResponseCustomToolCall(_)
+    let raw33 = r##"{"type":"compaction_trigger","id":"fixture"}"##
+    let value33 = std.json.decode<ResponseTypedResponseInputItem>(raw33)?
+    let encoded33 = std.json.encode(value33)
+    let again33 = std.json.decode<ResponseTypedResponseInputItem>(encoded33)?
+    assert std.json.encode(again33) == encoded33
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded33)?,std.json.decode<std.json.Value>(raw33)?)
+    assert value33 is .CompactionTrigger(_)
+    let raw34 = r##"{"id":"fixture","type":"item_reference"}"##
+    let value34 = std.json.decode<ResponseTypedResponseInputItem>(raw34)?
+    let encoded34 = std.json.encode(value34)
+    let again34 = std.json.decode<ResponseTypedResponseInputItem>(encoded34)?
+    assert std.json.encode(again34) == encoded34
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded34)?,std.json.decode<std.json.Value>(raw34)?)
+    assert value34 is .ItemReference(_)
+    let raw35 = r##"{"id":"fixture","call_id":"fixture","code":"fixture","fingerprint":"fixture","type":"program"}"##
+    let value35 = std.json.decode<ResponseTypedResponseInputItem>(raw35)?
+    let encoded35 = std.json.encode(value35)
+    let again35 = std.json.decode<ResponseTypedResponseInputItem>(encoded35)?
+    assert std.json.encode(again35) == encoded35
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded35)?,std.json.decode<std.json.Value>(raw35)?)
+    assert value35 is .Program(_)
+}
+
+test "ResponseTypedResponseInputItemCodec4" {
+    let raw36 = r##"{"id":"fixture","call_id":"fixture","result":"fixture","status":"completed","type":"program_output"}"##
+    let value36 = std.json.decode<ResponseTypedResponseInputItem>(raw36)?
+    let encoded36 = std.json.encode(value36)
+    let again36 = std.json.decode<ResponseTypedResponseInputItem>(encoded36)?
+    assert std.json.encode(again36) == encoded36
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded36)?,std.json.decode<std.json.Value>(raw36)?)
+    assert value36 is .ProgramOutput(_)
+    let raw37 = r##"{"content":[{"text":"fixture","type":"input_text","prompt_cache_breakpoint":null}],"role":"user","type":"message"}"##
+    let value37 = std.json.decode<ResponseTypedResponseInputItem>(raw37)?
+    let encoded37 = std.json.encode(value37)
+    let again37 = std.json.decode<ResponseTypedResponseInputItem>(encoded37)?
+    assert std.json.encode(again37) == encoded37
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded37)?,std.json.decode<std.json.Value>(raw37)?)
+    let raw38 = r##"{"call_id":"fixture","output":[{"text":"fixture","type":"input_text","prompt_cache_breakpoint":null}],"type":"custom_tool_call_output","id":"fixture","caller":{"type":"direct"},"status":"in_progress"}"##
+    let value38 = std.json.decode<ResponseTypedResponseInputItem>(raw38)?
+    let encoded38 = std.json.encode(value38)
+    let again38 = std.json.decode<ResponseTypedResponseInputItem>(encoded38)?
+    assert std.json.encode(again38) == encoded38
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded38)?,std.json.decode<std.json.Value>(raw38)?)
+    let raw39 = r##"{"id":"fixture","call_id":"fixture","execution":"client","type":"video_metadata_call","file_id":"fixture","video_id":"fixture"}"##
+    let value39 = std.json.decode<ResponseTypedResponseInputItem>(raw39)?
+    let encoded39 = std.json.encode(value39)
+    let again39 = std.json.decode<ResponseTypedResponseInputItem>(encoded39)?
+    assert std.json.encode(again39) == encoded39
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded39)?,std.json.decode<std.json.Value>(raw39)?)
+    assert value39 is .ResponseVideoMetadataCallInput(_)
+    let raw40 = r##"{"id":"fixture","call_id":"fixture","end_seconds":0.5,"execution":"client","modalities":["frames"],"start_seconds":0.5,"status":"completed","type":"video_read_call","compression":0.5,"file_id":"fixture","frames":{"fps":0.5,"crop":{"height":7,"width":7,"x":7,"y":7},"size":{"height":7,"width":7}},"video_id":"fixture"}"##
+    let value40 = std.json.decode<ResponseTypedResponseInputItem>(raw40)?
+    let encoded40 = std.json.encode(value40)
+    let again40 = std.json.decode<ResponseTypedResponseInputItem>(encoded40)?
+    assert std.json.encode(again40) == encoded40
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded40)?,std.json.decode<std.json.Value>(raw40)?)
+    assert value40 is .ResponseVideoReadCallInput(_)
+    let raw41 = r##"{"call_id":"fixture","output":{"duration_seconds":0.5,"has_audio":true,"height":7,"width":7,"source_fps":0.5},"type":"video_metadata_call_output","id":"fixture","execution":"client"}"##
+    let value41 = std.json.decode<ResponseTypedResponseInputItem>(raw41)?
+    let encoded41 = std.json.encode(value41)
+    let again41 = std.json.decode<ResponseTypedResponseInputItem>(encoded41)?
+    assert std.json.encode(again41) == encoded41
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded41)?,std.json.decode<std.json.Value>(raw41)?)
+    assert value41 is .ResponseVideoMetadataCallOutputInput(_)
+    let raw42 = r##"{"call_id":"fixture","execution":"client","output":{"audio":{"audio_url":"fixture","start_seconds":0.5},"frames":[{"image_url":"fixture","timestamp_seconds":0.5}],"prompt_cache_breakpoint":{"mode":"explicit","ttl":"30m"}},"status":"completed","type":"video_read_call_output","id":"fixture"}"##
+    let value42 = std.json.decode<ResponseTypedResponseInputItem>(raw42)?
+    let encoded42 = std.json.encode(value42)
+    let again42 = std.json.decode<ResponseTypedResponseInputItem>(encoded42)?
+    assert std.json.encode(again42) == encoded42
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded42)?,std.json.decode<std.json.Value>(raw42)?)
+    assert value42 is .ResponseVideoReadCallOutputInput(_)
+}
+
+test "ResponseTypedEasyInputMessageCodec" {
+    let raw0 = r##"{"content":"fixture","role":"user","phase":"commentary","type":"message"}"##
+    let value0 = std.json.decode<ResponseTypedEasyInputMessage>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedEasyInputMessage>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"content":"fixture","role":"user","phase":null,"type":null}"##
+    let value1 = std.json.decode<ResponseTypedEasyInputMessage>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedEasyInputMessage>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedEasyInputMessageRequired" {
+    let result0 = try std.json.decode<ResponseTypedEasyInputMessage>(r##"{"role":"user","phase":"commentary","type":"message"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedEasyInputMessage>(r##"{"content":"fixture","phase":"commentary","type":"message"}"##)
+    assert result1 is .Err(_)
+}
+
+test "ResponseTypedEasyInputMessageContentCodec" {
+    let raw0 = r##""fixture""##
+    let value0 = std.json.decode<ResponseTypedEasyInputMessageContent>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedEasyInputMessageContent>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"[]"##
+    let value1 = std.json.decode<ResponseTypedEasyInputMessageContent>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedEasyInputMessageContent>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseInputItemMessageCodec" {
+    let raw0 = r##"{"content":[],"role":"user","status":"in_progress","type":"message"}"##
+    let value0 = std.json.decode<ResponseTypedResponseInputItemMessage>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseInputItemMessage>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"content":[],"role":"user","status":null,"type":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseInputItemMessage>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseInputItemMessage>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseInputItemMessageRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseInputItemMessage>(r##"{"role":"user","status":"in_progress","type":"message"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseInputItemMessage>(r##"{"content":[],"status":"in_progress","type":"message"}"##)
+    assert result1 is .Err(_)
+}
+
+test "ResponseTypedResponseOutputMessageCodec" {
+    let raw0 = r##"{"id":"fixture","content":[{"annotations":[],"text":"fixture","type":"output_text","logprobs":null}],"role":"assistant","status":"in_progress","type":"message","phase":"commentary"}"##
+    let value0 = std.json.decode<ResponseTypedResponseOutputMessage>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseOutputMessage>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"id":"fixture","content":[],"role":"assistant","status":"in_progress","type":"message","phase":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseOutputMessage>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseOutputMessage>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseOutputMessageRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseOutputMessage>(r##"{"content":[{"annotations":[],"text":"fixture","type":"output_text","logprobs":null}],"role":"assistant","status":"in_progress","type":"message","phase":"commentary"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseOutputMessage>(r##"{"id":"fixture","role":"assistant","status":"in_progress","type":"message","phase":"commentary"}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseOutputMessage>(r##"{"id":"fixture","content":[{"annotations":[],"text":"fixture","type":"output_text","logprobs":null}],"status":"in_progress","type":"message","phase":"commentary"}"##)
+    assert result2 is .Err(_)
+    let result3 = try std.json.decode<ResponseTypedResponseOutputMessage>(r##"{"id":"fixture","content":[{"annotations":[],"text":"fixture","type":"output_text","logprobs":null}],"role":"assistant","type":"message","phase":"commentary"}"##)
+    assert result3 is .Err(_)
+    let result4 = try std.json.decode<ResponseTypedResponseOutputMessage>(r##"{"id":"fixture","content":[{"annotations":[],"text":"fixture","type":"output_text","logprobs":null}],"role":"assistant","status":"in_progress","phase":"commentary"}"##)
+    assert result4 is .Err(_)
+}
+
+test "ResponseTypedResponseOutputMessageContentCodec" {
+    let raw0 = r##"{"annotations":[],"text":"fixture","type":"output_text","logprobs":null}"##
+    let value0 = std.json.decode<ResponseTypedResponseOutputMessageContent>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseOutputMessageContent>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    assert value0 is .ResponseOutputText(_)
+    let raw1 = r##"{"refusal":"fixture","type":"refusal"}"##
+    let value1 = std.json.decode<ResponseTypedResponseOutputMessageContent>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseOutputMessageContent>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+    assert value1 is .ResponseOutputRefusal(_)
+}
+
+test "ResponseTypedResponseFileSearchToolCallCodec" {
+    let raw0 = r##"{"id":"fixture","queries":["fixture"],"status":"in_progress","type":"file_search_call","results":[{"attributes":null,"file_id":null,"filename":null,"score":null,"text":null}]}"##
+    let value0 = std.json.decode<ResponseTypedResponseFileSearchToolCall>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseFileSearchToolCall>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"id":"fixture","queries":[],"status":"in_progress","type":"file_search_call","results":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseFileSearchToolCall>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseFileSearchToolCall>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseFileSearchToolCallRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseFileSearchToolCall>(r##"{"queries":["fixture"],"status":"in_progress","type":"file_search_call","results":[{"attributes":null,"file_id":null,"filename":null,"score":null,"text":null}]}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseFileSearchToolCall>(r##"{"id":"fixture","status":"in_progress","type":"file_search_call","results":[{"attributes":null,"file_id":null,"filename":null,"score":null,"text":null}]}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseFileSearchToolCall>(r##"{"id":"fixture","queries":["fixture"],"type":"file_search_call","results":[{"attributes":null,"file_id":null,"filename":null,"score":null,"text":null}]}"##)
+    assert result2 is .Err(_)
+    let result3 = try std.json.decode<ResponseTypedResponseFileSearchToolCall>(r##"{"id":"fixture","queries":["fixture"],"status":"in_progress","results":[{"attributes":null,"file_id":null,"filename":null,"score":null,"text":null}]}"##)
+    assert result3 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallCodec" {
+    let raw0 = r##"{"id":"fixture","call_id":"fixture","pending_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress","type":"computer_call","action":{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]},"actions":[]}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCall>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCall>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"id":"fixture","call_id":"fixture","pending_safety_checks":[],"status":"in_progress","type":"computer_call","action":null,"actions":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseComputerToolCall>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseComputerToolCall>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseComputerToolCallRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCall>(r##"{"call_id":"fixture","pending_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress","type":"computer_call","action":{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]},"actions":[]}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCall>(r##"{"id":"fixture","pending_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress","type":"computer_call","action":{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]},"actions":[]}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseComputerToolCall>(r##"{"id":"fixture","call_id":"fixture","status":"in_progress","type":"computer_call","action":{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]},"actions":[]}"##)
+    assert result2 is .Err(_)
+    let result3 = try std.json.decode<ResponseTypedResponseComputerToolCall>(r##"{"id":"fixture","call_id":"fixture","pending_safety_checks":[{"id":"fixture","code":null,"message":null}],"type":"computer_call","action":{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]},"actions":[]}"##)
+    assert result3 is .Err(_)
+    let result4 = try std.json.decode<ResponseTypedResponseComputerToolCall>(r##"{"id":"fixture","call_id":"fixture","pending_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress","action":{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]},"actions":[]}"##)
+    assert result4 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionCodec" {
+    let raw0 = r##"{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    assert value0 is .ActionClick(_)
+    let raw1 = r##"{"keys":["fixture"],"type":"double_click","x":7,"y":7}"##
+    let value1 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+    assert value1 is .ActionDoubleClick(_)
+    let raw2 = r##"{"path":[{"x":7,"y":7}],"type":"drag","keys":["fixture"]}"##
+    let value2 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw2)?
+    let encoded2 = std.json.encode(value2)
+    let again2 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded2)?
+    assert std.json.encode(again2) == encoded2
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded2)?,std.json.decode<std.json.Value>(raw2)?)
+    assert value2 is .ActionDrag(_)
+    let raw3 = r##"{"keys":["fixture"],"type":"keypress"}"##
+    let value3 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw3)?
+    let encoded3 = std.json.encode(value3)
+    let again3 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded3)?
+    assert std.json.encode(again3) == encoded3
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded3)?,std.json.decode<std.json.Value>(raw3)?)
+    assert value3 is .ActionKeypress(_)
+    let raw4 = r##"{"type":"move","x":7,"y":7,"keys":["fixture"]}"##
+    let value4 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw4)?
+    let encoded4 = std.json.encode(value4)
+    let again4 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded4)?
+    assert std.json.encode(again4) == encoded4
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded4)?,std.json.decode<std.json.Value>(raw4)?)
+    assert value4 is .ActionMove(_)
+    let raw5 = r##"{"type":"screenshot"}"##
+    let value5 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw5)?
+    let encoded5 = std.json.encode(value5)
+    let again5 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded5)?
+    assert std.json.encode(again5) == encoded5
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded5)?,std.json.decode<std.json.Value>(raw5)?)
+    assert value5 is .ActionScreenshot(_)
+    let raw6 = r##"{"scroll_x":7,"scroll_y":7,"type":"scroll","x":7,"y":7,"keys":["fixture"]}"##
+    let value6 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw6)?
+    let encoded6 = std.json.encode(value6)
+    let again6 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded6)?
+    assert std.json.encode(again6) == encoded6
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded6)?,std.json.decode<std.json.Value>(raw6)?)
+    assert value6 is .ActionScroll(_)
+    let raw7 = r##"{"text":"fixture","type":"type"}"##
+    let value7 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw7)?
+    let encoded7 = std.json.encode(value7)
+    let again7 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded7)?
+    assert std.json.encode(again7) == encoded7
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded7)?,std.json.decode<std.json.Value>(raw7)?)
+    assert value7 is .ActionType(_)
+    let raw8 = r##"{"type":"wait"}"##
+    let value8 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(raw8)?
+    let encoded8 = std.json.encode(value8)
+    let again8 = std.json.decode<ResponseTypedResponseComputerToolCallAction>(encoded8)?
+    assert std.json.encode(again8) == encoded8
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded8)?,std.json.decode<std.json.Value>(raw8)?)
+    assert value8 is .ActionWait(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionClickCodec" {
+    let raw0 = r##"{"button":"left","type":"click","x":7,"y":7,"keys":["fixture"]}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"button":"left","type":"click","x":7,"y":7,"keys":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionClickRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(r##"{"type":"click","x":7,"y":7,"keys":["fixture"]}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(r##"{"button":"left","x":7,"y":7,"keys":["fixture"]}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(r##"{"button":"left","type":"click","y":7,"keys":["fixture"]}"##)
+    assert result2 is .Err(_)
+    let result3 = try std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(r##"{"button":"left","type":"click","x":7,"keys":["fixture"]}"##)
+    assert result3 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionDoubleClickCodec" {
+    let raw0 = r##"{"keys":["fixture"],"type":"double_click","x":7,"y":7}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"keys":null,"type":"double_click","x":7,"y":7}"##
+    let value1 = std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionDoubleClickRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(r##"{"keys":["fixture"],"x":7,"y":7}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(r##"{"keys":["fixture"],"type":"double_click","y":7}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(r##"{"keys":["fixture"],"type":"double_click","x":7}"##)
+    assert result2 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionDragCodec" {
+    let raw0 = r##"{"path":[{"x":7,"y":7}],"type":"drag","keys":["fixture"]}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionDrag>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionDrag>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"path":[],"type":"drag","keys":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseComputerToolCallActionDrag>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseComputerToolCallActionDrag>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionDragRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionDrag>(r##"{"type":"drag","keys":["fixture"]}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionDrag>(r##"{"path":[{"x":7,"y":7}],"keys":["fixture"]}"##)
+    assert result1 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionDragPathCodec" {
+    let raw0 = r##"{"x":7,"y":7}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionDragPath>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionDragPath>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionDragPathRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionDragPath>(r##"{"y":7}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionDragPath>(r##"{"x":7}"##)
+    assert result1 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionKeypressCodec" {
+    let raw0 = r##"{"keys":["fixture"],"type":"keypress"}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionKeypress>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionKeypress>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionKeypressRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionKeypress>(r##"{"type":"keypress"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionKeypress>(r##"{"keys":["fixture"]}"##)
+    assert result1 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionMoveCodec" {
+    let raw0 = r##"{"type":"move","x":7,"y":7,"keys":["fixture"]}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"type":"move","x":7,"y":7,"keys":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionMoveRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(r##"{"x":7,"y":7,"keys":["fixture"]}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(r##"{"type":"move","y":7,"keys":["fixture"]}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(r##"{"type":"move","x":7,"keys":["fixture"]}"##)
+    assert result2 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionScreenshotCodec" {
+    let raw0 = r##"{"type":"screenshot"}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionScreenshot>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionScreenshot>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionScreenshotRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionScreenshot>(r##"{}"##)
+    assert result0 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionScrollCodec" {
+    let raw0 = r##"{"scroll_x":7,"scroll_y":7,"type":"scroll","x":7,"y":7,"keys":["fixture"]}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"scroll_x":7,"scroll_y":7,"type":"scroll","x":7,"y":7,"keys":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionScrollRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(r##"{"scroll_y":7,"type":"scroll","x":7,"y":7,"keys":["fixture"]}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(r##"{"scroll_x":7,"type":"scroll","x":7,"y":7,"keys":["fixture"]}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(r##"{"scroll_x":7,"scroll_y":7,"x":7,"y":7,"keys":["fixture"]}"##)
+    assert result2 is .Err(_)
+    let result3 = try std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(r##"{"scroll_x":7,"scroll_y":7,"type":"scroll","y":7,"keys":["fixture"]}"##)
+    assert result3 is .Err(_)
+    let result4 = try std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(r##"{"scroll_x":7,"scroll_y":7,"type":"scroll","x":7,"keys":["fixture"]}"##)
+    assert result4 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionTypeCodec" {
+    let raw0 = r##"{"text":"fixture","type":"type"}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionType>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionType>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionTypeRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionType>(r##"{"type":"type"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseComputerToolCallActionType>(r##"{"text":"fixture"}"##)
+    assert result1 is .Err(_)
+}
+
+test "ResponseTypedResponseComputerToolCallActionWaitCodec" {
+    let raw0 = r##"{"type":"wait"}"##
+    let value0 = std.json.decode<ResponseTypedResponseComputerToolCallActionWait>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseComputerToolCallActionWait>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+}
+
+test "ResponseTypedResponseComputerToolCallActionWaitRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseComputerToolCallActionWait>(r##"{}"##)
+    assert result0 is .Err(_)
+}
+
+test "ResponseTypedResponseInputItemComputerCallOutputCodec" {
+    let raw0 = r##"{"call_id":"fixture","output":{"type":"computer_screenshot","file_id":"fixture","image_url":"fixture"},"type":"computer_call_output","id":"fixture","acknowledged_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress"}"##
+    let value0 = std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"call_id":"fixture","output":{"type":"computer_screenshot","file_id":null,"image_url":null},"type":"computer_call_output","id":null,"acknowledged_safety_checks":null,"status":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseInputItemComputerCallOutputRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(r##"{"output":{"type":"computer_screenshot","file_id":"fixture","image_url":"fixture"},"type":"computer_call_output","id":"fixture","acknowledged_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(r##"{"call_id":"fixture","type":"computer_call_output","id":"fixture","acknowledged_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress"}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(r##"{"call_id":"fixture","output":{"type":"computer_screenshot","file_id":"fixture","image_url":"fixture"},"id":"fixture","acknowledged_safety_checks":[{"id":"fixture","code":null,"message":null}],"status":"in_progress"}"##)
+    assert result2 is .Err(_)
+}
+
+test "ResponseTypedResponseFunctionWebSearchCodec" {
+    let raw0 = r##"{"id":"fixture","action":{"type":"search","queries":["fixture"],"query":"fixture","sources":[{"type":"url","url":"fixture"}]},"status":"in_progress","type":"web_search_call","results":[{"type":"text_result","snippet":null,"title":null,"url":null}]}"##
+    let value0 = std.json.decode<ResponseTypedResponseFunctionWebSearch>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseFunctionWebSearch>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"id":"fixture","action":{"type":"search","queries":null,"query":null,"sources":null},"status":"in_progress","type":"web_search_call","results":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseFunctionWebSearch>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseFunctionWebSearch>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseFunctionWebSearchRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseFunctionWebSearch>(r##"{"action":{"type":"search","queries":["fixture"],"query":"fixture","sources":[{"type":"url","url":"fixture"}]},"status":"in_progress","type":"web_search_call","results":[{"type":"text_result","snippet":null,"title":null,"url":null}]}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseFunctionWebSearch>(r##"{"id":"fixture","status":"in_progress","type":"web_search_call","results":[{"type":"text_result","snippet":null,"title":null,"url":null}]}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseFunctionWebSearch>(r##"{"id":"fixture","action":{"type":"search","queries":["fixture"],"query":"fixture","sources":[{"type":"url","url":"fixture"}]},"type":"web_search_call","results":[{"type":"text_result","snippet":null,"title":null,"url":null}]}"##)
+    assert result2 is .Err(_)
+    let result3 = try std.json.decode<ResponseTypedResponseFunctionWebSearch>(r##"{"id":"fixture","action":{"type":"search","queries":["fixture"],"query":"fixture","sources":[{"type":"url","url":"fixture"}]},"status":"in_progress","results":[{"type":"text_result","snippet":null,"title":null,"url":null}]}"##)
+    assert result3 is .Err(_)
+}
+
+test "ResponseTypedResponseFunctionWebSearchActionCodec" {
+    let raw0 = r##"{"type":"search","queries":["fixture"],"query":"fixture","sources":[{"type":"url","url":"fixture"}]}"##
+    let value0 = std.json.decode<ResponseTypedResponseFunctionWebSearchAction>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseFunctionWebSearchAction>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    assert value0 is .ActionSearch(_)
+    let raw1 = r##"{"type":"open_page","url":"fixture"}"##
+    let value1 = std.json.decode<ResponseTypedResponseFunctionWebSearchAction>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseFunctionWebSearchAction>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+    assert value1 is .ActionOpenPage(_)
+    let raw2 = r##"{"pattern":"fixture","type":"find_in_page","url":"fixture"}"##
+    let value2 = std.json.decode<ResponseTypedResponseFunctionWebSearchAction>(raw2)?
+    let encoded2 = std.json.encode(value2)
+    let again2 = std.json.decode<ResponseTypedResponseFunctionWebSearchAction>(encoded2)?
+    assert std.json.encode(again2) == encoded2
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded2)?,std.json.decode<std.json.Value>(raw2)?)
+    assert value2 is .ActionFind(_)
+}
+
+test "ResponseTypedResponseFunctionToolCallCodec" {
+    let raw0 = r##"{"arguments":"fixture","call_id":"fixture","name":"fixture","type":"function_call","id":"fixture","async":true,"caller":{"type":"direct"},"namespace":"fixture","status":"in_progress"}"##
+    let value0 = std.json.decode<ResponseTypedResponseFunctionToolCall>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseFunctionToolCall>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"arguments":"fixture","call_id":"fixture","name":"fixture","type":"function_call","id":null,"async":null,"caller":null,"namespace":null,"status":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseFunctionToolCall>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseFunctionToolCall>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseFunctionToolCallRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseFunctionToolCall>(r##"{"call_id":"fixture","name":"fixture","type":"function_call","id":"fixture","async":true,"caller":{"type":"direct"},"namespace":"fixture","status":"in_progress"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseFunctionToolCall>(r##"{"arguments":"fixture","name":"fixture","type":"function_call","id":"fixture","async":true,"caller":{"type":"direct"},"namespace":"fixture","status":"in_progress"}"##)
+    assert result1 is .Err(_)
+    let result2 = try std.json.decode<ResponseTypedResponseFunctionToolCall>(r##"{"arguments":"fixture","call_id":"fixture","type":"function_call","id":"fixture","async":true,"caller":{"type":"direct"},"namespace":"fixture","status":"in_progress"}"##)
+    assert result2 is .Err(_)
+    let result3 = try std.json.decode<ResponseTypedResponseFunctionToolCall>(r##"{"arguments":"fixture","call_id":"fixture","name":"fixture","id":"fixture","async":true,"caller":{"type":"direct"},"namespace":"fixture","status":"in_progress"}"##)
+    assert result3 is .Err(_)
+}
+
+test "ResponseTypedResponseInputItemFunctionCallOutputCodec" {
+    let raw0 = r##"{"output":"fixture","type":"function_call_output","id":"fixture","call_id":"fixture","caller":{"type":"direct"},"name":"fixture","namespace":"fixture","status":"in_progress"}"##
+    let value0 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutput>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutput>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"{"output":"fixture","type":"function_call_output","id":null,"call_id":null,"caller":null,"name":null,"namespace":null,"status":null}"##
+    let value1 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutput>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutput>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}
+
+test "ResponseTypedResponseInputItemFunctionCallOutputRequired" {
+    let result0 = try std.json.decode<ResponseTypedResponseInputItemFunctionCallOutput>(r##"{"type":"function_call_output","id":"fixture","call_id":"fixture","caller":{"type":"direct"},"name":"fixture","namespace":"fixture","status":"in_progress"}"##)
+    assert result0 is .Err(_)
+    let result1 = try std.json.decode<ResponseTypedResponseInputItemFunctionCallOutput>(r##"{"output":"fixture","id":"fixture","call_id":"fixture","caller":{"type":"direct"},"name":"fixture","namespace":"fixture","status":"in_progress"}"##)
+    assert result1 is .Err(_)
+}
+
+test "ResponseTypedResponseInputItemFunctionCallOutputOutputCodec" {
+    let raw0 = r##""fixture""##
+    let value0 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutputOutput>(raw0)?
+    let encoded0 = std.json.encode(value0)
+    let again0 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutputOutput>(encoded0)?
+    assert std.json.encode(again0) == encoded0
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded0)?,std.json.decode<std.json.Value>(raw0)?)
+    let raw1 = r##"[]"##
+    let value1 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutputOutput>(raw1)?
+    let encoded1 = std.json.encode(value1)
+    let again1 = std.json.decode<ResponseTypedResponseInputItemFunctionCallOutputOutput>(encoded1)?
+    assert std.json.encode(again1) == encoded1
+    assert ResponseTypedWireEqual(std.json.decode<std.json.Value>(encoded1)?,std.json.decode<std.json.Value>(raw1)?)
+}

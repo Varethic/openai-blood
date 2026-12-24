@@ -72,9 +72,9 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification (v0.14.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
-4,522/4,522 native offline SDK tests (all fresh, exact-name discovery/execution
-shards) and 10/10 independent external consumer tests. Check and lint exited 0; lint reports 141 SDK and 28 dependency advice
+Verification (v0.15.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
+7,050/7,050 native offline SDK tests (all fresh, exact-name discovery/execution
+shards) and 14/14 independent external consumer tests. Check and lint exited 0; lint reports 154 SDK and 28 dependency advice
 items, no warnings/errors. Type-specific fixtures and committed-source coverage
 are not live service compatibility tests. A one-off Responses smoke used an
 external certificate-validating HTTPS test adapter; this is not a shipped
@@ -97,6 +97,15 @@ provide rotation, scoped admin keys, and cancellation/callback options. [Strict 
 [structured Chat parsing](docs/ChatStructuredParsing.md), [managed Agents](docs/AdvancedManagedAgents.md),
 [Assistants streams](docs/AdvancedAssistantStreams.md), [exact data models](docs/DataExactModels.md),
 and [Azure client options](docs/AzureOptions.md) extend the stable typed/prepared surface.
+
+New [native Responses context graph](docs/ResponseTypedContext.md) and
+[event graph](docs/ResponseTypedEventGraph.md), [explicit schema composition](docs/OpenAIJsonSchema.md),
+[Common wire metadata audit](docs/CommonShapeAudit.md), [exact data workflows](docs/DataVerifiedWorkflows.md),
+[checked media requests](docs/MediaRequestValidation.md), and
+[protected pagination](docs/PageCursor.md), [shared rate limit budget](docs/RateLimitBudget.md)
+and [configured structured tasks](docs/ClientTasks.md) extend offline-tested behavior.
+The complete source-qualified public index reconciliation has separate verified
+direct and alternate ledgers in [TypeCoverage.md](docs/TypeCoverage.md).
 
 ## Security and limitations
 
@@ -123,7 +132,7 @@ when needed. This SDK does not imply that API usage is free.
 - Model mapping: [advanced canonical models](docs/AdvancedModels.json),
   [Responses shapes](docs/ResponseShapeCatalog.md), and
   [common AI public type crosswalk](docs/CommonAITypeCoverage.md).
-  Counts measure mapped names/definitions, not field-level equivalence. The updated [type audit](docs/TypeCoverage.md) identifies 1,163 distinct direct named mappings, 70 documented alternate representations and 19 unreconciled references (not necessarily absent), from 1,252 pinned references. The exact direct mapping can be checked with `pwsh ./tools/CheckTypeBindings.ps1 -Ref HEAD`. The [alternate inventory](docs/AlternateTypeBindings.json) and offline `tools/CheckTypeCrosswalk.py` verify canonical pinned references and actual declaration/evidence.
+  Counts measure mapped names/definitions, not field-level equivalence. The updated [type audit](docs/TypeCoverage.md) identifies 1,216 distinct direct named mappings and 36 verified alternate representations across all 1,252 pinned references, with zero unreconciled names. This is complete index reconciliation, not 1:1 Python field or behavior parity. The exact direct mapping can be checked with `pwsh ./tools/CheckTypeBindings.ps1 -Ref HEAD`. The [alternate inventory](docs/AlternateTypeBindings.json) and offline `tools/CheckTypeCrosswalk.py` verify canonical pinned references and actual declaration/evidence.
 
 Remaining: exhaustive nested field/union presence and omission behavior, all
 Python-specific async/context-manager/reflection/stream lifecycle semantics,

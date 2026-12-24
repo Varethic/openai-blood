@@ -4,6 +4,27 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.15.0] - 2026-12-24
+
+### Added
+- Generic protected pagination: query/body continuations and origin- and prefix-bound next URLs, all four pinned cursor conventions, typed/raw/metadata page results, cycle detection and explicit finite resume. Configured-client/provider/observed structured native tasks preserve scope, order, failure, correlation and bounded cancellation; shared monotonic 429 budget with original bounded error preservation. Opt-in inherited custom headers can be selectively omitted without changing previous header omission defaults.
+- Native Responses/Conversations Context and Event graphs: 866 + 411 emitted native records, unions, literals and transparent codecs, 705 + 109 compatible nested aliases, 2,360 generated native fixtures. Exact required/nullable/omitted request fields, typed nested wire structures and deterministic semantic ambiguity handling. Nineteen previously unreconciled indexed names resolved; all 1,252 public references now reconciled by source-qualified mapping, not claimed field/behavior parity.
+- Caller-authored `OpenAIJsonSchema` trait and strict composition, lossless original JSON envelope, typed path/field/extra projection; independent Common AST wire metadata audit of 463 field and 320 literal occurrences.
+- Exact data workflow support: verified typed/raw records and structured contract errors, retry and native task batches, eleven exact cursor/item pagers and two single-page vector iterators, six bounded read-only polls, two single-mutation create/poll helpers, eleven semantic checks and 243 record/45 union ModelExtra/FieldsSet inventories (399 typed fixture cases).
+- Source-derived checked media request contracts covering 23 request/query roots from 33 pinned modules, 20 request-body and four query wrappers. Credential-free media prepared plans and bounded detailed byte/text/line readers, structured concurrent stream callbacks and rich errors; explicit ownership and no hidden replay.
+- Trusted socket transport adapter with scoped WSS, bounded frames/queue/error/reconnect, separate from unverified native TLS. Explicit typed Agent tool schema and argument/result helpers, manual pending MCP/browser-origin/auth-cancel responses, exact correlation and no automatic tool execution/approval.
+- Runtime compatibility baseline grows from 185 to 201 actual compiler-resolved symbols; all prior definitions/signatures unchanged.
+
+### Fixed
+- Video walking advances with pinned opaque `last_id`, not the final item ID, and stops on absent/empty cursor. Files and voice-consent walks retain their different cursor semantics.
+- Exact and legacy vector polling reject an explicit zero poll-header interval before any upload, create or retrieve; zero total wait remains a separate option. Avoids mutation before discovering invalid header configuration.
+- Source generation retains previous reviewed bytes while supporting semantically compatible reuse in the new graph and deterministic union selection. No unresolved annotation fallback in the accepted generated graphs.
+
+### Verification
+- Blood 0.0.20 Linux native: all 7,050 explicit SDK test declarations matched one-to-one with exact native compiler choices and executed fresh with zero failures, skips or refusals. Independent consumer package 14/14 fresh. Full check/lint exit 0; 154 SDK and 28 dependency advice, zero warnings/errors; unchanged package dependency lock and 201-symbol zero-drift runtime baseline.
+- Exact public pinned regeneration reproduced all 174 Common/Responses generated source, catalog and test files (Context 69, Events 35). Data workflow generation and 4 Python fixtures, media request generation and 6 Python fixtures, Common 463-field/320-literal source metadata audit and 125-record/14-union known-field generator pass.
+- 429/429 named REST methods (427 distinct routes plus two deprecated extras), 30/30 generated helpers (29 bindings), 1,216 unique direct declaration mappings and 36 exact alternate representations from all 1,252 pinned public indexed names, zero unreconciled. These are verified mapping and fixture counts, not complete Python/Pydantic coercion, reflection, async, context-manager, transport or live provider parity. Native Windows and audited production TLS/WSS remain unverified.
+
 ## [0.14.0] - 2026-12-24
 
 ### Added

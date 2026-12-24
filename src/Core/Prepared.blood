@@ -11,6 +11,8 @@ pub struct PreparedRequest<T> {
     pub timeout: Option<http.ClientTimeout> = .None
     pub maxResponseBytes: Option<u64> = .None
     pub omitDefaultHeaders: Vec<str> = []
+    /// Explicit opt-in omission for safe extension headers; separate from fixed default names.
+    pub omitCustomHeaders: Vec<str> = []
     pub omitDefaultQuery: Vec<str> = []
     pub replaceQueryRoots: Vec<str> = []
 }
@@ -25,6 +27,8 @@ pub struct RequestOptions {
     pub timeout: Option<http.ClientTimeout> = .None
     pub maxResponseBytes: Option<u64> = .None
     pub omitDefaultHeaders: Vec<str> = []
+    /// Explicit opt-in omission for safe extension headers; separate from fixed default names.
+    pub omitCustomHeaders: Vec<str> = []
     pub omitDefaultQuery: Vec<str> = []
 }
 
@@ -176,6 +180,19 @@ priv fn MergePreparedOmissions(base: Vec<str>, added: Vec<str>, header: bool) ->
     result
 }
 
+priv fn MergeCustomHeaderOmissions(base:Vec<str>,added:Vec<str>) -> Vec<str> fails {SdkError} {
+    let result:Vec<str>=[]
+    for names in [base.clone(),added.clone()] {
+        for name in names {
+            let normalized=std.text.ascii_lower_str(name)
+            if IsSafeHeaderOverrideName(normalized) || !IsCustomHeaderOverrideName(normalized) {fail .InvalidRequest}
+            let exists=for prior in result {if prior==normalized {break true}}else{false}
+            if !exists {result.push(normalized.clone())}
+        }
+    }
+    result
+}
+
 priv fn OmitPreparedDefaults(values: Vec<QueryParam>, names: Vec<str>, header: bool) -> Vec<QueryParam> {
     let out: Vec<QueryParam> = []
     for entry in values {
@@ -211,6 +228,7 @@ pub fn PreparedRequest.WithOptions<T>(op: PreparedRequest<T>, options: RequestOp
         timeout: if options.timeout is .Some(v) { .Some(v) } else { op.timeout },
         maxResponseBytes: if options.maxResponseBytes is .Some(v) { .Some(v) } else { op.maxResponseBytes },
         omitDefaultHeaders: MergePreparedOmissions(op.omitDefaultHeaders,options.omitDefaultHeaders,true)?,
+        omitCustomHeaders: MergeCustomHeaderOmissions(op.omitCustomHeaders,options.omitCustomHeaders)?,
         omitDefaultQuery: MergePreparedOmissions(op.omitDefaultQuery,options.omitDefaultQuery,false)?,
         replaceQueryRoots: op.replaceQueryRoots.clone(),
     }
@@ -218,10 +236,12 @@ pub fn PreparedRequest.WithOptions<T>(op: PreparedRequest<T>, options: RequestOp
 
 priv fn BuildPreparedRequest<T>(op: PreparedRequest<T>, config: SdkConfig) -> http.ClientRequest fails { SdkError } {
     let omittedHeaders = MergePreparedOmissions([],op.omitDefaultHeaders,true)?
+    let extensionOmissions=MergeCustomHeaderOmissions([],op.omitCustomHeaders)?
+    if !extensionOmissions.is_empty() && !config.allowCustomHeaders {fail .InvalidRequest}
     let omittedQuery = MergePreparedOmissions([],op.omitDefaultQuery,false)?
     for root in op.replaceQueryRoots { if root.is_empty() { fail .InvalidRequest }; let _ = EncodeQueryComponent(root)? }
     let effective = config.clone()
-    effective.defaultHeaders = OmitPreparedDefaults(config.defaultHeaders,omittedHeaders,true)
+    effective.defaultHeaders = OmitPreparedDefaults(OmitPreparedDefaults(config.defaultHeaders,omittedHeaders,true),extensionOmissions,true)
     effective.defaultQuery = OmitQueryRoots(OmitPreparedDefaults(config.defaultQuery,omittedQuery,false),op.replaceQueryRoots)
     let request = BuildHttpRequestWithHeaders(effective, op.method, op.path, op.query, op.body, op.contentType, op.headers)?
     if op.timeout is .Some(timeout) { request = request.with_timeout(timeout) }

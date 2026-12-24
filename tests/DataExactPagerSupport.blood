@@ -1,0 +1,93 @@
+namespace exactpaging
+
+priv fn PageConfig() -> openai.SdkConfig { openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"} }
+
+priv fn PageStub(path:str,cursor:str,first:str,second:str) -> http.ClientStubConfig {
+    let url="https://example.test$path"
+    http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get,.Url {url:url.clone()},200,first))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"$url?after=$cursor"},200,second))
+}
+
+priv fn BatchFixture(id:str) -> str {
+    let payload=r#"{"id":"REPLACE","completion_window":"24h","created_at":1,"endpoint":"/v1/responses","input_file_id":"f","object":"batch","status":"completed","future":{"flag":true}}"#
+    payload.replace("REPLACE",id)
+}
+
+priv fn TwoBatches(hasMore:bool) -> str {
+    let first=BatchFixture("a")
+    let second=BatchFixture("b")
+    let more=if hasMore { "true" } else { "false" }
+    "{\"data\":[$first,$second],\"has_more\":$more}"
+}
+
+test "ExactItemsKeepPerItemWireAndPartialFailuresWithoutPrefetch" {
+    let catalog=openai.LoadPinnedDataContracts()?
+    let pager=openai.PaginateExactBatches(openai.DataExactBatchListParams {})?
+    let items=pager.Items()
+    let hdr=http.ClientHeaders.new()
+    hdr.set("x-request-id","req-page1")?
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.ok(.Get,.Url {url:"https://example.test/v1/batches"},200,move hdr,std.bytes.of_str(TwoBatches(true))))
+        .with_route(http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/batches?after=b"},500,r#"{"error":{"code":"fixture"}}"#))
+    provide {http.Client.Stub(move stub)} {
+        let part=items.Take(PageConfig(),catalog,1)
+        assert part.items.len()==1 && !part.exhausted && part.error is .None
+        assert part.items[0].model.id=="a" && part.items[0].requestId==.Some("req-page1")
+        assert part.items[0].wire.Field("future")? is .Value(_)
+        assert http.ClientStubCtrl.request_count()==1
+        let next=items.Take(PageConfig(),catalog,2)
+        assert next.items.len()==1 && next.items[0].model.id=="b" && next.items[0].requestId==.Some("req-page1")
+        assert next.error is .Some(.Transport(.Status {..})) && !next.exhausted
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "CancellingExactItemsDoesNotDiscardAlreadyBufferedRecords" {
+    let catalog=openai.LoadPinnedDataContracts()?
+    let items=openai.PaginateExactBatches(openai.DataExactBatchListParams {})?.Items()
+    let stop=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,TwoBatches(false)))
+    provide {http.Client.Stub(move stub),std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let .Some(first)=items.Next(PageConfig(),catalog)? else {assert false;return}
+        assert first.model.id=="a"
+        stop.cancel()
+        let canceled=items.TakeCancellable(PageConfig(),catalog,2,stop.token())
+        assert canceled.cancelled && canceled.items.is_empty()
+        assert http.ClientStubCtrl.request_count()==1
+        let .Some(second)=items.Next(PageConfig(),catalog)? else {assert false;return}
+        assert second.model.id=="b" && second.wire.Field("future")? is .Value(_)
+        assert items.Next(PageConfig(),catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "RepeatedCursorFromInheritedDefaultIsSealedWithoutReissuingPage" {
+    let catalog=openai.LoadPinnedDataContracts()?
+    let config=openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1",defaultQuery:[openai.QueryParam {name:"after",value:"same"}]}
+    let pager=openai.PaginateExactBatches(openai.DataExactBatchListParams {})?
+    let batch=BatchFixture("same")
+    let page="{\"data\":[$batch],\"has_more\":true}"
+    let route=http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/batches?after=same"},200,page)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        let failure=try pager.NextPage(config,catalog)
+        assert failure is .Err(openai.DataWorkflowFailure.InvalidCursor)
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==1
+    }
+}
+
+test "ExactPageRawAndOptionalNullCursorAreAvailableWithoutFetchingAhead" {
+    let catalog=openai.LoadPinnedDataContracts()?
+    let pager=openai.PaginateExactBatches(openai.DataExactBatchListParams {})?
+    let page=r#"{"data":[],"has_more":null,"provider_cursor_info":{"hint":1}}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,page))
+    provide {http.Client.Stub(move stub)} {
+        let .Some(record)=pager.NextPage(PageConfig(),catalog)? else {assert false;return}
+        assert record.model.hasMore is .Null && record.model.data.is_empty()
+        assert record.wire.Field("provider_cursor_info")? is .Value(_)
+        assert pager.NextPage(PageConfig(),catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==1
+    }
+}

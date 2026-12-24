@@ -1,0 +1,402 @@
+namespace openai
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCallActionMove {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionMoveWireType
+    pub x: i64
+    pub y: i64
+    pub keys: Option<Vec<str>> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseComputerToolCallActionScreenshot {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionScreenshotWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCallActionScroll {
+    @std.Json(rename: "scroll_x")
+    pub scrollX: i64
+    @std.Json(rename: "scroll_y")
+    pub scrollY: i64
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionScrollWireType
+    pub x: i64
+    pub y: i64
+    pub keys: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCallActionType {
+    pub text: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionTypeWireType
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseComputerToolCallActionWait {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionWaitWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemComputerCallOutput {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: ResponseTypedBetaResponseComputerToolCallOutputScreenshot
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseComputerToolCallOutputItemWireType
+    pub id: Option<str> = .None
+    @std.Json(rename: "acknowledged_safety_checks")
+    pub acknowledgedSafetyChecks: Option<Vec<ResponseTypedBetaResponseInputItemComputerCallOutputAcknowledgedSafetyCheck>> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseFunctionWebSearch {
+    pub id: str
+    pub action: ResponseTypedResponseFunctionWebSearchAction
+    pub status: ResponseTypedBetaResponseFunctionWebSearchStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionWebSearchWireType
+    pub results: Option<Vec<ResponseTypedBetaResponseFunctionWebSearchResult>> = .None
+}
+
+pub enum ResponseTypedResponseFunctionWebSearchAction {
+    ActionSearch(ResponseTypedBetaResponseFunctionWebSearchActionSearch),
+    ActionOpenPage(ResponseTypedBetaResponseFunctionWebSearchActionOpenPage),
+    ActionFind(ResponseTypedBetaResponseFunctionWebSearchActionFindInPage),
+}
+
+impl std.Json for ResponseTypedResponseFunctionWebSearchAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ActionSearch(v) => v.to_json(mut out, mut at),
+            .ActionOpenPage(v) => v.to_json(mut out, mut at),
+            .ActionFind(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseFunctionWebSearchAction.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("search") { if (try std.json.decode<ResponseTypedBetaResponseFunctionWebSearchActionSearch>(raw)) is .Ok(value) { return .ActionSearch(move value) } }
+        if kind == .Some("open_page") { if (try std.json.decode<ResponseTypedBetaResponseFunctionWebSearchActionOpenPage>(raw)) is .Ok(value) { return .ActionOpenPage(move value) } }
+        if kind == .Some("find_in_page") { if (try std.json.decode<ResponseTypedBetaResponseFunctionWebSearchActionFindInPage>(raw)) is .Ok(value) { return .ActionFind(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseFunctionWebSearchAction", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseFunctionWebSearchAction", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseFunctionToolCall {
+    pub arguments: str
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub name: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionToolCallWireType
+    pub id: Option<str> = .None
+    pub async: Option<bool> = .None
+    pub caller: Option<ResponseTypedBetaResponseFunctionToolCallCaller> = .None
+    @std.Json(rename: "namespace")
+    pub namespaceValue: Option<str> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemFunctionCallOutput {
+    pub output: ResponseTypedResponseInputItemFunctionCallOutputOutput
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionToolCallOutputItemWireType
+    pub id: Option<str> = .None
+    @std.Json(rename: "call_id")
+    pub callId: Option<str> = .None
+    pub caller: Option<ResponseTypedBetaResponseInputItemFunctionCallOutputCaller> = .None
+    pub name: Option<str> = .None
+    @std.Json(rename: "namespace")
+    pub namespaceValue: Option<str> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+pub enum ResponseTypedResponseInputItemFunctionCallOutputOutput {
+    Str(str),
+    ResponseFunctionCallOutputItemList(ResponseTypedResponseFunctionCallOutputItemList),
+}
+
+impl std.Json for ResponseTypedResponseInputItemFunctionCallOutputOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionCallOutputItemList(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputItemFunctionCallOutputOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        if (try std.json.decode<ResponseTypedResponseFunctionCallOutputItemList>(raw)) is .Ok(value) { return .ResponseFunctionCallOutputItemList(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputItemFunctionCallOutputOutput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputItemFunctionCallOutputOutput", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemToolSearchCall {
+    pub arguments: std.json.Value
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseToolSearchCallWireType
+    pub id: Option<str> = .None
+    @std.Json(rename: "call_id")
+    pub callId: Option<str> = .None
+    pub execution: Option<ResponseTypedBetaToolSearchToolExecution> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseToolSearchOutputItemParam {
+    pub tools: Vec<ResponseTypedResponseToolSearchOutputItemParamTool>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseToolSearchOutputItemWireType
+    pub id: Option<str> = .None
+    @std.Json(rename: "call_id")
+    pub callId: Option<str> = .None
+    pub execution: Option<ResponseTypedBetaToolSearchToolExecution> = .None
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+}
+
+pub enum ResponseTypedResponseToolSearchOutputItemParamTool {
+    FunctionTool(ResponseTypedFunctionTool),
+    FileSearchTool(ResponseTypedFileSearchTool),
+    ComputerTool(ResponseTypedComputerTool),
+    ComputerUsePreviewTool(ResponseTypedComputerUsePreviewTool),
+    WebSearchTool(ResponseTypedWebSearchTool),
+    ToolMcp(ResponseTypedBetaResponseToolSearchOutputItemParamToolMcp),
+    ToolCodeInterpreter(ResponseTypedResponseToolSearchOutputItemParamToolCodeInterpreter),
+    ToolProgrammaticToolCalling(ResponseTypedBetaResponseToolSearchOutputItemParamToolProgrammaticToolCalling),
+    ToolImageGeneration(ResponseTypedBetaResponseToolSearchOutputItemParamToolImageGeneration),
+    ToolLocalShell(ResponseTypedBetaResponseToolSearchOutputItemParamToolLocalShell),
+    FunctionShellTool(ResponseTypedFunctionShellTool),
+    CustomTool(ResponseTypedCustomTool),
+    ToolSearchOutputNamespaceTool(ResponseTypedToolSearchOutputNamespaceTool),
+    ToolSearchTool(ResponseTypedToolSearchTool),
+    WebSearchPreviewTool(ResponseTypedWebSearchPreviewTool),
+    ApplyPatchTool(ResponseTypedApplyPatchTool),
+}
+
+impl std.Json for ResponseTypedResponseToolSearchOutputItemParamTool {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .FunctionTool(v) => v.to_json(mut out, mut at),
+            .FileSearchTool(v) => v.to_json(mut out, mut at),
+            .ComputerTool(v) => v.to_json(mut out, mut at),
+            .ComputerUsePreviewTool(v) => v.to_json(mut out, mut at),
+            .WebSearchTool(v) => v.to_json(mut out, mut at),
+            .ToolMcp(v) => v.to_json(mut out, mut at),
+            .ToolCodeInterpreter(v) => v.to_json(mut out, mut at),
+            .ToolProgrammaticToolCalling(v) => v.to_json(mut out, mut at),
+            .ToolImageGeneration(v) => v.to_json(mut out, mut at),
+            .ToolLocalShell(v) => v.to_json(mut out, mut at),
+            .FunctionShellTool(v) => v.to_json(mut out, mut at),
+            .CustomTool(v) => v.to_json(mut out, mut at),
+            .ToolSearchOutputNamespaceTool(v) => v.to_json(mut out, mut at),
+            .ToolSearchTool(v) => v.to_json(mut out, mut at),
+            .WebSearchPreviewTool(v) => v.to_json(mut out, mut at),
+            .ApplyPatchTool(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseToolSearchOutputItemParamTool.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("function") { if (try std.json.decode<ResponseTypedFunctionTool>(raw)) is .Ok(value) { return .FunctionTool(move value) } }
+        if kind == .Some("file_search") { if (try std.json.decode<ResponseTypedFileSearchTool>(raw)) is .Ok(value) { return .FileSearchTool(move value) } }
+        if kind == .Some("computer") { if (try std.json.decode<ResponseTypedComputerTool>(raw)) is .Ok(value) { return .ComputerTool(move value) } }
+        if kind == .Some("computer_use_preview") { if (try std.json.decode<ResponseTypedComputerUsePreviewTool>(raw)) is .Ok(value) { return .ComputerUsePreviewTool(move value) } }
+        if kind == .Some("web_search") || kind == .Some("web_search_2025_08_26") { if (try std.json.decode<ResponseTypedWebSearchTool>(raw)) is .Ok(value) { return .WebSearchTool(move value) } }
+        if kind == .Some("mcp") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolMcp>(raw)) is .Ok(value) { return .ToolMcp(move value) } }
+        if kind == .Some("code_interpreter") { if (try std.json.decode<ResponseTypedResponseToolSearchOutputItemParamToolCodeInterpreter>(raw)) is .Ok(value) { return .ToolCodeInterpreter(move value) } }
+        if kind == .Some("programmatic_tool_calling") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolProgrammaticToolCalling>(raw)) is .Ok(value) { return .ToolProgrammaticToolCalling(move value) } }
+        if kind == .Some("image_generation") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolImageGeneration>(raw)) is .Ok(value) { return .ToolImageGeneration(move value) } }
+        if kind == .Some("local_shell") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolLocalShell>(raw)) is .Ok(value) { return .ToolLocalShell(move value) } }
+        if kind == .Some("shell") { if (try std.json.decode<ResponseTypedFunctionShellTool>(raw)) is .Ok(value) { return .FunctionShellTool(move value) } }
+        if kind == .Some("custom") { if (try std.json.decode<ResponseTypedCustomTool>(raw)) is .Ok(value) { return .CustomTool(move value) } }
+        if kind == .Some("namespace") { if (try std.json.decode<ResponseTypedToolSearchOutputNamespaceTool>(raw)) is .Ok(value) { return .ToolSearchOutputNamespaceTool(move value) } }
+        if kind == .Some("tool_search") { if (try std.json.decode<ResponseTypedToolSearchTool>(raw)) is .Ok(value) { return .ToolSearchTool(move value) } }
+        if kind == .Some("web_search_preview") || kind == .Some("web_search_preview_2025_03_11") { if (try std.json.decode<ResponseTypedWebSearchPreviewTool>(raw)) is .Ok(value) { return .WebSearchPreviewTool(move value) } }
+        if kind == .Some("apply_patch") { if (try std.json.decode<ResponseTypedApplyPatchTool>(raw)) is .Ok(value) { return .ApplyPatchTool(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseToolSearchOutputItemParamTool", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseToolSearchOutputItemParamTool", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedFunctionTool {
+    pub name: str
+    pub parameters: Option<Map<str, std.json.Value>> = .None
+    pub strict: Option<bool> = .None
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaFunctionToolReferenceWireType
+    @std.Json(rename: "allowed_callers")
+    pub allowedCallers: Option<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>> = .None
+    pub async: Option<bool> = .None
+    @std.Json(rename: "defer_loading")
+    pub deferLoading: Option<bool> = .None
+    pub description: Option<str> = .None
+    @std.Json(rename: "output_schema")
+    pub outputSchema: Option<Map<str, std.json.Value>> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedFileSearchTool {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaFileSearchToolWireType
+    @std.Json(rename: "vector_store_ids")
+    pub vectorStoreIds: Vec<str>
+    pub filters: Option<ResponseTypedFileSearchToolFilters> = .None
+    @std.Json(rename: "max_num_results")
+    pub maxNumResults: Option<i64> = .None
+    @std.Json(rename: "ranking_options")
+    pub rankingOptions: Option<ResponseTypedFileSearchToolRankingOptions> = .None
+}
+
+pub enum ResponseTypedFileSearchToolFilters {
+    ComparisonFilter(ResponseTypedComparisonFilter),
+    CompoundFilter(ResponseTypedCompoundFilter),
+    Null,
+}
+
+impl std.Json for ResponseTypedFileSearchToolFilters {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ComparisonFilter(v) => v.to_json(mut out, mut at),
+            .CompoundFilter(v) => v.to_json(mut out, mut at),
+            .Null => std.json.Value.Null.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedFileSearchToolFilters.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedFileSearchToolFilters> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("eq") || kind == .Some("ne") || kind == .Some("gt") || kind == .Some("gte") || kind == .Some("lt") || kind == .Some("lte") || kind == .Some("in") || kind == .Some("nin") { if (try std.json.decode<ResponseTypedComparisonFilter>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["key","type","value"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ComparisonFilter(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("and") || kind == .Some("or") { if (try std.json.decode<ResponseTypedCompoundFilter>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["filters","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.CompoundFilter(move value)); bestScore = score; bestExact = exact } } }
+        if raw == "null" { return .Null }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedFileSearchToolFilters", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedFileSearchToolFilters", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedComparisonFilter {
+    pub key: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaFileSearchToolFiltersComparisonFilterWireType
+    pub value: ResponseTypedComparisonFilterValue
+}
+
+pub enum ResponseTypedComparisonFilterValue {
+    StrictStr(str),
+    StrictInt(i64),
+    StrictFloat(f64),
+    StrictBool(bool),
+    List(Vec<ResponseTypedComparisonFilterValueList5Item>),
+}
+
+impl std.Json for ResponseTypedComparisonFilterValue {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .StrictStr(v) => v.to_json(mut out, mut at),
+            .StrictInt(v) => v.to_json(mut out, mut at),
+            .StrictFloat(v) => v.to_json(mut out, mut at),
+            .StrictBool(v) => v.to_json(mut out, mut at),
+            .List(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedComparisonFilterValue.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .StrictStr(move value) }
+        if (try std.json.decode<i64>(raw)) is .Ok(value) { return .StrictInt(move value) }
+        if (try std.json.decode<f64>(raw)) is .Ok(value) { return .StrictFloat(move value) }
+        if (try std.json.decode<bool>(raw)) is .Ok(value) { return .StrictBool(move value) }
+        if (try std.json.decode<Vec<ResponseTypedComparisonFilterValueList5Item>>(raw)) is .Ok(value) { return .List(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedComparisonFilterValue", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedComparisonFilterValue", found: .Missing } }
+}
+
+pub enum ResponseTypedComparisonFilterValueList5Item {
+    StrictStr(str),
+    StrictInt(i64),
+    StrictFloat(f64),
+}
+
+impl std.Json for ResponseTypedComparisonFilterValueList5Item {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .StrictStr(v) => v.to_json(mut out, mut at),
+            .StrictInt(v) => v.to_json(mut out, mut at),
+            .StrictFloat(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedComparisonFilterValueList5Item.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .StrictStr(move value) }
+        if (try std.json.decode<i64>(raw)) is .Ok(value) { return .StrictInt(move value) }
+        if (try std.json.decode<f64>(raw)) is .Ok(value) { return .StrictFloat(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedComparisonFilterValueList5Item", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedComparisonFilterValueList5Item", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedCompoundFilter {
+    pub filters: Vec<ResponseTypedCompoundFilterFilter>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaFileSearchToolFiltersCompoundFilterWireType
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ResponseTypedCompoundFilterFilter {
+    pub value: std.json.Value
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedFileSearchToolRankingOptions {
+    @std.Json(rename: "hybrid_search")
+    pub hybridSearch: Option<ResponseTypedFileSearchToolRankingOptionsHybridSearch> = .None
+    pub ranker: Option<ResponseTypedBetaFileSearchToolRankingOptionsRanker> = .None
+    @std.Json(rename: "score_threshold")
+    pub scoreThreshold: Option<f64> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedFileSearchToolRankingOptionsHybridSearch {
+    @std.Json(rename: "embedding_weight")
+    pub embeddingWeight: f64
+    @std.Json(rename: "text_weight")
+    pub textWeight: f64
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedComputerTool {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerToolWireType
+}

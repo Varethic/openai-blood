@@ -1,0 +1,20 @@
+namespace openai
+
+// Opt-in typed projection of an already source-validated raw field. This leaves
+// generated record ABI intact while preserving exact null versus missing.
+pub enum AdvancedTypedPresence<T> {
+    Missing,
+    Null,
+    Present { value: T },
+}
+pub fn CheckedAdvancedWire.Read<T:std.Json>(checked: CheckedAdvancedWire,path: Vec<AdvancedWirePathPart>)
+    -> AdvancedTypedPresence<T> fails { AdvancedWireError } {
+    match checked.Presence(path) {
+        .Missing => .Missing,
+        .Null => .Null,
+        .Present {value} => {
+            let decoded=std.json.decode<T>(value.encode()) ?? fail AdvancedWireError.ProjectionFailed
+            .Present {value:move decoded}
+        },
+    }
+}

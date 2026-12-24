@@ -1,0 +1,233 @@
+namespace openai
+
+priv struct AdapterFixtureState {
+    pub generation: u32 = 0
+    pub active: bool = false
+    pub opens: u64 = 0
+    pub closes: u64 = 0
+    pub aborts: u64 = 0
+    pub failures: Vec<SocketAdapterError> = []
+    pub failAt: u64 = 0
+    pub messages: Vec<SocketRead> = []
+    pub recvAt: u64 = 0
+    pub writes: Vec<http.WsMessage> = []
+    pub dispositions: Vec<SocketWriteDisposition> = []
+    pub dispositionAt: u64 = 0
+    pub urls: Vec<str> = []
+    pub headers: Vec<(str,str)> = []
+}
+priv shareable service SocketAdapterFixtureCtrl {
+    fn OpenCount() -> u64
+    fn CloseCount() -> u64
+    fn AbortCount() -> u64
+    fn Active() -> bool
+    fn Urls() -> Vec<str>
+    fn Headers() -> Vec<(str,str)>
+    fn Writes() -> Vec<http.WsMessage>
+}
+priv fn AdapterStore(move initial:AdapterFixtureState) -> std.sync.Shared<std.sync.Mutex<AdapterFixtureState>> {
+    std.sync.Shared.new_mutex<AdapterFixtureState>(move initial)
+}
+priv layer SocketAdapterFixture(move initial: AdapterFixtureState): TrustedSocketTransport, SocketAdapterFixtureCtrl {
+    let cap:SocketAdapterMint = SocketAdapterMint.New()
+    let state:std.sync.Shared<std.sync.Mutex<AdapterFixtureState>> = AdapterStore(move initial)
+    fn Open(plan: SocketAdapterUpgrade,options: SocketAdapterOptions) -> SocketAdapterHandle fails { SocketAdapterError } {
+        assert options.connectTimeoutMs>0
+        let generation = std.sync.Shared.with_mutex<AdapterFixtureState,Result<u32,SocketAdapterError>>(state,|mut fixture: AdapterFixtureState| {
+            fixture.opens+=1
+            fixture.urls.push(plan.Url())
+            fixture.headers=plan.Headers()
+            if fixture.failAt<fixture.failures.len() {
+                let error=fixture.failures[fixture.failAt]
+                fixture.failAt+=1
+                return .Err(error)
+            }
+            if fixture.active { return .Err(SocketAdapterError.InvalidHandle) }
+            fixture.generation+=1
+            fixture.active=true
+            .Ok(fixture.generation)
+        })?
+        SocketAdapterHandle.Mint(cap,0,generation)
+    }
+    fn Send(mut handle: SocketAdapterHandle,frame: http.WsMessage,deadline:u64) -> SocketWriteDisposition fails { SocketAdapterError } {
+        let (slot,gen) = SocketAdapterHandle.Parts(cap,handle) ?? fail SocketAdapterError.InvalidHandle
+        assert deadline>0
+        std.sync.Shared.with_mutex<AdapterFixtureState,Result<SocketWriteDisposition,SocketAdapterError>>(state,|mut fixture: AdapterFixtureState| {
+            if slot!=0 || !fixture.active || fixture.generation!=gen { return .Err(SocketAdapterError.InvalidHandle) }
+            let disposition = if fixture.dispositionAt<fixture.dispositions.len() {
+                let value=fixture.dispositions[fixture.dispositionAt]; fixture.dispositionAt+=1; value
+            } else { SocketWriteDisposition.Written }
+            if disposition!=.NotSent { fixture.writes.push(frame.clone()) }
+            .Ok(disposition)
+        })?
+    }
+    fn Receive(mut handle: SocketAdapterHandle,deadline:u64) -> SocketRead fails { SocketAdapterError } {
+        let (slot,gen) = SocketAdapterHandle.Parts(cap,handle) ?? fail SocketAdapterError.InvalidHandle
+        assert deadline>0
+        std.sync.Shared.with_mutex<AdapterFixtureState,Result<SocketRead,SocketAdapterError>>(state,|mut fixture: AdapterFixtureState| {
+            if slot!=0 || !fixture.active || fixture.generation!=gen { return .Err(SocketAdapterError.InvalidHandle) }
+            if fixture.recvAt>=fixture.messages.len() { return .Ok(SocketRead.EndOfStream) }
+            let next=fixture.messages[fixture.recvAt].clone()
+            fixture.recvAt+=1
+            .Ok(move next)
+        })?
+    }
+    fn Close(move handle: SocketAdapterHandle,code:u16,reason:str,timeoutMs:u64) fails { SocketAdapterError } {
+        let (slot,gen) = SocketAdapterHandle.Unpack(cap,move handle) ?? fail SocketAdapterError.InvalidHandle
+        assert code>=1000 && reason.len()<=123 && timeoutMs<=60000
+        std.sync.Shared.with_mutex<AdapterFixtureState,Result<(),SocketAdapterError>>(state,|mut fixture: AdapterFixtureState| {
+            if slot!=0 || !fixture.active || fixture.generation!=gen { return .Err(SocketAdapterError.InvalidHandle) }
+            fixture.active=false;fixture.closes+=1
+            .Ok(())
+        })?
+    }
+    fn Abort(move handle: SocketAdapterHandle) {
+        if SocketAdapterHandle.Unpack(cap,move handle) is .Some((slot,gen)) {
+            std.sync.Shared.with_mutex<AdapterFixtureState,()>(state,|mut fixture: AdapterFixtureState| {
+                if slot==0 && fixture.active && fixture.generation==gen { fixture.active=false;fixture.aborts+=1 }
+            })
+        }
+    }
+    fn OpenCount() -> u64 { std.sync.Shared.with_mutex<AdapterFixtureState,u64>(state,|f| f.opens) }
+    fn CloseCount() -> u64 { std.sync.Shared.with_mutex<AdapterFixtureState,u64>(state,|f| f.closes) }
+    fn AbortCount() -> u64 { std.sync.Shared.with_mutex<AdapterFixtureState,u64>(state,|f| f.aborts) }
+    fn Active() -> bool { std.sync.Shared.with_mutex<AdapterFixtureState,bool>(state,|f| f.active) }
+    fn Urls() -> Vec<str> { std.sync.Shared.with_mutex<AdapterFixtureState,Vec<str>>(state,|f| f.urls.clone()) }
+    fn Headers() -> Vec<(str,str)> { std.sync.Shared.with_mutex<AdapterFixtureState,Vec<(str,str)>>(state,|f| f.headers.clone()) }
+    fn Writes() -> Vec<http.WsMessage> { std.sync.Shared.with_mutex<AdapterFixtureState,Vec<http.WsMessage>>(state,|f| f.writes.clone()) }
+}
+priv fn AdapterConfig() -> SdkConfig { SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"} }
+
+test "Trusted socket adapter invokes authenticated upgrade and exchanges raw and typed JSON without native TLS" {
+    let frames: Vec<SocketRead> = [
+        .Message {data:.Text(r#"{"type":"future.event","extra":42}"#)},
+        .Message {data:.Binary(std.bytes.of_str(r#"{"type":"response.done"}"#))},
+        .Closed {code:1012,reason:"restart"},
+    ]
+    provide { SocketAdapterFixture(AdapterFixtureState {messages:frames.clone()}) } {
+        {
+            let conn = ConnectAdaptedSocket(AdapterConfig(),.BetaRealtime,[QueryParam {name:"model",value:"fixture model"}])?
+            defer conn.Close() ?? ()
+            assert SocketAdapterFixtureCtrl.Urls().len()==1 && SocketAdapterFixtureCtrl.Urls()[0]=="wss://example.test/v1/realtime?model=fixture%20model"
+            let headers=SocketAdapterFixtureCtrl.Headers()
+            assert headers.contains(("Authorization","Bearer fixture")) && headers.contains(("OpenAI-Beta","realtime=v1"))
+            let event = std.json.Value.parse(r#"{"type":"session.update","session":{"x":1}}"#)?
+            assert conn.SendEvent(event,100000)? == .Written
+            assert conn.ReceiveEvent(100000)? is .Event {data} && data.get("extra")? == std.json.Value.parse("42")?
+            assert conn.ReceiveEvent(100000)? is .Event {data} && data.get("type")? is .Str {value:"response.done"}
+            assert conn.ReceiveEvent(100000)? is .Closed {code:1012,reason:"restart"}
+            assert conn.State()==.Closed && conn.ReceiveRaw(100000)? is .EndOfStream
+        }
+        assert SocketAdapterFixtureCtrl.Writes().len()==1 && SocketAdapterFixtureCtrl.CloseCount()==1 && !SocketAdapterFixtureCtrl.Active()
+    }
+}
+test "Trusted socket adapter rejects insecure or conflicting upgrades before provider dispatch" {
+    provide { SocketAdapterFixture(AdapterFixtureState {}) } {
+        for url in ["ws://example.test/v1/realtime","wss://localhost/v1/realtime","wss://localhost./v1/realtime","wss://[::1]/v1/realtime","wss://2130706433/v1/realtime","wss://127.0.0.1/v1/realtime","wss://x:y@example.test/v1/realtime","wss://example.test/v1/realtime#frag"] {
+            assert try { let _ = BuildSocketAdapterUpgrade(url,[("Authorization","Bearer fixture")])?;false }
+                   catch { SocketAdapterError.InvalidUpgrade => true,other => fail other }
+        }
+        assert try { let _ = BuildSocketAdapterUpgrade("wss://example.test/ws",[("Authorization","Bearer fixture"),("api-key","fixture")])?;false }
+               catch { SocketAdapterError.InvalidUpgrade => true,other => fail other }
+        assert try { let _ = BuildSocketAdapterUpgrade("wss://example.test/ws",[("api-key","fixture"),("Host","other.test")])?;false }
+               catch { SocketAdapterError.InvalidUpgrade => true,other => fail other }
+        let plan = BuildSocketAdapterUpgrade("wss://example.test/ws",[("api-key","fixture")])?
+        assert try {
+            let conn=OpenSocketAdapterUpgrade(plan,SocketAdapterOptions {maxSendBytes:0})?
+            conn.Abort()
+            false
+        } catch { SocketAdapterError.InvalidOptions => true,other => fail other }
+        assert SocketAdapterFixtureCtrl.OpenCount()==0
+        {
+            let conn=OpenSocketAdapterUpgrade(plan)?
+            defer conn.Close() ?? ()
+            assert SocketAdapterFixtureCtrl.Headers().contains(("api-key","fixture"))
+        }
+        assert SocketAdapterFixtureCtrl.OpenCount()==1
+    }
+}
+test "Trusted socket adapter queue retains not-sent frames and removes indeterminate writes for reconciliation" {
+    provide { SocketAdapterFixture(AdapterFixtureState {messages:[.EndOfStream],dispositions:[.NotSent,.Written,.Indeterminate]}) } {
+        {
+            let conn=ConnectAdaptedSocket(AdapterConfig(),.Realtime,[])?
+            defer conn.Abort()
+            let queue=SocketSendQueue.New(100,5)?
+            queue.Enqueue(.Text("one"), |_| true)?
+            queue.Enqueue(.Binary([2u8]), |_| true)?
+            queue.Enqueue(.Text("three"), |_| true)?
+            assert try { let _=queue.FlushAdapted(mut conn,100000)?;false }
+                   catch { SocketQueueError.NotSent => true,other => fail other }
+            assert queue.Count()==3
+            assert try { let _=queue.FlushAdapted(mut conn,100000)?;false }
+                   catch { SocketQueueError.Indeterminate {frame} => frame==http.WsMessage.Binary([2u8]),other => fail other }
+            assert queue.Count()==1 && conn.State()==.Failed && queue.Drain()[0]==http.WsMessage.Text("three")
+        }
+        assert SocketAdapterFixtureCtrl.AbortCount()==1 && !SocketAdapterFixtureCtrl.Active()
+    }
+}
+test "Trusted socket adapter bounds frames and rejects unsafe close while consuming the handle" {
+    provide { SocketAdapterFixture(AdapterFixtureState {messages:[.Message {data:.Text("too large")}]}) } {
+        {
+            let conn=ConnectAdaptedSocket(AdapterConfig(),.Live,[],[],SocketAdapterOptions {maxSendBytes:4,maxReceiveBytes:4})?
+            defer conn.Abort()
+            assert try { let _=conn.SendRaw(.Text("oversized"),100)?;false }
+                   catch { SocketAdapterError.LimitExceeded => true,other => fail other }
+            assert SocketAdapterFixtureCtrl.Writes().len()==0
+            assert try { let _=conn.ReceiveRaw(100)?;false }
+                   catch { SocketAdapterError.LimitExceeded => true,other => fail other }
+            assert conn.State()==.Failed
+        }
+        assert SocketAdapterFixtureCtrl.AbortCount()==1
+        let conn=ConnectAdaptedSocket(AdapterConfig(),.Realtime,[])?
+        assert try { conn.Close(1006)?;false } catch { SocketAdapterError.InvalidFrame => true,other => fail other }
+        assert SocketAdapterFixtureCtrl.AbortCount()==2 && !SocketAdapterFixtureCtrl.Active()
+    }
+}
+test "Trusted socket adapter reconnect retries only recoverable transport errors with explicit query replacement" {
+    provide { SocketAdapterFixture(AdapterFixtureState {failures:[.Transport,.Timeout]}),std.sim.SimTapeStore,std.sim.SimClockStore,std.sim.SimClock,std.sim.SimRandom } {
+        let policy=SocketReconnectOptions {maxAttempts:3,initialDelayMs:0,maxDelayMs:0}
+        assert try {
+            let conn=ReconnectAdaptedSocket(AdapterConfig(),.Realtime,1000,[],[],policy,SocketAdapterOptions {},|_| .Continue)?
+            conn.Abort();false
+        } catch { AdaptedReconnectError.NotRecoverable {code:1000} => true,other => fail other }
+        assert SocketAdapterFixtureCtrl.OpenCount()==0
+        {
+            let conn=ReconnectAdaptedSocket(AdapterConfig(),.Responses,1012,[],[],policy,SocketAdapterOptions {},|event|
+                if event.attempt==2 { .Replace {query:.Some([QueryParam {name:"model",value:"replacement"}]),headers:.None} } else { .Continue })?
+            defer conn.Abort()
+            let urls=SocketAdapterFixtureCtrl.Urls()
+            assert urls.len()==3 && urls[0]=="wss://example.test/v1/responses"
+            assert urls[1]==urls[2] && urls[1].ends_with("?model=replacement")
+            assert SocketAdapterFixtureCtrl.Writes().is_empty()
+        }
+        assert SocketAdapterFixtureCtrl.AbortCount()==1 && !SocketAdapterFixtureCtrl.Active()
+    }
+    provide { SocketAdapterFixture(AdapterFixtureState {failures:[.TlsVerification]}),std.sim.SimTapeStore,std.sim.SimClockStore,std.sim.SimClock,std.sim.SimRandom } {
+        assert try {
+            let conn=ReconnectAdaptedSocket(AdapterConfig(),.Realtime,1012,[],[],SocketReconnectOptions {maxAttempts:3,initialDelayMs:0,maxDelayMs:0},SocketAdapterOptions {},|_| .Continue)?
+            conn.Abort();false
+        } catch { AdaptedReconnectError.VerificationFailed => true,other => fail other }
+        assert SocketAdapterFixtureCtrl.OpenCount()==1
+    }
+}
+test "Trusted socket adapter marks duplicate-key and malformed received JSON frames failed" {
+    for frame in [http.WsMessage.Text(r#"{"type":"one","type":"two"}"#),http.WsMessage.Binary([255u8])] {
+        provide { SocketAdapterFixture(AdapterFixtureState {messages:[.Message {data:frame.clone()}]}) } {
+            {
+                let conn=ConnectAdaptedSocket(AdapterConfig(),.Realtime,[])?
+                defer conn.Abort()
+                assert try { let _=conn.ReceiveEvent(100)?;false } catch { SocketAdapterError.InvalidFrame => true,other => fail other }
+                assert conn.State()==.Failed && conn.ReceiveRaw(100)? is .EndOfStream
+            }
+            assert SocketAdapterFixtureCtrl.AbortCount()==1
+        }
+    }
+}
+test "Trusted adapter handle issuer and generation prevent reusing a foreign or consumed provider token" {
+    let first=SocketAdapterMint.New()
+    let second=SocketAdapterMint.New()
+    let token=SocketAdapterHandle.Mint(first,9,23)
+    assert SocketAdapterHandle.Parts(second,token) is .None
+    assert SocketAdapterHandle.Parts(first,token) == .Some((9u32,23u32))
+    assert SocketAdapterHandle.Unpack(first,move token) == .Some((9u32,23u32))
+}

@@ -1,0 +1,177 @@
+namespace exactpaging
+
+test "ExactPaginationBatches" {
+    let pager = openai.PaginateExactBatches(std.json.decode<openai.DataExactBatchListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/batches","first",r#"{"data":[{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"first","input_file_id":"fixture","object":"batch","status":"validating"}],"has_more":true}"#,r#"{"data":[{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"second","input_file_id":"fixture","object":"batch","status":"validating"}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationFineTuningJobs" {
+    let pager = openai.PaginateExactFineTuningJobs(std.json.decode<openai.DataExactJobListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/fine_tuning/jobs","first",r#"{"data":[{"created_at":1,"hyperparameters":{},"id":"first","model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}],"has_more":true}"#,r#"{"data":[{"created_at":1,"hyperparameters":{},"id":"second","model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"validating_files","training_file":"fixture"}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationFineTuningJobEvents" {
+    let pager = openai.PaginateExactFineTuningJobEvents("fixture-id", std.json.decode<openai.DataExactBatchListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/fine_tuning/jobs/fixture-id/events","first",r#"{"data":[{"created_at":1,"id":"first","level":"info","message":"fixture","object":"fine_tuning.job.event"}],"has_more":true}"#,r#"{"data":[{"created_at":1,"id":"second","level":"info","message":"fixture","object":"fine_tuning.job.event"}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationFineTuningJobCheckpoints" {
+    let pager = openai.PaginateExactFineTuningJobCheckpoints("fixture-id", std.json.decode<openai.DataExactBatchListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/fine_tuning/jobs/fixture-id/checkpoints","first",r#"{"data":[{"created_at":1,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","id":"first","metrics":{},"object":"fine_tuning.job.checkpoint","step_number":1}],"has_more":true}"#,r#"{"data":[{"created_at":1,"fine_tuned_model_checkpoint":"fixture","fine_tuning_job_id":"fixture","id":"second","metrics":{},"object":"fine_tuning.job.checkpoint","step_number":1}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationCheckpointPermissions" {
+    let pager = openai.PaginateExactCheckpointPermissions("fixture-id", std.json.decode<openai.DataExactPermissionListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/fine_tuning/checkpoints/fixture-id/permissions","server-cursor",r#"{"data":[{"created_at":1,"id":"first","object":"checkpoint.permission","project_id":"fixture"}],"has_more":true,"last_id":"server-cursor"}"#,r#"{"data":[{"created_at":1,"id":"second","object":"checkpoint.permission","project_id":"fixture"}],"has_more":false,"last_id":"second-cursor"}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationEvals" {
+    let pager = openai.PaginateExactEvals(std.json.decode<openai.DataExactEvalListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/evals","first",r#"{"data":[{"created_at":1,"data_source_config":{"schema":{"fixture-key":{}},"type":"custom"},"id":"first","name":"fixture","object":"eval","testing_criteria":[{"input":[{"content":"fixture","role":"user"}],"labels":["fixture"],"model":"fixture","name":"fixture","passing_labels":["fixture"],"type":"label_model"}]}],"has_more":true}"#,r#"{"data":[{"created_at":1,"data_source_config":{"schema":{"fixture-key":{}},"type":"custom"},"id":"second","name":"fixture","object":"eval","testing_criteria":[{"input":[{"content":"fixture","role":"user"}],"labels":["fixture"],"model":"fixture","name":"fixture","passing_labels":["fixture"],"type":"label_model"}]}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationEvalRuns" {
+    let pager = openai.PaginateExactEvalRuns("fixture-id", std.json.decode<openai.DataExactRunListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/evals/fixture-id/runs","first",r#"{"data":[{"created_at":1,"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","id":"first","model":"fixture","name":"fixture","object":"eval.run","per_model_usage":[{"cached_tokens":1,"completion_tokens":1,"invocation_count":1,"model_name":"fixture","prompt_tokens":1,"total_tokens":1}],"per_testing_criteria_results":[{"failed":1,"passed":1,"testing_criteria":"fixture"}],"report_url":"fixture","result_counts":{"errored":1,"failed":1,"passed":1,"total":1},"status":"fixture"}],"has_more":true}"#,r#"{"data":[{"created_at":1,"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","id":"second","model":"fixture","name":"fixture","object":"eval.run","per_model_usage":[{"cached_tokens":1,"completion_tokens":1,"invocation_count":1,"model_name":"fixture","prompt_tokens":1,"total_tokens":1}],"per_testing_criteria_results":[{"failed":1,"passed":1,"testing_criteria":"fixture"}],"report_url":"fixture","result_counts":{"errored":1,"failed":1,"passed":1,"total":1},"status":"fixture"}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationEvalOutputItems" {
+    let pager = openai.PaginateExactEvalOutputItems("fixture-id", std.json.decode<openai.DataExactOutputItemListParams>(r#"{"eval_id":"fixture-id"}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/evals/fixture-id/runs/fixture-id/output_items","first",r#"{"data":[{"created_at":1,"datasource_item":{"fixture-key":{}},"datasource_item_id":1,"eval_id":"fixture","id":"first","object":"eval.run.output_item","results":[{"name":"fixture","passed":true,"score":0.5}],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[{"content":"fixture","role":"fixture"}],"max_completion_tokens":1,"model":"fixture","output":[{}],"seed":1,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":1,"completion_tokens":1,"prompt_tokens":1,"total_tokens":1}},"status":"fixture"}],"has_more":true}"#,r#"{"data":[{"created_at":1,"datasource_item":{"fixture-key":{}},"datasource_item_id":1,"eval_id":"fixture","id":"second","object":"eval.run.output_item","results":[{"name":"fixture","passed":true,"score":0.5}],"run_id":"fixture","sample":{"error":{"code":"fixture","message":"fixture"},"finish_reason":"fixture","input":[{"content":"fixture","role":"fixture"}],"max_completion_tokens":1,"model":"fixture","output":[{}],"seed":1,"temperature":0.5,"top_p":0.5,"usage":{"cached_tokens":1,"completion_tokens":1,"prompt_tokens":1,"total_tokens":1}},"status":"fixture"}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationVectorStores" {
+    let pager = openai.PaginateExactVectorStores(std.json.decode<openai.DataExactVectorStoreListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/vector_stores","first",r#"{"data":[{"created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"id":"first","name":"fixture","object":"vector_store","status":"expired","usage_bytes":1}],"has_more":true}"#,r#"{"data":[{"created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"id":"second","name":"fixture","object":"vector_store","status":"expired","usage_bytes":1}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationVectorStoreFiles" {
+    let pager = openai.PaginateExactVectorStoreFiles("fixture-id", std.json.decode<openai.DataExactFileListParams>(r#"{}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/vector_stores/fixture-id/files","first",r#"{"data":[{"created_at":1,"id":"first","object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}],"has_more":true}"#,r#"{"data":[{"created_at":1,"id":"second","object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPaginationVectorStoreFileBatchFiles" {
+    let pager = openai.PaginateExactVectorStoreFileBatchFiles("fixture-id", std.json.decode<openai.DataExactFileBatchListFilesParams>(r#"{"vector_store_id":"fixture-id"}"#)?)?
+    let config = PageConfig()
+    let catalog = openai.LoadPinnedDataContracts()?
+    let stub = PageStub("/v1/vector_stores/fixture-id/file_batches/fixture-id/files","first",r#"{"data":[{"created_at":1,"id":"first","object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}],"has_more":true}"#,r#"{"data":[{"created_at":1,"id":"second","object":"vector_store.file","status":"in_progress","usage_bytes":1,"vector_store_id":"fixture"}],"has_more":false}"#)
+    provide {http.Client.Stub(move stub)} {
+        assert http.ClientStubCtrl.request_count()==0
+        let .Some(first)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert first.model.data.len()==1 && first.model.data[0].id=="first"
+        let .Some(second)=pager.NextPage(config,catalog)? else { assert false; return }
+        assert second.model.data.len()==1 && second.model.data[0].id=="second"
+        assert pager.NextPage(config,catalog)? is .None
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

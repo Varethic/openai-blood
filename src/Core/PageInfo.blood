@@ -1,0 +1,120 @@
+namespace openai
+
+/// A continuation specifies query overrides, a protected absolute next URL, or an object body merge.
+pub enum SdkPageInfo {
+    Params {values:Vec<QueryParam>},
+    Url {value:str},
+    JsonBody {values:Map<str,std.json.Value>},
+}
+
+@derive(std.Eq,Copy)
+pub enum SdkPageProtocol { Unpaged, Cursor, ConversationCursor, NextCursor, Token, NextUrl }
+
+priv fn PageQueryComponent(raw:str) -> str fails {SdkError} {
+    let out=std.bytes.Bytes.new()
+    let offset:u64=0
+    while offset<raw.len() {
+        let b=raw.byte(offset)
+        offset+=1
+        if b==37 {
+            if offset+1>=raw.len(){fail .InvalidRequest}
+            b=HexValue(raw.byte(offset))?*16+HexValue(raw.byte(offset+1))?
+            offset+=2
+        } else if b==43 {b=32}
+        if b<32 || b==127 {fail .InvalidRequest}
+        out.push_byte(b)
+    }
+    try {out.to_str()?} catch {_=>fail SdkError.InvalidRequest}
+}
+
+priv fn PageQueryFromTarget(target:str) -> Vec<QueryParam> fails {SdkError} {
+    let out:Vec<QueryParam>=[]
+    if target.is_empty(){return out}
+    if target.len()>1_048_576{fail .InvalidRequest}
+    for pair in target.split("&") {
+        if pair.is_empty(){continue}
+        if out.len()>=4096{fail .InvalidRequest}
+        let at: Option<u64> = try pair.find("=")
+        let name=if at is .Some(n){PageQueryComponent(pair[..n])?}else{PageQueryComponent(pair)?}
+        let value=if at is .Some(n){PageQueryComponent(pair[n+1..pair.len()])?}else{""}
+        if name.is_empty() || name.len()>4096 || value.len()>32768{fail .InvalidRequest}
+        out.push(QueryParam {name:move name,value:move value})
+    }
+    out
+}
+
+/// Validate the base and extract a normalized path prefix, not an authentication secret.
+priv fn PageBasePrefix(config:SdkConfig) -> str fails {SdkError} {
+    let _=BuildUrl(config,"/models",[])?
+    let parsed=try {http.parse_url(config.baseUrl)?} catch {_=>fail SdkError.InvalidConfig}
+    let prefix=parsed.target.clone()
+    try {ValidateRelativePath(prefix)?} catch {_=>fail SdkError.InvalidConfig}
+    if prefix.ends_with("/"){return prefix[..prefix.len()-1].clone()}
+    prefix
+}
+
+priv fn ProtectedContinuationUrl(config:SdkConfig,url:str) -> (str,Vec<QueryParam>) fails {SdkError} {
+    if !url.starts_with("https://") || url.contains("#") || url.contains("\\") || url.len()>1_052_672 {fail .InvalidRequest}
+    let parsed=try {http.parse_url(url)?} catch {_=>fail SdkError.InvalidRequest}
+    if !SameSdkOrigin(config.baseUrl,url)? {fail .InvalidRequest}
+    let target=parsed.target.clone()
+    let queryAt: Option<u64> = try target.find("?")
+    let path=if queryAt is .Some(at){target[..at].clone()}else{target.clone()}
+    let prefix=PageBasePrefix(config)?
+    if !path.starts_with("$prefix/"){fail .InvalidRequest}
+    let relative=path[prefix.len()..path.len()].clone()
+    ValidateRelativePath(relative)?
+    let query=if queryAt is .Some(at){PageQueryFromTarget(target[at+1..target.len()])?}else{[]}
+    (relative,move query)
+}
+
+pub fn PreparedRequest.WithPageInfo<T>(op:PreparedRequest<T>,config:SdkConfig,info:SdkPageInfo) -> PreparedRequest<T> fails {SdkError} {
+    match info {
+        .Params {values}=>op.WithOptions(RequestOptions {query:values.clone()})?,
+        .JsonBody {values}=>op.WithOptions(RequestOptions {extraJson:.Some(values.clone())})?,
+        .Url {value}=>{
+            let (path,query)=ProtectedContinuationUrl(config,value)?
+            let next=op.WithOptions(RequestOptions {query:move query})?
+            next.path=move path
+            next
+        },
+    }
+}
+
+priv fn PageWireField(value:std.json.Value,key:str) -> std.json.Value {
+    if value.get_view(key) is .Some(field){return field.to_owned()}
+    .Null
+}
+
+priv fn PageOptionalCursor(value:std.json.Value,key:str) -> Option<str> fails {SdkError} {
+    match PageWireField(value,key) {
+        .Null=>.None,
+        .Str {value:url}=>if url.is_empty(){.None}else{.Some(url.clone())},
+        _=>fail .InvalidResponse,
+    }
+}
+
+/// Match the four pinned cursor conventions. Token pages with explicit has_more=true
+/// can advance on an empty data list, unlike ordinary cursor pages.
+pub fn NextSdkPageInfo(value:std.json.Value,protocol:SdkPageProtocol) -> Option<SdkPageInfo> fails {SdkError} {
+    let items=PageWireField(value,"data")
+    let .List {items:data}=items else{fail .InvalidResponse}
+    if protocol==.Unpaged{return .None}
+    let hasMore:Option<bool>=match PageWireField(value,"has_more") {
+        .Null=>.None,
+        .Bool {value:flag}=>.Some(flag),
+        _=>fail .InvalidResponse,
+    }
+    if hasMore==.Some(false){return .None}
+    if data.len()==0 && !(protocol==.Token && hasMore==.Some(true)){return .None}
+    let cursor: Option<str>=match protocol {
+        .Unpaged=>.None,
+        .Cursor=>if data.len()==0{.None}else{PageOptionalCursor(data[data.len()-1],"id")?},
+        .ConversationCursor=>PageOptionalCursor(value,"last_id")?,
+        .NextCursor | .Token | .NextUrl=>PageOptionalCursor(value,"next")?,
+    }
+    let .Some(next)=cursor else{return .None}
+    if protocol==.NextUrl{return .Some(.Url {value:next.clone()})}
+    let name=if protocol==.Token{"page"}else{"after"}
+    .Some(.Params {values:[QueryParam {name,value:next.clone()}]})
+}

@@ -1,0 +1,107 @@
+namespace openai
+
+priv fn ApprovalFeed() -> str {
+    let text=ManagedSse(ManagedTurn("root","agent.session.turn.created","t","in_progress"))
+    let actions=r#"[{"type":"mcp_approval_request","request_id":"mcp","turn_id":"t","request":{"type":"mcp_tool_call","arguments":{"fixture":1},"message":"fixture","server_label":"fixture"}},{"type":"computer_use_approval_request","request_id":"origin","turn_id":"t","request":{"type":"browser_origin_access","origin":"https://example.test","reason":"fixture"}},{"type":"computer_use_approval_request","request_id":"auth","turn_id":"t","request":{"type":"browser_authentication","fields":[],"options":[]}}]"#
+    text.push(ManagedSse(ManagedSession("actions","agent.session.requires_action","requires_action",actions)))
+    text.push(ManagedSse(ManagedSession("working","agent.session.in_progress","in_progress")))
+    text.push(ManagedSse(ManagedTurn("done","agent.session.turn.completed","t","completed")))
+    text.push(ManagedSse(ManagedSession("idle","agent.session.idle","idle")))
+    text
+}
+
+test "Agent manual approval wire builders represent caller-selected MCP, origin, and authentication cancellation only" {
+    let mcp=EncodeAgentApprovalReply("id",.Mcp {decision:.Deny})?
+    assert mcp.value==std.json.Value.parse(r#"{"request_id":"id","response":{"decision":"deny","type":"mcp_tool_call"},"type":"agent.session.input.mcp_approval_request_result"}"#)?
+    let origin=EncodeAgentApprovalReply("id",.BrowserOrigin {decision:.Cancel})?
+    assert origin.value==std.json.Value.parse(r#"{"request_id":"id","response":{"decision":"cancel","type":"browser_origin_access"},"type":"agent.session.input.computer_use_approval_request_result"}"#)?
+    let auth=EncodeAgentApprovalReply("id",.BrowserAuthenticationCancel)?
+    assert auth.value==std.json.Value.parse(r#"{"request_id":"id","response":{"action":"cancel","type":"browser_authentication"},"type":"agent.session.input.computer_use_approval_request_result"}"#)?
+    assert try { let _=EncodeAgentApprovalReply("",.BrowserAuthenticationCancel)?;false } catch { AgentManagedError.InvalidInput => true,other => fail other }
+    let plan=PrepareAgentApprovalReply(ManagedConfig(),"s","fixture",.Mcp {decision:.Approve},"key")?
+    provide { http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/s/events"},202,""))) } {
+        assert plan.Raw()?.status==202
+        let sent=http.ClientStubCtrl.requests()
+        assert sent.len()==1 && sent[0].headers.get("Idempotency-Key")==.Some("key")
+    }
+}
+
+test "Agent stream waits for explicit matching approvals, rejects wrong requests and continues after manual replies" {
+    provide { http.Client.Stub(ManagedStub(ApprovalFeed())) } {
+        {
+            let stream=AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"fixture"},"input")?
+            defer stream.Close()
+            assert stream.Drain()?==.RequiresAction && stream.PendingActions()?.len()==3
+            assert http.ClientStubCtrl.request_count()==3
+            assert try { let _=stream.SubmitApproval("wrong","mcp",.Mcp {decision:.Deny},"m")?;false }
+                   catch { AgentManagedError.NotPending => true,other => fail other }
+            assert try { let _=stream.SubmitApproval("t","origin",.Mcp {decision:.Deny},"m")?;false }
+                   catch { AgentManagedError.NotPending => true,other => fail other }
+            assert try { let _=stream.SubmitApproval("t","unknown",.Mcp {decision:.Deny},"m")?;false }
+                   catch { AgentManagedError.NotPending => true,other => fail other }
+            assert http.ClientStubCtrl.request_count()==3
+            assert stream.SubmitApproval("t","mcp",.Mcp {decision:.Deny},"m")?==.Accepted
+            assert stream.SubmitApproval("t","mcp",.Mcp {decision:.Deny},"m")?==.AlreadyAccepted
+            assert try { let _=stream.SubmitApproval("t","mcp",.Mcp {decision:.Approve},"m")?;false }
+                   catch { AgentManagedError.IdempotencyConflict => true,other => fail other }
+            assert stream.PendingActions()?.len()==2 && http.ClientStubCtrl.request_count()==4
+            assert stream.SubmitApproval("t","origin",.BrowserOrigin {decision:.Cancel},"o")?==.Accepted
+            assert stream.SubmitApproval("t","auth",.BrowserAuthenticationCancel,"a")?==.Accepted
+            assert stream.PendingActions()?.is_empty() && http.ClientStubCtrl.request_count()==6
+            let posts=http.ClientStubCtrl.requests()
+            assert posts[3].headers.get("Idempotency-Key")==.Some("m")
+            let .Json {data}=posts[3].body else { fail SdkError.InvalidResponse }
+            assert std.json.Value.parse(data)?.get("events")?==std.json.Value.parse(r#"[{"request_id":"mcp","response":{"decision":"deny","type":"mcp_tool_call"},"type":"agent.session.input.mcp_approval_request_result"}]"#)?
+            assert stream.Drain()?==.Completed
+            assert stream.SubmitApproval("t","mcp",.Mcp {decision:.Deny},"m")?==.AlreadyAccepted
+            assert http.ClientStubCtrl.request_count()==6
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "Agent ambiguous approval failure permits identical keyed retry only, not another decision or turn" {
+    provide { http.Client.Stub(ManagedStub(ApprovalFeed())) } {
+        {
+            let stream=AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"fixture"},"input")?
+            defer stream.Close()
+            assert stream.Drain()?==.RequiresAction
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_post("/v1/agents/sessions/s/events",503,"fixture failure")
+            assert try { let _=stream.SubmitApproval("t","mcp",.Mcp {decision:.Deny},"key")?;false }
+                   catch { AgentManagedError.Request {error:SdkError.HttpStatus {status:503}} => true,other => fail other }
+            assert stream.PendingActions()?.len()==3
+            assert try { let _=stream.SubmitApproval("t","mcp",.Mcp {decision:.Cancel},"key")?;false }
+                   catch { AgentManagedError.IdempotencyConflict => true,other => fail other }
+            assert try { let _=stream.SubmitApproval("t","mcp",.Mcp {decision:.Deny},"key2")?;false }
+                   catch { AgentManagedError.IdempotencyConflict => true,other => fail other }
+            assert try { let _=stream.SubmitApproval("another","mcp",.Mcp {decision:.Deny},"key")?;false }
+                   catch { AgentManagedError.IdempotencyConflict => true,other => fail other }
+            assert http.ClientStubCtrl.request_count()==4
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_post("/v1/agents/sessions/s/events",202,"")
+            assert stream.SubmitApproval("t","mcp",.Mcp {decision:.Deny},"key")?==.Accepted
+            let posts=http.ClientStubCtrl.requests()
+            assert posts[3].body==posts[4].body && posts[3].headers.get("Idempotency-Key")==posts[4].headers.get("Idempotency-Key")
+            assert stream.PendingActions()?.len()==2
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "Agent accepted function-result retry remains idempotent after terminal event" {
+    provide { http.Client.Stub(ManagedStub(ManagedFeed())) } {
+        {
+            let stream=AgentManagedStream.Start(ManagedConfig(),"s",.Text {text:"fixture"},"input")?
+            defer stream.Close()
+            assert stream.Drain()?==.RequiresAction
+            assert stream.SubmitFunctionResults([ManagedSubmission("answer")],"result")?==.Accepted
+            assert stream.Drain()?==.Completed
+            assert stream.SubmitFunctionResults([ManagedSubmission("answer")],"result")?==.AlreadyAccepted
+            assert try { let _=stream.SubmitFunctionResults([ManagedSubmission("changed")],"result")?;false }
+                   catch { AgentManagedError.IdempotencyConflict => true,other => fail other }
+            assert http.ClientStubCtrl.request_count()==4
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}

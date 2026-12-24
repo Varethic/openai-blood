@@ -1,7 +1,8 @@
 namespace openai
 
 /// Optional time bound applies to polling only, after uploads/attachments complete.
-/// Durations are whole milliseconds; an omitted interval uses the first server hint or 1s.
+/// Durations are whole milliseconds; an explicit polling interval must be positive for Core's custom poll header.
+/// An omitted interval uses the first server hint or 1s; a zero max wait remains valid.
 @derive(Copy)
 pub struct VectorPollOptions {
     pub pollIntervalMs: Option<u64> = .None
@@ -13,7 +14,7 @@ pub enum VectorPollError { TimedOut }
 
 priv fn ValidatePollOptions(options: VectorPollOptions) fails { SdkError } {
     if options.pollIntervalMs is .Some(ms) {
-        if ms > 9_223_372_036_854u64 { fail .InvalidRequest }
+        if ms == 0 || ms > 9_223_372_036_854u64 { fail .InvalidRequest }
     }
     if options.maxWaitMs is .Some(ms) {
         if ms > 9_223_372_036_854u64 { fail .InvalidRequest }

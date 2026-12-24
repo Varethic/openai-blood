@@ -1,0 +1,122 @@
+namespace openai
+
+priv fn DetailedMediaCancelled(cancel:Option<std.tasks.CancelToken>)->bool needs {std.tasks.Tasks} {
+    if cancel is .Some(token) {return token.is_cancelled()}
+    false
+}
+priv fn CheckDetailedMediaRead(options:MediaReadOptions) fails {PreparedFailure} {
+    if options.chunkSize==0 || options.chunkSize>16777216 {fail .InvalidRequest}
+}
+priv fn DetailedMediaReadInvalid(status:u16,headers:http.ClientHeaders)->PreparedFailure {
+    .InvalidResponse {statusCode:status,requestId:headers.get("x-request-id"),body:.Empty}
+}
+priv fn ReadDetailedMediaChunk(mut handle:http.BodyHandle,status:u16,headers:http.ClientHeaders,options:MediaReadOptions,read:u64)->http.ClientBodyChunk needs {http.Client} fails {PreparedFailure} {
+    let ask=std.num.min<u64>(options.chunkSize,std.u64.saturating_add(options.maxBytes-read,1))
+    let chunk=try {http.Client.read_body(mut handle,ask)?} catch {error=>fail PreparedTransportFailure(error)}
+    let seen=std.u64.saturating_add(read,chunk.data.len())
+    if seen>options.maxBytes {fail PreparedFailure.ResponseTooLarge {statusCode:status,requestId:headers.get("x-request-id"),seen,limit:options.maxBytes}}
+    if chunk.data.len()>ask {fail DetailedMediaReadInvalid(status,headers)}
+    if chunk.data.is_empty() && !chunk.done {fail .Connection}
+    chunk
+}
+// The handle remains local to this call even when a callback or a transport read fails.
+// For a directly injected non-2xx opened response, inspect at most 64 KiB of error body.
+priv fn VisitDetailedMediaChunks(move opened:http.OpenedResponse,onChunk:|http.ClientBodyChunk,u16,http.ClientHeaders|->bool fails E,options:MediaReadOptions,cancelled:||->bool)->MediaReadResult needs {http.Client} fails {PreparedFailure,E} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    CheckDetailedMediaRead(options)?
+    if status<200 || status>=300 {
+        let limits=MediaReadOptions {chunkSize:options.chunkSize,maxBytes:std.num.min<u64>(65536,options.maxBytes)}
+        let body:Vec<u8>=[]
+        loop {
+            if cancelled() {fail .Cancelled}
+            let chunk=ReadDetailedMediaChunk(mut handle,status,headers,limits,body.len())?
+            if cancelled() {fail .Cancelled}
+            for byte in chunk.data {body.push(byte)}
+            if chunk.done {break}
+        }
+        fail PreparedFailure.Status {error:PreparedStatus(status,headers,body)}
+    }
+    let read:u64=0
+    loop {
+        if cancelled() {fail .Cancelled}
+        let chunk=ReadDetailedMediaChunk(mut handle,status,headers,options,read)?
+        if cancelled() {fail .Cancelled}
+        read+=chunk.data.len()
+        if !onChunk(chunk,status,headers)? {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Cancelled}}
+        if chunk.done {return MediaReadResult {status,headers:move headers,bytesRead:read,end:.Complete}}
+    }
+}
+
+pub fn VisitDetailedMediaBytes(move opened:http.OpenedResponse,onChunk:|Vec<u8>|->bool,options:MediaReadOptions=MediaReadOptions {},cancel:Option<std.tasks.CancelToken>=.None)->MediaReadResult needs {http.Client,std.tasks.Tasks} fails {PreparedFailure} {
+    VisitDetailedMediaChunks(move opened,|chunk:http.ClientBodyChunk,_status:u16,_headers:http.ClientHeaders|->bool {
+        chunk.data.is_empty() || onChunk(chunk.data)
+    },options,|| {DetailedMediaCancelled(cancel)})?
+}
+pub fn BufferDetailedMediaBody(move opened:http.OpenedResponse,options:MediaReadOptions=MediaReadOptions {},cancel:Option<std.tasks.CancelToken>=.None)->MediaBufferedBody needs {http.Client,std.tasks.Tasks} fails {PreparedFailure} {
+    let data:Vec<u8>=[]
+    let report=VisitDetailedMediaBytes(move opened,|chunk:Vec<u8>|->bool {
+        for byte in chunk {data.push(byte)}
+        true
+    },options,cancel)?
+    MediaBufferedBody {status:report.status,headers:report.headers.clone(),data:move data}
+}
+pub fn VisitDetailedMediaText(move opened:http.OpenedResponse,onText:|str|->bool,options:MediaTextOptions=MediaTextOptions {},cancel:Option<std.tasks.CancelToken>=.None)->MediaReadResult needs {http.Client,std.tasks.Tasks} fails {PreparedFailure} {
+    let decoder=NewMediaUtf8Decoder(options.utf8)
+    VisitDetailedMediaChunks(move opened,|chunk:http.ClientBodyChunk,status:u16,headers:http.ClientHeaders|->bool {
+        let text=try {decoder.Feed(chunk.data.view_of(),chunk.done)?} catch {_=>fail DetailedMediaReadInvalid(status,headers)}
+        text.is_empty() || onText(text)
+    },options.read,|| {DetailedMediaCancelled(cancel)})?
+}
+pub fn VisitDetailedMediaLines(move opened:http.OpenedResponse,onLine:|str|->bool,options:MediaTextOptions=MediaTextOptions {},cancel:Option<std.tasks.CancelToken>=.None)->MediaReadResult needs {http.Client,std.tasks.Tasks} fails {PreparedFailure} {
+    if options.maxLineBytes==0 {
+        let (_,_,handle)=http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        fail PreparedFailure.InvalidRequest
+    }
+    let decoder=NewMediaUtf8Decoder(options.utf8)
+    let lines=MediaLineState {}
+    VisitDetailedMediaChunks(move opened,|chunk:http.ClientBodyChunk,status:u16,headers:http.ClientHeaders|->bool {
+        let text=try {decoder.Feed(chunk.data.view_of(),chunk.done)?} catch {_=>fail DetailedMediaReadInvalid(status,headers)}
+        try {ReadMediaLinesChunk(mut lines,text,chunk.done,options.maxLineBytes,onLine)?} catch {_=>fail DetailedMediaReadInvalid(status,headers)}
+    },options.read,|| {DetailedMediaCancelled(cancel)})?
+}
+
+pub struct MediaStreamCall {
+    pub plan:MediaPlan
+    pub request:MediaCallOptions=MediaCallOptions {}
+    pub read:MediaReadOptions=MediaReadOptions {}
+}
+pub struct MediaStreamChunk {
+    pub callIndex:u64
+    pub bytesRead:u64
+    pub data:Vec<u8>
+}
+// Called in the streaming job, potentially concurrently for different call indices.
+// Returning false stops that stream normally and closes its response handle.
+pub shareable service MediaStreamObserver {
+    fn onChunk(event:MediaStreamChunk)->bool;
+}
+priv fn RunOneMediaStream(config:SdkConfig,call:MediaStreamCall,index:u64,cancel:Option<std.tasks.CancelToken>)->MediaReadResult needs {http.Client,std.tasks.Tasks,MediaStreamObserver} fails {PreparedFailure} {
+    let bounded=call.read
+    if call.request.maxResponseBytes is .Some(limit) {bounded.maxBytes=std.num.min<u64>(bounded.maxBytes,limit)}
+    CheckDetailedMediaRead(bounded)?
+    if std.tasks.scope_cancelled() || DetailedMediaCancelled(cancel) {fail .Cancelled}
+    let opened=OpenMediaCallDetailed(config,call.plan,call.request)?
+    let read:u64=0
+    VisitDetailedMediaChunks(move opened,|chunk:http.ClientBodyChunk,_status:u16,_headers:http.ClientHeaders|->bool {
+        read+=chunk.data.len()
+        chunk.data.is_empty() || MediaStreamObserver.onChunk(MediaStreamChunk {callIndex:index,bytesRead:read,data:chunk.data.clone()})
+    },bounded,|| {std.tasks.scope_cancelled() || DetailedMediaCancelled(cancel)})?
+}
+/// Bounded structured streaming; returns metadata/failures, never a live body handle.
+pub fn RunMediaStreamCalls(config:SdkConfig,calls:Vec<MediaStreamCall>,options:ConcurrentRequestOptions=ConcurrentRequestOptions {},cancel:Option<std.tasks.CancelToken>=.None)->Vec<RequestOutcome<MediaReadResult>> needs {http.Client,std.tasks.Tasks,MediaStreamObserver} fails {PreparedFailure} {
+    CheckConcurrentOptions(options)?
+    let stop=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    std.tasks.for_n_bounded<RequestOutcome<MediaReadResult>>(calls.len(),options.maxConcurrency,|i:u64|->RequestOutcome<MediaReadResult> {
+        if StopBeforeRequest(cancel,stop,options) is .Some(reason) {return .NotStarted(reason)}
+        let result=try RunOneMediaStream(config,calls[i],i,cancel)
+        MarkRequestResult(move result,stop,options)
+    })
+}

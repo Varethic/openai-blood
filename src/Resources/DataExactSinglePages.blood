@@ -1,0 +1,28 @@
+namespace openai
+
+// The pinned SyncPage types explicitly do not paginate. Reuse the exact item buffer
+// while returning no continuation even if a future provider includes cursor fields.
+impl DataExactPageShape<DataExactVectorStoreSearchHit> for DataExactClientVectorStoresSearchPage {
+    fn CursorInfo(value:Self) -> ExactCursorInfo { ExactCursorInfo {count:value.data.len(),hasMore:.Some(false),after:.None} }
+    fn TakeItems(move value:Self) -> Vec<DataExactVectorStoreSearchHit> { move value.data }
+}
+
+impl DataExactPageShape<DataExactVectorStoreFileContent> for DataExactClientVectorStoresFilesContentPage {
+    fn CursorInfo(value:Self) -> ExactCursorInfo { ExactCursorInfo {count:value.data.len(),hasMore:.Some(false),after:.None} }
+    fn TakeItems(move value:Self) -> Vec<DataExactVectorStoreFileContent> { move value.data }
+}
+
+// Permission creation is the third pinned nonpaginating SyncPage. A caller first sends the
+// explicit mutation, then extracts item records from its returned page. There is no lazy replay.
+impl DataExactPageShape<DataExactCheckpointPermission> for DataExactClientFineTuningCheckpointsPermissionsCreatePage {
+    fn CursorInfo(value:Self) -> ExactCursorInfo { ExactCursorInfo {count:value.data.len(),hasMore:.Some(false),after:.None} }
+    fn TakeItems(move value:Self) -> Vec<DataExactCheckpointPermission> { move value.data }
+}
+
+pub fn IterateExactVectorStoreSearch(vectorStoreId:str,input:DataExactVectorStoreSearchParams) -> ExactDataItems<DataExactVectorStoreSearchHit,DataExactClientVectorStoresSearchPage> fails {SdkError} {
+    NewExactPager<DataExactVectorStoreSearchHit,DataExactClientVectorStoresSearchPage>(PrepareExactSearchVectorStore(vectorStoreId,input)?).Items()
+}
+
+pub fn IterateExactVectorStoreFileContent(vectorStoreId:str,fileId:str) -> ExactDataItems<DataExactVectorStoreFileContent,DataExactClientVectorStoresFilesContentPage> fails {SdkError} {
+    NewExactPager<DataExactVectorStoreFileContent,DataExactClientVectorStoresFilesContentPage>(PrepareExactGetVectorStoreFileContent(vectorStoreId,fileId)?).Items()
+}

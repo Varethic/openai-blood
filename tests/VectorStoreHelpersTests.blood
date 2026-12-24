@@ -129,3 +129,25 @@ test "VectorBulkUploadFailureDoesNotCreateAnIncompleteBatch" {
         assert http.ClientStubCtrl.open_body_count() == 0
     }
 }
+
+test "ZeroExplicitVectorIntervalRejectsAllLegacyPollHelpersBeforeMutationOrRead" {
+    let cfg = SdkConfig {apiKey:"offline",baseUrl:"https://sdk.test/v1"}
+    let zero = VectorPollOptions {pollIntervalMs:.Some(0)}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let file = CreateVectorStoreFileRequest {fileId:"f"}
+        let batch = CreateVectorStoreFileBatchRequest {fileIds:.Some(["f"])}
+        let first=try { let _=PollVectorStoreFile(cfg,"vs","f",zero)?; false } catch { SdkError.InvalidRequest=>true, other=>{ let _=other; false } }
+        assert first
+        let second=try { let _=PollVectorStoreFileBatch(cfg,"vs","b",zero)?; false } catch { SdkError.InvalidRequest=>true, other=>{ let _=other; false } }
+        assert second
+        let attach=try { let _=CreateAndPollVectorStoreFile(cfg,"vs",file,zero)?; false } catch { SdkError.InvalidRequest=>true, other=>{ let _=other; false } }
+        assert attach
+        let attachBatch=try { let _=CreateAndPollVectorStoreFileBatch(cfg,"vs",batch,zero)?; false } catch { SdkError.InvalidRequest=>true, other=>{ let _=other; false } }
+        assert attachBatch
+        let upload=try { let _=UploadAndPollVectorStoreFile(cfg,"vs",MediaFile {filename:"fixture",data:[65]},.None,.None,zero)?; false } catch { SdkError.InvalidRequest=>true, other=>{ let _=other; false } }
+        assert upload
+        let uploadBatch=try { let _=UploadAndPollVectorStoreFileBatch(cfg,"vs",[MediaFile {filename:"fixture",data:[65]}],[],1,.None,zero)?; false } catch { SdkError.InvalidRequest=>true, other=>{ let _=other; false } }
+        assert uploadBatch
+        assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

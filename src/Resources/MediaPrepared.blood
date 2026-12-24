@@ -1,0 +1,23 @@
+namespace openai
+
+// Reuse the exact media serializer without a real credential or an outbound request.
+// The inert host and placeholder bearer are never stored in the returned operation.
+pub fn PrepareMediaRequest<T>(plan:MediaPlan,options:MediaCallOptions=MediaCallOptions {}) -> PreparedRequest<T> fails {SdkError} {
+    let rendered=BuildMediaCall(SdkConfig {baseUrl:"https://media-prepare.invalid",apiKey:"render-only",allowCustomHeaders:true},plan,options)?
+    let headers:Vec<QueryParam>=[QueryParam {name:"Accept",value:plan.accept.clone()}]
+    for header in options.extraHeaders {headers.push(header.clone())}
+    PreparedRequest<T> {
+        method:plan.method,path:plan.path.clone(),query:ExtraMediaQuery(plan.query,options.extraQuery),
+        body:move rendered.body,contentType:rendered.headers.get("Content-Type"),
+        headers:move headers,timeout:options.timeout,maxResponseBytes:options.maxResponseBytes,
+    }
+}
+pub fn MediaPlan.Prepared<T>(plan:MediaPlan,options:MediaCallOptions=MediaCallOptions {}) -> PreparedRequest<T> fails {SdkError} {
+    PrepareMediaRequest<T>(plan,options)?
+}
+
+// Conversion preserves the checked body/query but later generic request overrides or
+// client configuration changes are outside the strict media validator's immutable boundary.
+pub fn PinnedMediaCall.Prepared<T>(call:PinnedMediaCall) -> PreparedRequest<T> fails {SdkError} {
+    PrepareMediaRequest<T>(call.plan,call.options)?
+}

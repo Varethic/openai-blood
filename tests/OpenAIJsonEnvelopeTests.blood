@@ -1,0 +1,118 @@
+namespace envelopeconsumer
+
+@derive(std.Json)
+pub struct KnownEnvelope {
+    pub id:str
+    pub optional:Option<str> = .None
+}
+
+impl openai.DataModelWireShape for KnownEnvelope {
+    fn KnownWireFields(model:Self) -> Vec<str> {
+        let _=model
+        ["id","optional"]
+    }
+}
+
+@derive(std.Json)
+pub struct ExtraEnvelope {
+    pub id:str
+    pub extra:std.json.Value
+}
+
+test "OpenAIJsonEnvelopeWirePathExtrasAndReprojection" {
+    let body=r#" { "id": "fixture", "optional": null, "extra": {"nested":[null,{"n":7}]}} "#
+    let envelope=openai.ParseOpenAIJsonEnvelope<KnownEnvelope>(body)?
+    assert envelope.originalText==body
+    assert envelope.record.model.id=="fixture"
+    assert envelope.record.model.optional.is_none()
+    assert envelope.record.wire.Field("optional")? is .Null
+    assert envelope.record.wire.Field("missing")? is .Missing
+    let extras=envelope.record.ModelExtra()?
+    assert extras.len()==1 && extras.contains("extra")
+    assert envelope.record.wire.AtPath([.Key("extra"),.Key("nested"),.Index(0)])? is .Null
+    let .Value(value)=envelope.record.wire.AtPath([.Key("extra"),.Key("nested"),.Index(1),.Key("n")])? else {assert false;return}
+    assert value.As<i64>()?==7
+    assert envelope.record.wire.AtPath([.Key("extra"),.Key("nested"),.Index(7),.Key("n")])? is .Missing
+    assert (try envelope.record.wire.AtPath([.Key("extra"),.Key("nested"),.Index(0),.Key("n")])) is .Err(openai.SdkError.InvalidResponse)
+    let projected=envelope.Reproject<KnownEnvelope,ExtraEnvelope>()?
+    assert projected.originalText==body
+    assert projected.record.model.extra.get("nested")?.len()==2
+}
+
+test "OpenAIJsonEnvelopePreparedExactTextAndMetadataSingleCall" {
+    let body=r#" { "id":"fixture","optional":null,"extra":42 } "#
+    let op=openai.PreparedRequest<KnownEnvelope> {method:.Get,path:"/fixture"}
+    let headers=http.ClientHeaders.new()
+    headers.set("X-Request-ID","req-fixture")?
+    let route=http.StubRoute.ok(.Get,.Url {url:"https://example.test/v1/fixture"},201,move headers,std.bytes.of_str(body))
+    let stub=http.ClientStubConfig.empty().with_route(move route)
+    let config=openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    provide {http.Client.Stub(move stub)} {
+        let envelope=op.SendJsonEnvelope(config)?
+        assert envelope.record.statusCode==.Some(201)
+        assert envelope.record.requestId==.Some("req-fixture")
+        assert envelope.originalText==body
+        assert http.ClientStubCtrl.requests().len()==1
+        let detailed=op.SendJsonEnvelopeDetailed(config)?
+        assert detailed.originalText==body
+        assert http.ClientStubCtrl.requests().len()==2
+    }
+}
+
+test "OpenAIJsonEnvelopeDetailedInvalidResponse" {
+    let headers=http.ClientHeaders.new()
+    headers.set("X-Request-ID","req-fixture")?
+    let route=http.StubRoute.ok(.Get,.Url {url:"https://example.test/v1/fixture"},200,move headers,std.bytes.of_str(r#"{"id":23}"#))
+    let stub=http.ClientStubConfig.empty().with_route(move route)
+    let op=openai.PreparedRequest<KnownEnvelope> {method:.Get,path:"/fixture"}
+    let config=openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    provide {http.Client.Stub(move stub)} {
+        let result=try op.SendJsonEnvelopeDetailed(config)
+        assert result is .Err(openai.PreparedFailure.InvalidResponse {statusCode:200,requestId:.Some("req-fixture"),..})
+        assert http.ClientStubCtrl.requests().len()==1
+    }
+}
+
+test "OpenAIJsonEnvelopeEmbeddingAndParsedChatKeepOriginalWire" {
+    let config=openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let embed=std.json.decode<openai.CommonTypedEmbeddingCreateParams>(r#"{"model":"fixture","input":"hi"}"#)?
+    let embedBody=r#"{"object":"list","model":"fixture","data":[{"object":"embedding","index":0,"embedding":"AACAPwAAAMA="}],"usage":{"prompt_tokens":1,"total_tokens":1},"provider_extra":true}"#
+    let chat=std.json.decode<openai.CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"fixture","messages":[{"role":"user","content":"hi"}]}"#)?
+    let chatBody=r##"{"object":"chat.completion","id":"chat","created":1,"model":"fixture","choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"id\":\"result\"}"}}],"provider_extra":"raw"}"##
+    let stub=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/embeddings"},200,embedBody))
+        .with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,chatBody))
+    provide {http.Client.Stub(move stub)} {
+        let embedded=openai.PrepareTypedEmbedding(embed).SendJsonEnvelope(config)?
+        assert embedded.record.model.data[0].embedding is .Floats(_)
+        assert embedded.record.model.data[0].embedding.GetFloats()?==[1.0,-2.0]
+        assert embedded.originalText==embedBody
+        assert embedded.record.ModelExtra()?.contains("provider_extra")
+        let .Value(original)=embedded.record.wire.AtPath([.Key("data"),.Index(0),.Key("embedding")])? else {assert false;return}
+        assert original.As<str>()?=="AACAPwAAAMA="
+        let detailed=openai.PrepareTypedEmbedding(embed).SendJsonEnvelopeDetailed(config)?
+        assert detailed.record.model.data[0].embedding is .Floats(_)
+        let schema=openai.ChatStrictResponseSchema {name:"Known",schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"id":{"type":"string"}}}"#)?}
+        let plan=openai.PrepareParsedTypedChatCompletion<KnownEnvelope>(chat,.Some(schema))?
+        let outcome=plan.SendParsedJsonEnvelope(config)?
+        let .Some(parsed)=outcome.record.model.choices[0].parsed else {assert false;return}
+        assert parsed.id=="result"
+        assert outcome.originalText==chatBody
+        let extraFields=outcome.record.ModelExtra()?
+        assert extraFields.len()==1 && extraFields.contains("provider_extra")
+        let .Value(extra)=outcome.record.wire.Field("provider_extra")? else {assert false;return}
+        assert extra.As<str>()?=="raw"
+        assert http.ClientStubCtrl.requests().len()==3
+    }
+}
+
+
+test "OpenAIJsonEnvelopeStrictUnionUsesSelectedWireFields" {
+    let wire=r#"{"id":"tool-fixture","type":"function","function":{"name":"lookup","arguments":"{}"},"custom":{"future":"provider"},"provider_extra":null}"#
+    let result=openai.ParseOpenAIJsonEnvelope<openai.CommonTypedChatCompletionMessageToolCallUnion>(wire)?
+    let extras=result.record.ModelExtra()?
+    assert extras.len()==2
+    assert extras.contains("custom") && extras.contains("provider_extra")
+    assert result.record.wire.Field("provider_extra")? is .Null
+    assert result.record.wire.Field("unknown")? is .Missing
+}

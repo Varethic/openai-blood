@@ -24,16 +24,35 @@ test "Voice paging supports resume cursors and callback cancellation without iss
     }
 }
 
-test "Video cursor walk terminates on empty page and rejects repeated cursor cycles" {
+test "Video cursor walk follows opaque last_id and rejects repeated cursor cycles" {
     let cfg = SdkConfig { apiKey: "dummy" }
     provide { http.Client.Stub(http.ClientStubConfig.empty()) } {
-        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos" }, 200, "{\"data\":[{\"id\":\"v1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}]}")
-        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos?after=v1" }, 200, "{\"data\":[]}")
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos" }, 200, r#"{"data":[{"id":"v1","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}],"last_id":"opaque cursor/1"}"#)
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos?after=opaque%20cursor%2F1" }, 200, r#"{"data":[],"has_more":true,"last_id":"not-followed"}"#)
         let done = WalkVideos(cfg, .None, .None, .None, |v: VideoObject| -> bool { assert v.model == "sora-2"; true })?
         assert done.items == 1 && done.pages == 2
+        assert http.ClientStubCtrl.request_count()==2
         http.ClientStubCtrl.clear_routes()
-        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos?after=v1" }, 200, "{\"data\":[{\"id\":\"v1\",\"created_at\":1,\"model\":\"sora-2\",\"object\":\"video\",\"progress\":100,\"seconds\":\"4\",\"size\":\"720x1280\",\"status\":\"completed\"}],\"has_more\":true}")
-        let cycle = try { let _ = WalkVideos(cfg, .Some("v1"), .None, .None, |v: VideoObject| -> bool { assert v.model == "sora-2"; true })?; false } catch { e => e is SdkError.InvalidResponse }
+        http.ClientStubCtrl.on(.Get, .Target { target: "/v1/videos?after=opaque%20cursor%2F1" }, 200, r#"{"data":[{"id":"different-id","created_at":2,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}],"last_id":"opaque cursor/1","has_more":true}"#)
+        let cycle = try { let _ = WalkVideos(cfg, .Some("opaque cursor/1"), .None, .None, |v: VideoObject| -> bool { assert v.model == "sora-2"; true })?; false } catch { e => e is SdkError.InvalidResponse }
         assert cycle
+    }
+}
+
+test "Video cursor walk stops for missing empty or explicitly finished last_id and resumes by opaque page cursor" {
+    let cfg=SdkConfig {apiKey:"dummy"}
+    let item=r#"{"id":"video-item","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        for suffix in [r#", "has_more":true"#,r#", "has_more":true,"last_id":"""#,r#", "has_more":false,"last_id":"unused""#] {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on_get("/v1/videos",200,"{\"data\":[$item]$suffix}")
+            let walk=WalkVideos(cfg,.None,.None,.None,|_v:VideoObject|->bool {true})?
+            assert walk.pages==1 && walk.items==1 && walk.nextCursor.is_none()
+        }
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on_get("/v1/videos",200,"{\"data\":[$item],\"last_id\":\"resume-token\"}")
+        let limited=WalkVideos(cfg,.None,.None,.None,|_v:VideoObject|->bool {true},1)?
+        assert limited.pages==1 && limited.nextCursor==.Some("resume-token")
+        assert http.ClientStubCtrl.request_count()==4
     }
 }

@@ -135,3 +135,16 @@ It never treats a memory-killed subprocess as passing. Also run the separate
 consumer package and all source-generation/contract audit scripts. The
 AST-only `CheckTypeCrosswalk.py` verifies the exact pinned direct/alternate
 public-type mappings, not arbitrary runtime behavior or Pydantic semantics.
+
+### v0.15.0 generic continuations, native graphs, trusted adapters
+
+The runtime checker now tracks 201 compiler-resolved symbols across 27 review
+groups (16 additions, all previous 185 signatures and actual definition hashes
+unchanged). The exact pinned compiler reports zero drift. Review structured
+tasks, protected page continuation, monotonic rate budget, trusted socket and
+stream ownership, schema composition, strict media request and exact Data
+workflow codecs before upgrading. Verify all generated native graph source and
+catalog hashes, direct/alternate canonical crosswalk and field/literal audits.
+All 7,050 native test declarations matched actual disjoint compiler choices;
+14 independent consumer tests validate public package usability. Complete
+indexed name reconciliation does not establish full behavioral parity.

@@ -1,0 +1,701 @@
+namespace openai
+
+pub struct ResponseTypedResponseCustomToolCallOutputParam {
+    pub callId: str
+    pub output: ResponseTypedResponseCustomToolCallOutputParamOutput
+    pub wireType: ResponseTypedBetaResponseCustomToolCallOutputItemWireType
+    pub id: Option<str> = .None
+    pub caller: DataOptionalField<ResponseTypedBetaResponseFunctionToolCallParamCaller> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseCustomToolCallOutputParamWire {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: ResponseTypedResponseCustomToolCallOutputParamOutput
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCustomToolCallOutputItemWireType
+    @std.Json(omit_empty)
+    pub id: Option<str> = .None
+    @std.Json(omit_empty)
+    pub caller: Option<Option<ResponseTypedBetaResponseFunctionToolCallParamCaller>> = .None
+}
+
+impl std.Json for ResponseTypedResponseCustomToolCallOutputParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseCustomToolCallOutputParamWire {
+            callId: x.callId.clone(),
+            output: x.output.clone(),
+            wireType: x.wireType,
+            id: x.id.clone(),
+            caller: EncodeDataField(x.caller),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseCustomToolCallOutputParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseCustomToolCallOutputParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("id") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "id is optional but not nullable", found: .Null } }
+        ResponseTypedResponseCustomToolCallOutputParam {
+            callId: wire.callId,
+            output: wire.output,
+            wireType: wire.wireType,
+            id: wire.id,
+            caller: ReadDataField<ResponseTypedBetaResponseFunctionToolCallParamCaller>(obj, "caller")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseCustomToolCallOutputParam", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseCustomToolCallOutputParamOutput {
+    Str(str),
+    Iterable(Vec<ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList>),
+}
+
+impl std.Json for ResponseTypedResponseCustomToolCallOutputParamOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .Iterable(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseCustomToolCallOutputParamOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        if (try std.json.decode<Vec<ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList>>(raw)) is .Ok(value) { return .Iterable(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseCustomToolCallOutputParamOutput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseCustomToolCallOutputParamOutput", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList {
+    ResponseInputTextParam(ResponseTypedBetaResponseInputTextParam),
+    ResponseInputImageParam(ResponseTypedResponseInputImageParam),
+    ResponseInputFileParam(ResponseTypedBetaResponseInputFileParam),
+    ResponseToolAudioParam(ResponseTypedResponseToolAudioParam),
+}
+
+impl std.Json for ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseInputTextParam(v) => v.to_json(mut out, mut at),
+            .ResponseInputImageParam(v) => v.to_json(mut out, mut at),
+            .ResponseInputFileParam(v) => v.to_json(mut out, mut at),
+            .ResponseToolAudioParam(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("input_text") { if (try std.json.decode<ResponseTypedBetaResponseInputTextParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["text","type","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputTextParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_image") { if (try std.json.decode<ResponseTypedResponseInputImageParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["detail","type","file_id","image_url","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputImageParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_file") { if (try std.json.decode<ResponseTypedBetaResponseInputFileParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","detail","file_data","file_id","file_url","filename","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputFileParam(move value)); bestScore = score; bestExact = exact } } }
+        if (try std.json.decode<ResponseTypedResponseToolAudioParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, []); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseToolAudioParam(move value)); bestScore = score; bestExact = exact } }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseCustomToolCallOutputParamOutputOutputContentList", found: .Missing } }
+}
+
+pub struct ResponseTypedResponseCustomToolCallParam {
+    pub async: Option<bool> = .None
+    pub callId: str
+    pub input: str
+    pub name: str
+    pub wireType: ResponseTypedBetaResponseCustomToolCallWireType
+    pub id: Option<str> = .None
+    pub caller: DataOptionalField<ResponseTypedBetaResponseFunctionToolCallParamCaller> = .Missing
+    pub namespaceValue: Option<str> = .None
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseCustomToolCallParamWire {
+    @std.Json(omit_empty)
+    pub async: Option<bool> = .None
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub input: str
+    pub name: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCustomToolCallWireType
+    @std.Json(omit_empty)
+    pub id: Option<str> = .None
+    @std.Json(omit_empty)
+    pub caller: Option<Option<ResponseTypedBetaResponseFunctionToolCallParamCaller>> = .None
+    @std.Json(rename: "namespace", omit_empty)
+    pub namespaceValue: Option<str> = .None
+}
+
+impl std.Json for ResponseTypedResponseCustomToolCallParam {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseCustomToolCallParamWire {
+            async: x.async,
+            callId: x.callId.clone(),
+            input: x.input.clone(),
+            name: x.name.clone(),
+            wireType: x.wireType,
+            id: x.id.clone(),
+            caller: EncodeDataField(x.caller),
+            namespaceValue: x.namespaceValue.clone(),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseCustomToolCallParam.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseCustomToolCallParamWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("async") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "async is optional but not nullable", found: .Null } }
+        if obj.get_view("id") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "id is optional but not nullable", found: .Null } }
+        if obj.get_view("namespace") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "namespace is optional but not nullable", found: .Null } }
+        ResponseTypedResponseCustomToolCallParam {
+            async: wire.async,
+            callId: wire.callId,
+            input: wire.input,
+            name: wire.name,
+            wireType: wire.wireType,
+            id: wire.id,
+            caller: ReadDataField<ResponseTypedBetaResponseFunctionToolCallParamCaller>(obj, "caller")?,
+            namespaceValue: wire.namespaceValue,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseCustomToolCallParam", found: .Missing } }
+}
+
+pub struct ResponseTypedResponseContextInputItemParamCompactionTrigger {
+    pub wireType: ResponseTypedBetaResponseInputItemCompactionTriggerWireType
+    pub id: DataOptionalField<str> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseContextInputItemParamCompactionTriggerWire {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseInputItemCompactionTriggerWireType
+    @std.Json(omit_empty)
+    pub id: Option<Option<str>> = .None
+}
+
+impl std.Json for ResponseTypedResponseContextInputItemParamCompactionTrigger {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseContextInputItemParamCompactionTriggerWire {
+            wireType: x.wireType,
+            id: EncodeDataField(x.id),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseContextInputItemParamCompactionTrigger.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseContextInputItemParamCompactionTriggerWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedResponseContextInputItemParamCompactionTrigger {
+            wireType: wire.wireType,
+            id: ReadDataField<str>(obj, "id")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseContextInputItemParamCompactionTrigger", found: .Missing } }
+}
+
+pub struct ResponseTypedResponseContextInputItemParamItemReference {
+    pub id: str
+    pub wireType: DataOptionalField<ResponseTypedBetaResponseInputItemItemReferenceWireType> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseContextInputItemParamItemReferenceWire {
+    pub id: str
+    @std.Json(rename: "type", omit_empty)
+    pub wireType: Option<Option<ResponseTypedBetaResponseInputItemItemReferenceWireType>> = .None
+}
+
+impl std.Json for ResponseTypedResponseContextInputItemParamItemReference {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseContextInputItemParamItemReferenceWire {
+            id: x.id.clone(),
+            wireType: EncodeDataField(x.wireType),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseContextInputItemParamItemReference.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseContextInputItemParamItemReferenceWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        ResponseTypedResponseContextInputItemParamItemReference {
+            id: wire.id,
+            wireType: ReadDataField<ResponseTypedBetaResponseInputItemItemReferenceWireType>(obj, "type")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseContextInputItemParamItemReference", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseContextInputItemParamProgram {
+    pub id: str
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub code: str
+    pub fingerprint: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFunctionToolCallCallerProgramWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseContextInputItemParamProgramOutput {
+    pub id: str
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub result: str
+    pub status: ResponseTypedBetaResponseOutputItemProgramOutputStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemProgramOutputWireType
+}
+
+pub struct ResponseTypedResponseContextInputItemParamCustomToolCallOutput {
+    pub callId: str
+    pub output: Vec<ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput>
+    pub wireType: ResponseTypedBetaResponseCustomToolCallOutputItemWireType
+    pub id: Option<str> = .None
+    pub caller: DataOptionalField<ResponseTypedBetaResponseContextInputItemParamCustomToolCallOutputCaller> = .Missing
+    pub status: DataOptionalField<ResponseTypedBetaResponseOutputMessageStatus> = .Missing
+}
+
+@derive(std.Json)
+priv struct ResponseTypedResponseContextInputItemParamCustomToolCallOutputWire {
+    @std.Json(rename: "call_id")
+    pub callId: str
+    pub output: Vec<ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseCustomToolCallOutputItemWireType
+    @std.Json(omit_empty)
+    pub id: Option<str> = .None
+    @std.Json(omit_empty)
+    pub caller: Option<Option<ResponseTypedBetaResponseContextInputItemParamCustomToolCallOutputCaller>> = .None
+    @std.Json(omit_empty)
+    pub status: Option<Option<ResponseTypedBetaResponseOutputMessageStatus>> = .None
+}
+
+impl std.Json for ResponseTypedResponseContextInputItemParamCustomToolCallOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let wire = ResponseTypedResponseContextInputItemParamCustomToolCallOutputWire {
+            callId: x.callId.clone(),
+            output: x.output.clone(),
+            wireType: x.wireType,
+            id: x.id.clone(),
+            caller: EncodeDataField(x.caller),
+            status: EncodeDataField(x.status),
+        }
+        wire.to_json(mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseContextInputItemParamCustomToolCallOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let wire = ResponseTypedResponseContextInputItemParamCustomToolCallOutputWire.from_json_at(bytes, mut at, depth)?
+        let scanAt = start
+        let obj = std.json.Value.from_json_at(bytes, mut scanAt, depth)?
+        if obj.get_view("id") is .Some(std.json.Value.Null) { fail std.json.Bad { at: start, expected: "id is optional but not nullable", found: .Null } }
+        ResponseTypedResponseContextInputItemParamCustomToolCallOutput {
+            callId: wire.callId,
+            output: wire.output,
+            wireType: wire.wireType,
+            id: wire.id,
+            caller: ReadDataField<ResponseTypedBetaResponseContextInputItemParamCustomToolCallOutputCaller>(obj, "caller")?,
+            status: ReadDataField<ResponseTypedBetaResponseOutputMessageStatus>(obj, "status")?,
+        }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseContextInputItemParamCustomToolCallOutput", found: .Missing } }
+}
+
+pub enum ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput {
+    ResponseInputTextContentParam(ResponseTypedBetaResponseInputTextContentParam),
+    ResponseInputImageContentParam(ResponseTypedResponseInputImageContentParam),
+    ResponseInputFileContentParam(ResponseTypedBetaResponseInputFileContentParam),
+    ResponseToolAudioParam(ResponseTypedResponseToolAudioParam),
+}
+
+impl std.Json for ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseInputTextContentParam(v) => v.to_json(mut out, mut at),
+            .ResponseInputImageContentParam(v) => v.to_json(mut out, mut at),
+            .ResponseInputFileContentParam(v) => v.to_json(mut out, mut at),
+            .ResponseToolAudioParam(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind == .Some("input_text") { if (try std.json.decode<ResponseTypedBetaResponseInputTextContentParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["text","type","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputTextContentParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_image") { if (try std.json.decode<ResponseTypedResponseInputImageContentParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","detail","file_id","image_url","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputImageContentParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("input_file") { if (try std.json.decode<ResponseTypedBetaResponseInputFileContentParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","detail","file_data","file_id","file_url","filename","prompt_cache_breakpoint"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseInputFileContentParam(move value)); bestScore = score; bestExact = exact } } }
+        if (try std.json.decode<ResponseTypedResponseToolAudioParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, []); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseToolAudioParam(move value)); bestScore = score; bestExact = exact } }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseContextInputItemParamCustomToolCallOutputOutput", found: .Missing } }
+}
+
+@derive(std.Json)
+@std.Json(transparent)
+pub struct ResponseTypedResponseInput {
+    pub value: Vec<ResponseTypedResponseInputItem>
+}
+
+pub enum ResponseTypedResponseInputItem {
+    EasyInputMessage(ResponseTypedEasyInputMessage),
+    Message(ResponseTypedResponseInputItemMessage),
+    ResponseOutputMessage(ResponseTypedResponseOutputMessage),
+    ResponseFileSearchToolCall(ResponseTypedResponseFileSearchToolCall),
+    ResponseComputerToolCall(ResponseTypedResponseComputerToolCall),
+    ComputerCallOutput(ResponseTypedResponseInputItemComputerCallOutput),
+    ResponseFunctionWebSearch(ResponseTypedResponseFunctionWebSearch),
+    ResponseFunctionToolCall(ResponseTypedResponseFunctionToolCall),
+    FunctionCallOutput(ResponseTypedResponseInputItemFunctionCallOutput),
+    ToolSearchCall(ResponseTypedResponseInputItemToolSearchCall),
+    ResponseToolSearchOutputItemParam(ResponseTypedResponseToolSearchOutputItemParam),
+    AdditionalTools(ResponseTypedResponseInputItemAdditionalTools),
+    ResponseConfigurationUpdateItemParam(ResponseTypedResponseConfigurationUpdateItemParam),
+    ResponseReasoningItem(ResponseTypedResponseReasoningItem),
+    ResponseReasoningDeadlineParam(ResponseTypedBetaResponseReasoningDeadlineParam),
+    ResponseCurrentTimeReminderParam(ResponseTypedBetaResponseCurrentTimeReminderParam),
+    ResponseClockCallParam(ResponseTypedBetaResponseClockCallParam),
+    ResponseClockCallOutputParam(ResponseTypedBetaResponseClockCallOutputParam),
+    ResponseCompactionItemParam(ResponseTypedResponseCompactionItemParam),
+    ImageGenerationCall(ResponseTypedResponseInputItemImageGenerationCall),
+    ResponseCodeInterpreterToolCall(ResponseTypedResponseCodeInterpreterToolCall),
+    LocalShellCall(ResponseTypedResponseInputItemLocalShellCall),
+    LocalShellCallOutput(ResponseTypedResponseInputItemLocalShellCallOutput),
+    ShellCall(ResponseTypedResponseInputItemShellCall),
+    ShellCallOutput(ResponseTypedResponseInputItemShellCallOutput),
+    ApplyPatchCall(ResponseTypedResponseInputItemApplyPatchCall),
+    ApplyPatchCallOutput(ResponseTypedResponseInputItemApplyPatchCallOutput),
+    McpListTools(ResponseTypedResponseInputItemMcpListTools),
+    McpApprovalRequest(ResponseTypedResponseInputItemMcpApprovalRequest),
+    McpApprovalResponse(ResponseTypedResponseInputItemMcpApprovalResponse),
+    McpCall(ResponseTypedResponseInputItemMcpCall),
+    ResponseCustomToolCallOutput(ResponseTypedResponseCustomToolCallOutput),
+    ResponseCustomToolCall(ResponseTypedResponseCustomToolCall),
+    CompactionTrigger(ResponseTypedResponseInputItemCompactionTrigger),
+    ItemReference(ResponseTypedResponseInputItemItemReference),
+    Program(ResponseTypedResponseInputItemProgram),
+    ProgramOutput(ResponseTypedResponseInputItemProgramOutput),
+    ResponseMediaUserMessage(ResponseTypedResponseMediaUserMessage),
+    ResponsesCustomToolCallOutputItemParam(ResponseTypedResponseInputItemResponsesCustomToolCallOutputItemParam),
+    ResponseVideoMetadataCallInput(ResponseTypedResponseVideoMetadataCallInput),
+    ResponseVideoReadCallInput(ResponseTypedResponseVideoReadCallInput),
+    ResponseVideoMetadataCallOutputInput(ResponseTypedResponseVideoMetadataCallOutputInput),
+    ResponseVideoReadCallOutputInput(ResponseTypedResponseVideoReadCallOutputInput),
+}
+
+impl std.Json for ResponseTypedResponseInputItem {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .EasyInputMessage(v) => v.to_json(mut out, mut at),
+            .Message(v) => v.to_json(mut out, mut at),
+            .ResponseOutputMessage(v) => v.to_json(mut out, mut at),
+            .ResponseFileSearchToolCall(v) => v.to_json(mut out, mut at),
+            .ResponseComputerToolCall(v) => v.to_json(mut out, mut at),
+            .ComputerCallOutput(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionWebSearch(v) => v.to_json(mut out, mut at),
+            .ResponseFunctionToolCall(v) => v.to_json(mut out, mut at),
+            .FunctionCallOutput(v) => v.to_json(mut out, mut at),
+            .ToolSearchCall(v) => v.to_json(mut out, mut at),
+            .ResponseToolSearchOutputItemParam(v) => v.to_json(mut out, mut at),
+            .AdditionalTools(v) => v.to_json(mut out, mut at),
+            .ResponseConfigurationUpdateItemParam(v) => v.to_json(mut out, mut at),
+            .ResponseReasoningItem(v) => v.to_json(mut out, mut at),
+            .ResponseReasoningDeadlineParam(v) => v.to_json(mut out, mut at),
+            .ResponseCurrentTimeReminderParam(v) => v.to_json(mut out, mut at),
+            .ResponseClockCallParam(v) => v.to_json(mut out, mut at),
+            .ResponseClockCallOutputParam(v) => v.to_json(mut out, mut at),
+            .ResponseCompactionItemParam(v) => v.to_json(mut out, mut at),
+            .ImageGenerationCall(v) => v.to_json(mut out, mut at),
+            .ResponseCodeInterpreterToolCall(v) => v.to_json(mut out, mut at),
+            .LocalShellCall(v) => v.to_json(mut out, mut at),
+            .LocalShellCallOutput(v) => v.to_json(mut out, mut at),
+            .ShellCall(v) => v.to_json(mut out, mut at),
+            .ShellCallOutput(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCall(v) => v.to_json(mut out, mut at),
+            .ApplyPatchCallOutput(v) => v.to_json(mut out, mut at),
+            .McpListTools(v) => v.to_json(mut out, mut at),
+            .McpApprovalRequest(v) => v.to_json(mut out, mut at),
+            .McpApprovalResponse(v) => v.to_json(mut out, mut at),
+            .McpCall(v) => v.to_json(mut out, mut at),
+            .ResponseCustomToolCallOutput(v) => v.to_json(mut out, mut at),
+            .ResponseCustomToolCall(v) => v.to_json(mut out, mut at),
+            .CompactionTrigger(v) => v.to_json(mut out, mut at),
+            .ItemReference(v) => v.to_json(mut out, mut at),
+            .Program(v) => v.to_json(mut out, mut at),
+            .ProgramOutput(v) => v.to_json(mut out, mut at),
+            .ResponseMediaUserMessage(v) => v.to_json(mut out, mut at),
+            .ResponsesCustomToolCallOutputItemParam(v) => v.to_json(mut out, mut at),
+            .ResponseVideoMetadataCallInput(v) => v.to_json(mut out, mut at),
+            .ResponseVideoReadCallInput(v) => v.to_json(mut out, mut at),
+            .ResponseVideoMetadataCallOutputInput(v) => v.to_json(mut out, mut at),
+            .ResponseVideoReadCallOutputInput(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseInputItem.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        let best: Option<ResponseTypedResponseInputItem> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if kind.is_none() || kind == .Some("message") { if (try std.json.decode<ResponseTypedEasyInputMessage>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["content","role","phase","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.EasyInputMessage(move value)); bestScore = score; bestExact = exact } } }
+        if kind.is_none() || kind == .Some("message") { if (try std.json.decode<ResponseTypedResponseInputItemMessage>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["content","role","status","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.Message(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("message") { if (try std.json.decode<ResponseTypedResponseOutputMessage>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","content","role","status","type","phase"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseOutputMessage(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("file_search_call") { if (try std.json.decode<ResponseTypedResponseFileSearchToolCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","queries","status","type","results"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseFileSearchToolCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("computer_call") { if (try std.json.decode<ResponseTypedResponseComputerToolCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","call_id","pending_safety_checks","status","type","action","actions"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseComputerToolCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("computer_call_output") { if (try std.json.decode<ResponseTypedResponseInputItemComputerCallOutput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","output","type","id","acknowledged_safety_checks","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ComputerCallOutput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("web_search_call") { if (try std.json.decode<ResponseTypedResponseFunctionWebSearch>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","action","status","type","results"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseFunctionWebSearch(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("function_call") { if (try std.json.decode<ResponseTypedResponseFunctionToolCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["arguments","call_id","name","type","id","async","caller","namespace","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseFunctionToolCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("function_call_output") { if (try std.json.decode<ResponseTypedResponseInputItemFunctionCallOutput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["output","type","id","call_id","caller","name","namespace","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.FunctionCallOutput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("tool_search_call") { if (try std.json.decode<ResponseTypedResponseInputItemToolSearchCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["arguments","type","id","call_id","execution","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ToolSearchCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("tool_search_output") { if (try std.json.decode<ResponseTypedResponseToolSearchOutputItemParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["tools","type","id","call_id","execution","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseToolSearchOutputItemParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("additional_tools") { if (try std.json.decode<ResponseTypedResponseInputItemAdditionalTools>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["role","tools","type","id"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.AdditionalTools(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("configuration_update") { if (try std.json.decode<ResponseTypedResponseConfigurationUpdateItemParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","id","reasoning","text","tools"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseConfigurationUpdateItemParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("reasoning") { if (try std.json.decode<ResponseTypedResponseReasoningItem>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","summary","type","content","encrypted_content","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseReasoningItem(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("reasoning_deadline") { if (try std.json.decode<ResponseTypedBetaResponseReasoningDeadlineParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","deadline","reason","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseReasoningDeadlineParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("current_time_reminder") { if (try std.json.decode<ResponseTypedBetaResponseCurrentTimeReminderParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","current_time","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseCurrentTimeReminderParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("clock_call") { if (try std.json.decode<ResponseTypedBetaResponseClockCallParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","call_id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseClockCallParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("clock_call_output") { if (try std.json.decode<ResponseTypedBetaResponseClockCallOutputParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","call_id","output","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseClockCallOutputParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("compaction") { if (try std.json.decode<ResponseTypedResponseCompactionItemParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["encrypted_content","type","id"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseCompactionItemParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("image_generation_call") { if (try std.json.decode<ResponseTypedResponseInputItemImageGenerationCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","result","status","type","action","background","error","output_format","quality","revised_prompt","size","svg_usage"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ImageGenerationCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("code_interpreter_call") { if (try std.json.decode<ResponseTypedResponseCodeInterpreterToolCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","code","container_id","outputs","status","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseCodeInterpreterToolCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("local_shell_call") { if (try std.json.decode<ResponseTypedResponseInputItemLocalShellCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","action","call_id","status","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.LocalShellCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("local_shell_call_output") { if (try std.json.decode<ResponseTypedResponseInputItemLocalShellCallOutput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","output","type","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.LocalShellCallOutput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("shell_call") { if (try std.json.decode<ResponseTypedResponseInputItemShellCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["action","call_id","type","id","caller","environment","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ShellCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("shell_call_output") { if (try std.json.decode<ResponseTypedResponseInputItemShellCallOutput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","output","type","id","caller","max_output_length","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ShellCallOutput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("apply_patch_call") { if (try std.json.decode<ResponseTypedResponseInputItemApplyPatchCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","operation","status","type","id","caller"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ApplyPatchCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("apply_patch_call_output") { if (try std.json.decode<ResponseTypedResponseInputItemApplyPatchCallOutput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","status","type","id","caller","output"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ApplyPatchCallOutput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("mcp_list_tools") { if (try std.json.decode<ResponseTypedResponseInputItemMcpListTools>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","server_label","tools","type","error"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.McpListTools(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("mcp_approval_request") { if (try std.json.decode<ResponseTypedResponseInputItemMcpApprovalRequest>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","arguments","name","server_label","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.McpApprovalRequest(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("mcp_approval_response") { if (try std.json.decode<ResponseTypedResponseInputItemMcpApprovalResponse>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["approval_request_id","approve","type","id","reason"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.McpApprovalResponse(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("mcp_call") { if (try std.json.decode<ResponseTypedResponseInputItemMcpCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","arguments","name","server_label","type","approval_request_id","error","output","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.McpCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("custom_tool_call_output") { if (try std.json.decode<ResponseTypedResponseCustomToolCallOutput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","output","type","id","caller"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseCustomToolCallOutput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("custom_tool_call") { if (try std.json.decode<ResponseTypedResponseCustomToolCall>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","input","name","type","id","async","caller","namespace"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseCustomToolCall(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("compaction_trigger") { if (try std.json.decode<ResponseTypedResponseInputItemCompactionTrigger>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["type","id"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.CompactionTrigger(move value)); bestScore = score; bestExact = exact } } }
+        if kind.is_none() || kind == .Some("item_reference") { if (try std.json.decode<ResponseTypedResponseInputItemItemReference>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ItemReference(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("program") { if (try std.json.decode<ResponseTypedResponseInputItemProgram>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","call_id","code","fingerprint","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.Program(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("program_output") { if (try std.json.decode<ResponseTypedResponseInputItemProgramOutput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","call_id","result","status","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ProgramOutput(move value)); bestScore = score; bestExact = exact } } }
+        if kind.is_none() || kind == .Some("message") { if (try std.json.decode<ResponseTypedResponseMediaUserMessage>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["content","role","type"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseMediaUserMessage(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("custom_tool_call_output") { if (try std.json.decode<ResponseTypedResponseInputItemResponsesCustomToolCallOutputItemParam>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","output","type","id","caller","status"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponsesCustomToolCallOutputItemParam(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("video_metadata_call") { if (try std.json.decode<ResponseTypedResponseVideoMetadataCallInput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","call_id","execution","type","file_id","video_id"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseVideoMetadataCallInput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("video_read_call") { if (try std.json.decode<ResponseTypedResponseVideoReadCallInput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["id","call_id","end_seconds","execution","modalities","start_seconds","status","type","compression","file_id","frames","video_id"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseVideoReadCallInput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("video_metadata_call_output") { if (try std.json.decode<ResponseTypedResponseVideoMetadataCallOutputInput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","output","type","id","execution"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseVideoMetadataCallOutputInput(move value)); bestScore = score; bestExact = exact } } }
+        if kind == .Some("video_read_call_output") { if (try std.json.decode<ResponseTypedResponseVideoReadCallOutputInput>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["call_id","execution","output","status","type","id"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ResponseVideoReadCallOutputInput(move value)); bestScore = score; bestExact = exact } } }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseInputItem", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseInputItem", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedEasyInputMessage {
+    pub content: ResponseTypedEasyInputMessageContent
+    pub role: ResponseTypedBetaEasyInputMessageRole
+    pub phase: Option<ResponseTypedBetaResponseOutputMessagePhase> = .None
+    @std.Json(rename: "type")
+    pub wireType: Option<ResponseTypedBetaResponseOutputMessageWireType> = .None
+}
+
+pub enum ResponseTypedEasyInputMessageContent {
+    Str(str),
+    ResponseInputMessageContentList(ResponseTypedResponseInputMessageContentList),
+}
+
+impl std.Json for ResponseTypedEasyInputMessageContent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .ResponseInputMessageContentList(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedEasyInputMessageContent.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        if (try std.json.decode<ResponseTypedResponseInputMessageContentList>(raw)) is .Ok(value) { return .ResponseInputMessageContentList(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedEasyInputMessageContent", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedEasyInputMessageContent", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemMessage {
+    pub content: ResponseTypedResponseInputMessageContentList
+    pub role: ResponseTypedBetaResponseInputItemMessageRole
+    pub status: Option<ResponseTypedBetaResponseOutputMessageStatus> = .None
+    @std.Json(rename: "type")
+    pub wireType: Option<ResponseTypedBetaResponseOutputMessageWireType> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseOutputMessage {
+    pub id: str
+    pub content: Vec<ResponseTypedResponseOutputMessageContent>
+    pub role: ResponseTypedBetaResponseOutputMessageRole
+    pub status: ResponseTypedBetaResponseOutputMessageStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputMessageWireType
+    pub phase: Option<ResponseTypedBetaResponseOutputMessagePhase> = .None
+}
+
+pub enum ResponseTypedResponseOutputMessageContent {
+    ResponseOutputText(ResponseTypedResponseOutputText),
+    ResponseOutputRefusal(ResponseTypedResponseOutputRefusal),
+}
+
+impl std.Json for ResponseTypedResponseOutputMessageContent {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseOutputText(v) => v.to_json(mut out, mut at),
+            .ResponseOutputRefusal(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseOutputMessageContent.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("output_text") { if (try std.json.decode<ResponseTypedResponseOutputText>(raw)) is .Ok(value) { return .ResponseOutputText(move value) } }
+        if kind == .Some("refusal") { if (try std.json.decode<ResponseTypedResponseOutputRefusal>(raw)) is .Ok(value) { return .ResponseOutputRefusal(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseOutputMessageContent", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseOutputMessageContent", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseFileSearchToolCall {
+    pub id: str
+    pub queries: Vec<str>
+    pub status: ResponseTypedBetaResponseFileSearchToolCallStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseFileSearchToolCallWireType
+    pub results: Option<Vec<ResponseTypedBetaResponseFileSearchToolCallResult>> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCall {
+    pub id: str
+    @std.Json(rename: "call_id")
+    pub callId: str
+    @std.Json(rename: "pending_safety_checks")
+    pub pendingSafetyChecks: Vec<ResponseTypedBetaResponseComputerToolCallPendingSafetyCheck>
+    pub status: ResponseTypedBetaResponseOutputMessageStatus
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseComputerToolCallWireType
+    pub action: Option<ResponseTypedResponseComputerToolCallAction> = .None
+    pub actions: Option<ResponseTypedComputerActionList> = .None
+}
+
+pub enum ResponseTypedResponseComputerToolCallAction {
+    ActionClick(ResponseTypedResponseComputerToolCallActionClick),
+    ActionDoubleClick(ResponseTypedResponseComputerToolCallActionDoubleClick),
+    ActionDrag(ResponseTypedResponseComputerToolCallActionDrag),
+    ActionKeypress(ResponseTypedResponseComputerToolCallActionKeypress),
+    ActionMove(ResponseTypedResponseComputerToolCallActionMove),
+    ActionScreenshot(ResponseTypedResponseComputerToolCallActionScreenshot),
+    ActionScroll(ResponseTypedResponseComputerToolCallActionScroll),
+    ActionType(ResponseTypedResponseComputerToolCallActionType),
+    ActionWait(ResponseTypedResponseComputerToolCallActionWait),
+}
+
+impl std.Json for ResponseTypedResponseComputerToolCallAction {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ActionClick(v) => v.to_json(mut out, mut at),
+            .ActionDoubleClick(v) => v.to_json(mut out, mut at),
+            .ActionDrag(v) => v.to_json(mut out, mut at),
+            .ActionKeypress(v) => v.to_json(mut out, mut at),
+            .ActionMove(v) => v.to_json(mut out, mut at),
+            .ActionScreenshot(v) => v.to_json(mut out, mut at),
+            .ActionScroll(v) => v.to_json(mut out, mut at),
+            .ActionType(v) => v.to_json(mut out, mut at),
+            .ActionWait(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseComputerToolCallAction.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("click") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionClick>(raw)) is .Ok(value) { return .ActionClick(move value) } }
+        if kind == .Some("double_click") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionDoubleClick>(raw)) is .Ok(value) { return .ActionDoubleClick(move value) } }
+        if kind == .Some("drag") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionDrag>(raw)) is .Ok(value) { return .ActionDrag(move value) } }
+        if kind == .Some("keypress") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionKeypress>(raw)) is .Ok(value) { return .ActionKeypress(move value) } }
+        if kind == .Some("move") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionMove>(raw)) is .Ok(value) { return .ActionMove(move value) } }
+        if kind == .Some("screenshot") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionScreenshot>(raw)) is .Ok(value) { return .ActionScreenshot(move value) } }
+        if kind == .Some("scroll") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionScroll>(raw)) is .Ok(value) { return .ActionScroll(move value) } }
+        if kind == .Some("type") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionType>(raw)) is .Ok(value) { return .ActionType(move value) } }
+        if kind == .Some("wait") { if (try std.json.decode<ResponseTypedResponseComputerToolCallActionWait>(raw)) is .Ok(value) { return .ActionWait(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseComputerToolCallAction", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseComputerToolCallAction", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCallActionClick {
+    pub button: ResponseTypedBetaComputerActionClickButton
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionClickWireType
+    pub x: i64
+    pub y: i64
+    pub keys: Option<Vec<str>> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCallActionDoubleClick {
+    pub keys: Option<Vec<str>> = .None
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionDoubleClickWireType
+    pub x: i64
+    pub y: i64
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCallActionDrag {
+    pub path: Vec<ResponseTypedResponseComputerToolCallActionDragPath>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionDragWireType
+    pub keys: Option<Vec<str>> = .None
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseComputerToolCallActionDragPath {
+    pub x: i64
+    pub y: i64
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseComputerToolCallActionKeypress {
+    pub keys: Vec<str>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaComputerActionKeypressWireType
+}

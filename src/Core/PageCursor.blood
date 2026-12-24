@@ -1,0 +1,103 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum SdkPageStopReason { More, Done, PageLimit, RepeatedCursor, InvalidContinuation, Stopped }
+
+/// Typed page alongside its raw logical JSON and safe response metadata.
+pub struct SdkPageResult<T> {
+    pub value:T
+    pub raw:std.json.Value
+    pub metadata:ResponseMetadata
+    pub nextInfo:Option<SdkPageInfo>
+    pub stopReason:SdkPageStopReason
+}
+
+/// Stores only prepared operations, an endpoint identity, and request hashes, not credentials.
+pub struct SdkPageCursor<T> {
+    priv pending:Option<PreparedRequest<T>>
+    priv origin:str
+    priv prefix:str
+    priv protocol:SdkPageProtocol
+    priv seen:Set<str>
+    priv pages:u64
+    priv maxPages:u64
+    priv stopReason:SdkPageStopReason
+}
+
+priv fn PageRequestFingerprint<T>(op:PreparedRequest<T>,config:SdkConfig) -> str fails {SdkError} {
+    let request=BuildPreparedRequest(op,config)?
+    let body=match request.body {
+        .Empty=>"",
+        .Json {data}=>std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(data))),
+        _=>fail SdkError.InvalidRequest,
+    }
+    if request.url.len()>1_052_672 {fail .InvalidRequest}
+    std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("${request.url}\n$body")))
+}
+
+pub fn NewSdkPageCursor<T>(config:SdkConfig,first:PreparedRequest<T>,protocol:SdkPageProtocol,maxPages:u64=1000) -> SdkPageCursor<T> fails {SdkError} {
+    if maxPages==0 || maxPages>10_000{fail .InvalidRequest}
+    let _=PageRequestFingerprint(first,config)?
+    SdkPageCursor<T> {pending:.Some(first.clone()),origin:CanonicalSdkOrigin(config.baseUrl)?,prefix:PageBasePrefix(config)?,protocol,seen:Set.new(),pages:0,maxPages,stopReason:.More}
+}
+
+pub fn SdkPageCursor.HasNext<T>(cursor:SdkPageCursor<T>) -> bool {cursor.pending.is_some() && cursor.pages<cursor.maxPages}
+pub fn SdkPageCursor.PagesRead<T>(cursor:SdkPageCursor<T>) -> u64 {cursor.pages}
+pub fn SdkPageCursor.StopReason<T>(cursor:SdkPageCursor<T>) -> SdkPageStopReason {cursor.stopReason}
+
+pub fn SdkPageCursor.Stop<T>(mut cursor:SdkPageCursor<T>) {cursor.pending=.None;cursor.stopReason=.Stopped}
+
+/// Extend an explicit finite page allowance; a repeated/unsafe continuation cannot be resumed.
+pub fn SdkPageCursor.IncreaseLimit<T>(mut cursor:SdkPageCursor<T>,maxPages:u64) fails {SdkError} {
+    if maxPages<=cursor.maxPages || maxPages>10_000{fail .InvalidRequest}
+    cursor.maxPages=maxPages
+    if cursor.stopReason==.PageLimit && cursor.pending.is_some(){cursor.stopReason=.More}
+}
+
+priv fn ReadySdkPage<T>(cursor:SdkPageCursor<T>,config:SdkConfig) -> Option<PreparedRequest<T>> fails {PreparedFailure} {
+    if !cursor.HasNext(){return .None}
+    let origin=try {CanonicalSdkOrigin(config.baseUrl)?} catch {_=>fail PreparedFailure.InvalidConfig}
+    let prefix=try {PageBasePrefix(config)?} catch {_=>fail PreparedFailure.InvalidConfig}
+    if cursor.origin!=origin || cursor.prefix!=prefix {fail .InvalidConfig}
+    cursor.pending.clone()
+}
+
+priv fn CommitSdkPage<T:std.Json>(mut cursor:SdkPageCursor<T>,config:SdkConfig,op:PreparedRequest<T>,response:http.ClientResponse) -> SdkPageResult<T> fails {PreparedFailure} {
+    let decoded=ParseResponseWithMetadata<T>(response)?
+    let value=decoded.value
+    let raw=try {std.json.decode_bytes<std.json.Value>(response.body.view_of())?} catch {_=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}}
+    let fingerprint=try {PageRequestFingerprint(op,config)?} catch {_=>fail PreparedFailure.InvalidRequest}
+    if cursor.seen.contains_str(fingerprint){fail .InvalidRequest}
+    let _=cursor.seen.insert_str_view(fingerprint)
+    cursor.pages+=1
+    cursor.pending=.None
+    cursor.stopReason=.Done
+    let info:Option<SdkPageInfo>=try {NextSdkPageInfo(raw,cursor.protocol)?} catch {SdkError.InvalidResponse=>{cursor.stopReason=.InvalidContinuation;.None}, other=>{let _=other;fail PreparedFailure.InvalidRequest}}
+    let verifiedInfo:Option<SdkPageInfo>=.None
+    if info is .Some(next) {
+        let plan:Option<PreparedRequest<T>>=try {op.WithPageInfo(config,next)?}
+        if plan is .Some(pending) {
+            let key:Option<str>=try PageRequestFingerprint(pending,config)
+            if key is .Some(hash) {
+                if cursor.seen.contains_str(hash) {cursor.stopReason=.RepeatedCursor} else {
+                    cursor.pending=.Some(pending.clone())
+                    cursor.stopReason=if cursor.pages>=cursor.maxPages{.PageLimit}else{.More}
+                    verifiedInfo=.Some(next.clone())
+                }
+            } else {cursor.stopReason=.InvalidContinuation}
+        } else {cursor.stopReason=.InvalidContinuation}
+    }
+    SdkPageResult<T> {value:move value,raw:move raw,metadata:decoded.metadata,nextInfo:move verifiedInfo,stopReason:cursor.stopReason}
+}
+
+pub fn SdkPageCursor.Next<T:std.Json>(mut cursor:SdkPageCursor<T>,config:SdkConfig) -> Option<SdkPageResult<T>> needs {http.Client} fails {PreparedFailure} {
+    let .Some(op)=ReadySdkPage(cursor,config)? else{return .None}
+    let response=op.SendRawDetailed(config)?
+    .Some(CommitSdkPage(mut cursor,config,op,response)?)
+}
+
+pub fn SdkPageCursor.NextWithClient<T:std.Json>(mut cursor:SdkPageCursor<T>,client:SdkClient) -> Option<SdkPageResult<T>> needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let .Some(op)=ReadySdkPage(cursor,client.configuration)? else{return .None}
+    let response=client.SendRaw(op)?
+    .Some(CommitSdkPage(mut cursor,client.configuration,op,response)?)
+}

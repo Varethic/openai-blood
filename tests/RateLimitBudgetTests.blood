@@ -1,0 +1,87 @@
+namespace observedtest
+
+priv layer BudgetSlowBody: http.Client needs {http.Client,std.sys.Clock} {
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {http.Client.open(req)?}
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError} {
+        std.sys.Clock.sleep(std.time.Duration {ns:600_000_000})
+        http.Client.read_body(mut h,max_bytes)?
+    }
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "RateLimitBudgetNestedDeadlineOnlyShortensAndSavedErrorLimitOnlyShrinks" {
+    provide {std.sim.SimClockStore,std.sim.SimClock} {
+        let parent=openai.NewRateLimitRetryBudget(1000,6000)?
+        std.sys.Clock.sleep(std.time.Duration {ns:200_000_000})
+        assert parent.RemainingMs()==800 && parent.SavedErrorLimit()==6000
+        let late=parent.Child(2000,.Some(10000))?
+        assert late.RemainingMs()==800 && late.SavedErrorLimit()==6000
+        let child=parent.Child(350,.Some(100))?
+        assert child.RemainingMs()==350 && child.SavedErrorLimit()==100
+        std.sys.Clock.sleep(std.time.Duration {ns:400_000_000})
+        assert child.RemainingMs()==0 && parent.RemainingMs()==400
+        assert (try openai.NewRateLimitRetryBudget(86_400_001)) is .Err(openai.SdkError.InvalidRequest)
+        assert (try openai.NewRateLimitRetryBudget(1,16_777_217)) is .Err(openai.SdkError.InvalidRequest)
+    }
+}
+
+test "RateLimitBudgetOversizeDelayReturnsActualOriginal429WithoutDispatchOrWait" {
+    let replies:Vec<http.StubReply>=[ObserveReply(429,"original",.Some(("retry-after-ms","1500")),r#"{"error":{"message":"rate body","code":"limit"}}"#)?,ObserveReply(200,"unused")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let budget=openai.NewRateLimitRetryBudget(500)?
+        let options=openai.SdkObservationOptions {callId:"budget-test",rateLimitBudget:.Some(budget)}
+        let result=try ObservedClient()?.SendObserved(ObservedOp(),options)
+        if result is .Err(.Failure(.Status {error})) {assert error.statusCode==429 && error.requestId==.Some("original") && error.message==.Some("rate body") && error.code==.Some("limit")} else {assert false}
+        assert ObserverFixtureCtrl.retries().is_empty() && ObserverFixtureCtrl.completions()[0].stopReason==.RetryDelayExceeded
+        assert std.sim.ClockCtrl.sleeps()==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "RateLimitBudgetMayAdmitLongServerWaitButNeverExtendsOverallCallDeadline" {
+    let replies:Vec<http.StubReply>=[ObserveReply(429,"rate",.Some(("retry-after","121")))?,ObserveReply(200,"ok")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(replies.clone()),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let options=openai.SdkObservationOptions {callId:"long-budget",rateLimitBudget:.Some(openai.NewRateLimitRetryBudget(180_000)?)}
+        assert ObservedClient(2,200_000)?.SendObserved(ObservedOp(),options)?.id=="fixture"
+        let events=ObserverFixtureCtrl.retries()
+        assert events.len()==1 && events[0].plannedDelay==121.0 && events[0].serverDelay==.Some(121.0) && events[0].delaySource==.RetryAfter
+        assert ObserverFixtureCtrl.completions()[0].totalWait==121.0 && http.ClientStubCtrl.request_count()==2
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let options=openai.SdkObservationOptions {callId:"bounded-call",rateLimitBudget:.Some(openai.NewRateLimitRetryBudget(180_000)?)}
+        assert (try ObservedClient(2,100_000)?.SendObserved(ObservedOp(),options)) is .Err(.Failure(.Status {..}))
+        assert ObserverFixtureCtrl.retries().len()==0 && http.ClientStubCtrl.request_count()==1
+    }
+}
+
+test "RateLimitBudgetExpiredDuringSavedBodyCaptureReturnsOriginal429" {
+    let replies:Vec<http.StubReply>=[ObserveReply(429,"rate-original",.Some(("retry-after-ms","100")),r#"{"error":{"message":"preserve fixture","code":"rate"}}"#)?,ObserveReply(200,"unused")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(replies.clone()),BudgetSlowBody,ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let options=openai.SdkObservationOptions {callId:"save-body",rateLimitBudget:.Some(openai.NewRateLimitRetryBudget(500,4096)?)}
+        let got=try ObservedClient()?.SendObserved(ObservedOp(),options)
+        if got is .Err(.Failure(.Status {error})) {assert error.statusCode==429 && error.requestId==.Some("rate-original") && error.message==.Some("preserve fixture")} else {assert false}
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        assert ObserverFixtureCtrl.completions()[0].stopReason==.RetryDelayExceeded && ObserverFixtureCtrl.completions()[0].totalWait==0.0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move replies),BudgetSlowBody,ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let options=openai.SdkObservationOptions {callId:"oversize-saved",rateLimitBudget:.Some(openai.NewRateLimitRetryBudget(500,5)?)}
+        let got=try ObservedClient()?.SendObserved(ObservedOp(),options)
+        if got is .Err(.Failure(.Status {error})) {assert error.statusCode==429 && error.requestId==.Some("rate-original") && error.body is .Empty} else {assert false}
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "RateLimitBudgetOnlyConstrains429AndZeroSavedBytesDoNotPreventRetry" {
+    let nonRate:Vec<http.StubReply>=[ObserveReply(503,"not-rate",.Some(("retry-after","1")))?,ObserveReply(200,"ok")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move nonRate),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let options=openai.SdkObservationOptions {callId:"non-rate",rateLimitBudget:.Some(openai.NewRateLimitRetryBudget(50,0)?)}
+        assert ObservedClient()?.SendObserved(ObservedOp(),options)?.id=="fixture"
+        assert ObserverFixtureCtrl.retries()[0].plannedDelay==1.0 && http.ClientStubCtrl.request_count()==2
+    }
+    let rate:Vec<http.StubReply>=[ObserveReply(429,"rate",.Some(("retry-after-ms","100")))?,ObserveReply(200,"ok")?]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ObservationSequence(move rate),ObserverFixture(false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let options=openai.SdkObservationOptions {callId:"zero-save",rateLimitBudget:.Some(openai.NewRateLimitRetryBudget(500,0)?)}
+        assert ObservedClient()?.SendObserved(ObservedOp(),options)?.id=="fixture"
+        assert ObserverFixtureCtrl.completions()[0].totalWait==0.1 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

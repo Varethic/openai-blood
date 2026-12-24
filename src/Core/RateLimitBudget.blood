@@ -1,0 +1,48 @@
+namespace openai
+
+/// An explicit monotonic deadline for HTTP 429 retry waits, shareable across calls.
+/// It does not impose a transport timeout on successful/non-429 attempts.
+@derive(Copy)
+pub struct SdkRateLimitBudget {
+    priv deadlineNs:u64
+    priv maxSavedErrorBytes:u64
+}
+
+pub fn NewRateLimitRetryBudget(milliseconds:u64,maxSavedErrorBytes:u64=4_194_304) -> SdkRateLimitBudget needs {std.sys.Clock} fails {SdkError} {
+    if milliseconds>86_400_000 || maxSavedErrorBytes>16_777_216 {fail .InvalidRequest}
+    SdkRateLimitBudget {deadlineNs:std.u64.saturating_add(std.sys.Clock.now(),milliseconds*1_000_000u64),maxSavedErrorBytes}
+}
+
+pub fn SdkRateLimitBudget.Child(budget:SdkRateLimitBudget,milliseconds:u64,maxSavedErrorBytes:Option<u64>=.None) -> SdkRateLimitBudget needs {std.sys.Clock} fails {SdkError} {
+    let child=NewRateLimitRetryBudget(milliseconds,maxSavedErrorBytes ?? budget.maxSavedErrorBytes)?
+    SdkRateLimitBudget {deadlineNs:std.num.min<u64>(budget.deadlineNs,child.deadlineNs),maxSavedErrorBytes:std.num.min<u64>(budget.maxSavedErrorBytes,child.maxSavedErrorBytes)}
+}
+
+pub fn SdkRateLimitBudget.RemainingMs(budget:SdkRateLimitBudget) -> u64 needs {std.sys.Clock} {
+    std.u64.saturating_sub(budget.deadlineNs,std.sys.Clock.now())/1_000_000u64
+}
+
+pub fn SdkRateLimitBudget.SavedErrorLimit(budget:SdkRateLimitBudget) -> u64 {budget.maxSavedErrorBytes}
+
+priv fn CaptureBudgetError(move opened:http.OpenedResponse,limit:u64,deadline:u64,options:SdkObservationOptions,mut state:RetryObservationState) -> APIStatusError needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {ObservedFailure} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let body:Vec<u8>=[]
+    if limit>0 {
+        loop {
+            CheckObservationCancellation(options,mut state)?
+            if RetryRemainingNs(deadline)==0 {body.clear();break}
+            let ask=std.num.min<u64>(http.CLIENT_READ_CHUNK_BYTES,std.u64.saturating_add(limit-body.len(),1))
+            let chunk=try {http.Client.read_body(mut handle,ask)?} catch {e=>{
+                if e is .Request {kind:.Cancelled,..} || ObservationCancelled(options) {state.stopReason=.Cancelled;fail ObservedFailure.Cancelled}
+                body.clear();break
+            }}
+            if std.u64.saturating_add(body.len(),chunk.data.len())>limit {body.clear();break}
+            for b in chunk.data {body.push(b)}
+            CheckObservationCancellation(options,mut state)?
+            if chunk.done {break}
+            if chunk.data.is_empty(){body.clear();break}
+        }
+    }
+    PreparedStatus(status,headers,body)
+}

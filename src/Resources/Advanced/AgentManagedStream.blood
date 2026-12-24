@@ -20,7 +20,7 @@ pub enum AgentManagedDrain { Completed, RequiresAction, Failed, Cancelled, Incom
 @derive(Copy, std.Eq)
 pub enum AgentSubmissionOutcome { Accepted, AlreadyAccepted }
 pub enum AgentFunctionOutputPart { Text { text: str }, Image { imageUrl: str } }
-pub enum AgentFunctionOutput { Text { text: str }, Parts { parts: Vec<AgentFunctionOutputPart> } }
+pub enum AgentFunctionOutput { Null, Text { text: str }, Parts { parts: Vec<AgentFunctionOutputPart> } }
 pub enum AgentFunctionCompletion { Succeeded { output: AgentFunctionOutput }, Failed { error: str } }
 pub struct AgentFunctionSubmission {
     pub callId: str
@@ -245,8 +245,7 @@ pub fn AgentManagedStream.PendingActions(stream: AgentManagedStream) -> Vec<AdvB
     let result: Vec<AdvBetaAgentSessionRequiredAction> = []
     for action in stream.collector.requiredActions {
         let kind = try { action.Kind()? } catch { _ => fail AgentManagedError.InvalidFrame }
-        if kind is .FunctionCall { value } {
-            let composite = AgentCallKey(value.turnId,value.callId)
+        if AgentActionLedgerKey(kind) is .Some(composite) {
             if stream.callAttempts.lookup(composite) is .Some(key) {
                 if stream.attempts.lookup(key) is .Some(attempt) && attempt.accepted { continue }
             }
@@ -296,6 +295,7 @@ pub fn EncodeAgentFunctionSubmission(result: AgentFunctionSubmission) -> AdvBeta
         .Succeeded { output } => {
             event.success = true
             let wire: std.json.Value = match output {
+                .Null => std.json.Value.Null,
                 .Text { text } => .Str { value:text.clone() },
                 .Parts { parts } => {
                     let entries: Vec<std.json.Value> = []
@@ -312,7 +312,7 @@ pub fn EncodeAgentFunctionSubmission(result: AgentFunctionSubmission) -> AdvBeta
                     std.json.Value.parse(std.json.encode(entries)) ?? fail AgentManagedError.InvalidInput
                 },
             }
-            event.output = .Some(.Some(AdvBetaAgentFunctionCallOutputParam {value:move wire}))
+            event.output = if wire is .Null { .Some(.None) } else { .Some(.Some(AdvBetaAgentFunctionCallOutputParam {value:move wire})) }
         },
     }
     AdvBetaAgentSessionInputParam {value:std.json.Value.parse(std.json.encode(event)) ?? fail AgentManagedError.InvalidInput }
@@ -321,7 +321,7 @@ pub fn AgentManagedStream.SubmitFunctionResults(mut stream: AgentManagedStream, 
     -> AgentSubmissionOutcome needs { http.Client } fails { AgentManagedError } {
     AgentManagedKey(idempotencyKey)?
     if stream.inputKey is .Some(key) && key == idempotencyKey { fail .IdempotencyConflict }
-    if stream.failed || stream.collector.IsDone() || stream.terminalWithoutTurn || submissions.is_empty() || submissions.len() > 1024 { fail .InvalidInput }
+    if submissions.is_empty() || submissions.len() > 1024 { fail .InvalidInput }
     let events: Vec<AdvBetaAgentSessionInputParam> = []
     let keys: Set<str> = Set.new()
     for result in submissions {
@@ -337,6 +337,7 @@ pub fn AgentManagedStream.SubmitFunctionResults(mut stream: AgentManagedStream, 
         if prior.fingerprint != fingerprint { fail .IdempotencyConflict }
         if prior.accepted { return .AlreadyAccepted }
     } else if stream.attempts.len() >= 1024 || stream.callAttempts.len()+keys.len() > 8192 { fail .LimitExceeded }
+    if stream.failed || stream.collector.IsDone() || stream.terminalWithoutTurn { fail .InvalidInput }
     let pending: Set<str> = Set.new()
     for action in stream.collector.requiredActions {
         let kind = try { action.Kind()? } catch { _ => fail AgentManagedError.InvalidFrame }

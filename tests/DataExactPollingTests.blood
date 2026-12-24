@@ -1,0 +1,163 @@
+namespace verifiedflow
+
+priv fn PollReply(raw:str,status:u16=200,hint:Option<str>=.None) -> http.StubReply {
+    let headers=http.ClientHeaders.new()
+    if hint is .Some(value) {
+        try { headers.set("openai-poll-after-ms",value)? } catch { e => { let _=e; assert false } }
+    }
+    .Ok {status,headers:move headers,body:std.bytes.of_str(raw)}
+}
+
+test "ExactBatchPollReturnsTerminalAndCountsEveryStartedFetch" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetBatch("b")?
+    let progress=BatchJson().replace("completed","in_progress")
+    let replies:Vec<http.StubReply>=[PollReply(progress),PollReply(progress),PollReply(BatchJson())]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {pollIntervalMs:.Some(25)})?
+        assert result.stop==.Terminal && result.attempts==3 && result.error is .None
+        let .Some(last)=result.last else {assert false;return}
+        assert last.model.status==.Completed && last.wire.Field("status")? is .Value(_)
+        assert std.sim.ClockCtrl.peek_ns()==50_000_000 && http.ClientStubCtrl.request_count()==3
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPollTimeoutAttemptLimitAndLaterHTTPFailureRetainLast" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetBatch("b")?
+    let progress=BatchJson().replace("completed","in_progress")
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,progress))
+    provide {http.Client.Stub(stub.clone()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {maxWaitMs:50,pollIntervalMs:.Some(100)})?
+        assert result.stop==.TimedOut && result.attempts==1 && result.last is .Some(_)
+        assert std.sim.ClockCtrl.peek_ns()==50_000_000 && http.ClientStubCtrl.request_count()==1
+        assert http.ClientStubCtrl.requests()[0].timeout.total_ms==50
+    }
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {maxAttempts:2,pollIntervalMs:.Some(0)})?
+        assert result.stop==.AttemptLimit && result.attempts==2 && result.last is .Some(_)
+        assert http.ClientStubCtrl.request_count()==2 && std.sim.ClockCtrl.sleeps()==0
+    }
+    let replies:Vec<http.StubReply>=[PollReply(progress),PollReply(r#"{"error":{"code":"fixture"}}"#,500)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {pollIntervalMs:.Some(1)})?
+        assert result.stop==.Failed && result.attempts==2 && result.last is .Some(_)
+        assert result.error is .Some(.Transport(.Status {..}))
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactPollNeverRepeatsAPostAndPrecancelledTokenMakesNoRequest" {
+    let catalog=Catalog()?
+    let get=openai.PrepareExactGetBatch("b")?
+    let post=openai.PrepareExactCreateBatch(openai.DataExactBatchCreateParams {completionWindow:.Hours24,endpoint:.V1Responses,inputFileId:"f"})?
+    let cancel=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move cancel)
+    cancel.cancel()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let invalid=try post.PollVerified(Config(),catalog)
+        assert invalid is .Err(.Transport(.InvalidRequest))
+        let stop=get.PollVerified(Config(),catalog,openai.ExactPollPolicy {},openai.DataVerificationOptions {},.Some(cancel.token()))?
+        assert stop.stop==.Cancelled && stop.attempts==0 && stop.last is .None
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "ExactVectorPollLatchesFirstHintAndUsesExistingPollHeaders" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetVectorStoreFile("vs","file")?
+    let progress=r#"{"id":"file","created_at":1,"object":"vector_store.file","status":"in_progress","usage_bytes":0,"vector_store_id":"vs"}"#
+    let done=progress.replace("in_progress","completed")
+    let replies:Vec<http.StubReply>=[PollReply(progress,200,.Some("25")),PollReply(progress,200,.Some("100")),PollReply(done)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog)?
+        assert result.stop==.Terminal && result.attempts==3
+        assert std.sim.ClockCtrl.peek_ns()==50_000_000 && std.sim.ClockCtrl.sleeps()==2
+        let sent=http.ClientStubCtrl.requests()
+        for request in sent {
+            assert request.headers.get("OpenAI-Beta")==.Some("assistants=v2")
+            assert request.headers.get("X-Stainless-Poll-Helper")==.Some("true")
+            assert request.headers.get("X-Stainless-Custom-Poll-Interval") is .None
+        }
+    }
+    let bad:Vec<http.StubReply>=[PollReply(progress,200,.Some("invalid"))]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move bad),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog)?
+        assert result.stop==.Failed && result.attempts==1 && result.last is .Some(_)
+        assert result.error is .Some(.Transport(.InvalidResponse {..}))
+    }
+    let overridden:Vec<http.StubReply>=[PollReply(progress,200,.Some("100")),PollReply(done)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move overridden),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {pollIntervalMs:.Some(7)})?
+        assert result.stop==.Terminal && std.sim.ClockCtrl.peek_ns()==7_000_000
+        assert http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Custom-Poll-Interval")==.Some("7")
+    }
+}
+
+test "ExactTerminalPollGetFineTuningJob" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetFineTuningJob("j")?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"created_at":1,"hyperparameters":{},"id":"fixture","model":"fixture","object":"fine_tuning.job","organization_id":"fixture","result_files":["fixture"],"seed":1,"status":"succeeded","training_file":"fixture"}"#))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {maxAttempts:1})?
+        assert result.stop==.Terminal && result.attempts==1 && result.last is .Some(_)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactTerminalPollGetEvalRun" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetEvalRun("e","r")?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"created_at":1,"data_source":{"source":{"content":[{"item":{"fixture-key":{}}}],"type":"file_content"},"type":"jsonl"},"error":{"code":"fixture","message":"fixture"},"eval_id":"fixture","id":"fixture","model":"fixture","name":"fixture","object":"eval.run","per_model_usage":[{"cached_tokens":1,"completion_tokens":1,"invocation_count":1,"model_name":"fixture","prompt_tokens":1,"total_tokens":1}],"per_testing_criteria_results":[{"failed":1,"passed":1,"testing_criteria":"fixture"}],"report_url":"fixture","result_counts":{"errored":1,"failed":1,"passed":1,"total":1},"status":"completed"}"#))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {maxAttempts:1})?
+        assert result.stop==.Terminal && result.attempts==1 && result.last is .Some(_)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactTerminalPollGetVectorStore" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetVectorStore("v")?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":1,"total":1},"id":"fixture","name":"fixture","object":"vector_store","status":"completed","usage_bytes":1}"#))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {maxAttempts:1})?
+        assert result.stop==.Terminal && result.attempts==1 && result.last is .Some(_)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactTerminalPollGetVectorStoreFile" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetVectorStoreFile("v","f")?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"created_at":1,"id":"fixture","object":"vector_store.file","status":"completed","usage_bytes":1,"vector_store_id":"fixture"}"#))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {maxAttempts:1})?
+        assert result.stop==.Terminal && result.attempts==1 && result.last is .Some(_)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactTerminalPollGetVectorStoreFileBatch" {
+    let catalog=Catalog()?
+    let op=openai.PrepareExactGetVectorStoreFileBatch("v","b")?
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"created_at":1,"file_counts":{"cancelled":1,"completed":1,"failed":1,"in_progress":0,"total":1},"id":"fixture","object":"vector_store.files_batch","status":"completed","vector_store_id":"fixture"}"#))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=op.PollVerified(Config(),catalog,openai.ExactPollPolicy {maxAttempts:1})?
+        assert result.stop==.Terminal && result.attempts==1 && result.last is .Some(_)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ZeroExplicitVectorPollIntervalRejectsBeforeAnyRetrieve" {
+    let catalog=Catalog()?
+    let file=openai.PrepareExactGetVectorStoreFile("vs","f")?
+    let batch=openai.PrepareExactGetVectorStoreFileBatch("vs","b")?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let zero=openai.ExactPollPolicy {pollIntervalMs:.Some(0)}
+        assert (try file.PollVerified(Config(),catalog,zero)) is .Err(.Transport(.InvalidRequest))
+        assert (try batch.PollVerified(Config(),catalog,zero)) is .Err(.Transport(.InvalidRequest))
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

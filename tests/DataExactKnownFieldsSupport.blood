@@ -1,0 +1,12 @@
+namespace exactfields
+
+priv fn CheckKnown<T:openai.DataModelWireShape>(record:openai.DataModelRecord<T>,known:Vec<str>,present:Vec<str>) fails {openai.SdkError} {
+    let fields=T.KnownWireFields(record.model)
+    assert fields.len()==known.len()
+    for i in 0..known.len() { assert fields[i]==known[i] }
+    let keys=record.wire.FieldsSet()?
+    assert keys.len()==present.len()
+    for key in present { assert keys.contains_str(key) }
+    let extras=record.ModelExtra()?
+    assert extras.len()==1 && extras.contains("__future_fixture")
+}

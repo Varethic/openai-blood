@@ -1,0 +1,172 @@
+namespace openai
+
+pub trait ExactDataPollModel {
+    fn PollFinished(value:Self) -> bool
+}
+
+impl ExactDataPollModel for DataExactBatch {
+    fn PollFinished(value:Self) -> bool { value.status.IsTerminal() }
+}
+
+impl ExactDataPollModel for DataExactFineTuningJob {
+    fn PollFinished(value:Self) -> bool {
+        match value.status { .Succeeded | .Failed | .Cancelled => true, _ => false }
+    }
+}
+
+impl ExactDataPollModel for DataExactEvalRun {
+    fn PollFinished(value:Self) -> bool {
+        value.status=="completed" || value.status=="failed" || value.status=="canceled"
+    }
+}
+
+impl ExactDataPollModel for DataExactVectorStore {
+    fn PollFinished(value:Self) -> bool { value.status != .InProgress }
+}
+
+impl ExactDataPollModel for DataExactVectorStoreFile {
+    fn PollFinished(value:Self) -> bool { value.status != .InProgress }
+}
+
+impl ExactDataPollModel for DataExactVectorStoreFileBatch {
+    fn PollFinished(value:Self) -> bool { value.fileCounts.inProgress <= 0 }
+}
+
+@derive(Copy)
+pub struct ExactPollPolicy {
+    pub pollIntervalMs: Option<u64> = .None
+    pub maxWaitMs: u64 = 60_000
+    pub maxAttempts: u64 = 200
+}
+
+@derive(Copy,std.Eq)
+pub enum ExactPollStop { Terminal, TimedOut, AttemptLimit, Cancelled, Failed }
+
+pub struct ExactPollResult<T> {
+    pub last: Option<DataModelRecord<T>> = .None
+    pub attempts: u64
+    pub stop: ExactPollStop
+    pub error: Option<DataWorkflowFailure> = .None
+}
+
+priv fn PollPolicyLimits(policy:ExactPollPolicy) fails {DataWorkflowFailure} {
+    if policy.maxWaitMs > 86_400_000 || policy.maxAttempts == 0 || policy.maxAttempts > 100_000 { fail .Transport(.InvalidRequest) }
+    if policy.pollIntervalMs is .Some(ms) { if ms>600_000 { fail .Transport(.InvalidRequest) } }
+}
+
+priv fn PollVectorPolicyCheck(policy:ExactPollPolicy) fails {DataWorkflowFailure} {
+    PollPolicyLimits(policy)?
+    // The Core guard requires a caller-provided custom polling header to be strictly positive.
+    if policy.pollIntervalMs == .Some(0) { fail .Transport(.InvalidRequest) }
+}
+
+priv fn PollPolicyCheck<T>(op:DataOperation<T>,policy:ExactPollPolicy) fails {DataWorkflowFailure} {
+    PollPolicyLimits(policy)?
+    if ExactPollVectorHelper(op.contractName) { PollVectorPolicyCheck(policy)? }
+    if op.method != .Get { fail .Transport(.InvalidRequest) }
+    let name=op.contractName
+    if name!="client.batches.retrieve" && name!="client.fine_tuning.jobs.retrieve" && name!="client.evals.runs.retrieve" &&
+       name!="client.vector_stores.retrieve" && name!="client.vector_stores.files.retrieve" && name!="client.vector_stores.file_batches.retrieve" {
+        fail .Transport(.InvalidRequest)
+    }
+}
+
+priv fn ExactPollVectorHelper(name:str) -> bool { name=="client.vector_stores.files.retrieve" || name=="client.vector_stores.file_batches.retrieve" }
+
+priv fn PollCancelled(token:Option<std.tasks.CancelToken>) -> bool needs {std.tasks.Tasks} {
+    if std.tasks.scope_cancelled() { return true }
+    if token is .Some(stop) { return stop.is_cancelled() }
+    false
+}
+
+priv fn PollRemaining(start:u64,budget:u64) -> u64 needs {std.sys.Clock} {
+    let now=std.sys.Clock.now()
+    let elapsed=if now>=start {now-start}else{0u64}
+    if elapsed>=budget { return 0 }
+    budget-elapsed
+}
+
+priv fn PollPhaseLimit(base:u64,remaining:u64) -> u64 {
+    if base==0 || base>remaining {remaining}else{base}
+}
+
+priv fn PollVerification(config:SdkConfig,options:DataVerificationOptions,remainingNs:u64) -> DataVerificationOptions {
+    let ms=(remainingNs+999_999)/1_000_000
+    let timeout=options.timeout ?? (config.timeout ?? http.ClientTimeout.default())
+    DataVerificationOptions {
+        contract:options.contract,maxResponseBytes:options.maxResponseBytes,
+        timeout:.Some(http.ClientTimeout {
+            connect_ms:PollPhaseLimit(timeout.connect_ms,ms),headers_ms:PollPhaseLimit(timeout.headers_ms,ms),
+            total_ms:PollPhaseLimit(timeout.total_ms,ms),idle_ms:PollPhaseLimit(timeout.idle_ms,ms),
+        }),
+    }
+}
+
+priv fn PollSleepBounded(ns:u64,start:u64,budget:u64,cancel:Option<std.tasks.CancelToken>) needs {std.sys.Clock,std.tasks.Tasks} {
+    let left=ns
+    while left>0 {
+        if PollCancelled(cancel) {return}
+        let budgetLeft=PollRemaining(start,budget)
+        if budgetLeft==0 {return}
+        let size=if left<budgetLeft {left}else{budgetLeft}
+        if cancel is .Some(_) { if size>100_000_000 {size=100_000_000} }
+        std.sys.Clock.sleep(std.time.Duration {ns:size.to_i64()})
+        left-=size
+    }
+}
+
+/// Explicitly wait for a supported read-only job retrieval. Return the last checked record even
+/// on timeout, cancellation, attempt exhaustion, or a later HTTP/contract failure.
+pub fn DataOperation.PollVerified<T:std.Json + ExactDataPollModel>(op:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> ExactPollResult<T> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
+    PollPolicyCheck(op,policy)?
+    let pollOp=DataOperation<T> {method:op.method,path:op.path.clone(),query:op.query.clone(),body:op.body.clone(),headers:op.headers.clone(),contractName:op.contractName.clone()}
+    let vector=ExactPollVectorHelper(op.contractName)
+    if vector {
+        let headers:Vec<QueryParam>=[QueryParam {name:"X-Stainless-Poll-Helper",value:"true"}]
+        if policy.pollIntervalMs is .Some(ms) {headers.push(QueryParam {name:"X-Stainless-Custom-Poll-Interval",value:"$ms"})}
+        pollOp=try { op.WithOptions(DataRequestOptions {headers:move headers})? } catch { e => {let _=e;fail DataWorkflowFailure.Transport(.InvalidRequest)} }
+    }
+    let started=std.sys.Clock.now()
+    let budget=policy.maxWaitMs*1_000_000u64
+    let attempts:u64=0
+    let last:Option<DataModelRecord<T>>=.None
+    let delay=policy.pollIntervalMs
+    loop {
+        if PollCancelled(cancel) { return ExactPollResult<T> {last:move last,attempts,stop:.Cancelled} }
+        let remaining=PollRemaining(started,budget)
+        if remaining==0 { return ExactPollResult<T> {last:move last,attempts,stop:.TimedOut} }
+        if attempts>=policy.maxAttempts { return ExactPollResult<T> {last:move last,attempts,stop:.AttemptLimit} }
+        let preparedResult=try ReadyVerifiedData(pollOp,config,catalog,PollVerification(config,verification,remaining))
+        let prepared=match move preparedResult {
+            .Ok(value)=>move value,
+            .Err(error)=>return ExactPollResult<T> {last:move last,attempts,stop:.Failed,error:.Some(move error)},
+        }
+        attempts+=1
+        let fetched=try prepared.SendRawDetailed(config)
+        let response=match move fetched {
+            .Ok(raw)=>move raw,
+            .Err(error)=>return ExactPollResult<T> {last:move last,attempts,stop:.Failed,error:.Some(.Transport(move error))},
+        }
+        let checked=try FinishVerifiedData<T>(response,catalog,pollOp.contractName,verification.contract)
+        let record=match move checked {
+            .Ok(value)=>move value,
+            .Err(error)=>return ExactPollResult<T> {last:move last,attempts,stop:.Failed,error:.Some(move error)},
+        }
+        let terminal=record.model.PollFinished()
+        last=.Some(move record)
+        if terminal { return ExactPollResult<T> {last:move last,attempts,stop:.Terminal} }
+        if PollCancelled(cancel) { return ExactPollResult<T> {last:move last,attempts,stop:.Cancelled} }
+        if attempts>=policy.maxAttempts { return ExactPollResult<T> {last:move last,attempts,stop:.AttemptLimit} }
+        if PollRemaining(started,budget)==0 { return ExactPollResult<T> {last:move last,attempts,stop:.TimedOut} }
+        if delay is .None {
+            if vector {
+                let hinted=try PollDelayMs(response)
+                if hinted is .Ok(ms) {delay=.Some(ms)}
+                else {return ExactPollResult<T> {last:move last,attempts,stop:.Failed,error:.Some(.Transport(.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}))}}
+            } else {delay=.Some(1000)}
+        }
+        let interval=delay ?? 1000u64
+        let bounded=if interval>600_000 {600_000u64}else{interval}
+        PollSleepBounded(bounded*1_000_000u64,started,budget,cancel)
+    }
+}

@@ -1,0 +1,26 @@
+namespace openai
+
+test "Strict Agent output schema normalizes nested required fields and preserves request configuration" {
+    let original = std.json.Value.parse(r#"{"type":"object","properties":{"name":{"type":"string","default":null},"nested":{"type":"object","properties":{"count":{"type":"integer"}}}}}"#)?
+    let request = BetaAgentsSessionsCreateRequest {
+        agent:.Some(AdvBetaAgentsSessionCreateParamsAgent {model:.Some("fixture"),
+            text:.Some(.Some(AdvBetaAgentTextParam {verbosity:.Some(.Some("low"))}))}),
+        input:.Some(.Some(std.json.Value.Str {value:"fixture"})),
+    }
+    let updated = WithStrictAgentOutputSchema(request,original)?
+    let agent = updated.agent ?? fail SdkError.InvalidResponse
+    assert agent.model == .Some("fixture")
+    let .Some(.Some(text)) = agent.text else { fail SdkError.InvalidResponse }
+    assert text.verbosity == .Some(.Some("low"))
+    let .Some(.Some(format)) = text.format else { fail SdkError.InvalidResponse }
+    assert format.value.get("type")? is .Str {value:"json_schema"}
+    let schema = format.value.get("schema")?
+    assert schema.get("additionalProperties")? is .Bool {value:false}
+    assert schema.get("required")? == std.json.Value.parse(r#"["name","nested"]"#)?
+    let nested = schema.get("properties")?.get("nested")?
+    assert nested.get("additionalProperties")? is .Bool {value:false}
+    assert nested.get("required")? == std.json.Value.parse(r#"["count"]"#)?
+    assert schema.get("properties")?.get("name")?.get_view("default") is .None
+    assert original.get_view("required") is .None
+    assert try { let _ = WithStrictAgentOutputSchema(updated,original)?; false } catch { SdkError.InvalidRequest => true, other => fail other }
+}

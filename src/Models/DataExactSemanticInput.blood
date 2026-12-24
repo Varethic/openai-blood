@@ -1,0 +1,104 @@
+namespace openai
+
+// These optional model checks supplement the pinned annotation-derived contracts.
+// They reject locally detectable documented range and mutually exclusive field errors.
+priv fn CheckExactMetadata(value:DataOptionalField<Map<str,str>>) fails {SdkError} {
+    if value is .Value(fields) {
+        if fields.len()>16 { fail .InvalidRequest }
+        for key in fields.keys_view() {
+            if JobTextLength(key)>64 { fail .InvalidRequest }
+            if fields.lookup(key) is .Some(text) { if JobTextLength(text)>512 { fail .InvalidRequest } }
+        }
+    }
+}
+
+priv fn CheckExactAttributesMap(fields:Map<str,DataExactVectorStoreSearchHitAttributesValue>) fails {SdkError} {
+    if fields.len()>16 { fail .InvalidRequest }
+    for key in fields.keys_view() {
+        if JobTextLength(key)>64 { fail .InvalidRequest }
+        if fields.lookup(key) is .Some(value) {
+            match value {
+                .Text(v) => { if JobTextLength(v)>512 { fail SdkError.InvalidRequest } },
+                .Number(v) => { if !std.f64.is_finite(v) { fail SdkError.InvalidRequest } },
+                .Boolean(_) => {},
+            }
+        }
+    }
+}
+
+priv fn CheckExactAttributes(value:DataOptionalField<Map<str,DataExactVectorStoreSearchHitAttributesValue>>) fails {SdkError} {
+    if value is .Value(fields) { CheckExactAttributesMap(fields)? }
+}
+
+priv fn CheckExactChunking(value:Option<DataExactFileChunkingStrategyParam>) fails {SdkError} {
+    if value is .Some(.StaticFileChunkingStrategyObject(strategy)) { strategy.staticSettings.Validate()? }
+}
+
+pub fn DataExactBatchCreateParams.ValidateSemantics(input:DataExactBatchCreateParams) fails {SdkError} {
+    if input.inputFileId.trim().is_empty() { fail .InvalidRequest }
+    CheckExactMetadata(input.metadata)?
+    if input.outputExpiresAfter is .Some(expiry) {
+        if expiry.seconds<3600 || expiry.seconds>2_592_000 { fail .InvalidRequest }
+    }
+    // Retired endpoint names remain in the pinned annotation. Service capabilities are not guessed here.
+}
+
+pub fn DataExactJobCreateParams.ValidateSemantics(input:DataExactJobCreateParams) fails {SdkError} {
+    if input.model is .Text(name) { if name.trim().is_empty() { fail .InvalidRequest } }
+    if input.trainingFile.trim().is_empty() { fail .InvalidRequest }
+    if input.validationFile is .Value(id) { if id.trim().is_empty() || id==input.trainingFile { fail .InvalidRequest } }
+    if input.suffix is .Value(text) { if JobTextLength(text)>64 { fail .InvalidRequest } }
+    CheckExactMetadata(input.metadata)?
+    if input.method is .Some(method) {
+        match method.wireType {
+            .Dpo => { if method.supervised is .Some(_) || method.reinforcement is .Some(_) { fail SdkError.InvalidRequest } },
+            .Reinforcement => { if method.supervised is .Some(_) || method.dpo is .Some(_) { fail SdkError.InvalidRequest } },
+            .Supervised => { if method.dpo is .Some(_) || method.reinforcement is .Some(_) { fail SdkError.InvalidRequest } },
+        }
+    }
+}
+
+pub fn DataExactEvalCreateParams.ValidateSemantics(input:DataExactEvalCreateParams) fails {SdkError} { CheckExactMetadata(input.metadata)? }
+pub fn DataExactEvalUpdateParams.ValidateSemantics(input:DataExactEvalUpdateParams) fails {SdkError} { CheckExactMetadata(input.metadata)? }
+pub fn DataExactRunCreateParams.ValidateSemantics(input:DataExactRunCreateParams) fails {SdkError} { CheckExactMetadata(input.metadata)? }
+
+pub fn DataExactVectorStoreCreateParams.ValidateSemantics(input:DataExactVectorStoreCreateParams) fails {SdkError} {
+    CheckExactMetadata(input.metadata)?
+    CheckExactChunking(input.chunkingStrategy)?
+    if input.fileIds is .Some(ids) { for id in ids { if id.trim().is_empty() { fail SdkError.InvalidRequest } } }
+    if input.expiresAfter is .Some(expiry) { if expiry.days<=0 { fail .InvalidRequest } }
+}
+
+pub fn DataExactVectorStoreUpdateParams.ValidateSemantics(input:DataExactVectorStoreUpdateParams) fails {SdkError} {
+    CheckExactMetadata(input.metadata)?
+    if input.expiresAfter is .Value(expiry) { if expiry.days<=0 { fail .InvalidRequest } }
+}
+
+pub fn DataExactVectorStoreSearchParams.ValidateSemantics(input:DataExactVectorStoreSearchParams) fails {SdkError} {
+    if input.maxNumResults is .Some(count) { if count<1 || count>50 { fail .InvalidRequest } }
+    if input.rankingOptions is .Some(ranking) { if ranking.scoreThreshold is .Some(score) { if !std.f64.is_finite(score) { fail SdkError.InvalidRequest } } }
+}
+
+pub fn DataExactFileCreateParams.ValidateSemantics(input:DataExactFileCreateParams) fails {SdkError} {
+    if input.fileId.trim().is_empty() { fail .InvalidRequest }
+    CheckExactAttributes(input.attributes)?
+    CheckExactChunking(input.chunkingStrategy)?
+}
+
+pub fn DataExactFileUpdateParams.ValidateSemantics(input:DataExactFileUpdateParams) fails {SdkError} {
+    if input.vectorStoreId.trim().is_empty() { fail .InvalidRequest }
+    if input.attributes is .Value(fields) { CheckExactAttributesMap(fields)? }
+}
+
+pub fn DataExactFileBatchCreateParams.ValidateSemantics(input:DataExactFileBatchCreateParams) fails {SdkError} {
+    if input.fileIds is .Some(ids) {
+        if input.files is .Some(_) || ids.is_empty() || ids.len()>2000 { fail .InvalidRequest }
+        for id in ids { if id.trim().is_empty() { fail SdkError.InvalidRequest } }
+        CheckExactAttributes(input.attributes)?
+        CheckExactChunking(input.chunkingStrategy)?
+    } else if input.files is .Some(files) {
+        // The pinned per-file form ignores globals. Refuse an ambiguous local helper input rather than silently dropping them.
+        if files.is_empty() || files.len()>2000 || input.chunkingStrategy is .Some(_) || !(input.attributes is .Missing) { fail .InvalidRequest }
+        for file in files { file.ValidateSemantics()? }
+    } else { fail .InvalidRequest }
+}

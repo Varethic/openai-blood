@@ -1,0 +1,191 @@
+namespace openai
+
+priv struct MediaSchemaCase {pub body:str,pub attachments:Vec<str>=[]}
+priv fn MediaSchemaFixture(body:str)->std.json.Value fails {SdkError} {DecodeMediaJson<std.json.Value>(body)?}
+priv fn CheckPinnedSchemaCases(kind:PinnedMediaRequestKind,positive:Vec<MediaSchemaCase>,negative:Vec<MediaSchemaCase>) fails {SdkError,PinnedMediaRequestError} {
+    for case in positive {ValidatePinnedMediaRequest(kind,MediaSchemaFixture(case.body)?,case.attachments)?}
+    for case in negative {
+        let raw=MediaSchemaFixture(case.body)?
+        let failed=try ValidatePinnedMediaRequest(kind,raw,case.attachments)
+        assert failed is .Err(_)
+    }
+}
+
+test "PinnedMediaSchemaFileCreatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.FileCreate,[MediaSchemaCase {body:r#"{"purpose":"user_data","expires_after":{"anchor":"created_at","seconds":3600}}"#,attachments:["file"]}],[MediaSchemaCase {body:r#"{"purpose":"user_data"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"purpose":"bad"}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"purpose":"user_data","expires_after":{"anchor":"wrong","seconds":3600}}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"purpose":"user_data","expires_after":{"anchor":"created_at","seconds":null}}"#,attachments:["file"]}])?
+}
+
+test "PinnedMediaSchemaFileListPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.FileList,[MediaSchemaCase {body:r#"{"after":"a","limit":3,"order":"desc","purpose":"provider-purpose"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"order":"up"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"limit":"3"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"limit":null}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaUploadCreatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.UploadCreate,[MediaSchemaCase {body:r#"{"bytes":4,"filename":"a.bin","mime_type":"application/octet-stream","purpose":"assistants","expires_after":{"anchor":"created_at","seconds":1}}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"filename":"a","mime_type":"x","purpose":"assistants"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"bytes":1,"filename":"a","mime_type":"x","purpose":"assistants_output"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"bytes":1.5,"filename":"a","mime_type":"x","purpose":"assistants"}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaUploadCompletePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.UploadComplete,[MediaSchemaCase {body:r#"{"part_ids":["p1","p2"],"md5":"fixture"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"part_ids":[]}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"part_ids":"p1"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"part_ids":[1]}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"md5":"fixture"}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaUploadPartCreatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.UploadPartCreate,[MediaSchemaCase {body:r#"{}"#,attachments:["data"]}],[MediaSchemaCase {body:r#"{}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"data":"not a file"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{}"#,attachments:["file"]}])?
+}
+
+test "PinnedMediaSchemaContentProvenanceCheckPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.ContentProvenanceCheck,[MediaSchemaCase {body:r#"{}"#,attachments:["file"]}],[MediaSchemaCase {body:r#"{}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"file":"not file"}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaImageGeneratePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.ImageGenerate,[MediaSchemaCase {body:r#"{"prompt":"x","background":null,"complexity":null,"quality":"hd","model":"provider-new","size":"custom","svg":{"model":"m","reasoning":{"effort":null}},"stream":false}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","stream":true,"output_format":"svg"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","stream":null}"#,attachments:[]}],[MediaSchemaCase {body:r#"{}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","output_format":"bmp"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","stream":"yes"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","svg":{"reasoning":{"effort":"max"}}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","svg":{"model":"m","reasoning":{"effort":"unknown"}}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","output_compression":"4"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","n":1.25}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaImageEditPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.ImageEdit,[MediaSchemaCase {body:r#"{"prompt":"fixture","images":[{"file_id":"f","image_url":"https://example.invalid/"}],"svg":{"reasoning":{"effort":"max"}},"quality":"standard","stream":false}"#,attachments:["image","mask"]},
+        MediaSchemaCase {body:r#"{"prompt":"fixture","stream":true}"#,attachments:["image"]}],[MediaSchemaCase {body:r#"{}"#,attachments:["image"]},
+        MediaSchemaCase {body:r#"{"prompt":"x","input_fidelity":"auto"}"#,attachments:["image"]},
+        MediaSchemaCase {body:r#"{"prompt":"x","quality":"hd"}"#,attachments:["image"]},
+        MediaSchemaCase {body:r#"{"prompt":"x","svg":{"reasoning":{"effort":null}}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","images":[{"file_id":null}]}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"x","image":"not file"}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaImageVariationPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.ImageVariation,[MediaSchemaCase {body:r#"{"model":null,"n":null,"size":"256x256","response_format":null}"#,attachments:["image"]}],[MediaSchemaCase {body:r#"{"size":"auto"}"#,attachments:["image"]},
+        MediaSchemaCase {body:r#"{"response_format":"text"}"#,attachments:["image"]},
+        MediaSchemaCase {body:r#"{}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaAudioTranscriptionPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.AudioTranscription,[MediaSchemaCase {body:r#"{"model":"provider","chunking_strategy":"auto","include":["logprobs"],"languages":["en"],"timestamp_granularities":["word","segment"],"response_format":"diarized_json","stream":true}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"whisper-1","chunking_strategy":{"type":"server_vad","prefix_padding_ms":100,"silence_duration_ms":300,"threshold":0.5},"stream":false}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"whisper-1","chunking_strategy":null,"stream":null}"#,attachments:["file"]}],[MediaSchemaCase {body:r#"{"model":"m"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"m","include":["unknown"]}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"m","chunking_strategy":{"type":"auto"}}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"m","chunking_strategy":{"threshold":1}}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"m","timestamp_granularities":["sentence"]}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"m","language":null}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"m","languages":"en"}"#,attachments:["file"]}])?
+}
+
+test "PinnedMediaSchemaAudioTranslationPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.AudioTranslation,[MediaSchemaCase {body:r#"{"model":"whisper-1","response_format":"vtt","temperature":0}"#,attachments:["file"]}],[MediaSchemaCase {body:r#"{"model":"m","response_format":"diarized_json"}"#,attachments:["file"]},
+        MediaSchemaCase {body:r#"{"model":"m"}"#,attachments:["image"]},
+        MediaSchemaCase {body:r#"{"model":"m","temperature":"0"}"#,attachments:["file"]}])?
+}
+
+test "PinnedMediaSchemaAudioSpeechPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.AudioSpeech,[MediaSchemaCase {body:r#"{"input":"Hello","model":"provider-model","voice":"provider-voice","response_format":"mp3","speed":1,"stream_format":"sse"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"input":"Hello","model":"tts-1","voice":{"id":"voice-1"}}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"input":"Hello","model":"m","voice":{}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"input":"Hello","model":"m","voice":4}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"input":"Hello","model":"m","voice":"x","stream_format":"json"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"input":"Hello","model":"m","voice":"x","instructions":null}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"input":[],"model":"m","voice":"x"}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaVoiceCreatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VoiceCreate,[MediaSchemaCase {body:r#"{"name":"voice","consent":"consent-id","type":"audio_sample"}"#,attachments:["audio_sample"]},
+        MediaSchemaCase {body:r#"{"name":"voice","consent":"consent-id"}"#,attachments:["audio_sample"]},
+        MediaSchemaCase {body:r#"{"name":"voice","type":"prompt","prompt":"fixture","model":"custom","script_hint":"text"}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"name":"voice","type":"audio_sample"}"#,attachments:["audio_sample"]},
+        MediaSchemaCase {body:r#"{"name":"voice","prompt":"text"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"name":"voice","type":"prompt","prompt":"text"}"#,attachments:["audio_sample"]},
+        MediaSchemaCase {body:r#"{"name":"voice","type":"audio_sample","consent":"c","audio_sample":"not-file"}"#,attachments:["audio_sample"]}])?
+}
+
+test "PinnedMediaSchemaVoiceConsentCreatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VoiceConsentCreate,[MediaSchemaCase {body:r#"{"name":"voice","language":"en"}"#,attachments:["recording"]}],[MediaSchemaCase {body:r#"{"language":"en"}"#,attachments:["recording"]},
+        MediaSchemaCase {body:r#"{"name":"voice","language":null}"#,attachments:["recording"]},
+        MediaSchemaCase {body:r#"{"name":"voice","language":"en"}"#,attachments:["sample"]}])?
+}
+
+test "PinnedMediaSchemaVoiceConsentListPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VoiceConsentList,[MediaSchemaCase {body:r#"{"after":"c1","limit":2}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"limit":1.5}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaVoiceConsentUpdatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VoiceConsentUpdate,[MediaSchemaCase {body:r#"{"name":"Updated"}"#,attachments:[]}],[MediaSchemaCase {body:r#"{}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"name":null}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaVideoCreatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VideoCreate,[MediaSchemaCase {body:r#"{"prompt":"fixture","model":"provider-model","seconds":"4","size":"720x1280","input_reference":{"file_id":"img","image_url":"https://example.invalid/"}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"fixture","seconds":"12"}"#,attachments:["input_reference"]}],[MediaSchemaCase {body:r#"{"prompt":"fixture","seconds":"99"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"fixture","size":"custom"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"fixture","input_reference":{"file_id":null}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"fixture","input_reference":{"image_url":"https://example.invalid/"}}"#,attachments:["input_reference"]}])?
+}
+
+test "PinnedMediaSchemaVideoEditPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VideoEdit,[MediaSchemaCase {body:r#"{"prompt":"edit","video":{"id":"vid"}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"edit"}"#,attachments:["video"]}],[MediaSchemaCase {body:r#"{"prompt":"edit"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"edit","video":{}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"edit","video":null}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaVideoExtendPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VideoExtend,[MediaSchemaCase {body:r#"{"prompt":"extend","seconds":"8","video":{"id":"vid"}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"extend","seconds":"4"}"#,attachments:["video"]}],[MediaSchemaCase {body:r#"{"prompt":"extend","video":{"id":"vid"}}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":"extend","seconds":"6"}"#,attachments:["video"]}])?
+}
+
+test "PinnedMediaSchemaVideoRemixPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VideoRemix,[MediaSchemaCase {body:r#"{"prompt":"remix"}"#,attachments:[]}],[MediaSchemaCase {body:r#"{}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"prompt":null}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaVideoListPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VideoList,[MediaSchemaCase {body:r#"{"after":"vid","limit":2,"order":"asc"}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"order":"newest"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"limit":"2"}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaVideoDownloadContentPositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VideoDownloadContent,[MediaSchemaCase {body:r#"{"variant":"video"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"variant":"spritesheet"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{}"#,attachments:[]}],[MediaSchemaCase {body:r#"{"variant":"other"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{"variant":null}"#,attachments:[]}])?
+}
+
+test "PinnedMediaSchemaVideoCharacterCreatePositiveAndNegativeWireForms" {
+    CheckPinnedSchemaCases(.VideoCharacterCreate,[MediaSchemaCase {body:r#"{"name":"fixture"}"#,attachments:["video"]}],[MediaSchemaCase {body:r#"{"name":"fixture"}"#,attachments:[]},
+        MediaSchemaCase {body:r#"{}"#,attachments:["video"]},
+        MediaSchemaCase {body:r#"{"name":"fixture"}"#,attachments:["image"]}])?
+}
+test "PinnedMediaSchemaUnknownExtensionPolicyAndNestedFailurePath" {
+    let raw=MediaSchemaFixture(r#"{"input":"x","model":"provider","voice":{"id":"voice","extra":true}}"#)?
+    ValidatePinnedMediaRequest(.AudioSpeech,raw)?
+    let unknown=try ValidatePinnedMediaRequest(.AudioSpeech,raw,[],PinnedMediaValidationOptions {rejectUnknownFields:true})
+    if unknown is .Err(error) {assert error.path=="/voice/extra" && error.problem==PinnedMediaRequestProblem.UnknownField} else {assert false}
+    let missing=MediaSchemaFixture(r#"{"input":"x","model":"provider","voice":{}}"#)?
+    let bad=try ValidatePinnedMediaRequest(.AudioSpeech,missing)
+    if bad is .Err(error) {assert error.path=="/voice/id" && error.problem==PinnedMediaRequestProblem.MissingField} else {assert false}
+}
+test "PinnedMediaSchemaTraversalAndNodeBudgetAreBounded" {
+    let raw=MediaSchemaFixture(r#"{"model":"m","chunking_strategy":{"type":"server_vad","threshold":0.5}}"#)?
+    let tooDeep=try ValidatePinnedMediaRequest(.AudioTranscription,raw,["file"],PinnedMediaValidationOptions {maxDepth:1})
+    assert tooDeep is .Err(error) && error.problem==PinnedMediaRequestProblem.Bounds
+    let tooFew=try ValidatePinnedMediaRequest(.AudioTranscription,raw,["file"],PinnedMediaValidationOptions {maxNodes:2})
+    assert tooFew is .Err(error) && error.problem==PinnedMediaRequestProblem.Bounds
+}

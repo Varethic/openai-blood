@@ -1,0 +1,161 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum PinnedMediaRequestProblem {
+    WrongShape,
+    MissingField,
+    UnknownField,
+    UnexpectedAttachment,
+    ConflictingAttachment,
+    Bounds,
+}
+pub struct PinnedMediaRequestError {
+    pub path:str
+    pub problem:PinnedMediaRequestProblem
+}
+impl std.Show for PinnedMediaRequestError {
+    fn show(_error:Self,mut out:str) {out.push("Pinned media request validation failed")}
+}
+@derive(Copy)
+pub struct PinnedMediaValidationOptions {
+    pub rejectUnknownFields:bool=false
+    pub maxDepth:u64=32
+    pub maxNodes:u64=100000
+}
+
+priv enum MediaSchemaRule {
+    Text, Integer, Number, Boolean, Null, Attachment,
+    Literal {encoded:Vec<str>},
+    Array {item:Vec<MediaSchemaRule>},
+    Object {fields:Vec<MediaSchemaMember>},
+    Alternative {choices:Vec<MediaSchemaRule>},
+}
+priv struct MediaSchemaMember {
+    priv name:str
+    priv required:bool
+    priv rule:MediaSchemaRule
+}
+
+priv fn MediaRequestError(path:str,problem:PinnedMediaRequestProblem) -> PinnedMediaRequestError {
+    PinnedMediaRequestError {path:if path.is_empty() {"/"} else {path.clone()},problem}
+}
+priv fn MediaRequestChild(path:str,name:str)->str {
+    let escaped=name.replace("~","~0").replace("/","~1")
+    "$path/$escaped"
+}
+priv fn MediaSchemaAttachment(rule:MediaSchemaRule)->bool {
+    match rule {
+        .Attachment=>true,
+        .Array {item}=> {for member in item {if MediaSchemaAttachment(member) {return true}};false},
+        .Alternative {choices}=>{for choice in choices {if MediaSchemaAttachment(choice) {return true}};false},
+        _=>false,
+    }
+}
+priv fn MediaSchemaHasName(fields:Vec<MediaSchemaMember>,name:str)->bool {
+    for field in fields {if field.name==name {return true}}
+    false
+}
+priv fn MediaSchemaHasAttachment(fields:Vec<MediaSchemaMember>,name:str)->bool {
+    for field in fields {if field.name==name {return MediaSchemaAttachment(field.rule)}}
+    false
+}
+priv fn MediaSchemaAttached(attachments:Vec<str>,name:str)->bool {
+    for slot in attachments {if slot==name {return true}}
+    false
+}
+priv fn MediaSchemaInteger(value:std.json.Value)->bool {
+    if value is .Number {value:number} {
+        let code=number.text
+        return !code.contains(".") && !code.contains("e") && !code.contains("E")
+    }
+    false
+}
+
+// Exact wire-shape check; the ordinary SDK still accepts forward-compatible caller strings.
+priv fn CheckMediaSchema(rule:MediaSchemaRule,value:std.json.Value,path:str,depth:u64,attachments:Vec<str>,options:PinnedMediaValidationOptions,mut budget:u64) fails {PinnedMediaRequestError} {
+    if budget==0 || depth>options.maxDepth {fail MediaRequestError(path,.Bounds)}
+    budget-=1
+    match rule {
+        .Text=>{
+            if !(value is .Str {..}) {fail MediaRequestError(path,.WrongShape)}
+        },
+        .Integer=>{
+            if !MediaSchemaInteger(value) {fail MediaRequestError(path,.WrongShape)}
+        },
+        .Number=>{
+            if !(value is .Number {..}) {fail MediaRequestError(path,.WrongShape)}
+        },
+        .Boolean=>{
+            if value.as_bool() is .None {fail MediaRequestError(path,.WrongShape)}
+        },
+        .Null=>{
+            if !value.is_null() {fail MediaRequestError(path,.WrongShape)}
+        },
+        .Attachment=>fail MediaRequestError(path,.UnexpectedAttachment),
+        .Literal {encoded}=>{
+            let actual=value.encode()
+            let matched=for item in encoded {if item==actual {break true}} else {false}
+            if !matched {fail MediaRequestError(path,.WrongShape)}
+        },
+        .Array {item}=>{
+            let .List {items}=value else {fail MediaRequestError(path,.WrongShape)}
+            if item.len()!=1 {fail MediaRequestError(path,.WrongShape)}
+            for index in 0..items.len() {
+                CheckMediaSchema(item[0],items[index],MediaRequestChild(path,"$index"),depth+1,[],options,mut budget)?
+            }
+        },
+        .Object {fields}=>{
+            let .Object {keys,values}=value else {fail MediaRequestError(path,.WrongShape)}
+            if keys.len()!=values.len() || keys.len()>budget {fail MediaRequestError(path,.Bounds)}
+            for field in fields {
+                let child=MediaRequestChild(path,field.name)
+                let attached=depth==0 && MediaSchemaAttached(attachments,field.name)
+                let found=value.get_view(field.name)
+                if attached {
+                    if !MediaSchemaAttachment(field.rule) {fail MediaRequestError(child,.UnexpectedAttachment)}
+                    if found is .Some(_) {fail MediaRequestError(child,.ConflictingAttachment)}
+                    if budget==0 {fail MediaRequestError(child,.Bounds)}
+                    budget-=1
+                } else if found is .Some(member) {
+                    CheckMediaSchema(field.rule,member.to_owned(),child,depth+1,[],options,mut budget)?
+                } else if field.required {
+                    fail MediaRequestError(child,.MissingField)
+                }
+            }
+            if depth==0 {
+                for name in attachments {if !MediaSchemaHasAttachment(fields,name) {fail MediaRequestError(MediaRequestChild(path,name),.UnexpectedAttachment)}}
+            }
+            if options.rejectUnknownFields {
+                for index in 0..keys.len() {let key=keys[index]; if !MediaSchemaHasName(fields,key) {fail MediaRequestError(MediaRequestChild(path,key),.UnknownField)}}
+            }
+        },
+        .Alternative {choices}=>{
+            let best:Option<PinnedMediaRequestError>=.None
+            for choice in choices {
+                let result=try CheckMediaSchema(choice,value,path,depth,attachments,options,mut budget)
+                if result is .Ok(_) {return}
+                if result is .Err(error) {
+                    if error.problem==PinnedMediaRequestProblem.Bounds {fail error}
+                    if best is .Some(prior) {
+                        if error.path.len()>prior.path.len() {best=.Some(error.clone())}
+                    } else {best=.Some(error.clone())}
+                }
+            }
+            fail (best ?? MediaRequestError(path,.WrongShape))
+        },
+    }
+}
+
+pub fn ValidatePinnedMediaRequest(kind:PinnedMediaRequestKind,body:std.json.Value,attachments:Vec<str> = [],options:PinnedMediaValidationOptions=PinnedMediaValidationOptions {}) fails {PinnedMediaRequestError} {
+    if options.maxDepth==0 || options.maxDepth>64 || options.maxNodes==0 || options.maxNodes>1_000_000 || attachments.len()>options.maxNodes {fail MediaRequestError("/",.Bounds)}
+    let unique:Vec<str>=[]
+    for name in attachments {
+        if name.is_empty() {fail MediaRequestError("/",.UnexpectedAttachment)}
+        if !MediaSchemaAttached(unique,name) {unique.push(name.clone())}
+    }
+    let budget=options.maxNodes-attachments.len()
+    CheckMediaSchema(PinnedMediaRequestSchema(kind),body,"",0,unique,options,mut budget)?
+}
+pub fn ValidatePinnedMediaTyped<T:std.Json>(kind:PinnedMediaRequestKind,request:T,attachments:Vec<str> = [],options:PinnedMediaValidationOptions=PinnedMediaValidationOptions {}) fails {SdkError,PinnedMediaRequestError} {
+    ValidatePinnedMediaRequest(kind,MediaJsonValue(request)?,attachments,options)?
+}

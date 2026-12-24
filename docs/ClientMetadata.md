@@ -37,3 +37,11 @@ HTTPX header/URL injection.
 
 All examples and fixtures use in-memory HTTP stubs. No production TLS, real
 credential, or live provider was required.
+
+The existing omission API rejects unrecognized header names. For callers
+explicitly using `allowCustomHeaders: true`, `RequestOptions.omitCustomHeaders`
+can remove validated safe extension defaults case-insensitively without changing
+explicit request header overrides. This separate option rejects fixed/default
+header names (use `omitDefaultHeaders` for those) and credential, cookie,
+routing/framing/control headers, and cannot be applied without the custom-header
+opt-in. No authenticated or protected header can be suppressed with it.

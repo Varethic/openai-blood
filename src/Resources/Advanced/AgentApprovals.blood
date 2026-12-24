@@ -1,0 +1,134 @@
+namespace openai
+
+// Every decision is selected by the caller. No event can auto-approve a tool,
+// grant a browser origin, or collect authentication values.
+@derive(Copy, std.Eq)
+pub enum AgentApprovalDecision { Approve, Deny, Cancel }
+@derive(Copy, std.Eq)
+pub enum AgentApprovalReply {
+    Mcp { decision: AgentApprovalDecision },
+    BrowserOrigin { decision: AgentApprovalDecision },
+    BrowserAuthenticationCancel,
+}
+
+priv fn AgentApprovalDecisionWire(decision: AgentApprovalDecision) -> str {
+    match decision { .Approve => "approve", .Deny => "deny", .Cancel => "cancel" }
+}
+priv fn AgentApprovalKey(turnId: str,requestId: str,subtype: str) -> str {
+    // A separate tuple shape makes approval and function-call keys disjoint.
+    let fields:Vec<str>=["approval",subtype.clone(),turnId.clone(),requestId.clone()]
+    std.json.encode(fields)
+}
+priv fn AgentActionLedgerKey(kind: AdvBetaAgentSessionRequiredActionKind) -> Option<str> {
+    match kind {
+        .FunctionCall {value} => .Some(AgentCallKey(value.turnId,value.callId)),
+        .McpApprovalRequest {value} => .Some(AgentApprovalKey(value.turnId,value.requestId,"mcp_tool_call")),
+        .ComputerUseApprovalRequest {value} => {
+            if value.request.value.get_view("type") is .Some(std.json.Value.Str {value:subtype}) {
+                .Some(AgentApprovalKey(value.turnId,value.requestId,subtype))
+            } else { .None }
+        },
+        _ => .None,
+    }
+}
+
+pub fn EncodeAgentApprovalReply(requestId: str,reply: AgentApprovalReply) -> AdvBetaAgentSessionInputParam fails { AgentManagedError } {
+    if requestId.is_empty() || requestId.len()>1024 { fail .InvalidInput }
+    let value:std.json.Value=match reply {
+        .Mcp {decision} => {
+            let item=AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputMcpApprovalRequestResult {
+                requestId:requestId.clone(),typeValue:"agent.session.input.mcp_approval_request_result",
+                response:AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputMcpApprovalRequestResultResponse {
+                    typeValue:"mcp_tool_call",decision:AgentApprovalDecisionWire(decision)
+                }
+            }
+            std.json.Value.parse(std.json.encode(item)) ?? fail AgentManagedError.InvalidInput
+        },
+        .BrowserOrigin {decision} => {
+            let response=AdvBetaAgentBrowserOriginAccessParamParam {typeValue:"browser_origin_access",decision:AgentApprovalDecisionWire(decision)}
+            AgentComputerApprovalEvent(requestId,std.json.encode(response))?
+        },
+        .BrowserAuthenticationCancel => {
+            let response=AdvBetaAgentBrowserAuthenticationCancelParamParam {typeValue:"browser_authentication",action:"cancel"}
+            AgentComputerApprovalEvent(requestId,std.json.encode(response))?
+        },
+    }
+    AdvBetaAgentSessionInputParam {value:move value}
+}
+priv fn AgentComputerApprovalEvent(requestId: str,response: str) -> std.json.Value fails { AgentManagedError } {
+    let decoded=std.json.Value.parse(response) ?? fail AgentManagedError.InvalidInput
+    let event=AdvBetaAgentSessionInputParamSessionInputParamAgentSessionInputComputerUseApprovalRequestResult {
+        requestId:requestId.clone(),typeValue:"agent.session.input.computer_use_approval_request_result",
+        response:AdvBetaAgentSessionInputParamSessionInputPnputComputerUseApprovalRequestResultResponse76D30229 {value:move decoded}
+    }
+    std.json.Value.parse(std.json.encode(event)) ?? fail AgentManagedError.InvalidInput
+}
+
+pub fn PrepareAgentApprovalReply(config: SdkConfig,sessionId: str,requestId: str,reply: AgentApprovalReply,idempotencyKey: str)
+    -> AdvancedCall fails { AgentManagedError } {
+    AgentManagedKey(idempotencyKey)?
+    AgentManagedSettings(config,AgentManagedOptions {})?
+    let event=EncodeAgentApprovalReply(requestId,reply)?
+    try {
+        let plan=PrepareBetaAgentsSessionsEventsCreate(config,sessionId,BetaAgentsSessionsEventsCreateRequest {events:[event]})?
+        plan.WithHeaders([QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}])
+    } catch { e => fail AgentManagedError.Request {error:e} }
+}
+
+priv fn AgentApprovalMatches(kind: AdvBetaAgentSessionRequiredActionKind,turnId: str,requestId: str,reply: AgentApprovalReply)
+    -> bool fails { AgentManagedError } {
+    match kind {
+        .McpApprovalRequest {value} => value.turnId==turnId && value.requestId==requestId && reply is .Mcp {..},
+        .ComputerUseApprovalRequest {value} => {
+            if value.turnId!=turnId || value.requestId!=requestId { return false }
+            let request=try { value.request.Kind()? } catch { _ => fail AgentManagedError.InvalidFrame }
+            match request {
+                .BrowserOriginAccess {..} => reply is .BrowserOrigin {..},
+                .BrowserAuthentication {..} => reply is .BrowserAuthenticationCancel,
+                _ => false,
+            }
+        },
+        _ => false,
+    }
+}
+
+// The decision is explicit and must match a current pending action, turn and
+// request subtype. Ambiguous transport failures reserve an exact key/payload.
+pub fn AgentManagedStream.SubmitApproval(mut stream: AgentManagedStream,turnId: str,requestId: str,reply: AgentApprovalReply,idempotencyKey: str)
+    -> AgentSubmissionOutcome needs { http.Client } fails { AgentManagedError } {
+    AgentManagedKey(idempotencyKey)?
+    if stream.inputKey is .Some(key) && key==idempotencyKey { fail .IdempotencyConflict }
+    if turnId.is_empty() || turnId.len()>1024 { fail .InvalidInput }
+    let event=EncodeAgentApprovalReply(requestId,reply)?
+    let body=BetaAgentsSessionsEventsCreateRequest {events:[event]}
+    let wire=std.json.encode(body)
+    if wire.len()>stream.options.maxSubmissionBytes { fail .LimitExceeded }
+    let fingerprintInput:Vec<str>=[turnId.clone(),wire.clone()]
+    let fingerprint=std.crypto.sha256(std.bytes.of_str(std.json.encode(fingerprintInput)))
+    let subtype=match reply {
+        .Mcp {..} => "mcp_tool_call",
+        .BrowserOrigin {..} => "browser_origin_access",
+        .BrowserAuthenticationCancel => "browser_authentication",
+    }
+    let composite=AgentApprovalKey(turnId,requestId,subtype)
+    if stream.attempts.lookup(idempotencyKey) is .Some(prior) {
+        if prior.fingerprint!=fingerprint { fail .IdempotencyConflict }
+        if prior.accepted { return .AlreadyAccepted }
+    } else if stream.attempts.len()>=1024 || stream.callAttempts.len()>=8192 { fail .LimitExceeded }
+    if stream.failed || stream.collector.IsDone() || stream.terminalWithoutTurn { fail .InvalidInput }
+    let pending=for action in stream.collector.requiredActions {
+        let kind=try { action.Kind()? } catch { _ => fail AgentManagedError.InvalidFrame }
+        if AgentApprovalMatches(kind,turnId,requestId,reply)? { break true }
+    } else { false }
+    if !pending { fail .NotPending }
+    if stream.callAttempts.lookup(composite) is .Some(original) && original!=idempotencyKey { fail .IdempotencyConflict }
+    let plan=try {
+        let prepared=PrepareBetaAgentsSessionsEventsCreate(stream.config,stream.sessionId,body)?
+        prepared.WithHeaders(stream.options.headers).WithHeaders([QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}])
+    } catch { e => fail AgentManagedError.Request {error:e} }
+    stream.attempts.insert(idempotencyKey.clone(),AgentSubmissionAttempt {fingerprint:fingerprint})
+    stream.callAttempts.insert(composite,idempotencyKey.clone())
+    try { let _=plan.Raw()? } catch { e => fail AgentManagedError.Request {error:e} }
+    stream.attempts.insert(idempotencyKey.clone(),AgentSubmissionAttempt {fingerprint:fingerprint,accepted:true})
+    .Accepted
+}

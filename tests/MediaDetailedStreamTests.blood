@@ -1,0 +1,172 @@
+namespace openai
+
+priv fn DetailedMediaConfig()->SdkConfig {SdkConfig {apiKey:"fixture"}}
+priv fn DetailedMediaFixture(data:Vec<u8>,status:u16=200)->http.ClientStubConfig {
+    let headers=http.ClientHeaders.new()
+    headers.set("x-request-id","media-stream-fixture") ?? ()
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Any,status,move headers,data.clone())).with_chunk_size(2)
+}
+priv layer DetailedReadFault(kind:http.RequestError):http.Client needs {http.Client} {
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {http.Client.open(req)?}
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError} {
+        let _=handle
+        let _=max_bytes
+        fail http.ClientError.Request {method:.Get,url:"https://fixture.invalid",kind:kind.clone()}
+    }
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "DetailedMediaBytesBuffersExactDataAndRichLimitMetadataWithoutLeakedHandle" {
+    let cfg=DetailedMediaConfig()
+    let p=PrepareFileContent("file")?
+    provide {http.Client.Stub(DetailedMediaFixture([0,255,1,2,3])),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let body=BufferDetailedMediaBody(OpenMediaCallDetailed(cfg,p)?,MediaReadOptions {chunkSize:2,maxBytes:5})?
+        assert body.data==[0,255,1,2,3] && body.headers.get("x-request-id")==.Some("media-stream-fixture")
+        let err=try BufferDetailedMediaBody(OpenMediaCallDetailed(cfg,p)?,MediaReadOptions {maxBytes:2,chunkSize:2})
+        if err is .Err(.ResponseTooLarge {statusCode,requestId,seen,limit}) {
+            assert statusCode==200 && requestId==.Some("media-stream-fixture") && seen==3 && limit==2
+        } else {assert false}
+        let first:Vec<u8>=[]
+        let cancelled=VisitDetailedMediaBytes(OpenMediaCallDetailed(cfg,p)?,|data:Vec<u8>|->bool {for byte in data {first.push(byte)};false})?
+        assert cancelled.end==.Cancelled && cancelled.bytesRead==2 && first==[0,255]
+        assert (try BufferDetailedMediaBody(OpenMediaCallDetailed(cfg,p)?,MediaReadOptions {chunkSize:0})) is .Err(.InvalidRequest)
+        let lineCount:u64=0
+        assert (try VisitDetailedMediaLines(OpenMediaCallDetailed(cfg,p)?,|line:str|->bool {let _=line;lineCount+=1;true},MediaTextOptions {maxLineBytes:0})) is .Err(.InvalidRequest)
+        assert lineCount==0
+        assert http.ClientStubCtrl.request_count()==5 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "DetailedMediaTransportReadFaultRetainsTimeoutAndExplicitCancellationKinds" {
+    let cfg=DetailedMediaConfig()
+    let plan=PrepareFileContent("file")?
+    provide {http.Client.Stub(DetailedMediaFixture([1,2])),DetailedReadFault(.Timeout {phase:.Idle}),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let err=try BufferDetailedMediaBody(OpenMediaCallDetailed(cfg,plan)?)
+        assert err is .Err(.Timeout {phase:.Idle})
+        assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==1
+    }
+    provide {http.Client.Stub(DetailedMediaFixture([1,2])),DetailedReadFault(.Cancelled),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert (try BufferDetailedMediaBody(OpenMediaCallDetailed(cfg,plan)?)) is .Err(.Cancelled)
+        assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==1
+    }
+}
+test "DetailedMediaNonSuccessOpenedBodyPreservesStructuredErrorAndCloses" {
+    let req=http.ClientRequest.new(.Get,"https://fixture.invalid/file")
+    provide {http.Client.Stub(DetailedMediaFixture(std.bytes.of_str(r#"{"error":{"message":"fixture denied","code":"test","type":"invalid_request_error"}}"#),403)),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let opened=http.Client.open(req)?
+        let err=try BufferDetailedMediaBody(move opened)
+        if err is .Err(.Status {error}) {
+            assert error.statusCode==403 && error.kind==.PermissionDenied && error.requestId==.Some("media-stream-fixture")
+            assert error.message==.Some("fixture denied") && error.code==.Some("test")
+        } else {assert false}
+        assert http.ClientStubCtrl.open_body_count()==0
+        let again=http.Client.open(req)?
+        assert (try BufferDetailedMediaBody(move again,MediaReadOptions {maxBytes:5})) is .Err(.ResponseTooLarge {statusCode:403,limit:5,..})
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "DetailedMediaTextAndLinesRetainUnicodeAndReturnMetadataOnMalformedData" {
+    let p=PrepareFileContent("file")?
+    let cfg=DetailedMediaConfig()
+    let data=std.bytes.of_str("€\r\n😊\nend")
+    provide {http.Client.Stub(DetailedMediaFixture(data)),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let chars=""
+        let seen:Vec<str>=[]
+        let r=VisitDetailedMediaText(OpenMediaCallDetailed(cfg,p)?,|t:str|->bool {chars.push(t);true},MediaTextOptions {read:MediaReadOptions {chunkSize:1}})?
+        assert chars=="€\r\n😊\nend" && r.bytesRead==data.len()
+        let lines=VisitDetailedMediaLines(OpenMediaCallDetailed(cfg,p)?,|line:str|->bool {seen.push(line.clone());true},MediaTextOptions {read:MediaReadOptions {chunkSize:1}})?
+        assert seen==["€","😊","end"] && lines.end==.Complete
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {http.Client.Stub(DetailedMediaFixture([255,97])),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let count:u64=0
+        let err=try VisitDetailedMediaText(OpenMediaCallDetailed(cfg,p)?,|text:str|->bool {let _=text;count+=1;true})
+        assert err is .Err(.InvalidResponse {statusCode:200,requestId:.Some("media-stream-fixture"),body:.Empty}) && count==0
+        let replacement=""
+        let result=VisitDetailedMediaText(OpenMediaCallDetailed(cfg,p)?,|text:str|->bool {replacement.push(text);true},MediaTextOptions {utf8:.ReplaceInvalid})?
+        assert replacement=="�a" && result.end==.Complete && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "DetailedMediaExternalTokenStopsBeforeReadAndBetweenChunks" {
+    let cfg=DetailedMediaConfig()
+    let p=PrepareFileContent("file")?
+    let stopped=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stopped)
+    stopped.cancel()
+    let next=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move next)
+    provide {http.Client.Stub(DetailedMediaFixture([0,1,2,3])),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let callbacks:u64=0
+        let already=try VisitDetailedMediaBytes(OpenMediaCallDetailed(cfg,p)?,|data:Vec<u8>|->bool {let _=data;callbacks+=1;true},MediaReadOptions {},.Some(stopped.token()))
+        assert already is .Err(.Cancelled) && callbacks==0 && http.ClientStubCtrl.open_body_count()==0
+        let seen:Vec<u8>=[]
+        let active=try VisitDetailedMediaBytes(OpenMediaCallDetailed(cfg,p)?,|data:Vec<u8>|->bool {for b in data {seen.push(b)};next.cancel();true},MediaReadOptions {chunkSize:2},.Some(next.token()))
+        assert active is .Err(.Cancelled) && seen==[0,1] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv shareable service MediaStreamTrace {
+    fn events()->Vec<MediaStreamChunk>;
+}
+priv layer MediaStreamTraceFixture(stopIndex:Option<u64>):MediaStreamObserver,MediaStreamTrace {
+    let log:std.sync.Shared<std.sync.Mutex<Vec<MediaStreamChunk>>>=std.sync.Shared.new_mutex<Vec<MediaStreamChunk>>([])
+    fn onChunk(event:MediaStreamChunk)->bool {
+        log.with_mutex(|mut items:Vec<MediaStreamChunk>| {items.push(event.clone())})
+        stopIndex!=.Some(event.callIndex)
+    }
+    fn events()->Vec<MediaStreamChunk> {log.with_mutex(|mut items:Vec<MediaStreamChunk>|->Vec<MediaStreamChunk> {items.clone()})}
+}
+priv layer CancelMediaStreamTrace(move stop:std.tasks.CancelSource):MediaStreamObserver {
+    defer std.tasks.CancelSource.close(move stop)
+    fn onChunk(event:MediaStreamChunk)->bool {let _=event;stop.cancel();true}
+}
+priv fn BatchFileCall(id:str,limit:u64=512)->MediaStreamCall fails {SdkError} {
+    MediaStreamCall {plan:PrepareFileContent(id)?,read:MediaReadOptions {chunkSize:2,maxBytes:limit}}
+}
+test "ConcurrentMediaStreamsPreserveEachOrderedResultCallbackStopAndRichError" {
+    let cfg=DetailedMediaConfig()
+    let limited=MediaStreamCall {plan:PrepareFileContent("a")?,read:MediaReadOptions {chunkSize:2,maxBytes:5},request:MediaCallOptions {maxResponseBytes:.Some(2)}}
+    let calls:Vec<MediaStreamCall>=[BatchFileCall("a")?,BatchFileCall("b")?,limited,BatchFileCall("bad")?]
+    let routes=http.ClientStubConfig.empty().with_chunk_size(2)
+    routes=routes.with_route(http.StubRoute.ok(.Get,.Exact {path:"/v1/files/a/content"},200,http.ClientHeaders.new(),[0,255,1,2]))
+    routes=routes.with_route(http.StubRoute.ok(.Get,.Exact {path:"/v1/files/b/content"},200,http.ClientHeaders.new(),[10,20,30]))
+    routes=routes.with_route(http.StubRoute.text(.Get,.Exact {path:"/v1/files/bad/content"},404,r#"{"error":{"message":"not here"}}"#))
+    provide {http.Client.Stub(move routes),std.tasks.Tasks=std.tasks.Tasks.Deterministic,MediaStreamTraceFixture(.Some(1))} {
+        let out=RunMediaStreamCalls(cfg,calls,ConcurrentRequestOptions {maxConcurrency:2})?
+        assert out.len()==4
+        if out[0] is .Succeeded(r) {assert r.bytesRead==4 && r.end==.Complete} else {assert false}
+        if out[1] is .Succeeded(r) {assert r.bytesRead==2 && r.end==.Cancelled} else {assert false}
+        assert out[2] is .Failed(.ResponseTooLarge {limit:2,..})
+        if out[3] is .Failed(.Status {error}) {assert error.statusCode==404 && error.message==.Some("not here")} else {assert false}
+        let observed:Vec<u8>=[]
+        for event in MediaStreamTrace.events() {if event.callIndex==0 {for b in event.data {observed.push(b)};assert event.bytesRead==observed.len()}}
+        assert observed==[0,255,1,2] && http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==4
+    }
+}
+test "ConcurrentMediaStreamsNeverDispatchPrecancelledOrStoppedQueuedWork" {
+    let cfg=DetailedMediaConfig()
+    let calls:Vec<MediaStreamCall>=[BatchFileCall("a",1)?,BatchFileCall("b")?,BatchFileCall("c")?]
+    let stopped=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stopped)
+    stopped.cancel()
+    provide {http.Client.Stub(DetailedMediaFixture([1,2,3,4])),std.tasks.Tasks=std.tasks.Tasks.Deterministic,MediaStreamTraceFixture(.None)} {
+        let all=RunMediaStreamCalls(cfg,calls,ConcurrentRequestOptions {maxConcurrency:1},.Some(stopped.token()))?
+        for slot in all {assert slot is .NotStarted(.Cancelled)}
+        assert http.ClientStubCtrl.request_count()==0
+        let stoppedAfter=RunMediaStreamCalls(cfg,calls,ConcurrentRequestOptions {maxConcurrency:1,stopAfterFailure:true})?
+        assert stoppedAfter[0] is .Failed(.ResponseTooLarge {limit:1,..})
+        assert stoppedAfter[1] is .NotStarted(.EarlierFailure) && stoppedAfter[2] is .NotStarted(.EarlierFailure)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "ConcurrentMediaStreamsCancelCurrentReadAndPreventQueuedOpens" {
+    let cfg=DetailedMediaConfig()
+    let calls:Vec<MediaStreamCall>=[BatchFileCall("a")?,BatchFileCall("b")?]
+    let stop=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    provide {http.Client.Stub(DetailedMediaFixture([1,2,3,4])),std.tasks.Tasks=std.tasks.Tasks.Deterministic,CancelMediaStreamTrace(stop.share())} {
+        let out=RunMediaStreamCalls(cfg,calls,ConcurrentRequestOptions {maxConcurrency:1},.Some(stop.token()))?
+        assert out[0] is .Failed(.Cancelled) && out[1] is .NotStarted(.Cancelled)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

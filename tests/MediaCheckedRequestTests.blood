@@ -1,0 +1,139 @@
+namespace openai
+
+priv fn PinnedWireFile()->MediaFile {MediaFile {filename:"fixture.bin",data:[0,255,1]}}
+priv fn PinnedWireConfig()->SdkConfig {SdkConfig {apiKey:"dummy"}}
+
+priv fn VerifyPinnedCall(call:PinnedMediaCall,expected:MediaPlan,options:MediaCallOptions=MediaCallOptions {}) fails {SdkError,PinnedMediaRequestError} {
+    let config=PinnedWireConfig()
+    let actual=call.Build(config)?
+    let original=BuildMediaCall(config,expected,options)?
+    assert actual.method==original.method && actual.url==original.url
+    assert actual.headers.get("Content-Type")==original.headers.get("Content-Type") && actual.headers.get("Accept")==original.headers.get("Accept")
+    assert EqualMediaBody(actual.body,original.body)
+}
+
+test "CheckedFileUploadAndProvenancePrepareSameWireAndValidateAttachmentReplacement" {
+    let expiry=UploadExpiry {anchor:"created_at",seconds:3600}
+    VerifyPinnedCall(PrepareCheckedCreateFile(PinnedWireFile(),"assistants",.Some(expiry.clone()))?,PrepareCreateFile(PinnedWireFile(),"assistants",.Some(expiry.clone()))?)?
+    let upload=UploadCreateRequest {filename:"fixture.bin",byteCount:3,mimeType:"application/octet-stream",purpose:"assistants",expiresAfter:.Some(expiry)}
+    VerifyPinnedCall(PrepareCheckedCreateUpload(upload)?,PrepareCreateUpload(upload)?)?
+    let complete=UploadCompleteRequest {partIds:["p1"],md5:.Some("fixture")}
+    VerifyPinnedCall(PrepareCheckedCompleteUpload("up",complete)?,PrepareCompleteUpload("up",complete)?)?
+    VerifyPinnedCall(PrepareCheckedCreateUploadPart("up",PinnedWireFile())?,PrepareCreateUploadPart("up",PinnedWireFile())?)?
+    VerifyPinnedCall(PrepareCheckedCreateContentProvenanceCheck(PinnedWireFile())?,PrepareCreateContentProvenanceCheck(PinnedWireFile())?)?
+    let override=MediaCallOptions {extraBody:.Some(MediaSchemaFixture(r#"{"file":"not-a-file"}"#)?)}
+    let bad=try {
+        let _=PrepareCheckedCreateFile(PinnedWireFile(),"assistants",.None,override)?
+        false
+    } catch {PinnedMediaRequestError {path,..}=>path=="/file",other=>fail other}
+    assert bad
+}
+test "CheckedImagesRetainScalarOrSequenceAndEffectiveStreamingAccept" {
+    let generation=ImageGenerationRequest {prompt:"fixture",model:.Some("provider-model"),quality:.Some("hd")}
+    VerifyPinnedCall(PrepareCheckedGenerateImages(generation)?,PrepareGenerateImages(generation)?)?
+    let edit=ImageEditRequest {prompt:"fixture",images:.Some([ImageReference {fileId:.Some("other")}])}
+    let attachments=ImageEditFiles {images:[PinnedWireFile()],mask:.Some(PinnedWireFile())}
+    VerifyPinnedCall(PrepareCheckedEditImages(edit,attachments)?,PrepareEditImages(edit,attachments)?)?
+    let sequence=PrepareCheckedEditImageSequence(edit,attachments)?
+    VerifyPinnedCall(sequence,PrepareEditImageSequence(edit,attachments)?)?
+    let wire=sequence.Build(PinnedWireConfig())?
+    let .Bytes {data}=wire.body else {assert false;return}
+    assert MediaContainsBytes(data,"name=\"image[]\"")
+    let variation=ImageVariationOptions {size:.Some("256x256")}
+    VerifyPinnedCall(PrepareCheckedCreateImageVariation(PinnedWireFile(),variation)?,PrepareCreateImageVariation(PinnedWireFile(),variation)?)?
+    let opts=MediaCallOptions {extraBody:.Some(MediaSchemaFixture(r#"{"stream":true,"output_format":"png"}"#)?)}
+    let checked=PrepareCheckedGenerateImages(generation,opts)?
+    let streaming=checked.Build(PinnedWireConfig())?
+    assert streaming.headers.get("Accept")==.Some("text/event-stream")
+    let .Json {data:body}=streaming.body else {assert false;return}
+    assert body.contains(r#""stream":true"#)
+    let badOpts=MediaCallOptions {extraBody:.Some(MediaSchemaFixture(r#"{"output_format":"bmp"}"#)?)}
+    let invalid=try {let _=PrepareCheckedGenerateImages(generation,badOpts)?;false} catch {PinnedMediaRequestError {path,..}=>path=="/output_format",other=>fail other}
+    assert invalid
+}
+test "CheckedAudioValidatesActualNestedOptionsAndAzureDeploymentHint" {
+    let vad=EncodeAudioChunkingChoice(.ServerVad {prefixPaddingMs:.Some(10),silenceDurationMs:.Some(20),threshold:.Some(0.5)})?
+    let req=TranscriptionRequest {model:"audio-model",chunkingStrategy:.Some(vad),responseFormat:.Some("json")}
+    VerifyPinnedCall(PrepareCheckedCreateTranscription(PinnedWireFile(),req)?,PrepareCreateTranscription(PinnedWireFile(),req)?)?
+    let opts=MediaCallOptions {extraBody:.Some(MediaSchemaFixture(r#"{"model":"effective deploy","stream":true}"#)?)}
+    let pinned=PrepareCheckedCreateTranscription(PinnedWireFile(),req,opts)?
+    let conn=NewAzureClient(AzureSettings {location:.Resource {endpoint:"https://example.openai.azure.com",deployment:.None},apiVersion:"v"},.ApiKey {value:"dummy"})?
+    let azure=pinned.Azure<ExactMediaAudioTranscription>()?
+    let built=azure.Build(conn)?
+    assert built.url=="https://example.openai.azure.com/openai/deployments/effective%20deploy/audio/transcriptions?api-version=v" && built.headers.get("Accept")==.Some("text/event-stream")
+    let badOpts=MediaCallOptions {extraBody:.Some(MediaSchemaFixture(r#"{"chunking_strategy":{"type":"unknown"}}"#)?)}
+    let bad=try {let _=PrepareCheckedCreateTranscription(PinnedWireFile(),req,badOpts)?;false} catch {PinnedMediaRequestError {..}=>true,other=>fail other}
+    assert bad
+    let translation=TranslationRequest {model:"whisper-1",responseFormat:.Some("srt")}
+    VerifyPinnedCall(PrepareCheckedCreateTranslation(PinnedWireFile(),translation)?,PrepareCreateTranslation(PinnedWireFile(),translation)?)?
+    let speech=SpeechRequest {model:"tts-1",input:"text",voice:CustomSpeechVoice("voice-id")?}
+    VerifyPinnedCall(PrepareCheckedCreateSpeech(speech)?,PrepareCreateSpeech(speech)?)?
+    let sse=PrepareCheckedCreateSpeech(speech,MediaCallOptions {extraBody:.Some(MediaSchemaFixture(r#"{"stream_format":"sse"}"#)?)})?
+    assert sse.Build(PinnedWireConfig())?.headers.get("Accept")==.Some("text/event-stream")
+}
+test "CheckedVoiceConsentAndPromptBranchesPreserveFilesAndFields" {
+    let prompt:MediaVoiceSource=.Prompt {prompt:"fixture",model:.Some("provider-model"),scriptHint:.None}
+    VerifyPinnedCall(PrepareCheckedCreateVoice("voice",prompt)?,PrepareCreateVoice("voice",prompt)?)?
+    let source:MediaVoiceSource=.AudioSample {sample:PinnedWireFile(),consent:"consent-id"}
+    VerifyPinnedCall(PrepareCheckedCreateVoice("voice",source)?,PrepareCreateVoice("voice",source)?)?
+    VerifyPinnedCall(PrepareCheckedCreateVoiceConsent("en","voice",PinnedWireFile())?,PrepareCreateVoiceConsent("en","voice",PinnedWireFile())?)?
+    let update=VoiceConsentUpdateRequest {name:"new"}
+    VerifyPinnedCall(PrepareCheckedUpdateVoiceConsent("consent-id",update)?,PrepareUpdateVoiceConsent("consent-id",update)?)?
+    let bad=try {let _=PrepareCheckedCreateVoice("voice",source,MediaCallOptions {extraBody:.Some(MediaSchemaFixture(r#"{"consent":null}"#)?)})?;false}
+        catch {PinnedMediaRequestError {..}=>true,other=>fail other}
+    assert bad
+}
+test "CheckedVideoFileAndObjectReferencesAndClosedSizeSecondsStayWireEquivalent" {
+    let request=VideoCreateOptions {prompt:"fixture",model:.Some("provider-model"),seconds:.Some("4"),size:.Some("720x1280")}
+    let image=VideoInputReference.File {file:PinnedWireFile()}
+    VerifyPinnedCall(PrepareCheckedCreateVideo(request,.Some(image.clone()))?,PrepareCreateVideo(request,.Some(image))?)?
+    let id=VideoInputReference.FileId {id:"img"}
+    VerifyPinnedCall(PrepareCheckedCreateVideo(request,.Some(id.clone()))?,PrepareCreateVideo(request,.Some(id))?)?
+    let both=ImageInputReferenceParam {fileId:.Some("img"),imageUrl:.Some("https://example.invalid/")}
+    VerifyPinnedCall(PrepareCheckedCreateVideoWithImageReference(request,both)?,PrepareCreateVideoWithImageReference(request,both)?)?
+    let file:VideoSource=.File {file:PinnedWireFile()}
+    let video:VideoSource=.Id {id:"video"}
+    VerifyPinnedCall(PrepareCheckedEditVideo("edit",file)?,PrepareEditVideo("edit",file)?)?
+    VerifyPinnedCall(PrepareCheckedExtendVideo("extend","8",video)?,PrepareExtendVideo("extend","8",video)?)?
+    let remix=VideoRemixRequest {prompt:"remix"}
+    VerifyPinnedCall(PrepareCheckedRemixVideo("video",remix)?,PrepareRemixVideo("video",remix)?)?
+    VerifyPinnedCall(PrepareCheckedCreateVideoCharacter("character",PinnedWireFile())?,PrepareCreateVideoCharacter("character",PinnedWireFile())?)?
+    let bad=try {let _=PrepareCheckedExtendVideo("extend","99",video)?;false} catch {PinnedMediaRequestError {path,..}=>path=="/seconds",other=>fail other}
+    assert bad
+}
+test "CheckedQueriesValidateEffectiveScalarOverridesAndKeepUnknownRepeatedExtension" {
+    let request=FileListOptions {after:.Some("a"),limit:.Some(5),order:.Some("desc")}
+    let opts=MediaCallOptions {extraQuery:[QueryParam {name:"limit",value:"2"},QueryParam {name:"provider-value",value:"a"},QueryParam{name:"provider-value",value:"b"}]}
+    let checked=PrepareCheckedListFiles(request,opts)?
+    VerifyPinnedCall(checked,PrepareListFiles(request)?,opts)?
+    assert checked.Kind()==PinnedMediaRequestKind.FileList
+    assert checked.Build(PinnedWireConfig())?.url.contains("limit=2")
+    VerifyPinnedCall(PrepareCheckedListVoiceConsents(.Some("c"),.Some(2))?,PrepareListVoiceConsents(.Some("c"),.Some(2))?)?
+    VerifyPinnedCall(PrepareCheckedListVideos(.None,.Some(3),.Some("asc"))?,PrepareListVideos(.None,.Some(3),.Some("asc"))?)?
+    VerifyPinnedCall(PrepareCheckedDownloadVideoContent("vid",.Some("thumbnail"))?,PrepareDownloadVideoContent("vid",.Some("thumbnail"))?)?
+    let duplicate=MediaCallOptions {extraQuery:[QueryParam {name:"limit",value:"2"},QueryParam{name:"limit",value:"3"}]}
+    let invalid=try {let _=PrepareCheckedListFiles(request,duplicate)?;false} catch {PinnedMediaRequestError {path,..}=>path=="/limit",other=>fail other}
+    assert invalid
+    let badLimit=MediaCallOptions {extraQuery:[QueryParam {name:"limit",value:"1.5"}]}
+    let bad=try {let _=PrepareCheckedListFiles(request,badLimit)?;false} catch {PinnedMediaRequestError {path,..}=>path=="/limit",other=>fail other}
+    assert bad
+    let strict=try {let _=PrepareCheckedListFiles(request,opts,PinnedMediaValidationOptions {rejectUnknownFields:true})?;false} catch {PinnedMediaRequestError {problem,..}=>problem==PinnedMediaRequestProblem.UnknownField,other=>fail other}
+    assert strict
+    let defaultBad=SdkConfig {apiKey:"dummy",defaultQuery:[QueryParam {name:"limit",value:"invalid"}]}
+    let noLimit=PrepareCheckedListVideos()?
+    let rejected=try {let _=noLimit.Build(defaultBad)?;false} catch {PinnedMediaRequestError {path,..}=>path=="/limit",other=>fail other}
+    assert rejected
+}
+test "CheckedCallSendsActualValidatedRequestAndCanExposeExactTypedResponse" {
+    let cfg=PinnedWireConfig()
+    let checked=PrepareCheckedGenerateImages(ImageGenerationRequest {prompt:"fixture"})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/images/generations"},200,r#"{"created":7,"background":"opaque","output_format":"png","data":[],"new_provider_field":null}"#)
+        let exact=checked.ReadExact<ExactMediaImagesResponse>(cfg)?
+        assert exact.value.typed.created==7 && exact.value.typed.outputFormat==.Some(ExactImagesOutputFormat.Png)
+        assert exact.value.Presence([MediaPropertyPath.Key {name:"new_provider_field"}]) is .Null
+        let seen=http.ClientStubCtrl.requests()
+        assert seen.len()==1 && seen[0].method==http.Method.Post && !seen[0].headers.contains("api-key")
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}

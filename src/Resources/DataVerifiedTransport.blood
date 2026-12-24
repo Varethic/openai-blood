@@ -1,0 +1,107 @@
+namespace openai
+
+@derive(std.Eq,Copy)
+pub enum DataVerificationPhase { Request, Response }
+
+pub struct DataContractStatus {
+    pub phase: DataVerificationPhase
+    pub issue: DataContractIssue
+    pub statusCode: Option<u16> = .None
+    pub requestId: Option<str> = .None
+}
+
+pub enum DataWorkflowFailure {
+    Contract(DataContractStatus),
+    Transport(PreparedFailure),
+    InvalidCursor,
+    InvalidPage,
+    InvalidIdentity,
+}
+
+impl std.Show for DataWorkflowFailure {
+    fn show(value:Self,mut out:str) {
+        match value {
+            .Contract(error) => {
+                if error.phase == .Request { out.push("Invalid data request contract") }
+                else { out.push("Invalid data response contract") }
+            },
+            .Transport(error) => error.show(mut out),
+            .InvalidCursor => out.push("Data pagination cursor did not advance"),
+            .InvalidPage => out.push("Invalid exact data page"),
+            .InvalidIdentity => out.push("Unexpected data resource identity"),
+        }
+    }
+}
+
+pub struct DataVerificationOptions {
+    pub contract: DataContractOptions = DataContractOptions {}
+    pub timeout: Option<http.ClientTimeout> = .None
+    pub maxResponseBytes: Option<u64> = .Some(8_388_608)
+}
+
+priv fn NewDataWorkflowFailure(failure:DataContractFailure,phase:DataVerificationPhase,status:Option<u16> = .None,requestId:Option<str> = .None) -> DataWorkflowFailure {
+    match failure {
+        .Rejected {issue} => .Contract(DataContractStatus {phase,issue:issue.clone(),statusCode:status,requestId:requestId.clone()}),
+    }
+}
+
+priv fn ReadyVerifiedData<T>(op:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,options:DataVerificationOptions) -> PreparedRequest<T> fails {DataWorkflowFailure} {
+    try { op.ValidateContract(config,catalog,options.contract)? } catch { e => fail NewDataWorkflowFailure(e,.Request) }
+    let prepared = op.AsPrepared()
+    prepared.timeout = options.timeout
+    prepared.maxResponseBytes = options.maxResponseBytes
+    prepared
+}
+
+priv fn FinishVerifiedData<T:std.Json>(response:http.ClientResponse,catalog:DataContractCatalog,name:str,options:DataContractOptions) -> DataModelRecord<T> fails {DataWorkflowFailure} {
+    let requestId = response.headers.get("x-request-id")
+    let raw = try { response.json<std.json.Value>()? } catch {
+        e => { let _ = e; fail NewDataWorkflowFailure(ContractError(.InvalidJson,""),.Response,.Some(response.status),requestId) }
+    }
+    try { catalog.ValidateRouteResponse(name,raw,options)? } catch {
+        e => fail NewDataWorkflowFailure(e,.Response,.Some(response.status),requestId)
+    }
+    let parsed = try { response.json<T>()? } catch {
+        e => { let _ = e; fail .Transport(.InvalidResponse {statusCode:response.status,requestId:requestId.clone(),body:PreparedErrorBody(response.body)}) }
+    }
+    DataModelRecord<T> {model:move parsed,wire:DataWireNode {value:move raw},statusCode:.Some(response.status),requestId:move requestId}
+}
+
+/// Detailed status/transport failure and contract diagnostics, with an explicit bounded buffered response.
+pub fn DataOperation.SendVerifiedDetailedRecord<T:std.Json>(op:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,options:DataVerificationOptions = DataVerificationOptions {}) -> DataModelRecord<T> needs {http.Client} fails {DataWorkflowFailure} {
+    let prepared = ReadyVerifiedData(op,config,catalog,options)?
+    let response = try { prepared.SendRawDetailed(config)? } catch { e => fail .Transport(move e) }
+    FinishVerifiedData<T>(response,catalog,op.contractName,options.contract)?
+}
+
+/// Opt-in retries keep the existing policy's attempt limits and idempotency constraints.
+/// Contract failures and typed decode failures are not retried.
+pub fn DataOperation.SendVerifiedWithRetry<T:std.Json>(op:DataOperation<T>,config:SdkConfig,catalog:DataContractCatalog,policy:OpenAIRetryPolicy,options:DataVerificationOptions = DataVerificationOptions {}) -> DataModelRecord<T> needs {http.Client,std.sys.Clock} fails {DataWorkflowFailure} {
+    let prepared = ReadyVerifiedData(op,config,catalog,options)?
+    let response = try { prepared.SendRawWithRetry(config,policy)? } catch { e => fail .Transport(move e) }
+    FinishVerifiedData<T>(response,catalog,op.contractName,options.contract)?
+}
+
+pub enum VerifiedDataOutcome<T> {
+    Succeeded(DataModelRecord<T>),
+    Failed(DataWorkflowFailure),
+    NotStarted(RequestNotStarted),
+}
+
+/// Preserve input order, stop undispatched work on cancellation or optional earlier error, and join every started call.
+pub fn RunVerifiedDataOperations<T:std.Json + std.Portable>(config:SdkConfig,catalog:DataContractCatalog,operations:Vec<DataOperation<T>>,options:ConcurrentRequestOptions = ConcurrentRequestOptions {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> Vec<VerifiedDataOutcome<T>> needs {http.Client,std.tasks.Tasks} fails {DataWorkflowFailure} {
+    try { CheckConcurrentOptions(options)? } catch { e => fail .Transport(move e) }
+    let failure = std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move failure)
+    std.tasks.for_n_bounded<VerifiedDataOutcome<T>>(operations.len(),options.maxConcurrency,|i:u64| -> VerifiedDataOutcome<T> {
+        if StopBeforeRequest(cancel,failure,options) is .Some(reason) { return .NotStarted(reason) }
+        let result = try operations[i].SendVerifiedDetailedRecord(config,catalog,verification)
+        match move result {
+            .Ok(value) => .Succeeded(move value),
+            .Err(error) => {
+                if options.stopAfterFailure { failure.cancel() }
+                .Failed(move error)
+            },
+        }
+    })
+}

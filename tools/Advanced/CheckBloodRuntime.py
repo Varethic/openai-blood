@@ -317,6 +317,283 @@ Groups.update({'Configured Core client, credentials and auth-scoped routing': ([
                                                                          'http.SseParser http.SseParser.new '
                                                                          'http.SseParser.step')})
 
+# v0.15 accepted exact source slices.
+Groups.update({'Core pagination metadata, rate-budget accounting and structured client tasks': (['src/Core/ClientTasks.blood',
+                                                                                   'src/Core/PageCursor.blood',
+                                                                                   'src/Core/PageInfo.blood',
+                                                                                   'src/Core/Prepared.blood',
+                                                                                   'src/Core/RateLimitBudget.blood',
+                                                                                   'src/Core/RetryObservation.blood',
+                                                                                   'tests/ClientTasksTests.blood',
+                                                                                   'tests/CustomHeaderOmissionTests.blood',
+                                                                                   'tests/ObservedTaskTests.blood',
+                                                                                   'tests/RateLimitBudgetTests.blood',
+                                                                                   'tests/SdkPageTests.blood'],
+                                                                                  'std.Malformed std.Portable '
+                                                                                  'std.enc.hex_str '
+                                                                                  'std.crypto.sha256 '
+                                                                                  'std.bytes.Bytes.view_of '
+                                                                                  'std.bytes.Bytes.push_byte '
+                                                                                  'std.bytes.Bytes.to_str '
+                                                                                  'std.json.Value.get_view '
+                                                                                  'std.Map.keys_view '
+                                                                                  'std.Map.lookup std.Map.insert '
+                                                                                  'std.Set.contains_str '
+                                                                                  'std.Set.insert_str_view '
+                                                                                  'std.num.max std.num.min '
+                                                                                  'std.sys.Clock '
+                                                                                  'std.sys.Clock.now '
+                                                                                  'std.u64.saturating_add '
+                                                                                  'std.u64.saturating_sub '
+                                                                                  'std.tasks.Tasks '
+                                                                                  'std.tasks.for_n_bounded '
+                                                                                  'std.tasks.CancelSource.new '
+                                                                                  'std.tasks.CancelSource.close '
+                                                                                  'http.parse_url '
+                                                                                  'http.ClientResponse '
+                                                                                  'http.ClientHeaders.get '
+                                                                                  'http.Client.read_body '
+                                                                                  'http.Client.close_body_quiet'),
+ 'Responses and Conversations source-exact context and event models': (['src/Models/ResponseTypedContext1.blood',
+                                                                        'src/Models/ResponseTypedContext10.blood',
+                                                                        'src/Models/ResponseTypedContext11.blood',
+                                                                        'src/Models/ResponseTypedContext12.blood',
+                                                                        'src/Models/ResponseTypedContext13.blood',
+                                                                        'src/Models/ResponseTypedContext14.blood',
+                                                                        'src/Models/ResponseTypedContext15.blood',
+                                                                        'src/Models/ResponseTypedContext16.blood',
+                                                                        'src/Models/ResponseTypedContext17.blood',
+                                                                        'src/Models/ResponseTypedContext18.blood',
+                                                                        'src/Models/ResponseTypedContext19.blood',
+                                                                        'src/Models/ResponseTypedContext2.blood',
+                                                                        'src/Models/ResponseTypedContext20.blood',
+                                                                        'src/Models/ResponseTypedContext21.blood',
+                                                                        'src/Models/ResponseTypedContext22.blood',
+                                                                        'src/Models/ResponseTypedContext23.blood',
+                                                                        'src/Models/ResponseTypedContext24.blood',
+                                                                        'src/Models/ResponseTypedContext25.blood',
+                                                                        'src/Models/ResponseTypedContext26.blood',
+                                                                        'src/Models/ResponseTypedContext27.blood',
+                                                                        'src/Models/ResponseTypedContext28.blood',
+                                                                        'src/Models/ResponseTypedContext29.blood',
+                                                                        'src/Models/ResponseTypedContext3.blood',
+                                                                        'src/Models/ResponseTypedContext30.blood',
+                                                                        'src/Models/ResponseTypedContext31.blood',
+                                                                        'src/Models/ResponseTypedContext32.blood',
+                                                                        'src/Models/ResponseTypedContext33.blood',
+                                                                        'src/Models/ResponseTypedContext34.blood',
+                                                                        'src/Models/ResponseTypedContext35.blood',
+                                                                        'src/Models/ResponseTypedContext4.blood',
+                                                                        'src/Models/ResponseTypedContext5.blood',
+                                                                        'src/Models/ResponseTypedContext6.blood',
+                                                                        'src/Models/ResponseTypedContext7.blood',
+                                                                        'src/Models/ResponseTypedContext8.blood',
+                                                                        'src/Models/ResponseTypedContext9.blood',
+                                                                        'src/Models/ResponseTypedEvents1.blood',
+                                                                        'src/Models/ResponseTypedEvents10.blood',
+                                                                        'src/Models/ResponseTypedEvents11.blood',
+                                                                        'src/Models/ResponseTypedEvents12.blood',
+                                                                        'src/Models/ResponseTypedEvents13.blood',
+                                                                        'src/Models/ResponseTypedEvents14.blood',
+                                                                        'src/Models/ResponseTypedEvents15.blood',
+                                                                        'src/Models/ResponseTypedEvents16.blood',
+                                                                        'src/Models/ResponseTypedEvents17.blood',
+                                                                        'src/Models/ResponseTypedEvents2.blood',
+                                                                        'src/Models/ResponseTypedEvents3.blood',
+                                                                        'src/Models/ResponseTypedEvents4.blood',
+                                                                        'src/Models/ResponseTypedEvents5.blood',
+                                                                        'src/Models/ResponseTypedEvents6.blood',
+                                                                        'src/Models/ResponseTypedEvents7.blood',
+                                                                        'src/Models/ResponseTypedEvents8.blood',
+                                                                        'src/Models/ResponseTypedEvents9.blood',
+                                                                        'src/Resources/ResponseTypedContextMatching.blood',
+                                                                        'tests/ResponseTypedContext10Tests.blood',
+                                                                        'tests/ResponseTypedContext11Tests.blood',
+                                                                        'tests/ResponseTypedContext12Tests.blood',
+                                                                        'tests/ResponseTypedContext13Tests.blood',
+                                                                        'tests/ResponseTypedContext14Tests.blood',
+                                                                        'tests/ResponseTypedContext15Tests.blood',
+                                                                        'tests/ResponseTypedContext16Tests.blood',
+                                                                        'tests/ResponseTypedContext17Tests.blood',
+                                                                        'tests/ResponseTypedContext18Tests.blood',
+                                                                        'tests/ResponseTypedContext19Tests.blood',
+                                                                        'tests/ResponseTypedContext1Tests.blood',
+                                                                        'tests/ResponseTypedContext20Tests.blood',
+                                                                        'tests/ResponseTypedContext21Tests.blood',
+                                                                        'tests/ResponseTypedContext22Tests.blood',
+                                                                        'tests/ResponseTypedContext23Tests.blood',
+                                                                        'tests/ResponseTypedContext24Tests.blood',
+                                                                        'tests/ResponseTypedContext25Tests.blood',
+                                                                        'tests/ResponseTypedContext26Tests.blood',
+                                                                        'tests/ResponseTypedContext27Tests.blood',
+                                                                        'tests/ResponseTypedContext28Tests.blood',
+                                                                        'tests/ResponseTypedContext29Tests.blood',
+                                                                        'tests/ResponseTypedContext2Tests.blood',
+                                                                        'tests/ResponseTypedContext30Tests.blood',
+                                                                        'tests/ResponseTypedContext31Tests.blood',
+                                                                        'tests/ResponseTypedContext32Tests.blood',
+                                                                        'tests/ResponseTypedContext33Tests.blood',
+                                                                        'tests/ResponseTypedContext3Tests.blood',
+                                                                        'tests/ResponseTypedContext4Tests.blood',
+                                                                        'tests/ResponseTypedContext5Tests.blood',
+                                                                        'tests/ResponseTypedContext6Tests.blood',
+                                                                        'tests/ResponseTypedContext7Tests.blood',
+                                                                        'tests/ResponseTypedContext8Tests.blood',
+                                                                        'tests/ResponseTypedContext9Tests.blood',
+                                                                        'tests/ResponseTypedEvents10Tests.blood',
+                                                                        'tests/ResponseTypedEvents11Tests.blood',
+                                                                        'tests/ResponseTypedEvents12Tests.blood',
+                                                                        'tests/ResponseTypedEvents13Tests.blood',
+                                                                        'tests/ResponseTypedEvents14Tests.blood',
+                                                                        'tests/ResponseTypedEvents15Tests.blood',
+                                                                        'tests/ResponseTypedEvents16Tests.blood',
+                                                                        'tests/ResponseTypedEvents17Tests.blood',
+                                                                        'tests/ResponseTypedEvents1Tests.blood',
+                                                                        'tests/ResponseTypedEvents2Tests.blood',
+                                                                        'tests/ResponseTypedEvents3Tests.blood',
+                                                                        'tests/ResponseTypedEvents4Tests.blood',
+                                                                        'tests/ResponseTypedEvents5Tests.blood',
+                                                                        'tests/ResponseTypedEvents6Tests.blood',
+                                                                        'tests/ResponseTypedEvents7Tests.blood',
+                                                                        'tests/ResponseTypedEvents8Tests.blood',
+                                                                        'tests/ResponseTypedEvents9Tests.blood'],
+                                                                       'std.Json std.Eq std.json.Bad '
+                                                                       'std.json.Value std.json.Value.get_view '
+                                                                       'std.json.Value.is_object '
+                                                                       'std.json.Value.as_bool '
+                                                                       'std.json.Value.as_str '
+                                                                       'std.json.Value.encode std.json.decode '
+                                                                       'std.json.encode std.json.put '
+                                                                       'std.json.put_str std.json.object '
+                                                                       'std.json.ObjectBuilder.finish '
+                                                                       'std.Set.contains_str '
+                                                                       'std.Set.insert_str_view '
+                                                                       'std.Map.keys_view'),
+ 'Exact data pagination, bounded ingestion and polling workflows': (['src/Models/DataExactKnownFields.blood',
+                                                                     'src/Models/DataExactSemanticInput.blood',
+                                                                     'src/Resources/DataExactIngestion.blood',
+                                                                     'src/Resources/DataExactPagerBindings.blood',
+                                                                     'src/Resources/DataExactPagination.blood',
+                                                                     'src/Resources/DataExactPolling.blood',
+                                                                     'src/Resources/DataExactSinglePages.blood',
+                                                                     'src/Resources/DataVerifiedTransport.blood',
+                                                                     'src/Resources/VectorStoreHelpers.blood',
+                                                                     'tests/DataExactIngestionTests.blood',
+                                                                     'tests/DataExactKnownFieldsSupport.blood',
+                                                                     'tests/DataExactKnownFieldsTests.blood',
+                                                                     'tests/DataExactPagerBindingsTests.blood',
+                                                                     'tests/DataExactPagerSupport.blood',
+                                                                     'tests/DataExactPollingTests.blood',
+                                                                     'tests/DataExactSinglePagesTests.blood',
+                                                                     'tests/DataVerifiedTransportTests.blood',
+                                                                     'tests/VectorStoreHelpersTests.blood'],
+                                                                    'std.Portable std.Json std.json.Value '
+                                                                    'std.json.decode std.json.encode '
+                                                                    'std.tasks.Tasks std.tasks.for_n_bounded '
+                                                                    'std.tasks.scope_cancelled '
+                                                                    'std.tasks.CancelSource.new '
+                                                                    'std.tasks.CancelSource.cancel '
+                                                                    'std.tasks.CancelSource.close '
+                                                                    'std.tasks.CancelToken.is_cancelled '
+                                                                    'std.tasks.Cancelled std.sys.Clock '
+                                                                    'std.sys.Clock.now std.sys.Clock.sleep '
+                                                                    'std.time.Duration http.ClientTimeout '
+                                                                    'http.ClientTimeout.default '
+                                                                    'http.ClientResponse '
+                                                                    'http.OpenedResponse.into_parts'),
+ 'Checked media request shape validation and detailed pull-stream lifecycle': (['src/Models/MediaRequestSchemas.blood',
+                                                                                'src/Resources/MediaCheckedRequests.blood',
+                                                                                'src/Resources/MediaDetailedStream.blood',
+                                                                                'src/Resources/MediaPaging.blood',
+                                                                                'src/Resources/MediaPrepared.blood',
+                                                                                'src/Resources/MediaRequestValidation.blood',
+                                                                                'tests/MediaCheckedRequestTests.blood',
+                                                                                'tests/MediaDetailedStreamTests.blood',
+                                                                                'tests/MediaPagingTests.blood',
+                                                                                'tests/MediaPreparedTests.blood',
+                                                                                'tests/MediaRequestSchemaTests.blood'],
+                                                                               'std.Json std.json.Value '
+                                                                               'std.json.Value.get_view '
+                                                                               'std.json.Value.is_object '
+                                                                               'std.json.Value.as_bool '
+                                                                               'std.json.Value.as_str '
+                                                                               'std.json.decode std.json.encode '
+                                                                               'std.num.parse_i64 '
+                                                                               'std.num.parse_f64 '
+                                                                               'std.f64.is_finite std.Map.lookup '
+                                                                               'std.Map.keys_view '
+                                                                               'std.Set.insert_str_view '
+                                                                               'std.tasks.CancelToken.is_cancelled '
+                                                                               'http.ClientBody '
+                                                                               'http.ClientResponse '
+                                                                               'http.BodyHandle '
+                                                                               'http.OpenedResponse.into_parts '
+                                                                               'http.Client.read_body '
+                                                                               'http.Client.close_body_quiet '
+                                                                               'http.SseParser.new '
+                                                                               'http.SseParser.step '
+                                                                               'std.bytes.Bytes.new '
+                                                                               'std.bytes.Bytes.push_bytes'),
+ 'Explicit static schema traits and lossless typed shared envelopes': (['src/Models/CommonTypedKnownFields.blood',
+                                                                        'src/Models/OpenAIJsonEnvelope.blood',
+                                                                        'src/Models/OpenAIJsonSchema.blood',
+                                                                        'src/Resources/OpenAIJsonEnvelopeOperations.blood',
+                                                                        'src/Resources/OpenAIStructuredSchema.blood',
+                                                                        'tests/OpenAIJsonEnvelopeTests.blood',
+                                                                        'tests/OpenAIJsonSchemaTests.blood'],
+                                                                       'std.Json std.Portable std.json.Value '
+                                                                       'std.json.Value.is_object '
+                                                                       'std.json.Value.get_view '
+                                                                       'std.json.Value.encode std.json.decode '
+                                                                       'std.json.encode std.json.object '
+                                                                       'std.json.ObjectBuilder.finish '
+                                                                       'std.json.ObjectBuilder.push '
+                                                                       'std.Map.keys_view std.Map.lookup '
+                                                                       'std.Map.contains std.Map.insert'),
+ 'Explicit trusted adapter WebSocket lifecycle and strict Agent output schema': (['src/Resources/Advanced/AgentStrictOutput.blood',
+                                                                                  'src/Resources/Advanced/SocketAdapter.blood',
+                                                                                  'tests/Advanced/AgentStrictOutputTests.blood',
+                                                                                  'tests/Advanced/SocketAdapterTests.blood'],
+                                                                                 'std.Show '
+                                                                                 'std.sync.next_unique_id '
+                                                                                 'std.sync.Shared.new_mutex '
+                                                                                 'std.sync.Shared.with_mutex '
+                                                                                 'std.text.ascii_lower_str '
+                                                                                 'std.text.from_utf8_slice '
+                                                                                 'std.sys.Random.bytes '
+                                                                                 'std.sys.Clock '
+                                                                                 'std.sys.Clock.sleep '
+                                                                                 'std.time.Duration '
+                                                                                 'http.ws_parse_url http.parse_ip '
+                                                                                 'http.is_private http.WsMessage '
+                                                                                 'http.Url std.json.Value.parse '
+                                                                                 'std.json.Value.encode '
+                                                                                 'std.Map.lookup std.Vec.push'),
+ 'Explicit Agent typed function tools, checked presence and approval continuations': (['src/Resources/Advanced/AdvancedTypedPresence.blood',
+                                                                                       'src/Resources/Advanced/AgentApprovals.blood',
+                                                                                       'src/Resources/Advanced/AgentFunctionTools.blood',
+                                                                                       'src/Resources/Advanced/AgentManagedStream.blood',
+                                                                                       'tests/Advanced/AdvancedTypedPresenceTests.blood',
+                                                                                       'tests/Advanced/AgentApprovalTests.blood',
+                                                                                       'tests/Advanced/AgentFunctionToolTests.blood'],
+                                                                                      'std.Json std.Eq '
+                                                                                      'std.json.Value '
+                                                                                      'std.json.Value.get_view '
+                                                                                      'std.json.Value.parse '
+                                                                                      'std.json.Value.encode '
+                                                                                      'std.json.decode '
+                                                                                      'std.json.encode '
+                                                                                      'std.Set.contains_str '
+                                                                                      'std.Set.insert_str_view '
+                                                                                      'std.Map.lookup '
+                                                                                      'std.Map.entries '
+                                                                                      'std.crypto.sha256 '
+                                                                                      'std.bytes.of_str '
+                                                                                      'std.num.parse_f64 '
+                                                                                      'std.f64.is_finite '
+                                                                                      'http.Client '
+                                                                                      'http.Client.open')})
+
 def collect(compiler, sdk):
     symbols=sorted({n for _, (_, group) in Groups.items() for n in group.split()})
     res=subprocess.run([compiler, "--json", "show", "--sig", *symbols], cwd=sdk, capture_output=True, text=True)

@@ -48,6 +48,7 @@ pub shareable service SdkCallObserver {
 pub struct SdkObservationOptions {
     pub callId: str
     pub cancellation: Option<std.tasks.CancelToken> = .None
+    pub rateLimitBudget: Option<SdkRateLimitBudget> = .None
 }
 
 pub enum ObservedFailure { Cancelled, Failure(PreparedFailure) }
@@ -143,8 +144,19 @@ priv fn OpenObservedRetry(request: http.ClientRequest,policy: OpenAIRetryPolicy,
     let mayReplay=ProviderMayReplay(request,policy)
     let retries:u64=0
     let rng=std.rand.seeded(policy.jitterSeed ?? std.sys.Clock.now())
+    let retryRateDeadline: Option<u64> = .None
+    let savedRate: Option<APIStatusError> = .None
     loop {
         CheckObservationCancellation(options,mut state)?
+        if retryRateDeadline is .Some(stopAt) {
+            if RetryRemainingNs(stopAt)==0 {
+                state.stopReason=.RetryDelayExceeded
+                if savedRate is .Some(error) { fail .Failure(.Status {error:error.clone()}) }
+                fail .Failure(.Timeout {phase:.Total})
+            }
+        }
+        retryRateDeadline=.None
+        savedRate=.None
         let remaining=RetryRemainingNs(deadline)
         if remaining==0 {state.stopReason=.RetryDelayExceeded;fail .Failure(.Timeout {phase:.Total})}
         let attempt=BoundRetryRequest(request,remaining)
@@ -172,12 +184,26 @@ priv fn OpenObservedRetry(request: http.ClientRequest,policy: OpenAIRetryPolicy,
         if opened.is_ok(){return move opened}
         let retryable=StatusMayRetry(opened.status,opened.headers)
         if mayReplay && retryable && retries<policy.maxRetries {
-            let hint=StatusRetryHint(opened.headers,policy)
-            if NextRetryDelay(policy,retries,hint,deadline,mut rng) is .Some(ns) {
-                let source=StatusDelaySource(opened.headers,policy,hint)
+            let rateBudget:Option<SdkRateLimitBudget>=if opened.status==429 {options.rateLimitBudget}else{.None}
+            let selectedPolicy=policy
+            let retryDeadline=deadline
+            if rateBudget is .Some(budget) {
+                retryDeadline=std.num.min<u64>(deadline,budget.deadlineNs)
+                if RetryRemainingNs(retryDeadline)==0 {state.stopReason=.RetryDelayExceeded;return move opened}
+                // An explicitly longer 429 budget can admit server waits beyond ordinary limits.
+                selectedPolicy.maxServerDelayMs=std.num.max<u64>(policy.maxServerDelayMs,budget.RemainingMs())
+            }
+            let hint=StatusRetryHint(opened.headers,selectedPolicy)
+            if NextRetryDelay(selectedPolicy,retries,hint,retryDeadline,mut rng) is .Some(ns) {
+                let source=StatusDelaySource(opened.headers,selectedPolicy,hint)
                 if !RaiseObservationRetry(mut state,options,policy,retries,.Http,hint,source,ns) {http.OpenedResponse.close_quiet(move opened);fail .Cancelled}
-                if ns>=RetryRemainingNs(deadline) {state.stopReason=.RetryDelayExceeded;return move opened}
-                http.OpenedResponse.close_quiet(move opened)
+                if ns>=RetryRemainingNs(retryDeadline) {state.stopReason=.RetryDelayExceeded;return move opened}
+                if rateBudget is .Some(budget) {
+                    let saved=CaptureBudgetError(move opened,budget.maxSavedErrorBytes,deadline,options,mut state)?
+                    if ns>=RetryRemainingNs(retryDeadline) {state.stopReason=.RetryDelayExceeded;fail .Failure(.Status {error:move saved})}
+                    retryRateDeadline=.Some(retryDeadline)
+                    savedRate=.Some(move saved)
+                } else {http.OpenedResponse.close_quiet(move opened)}
                 WaitObservedRetry(ns,options,mut state)?
                 retries+=1;continue
             }

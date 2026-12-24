@@ -1,0 +1,264 @@
+namespace openai
+
+pub struct PinnedMediaCall {
+    priv plan:MediaPlan
+    priv options:MediaCallOptions
+    priv kind:PinnedMediaRequestKind
+    priv validation:PinnedMediaValidationOptions
+}
+pub fn PinnedMediaCall.Kind(call:PinnedMediaCall)->PinnedMediaRequestKind {call.kind}
+priv fn CheckPinnedMediaConfigQuery(call:PinnedMediaCall,config:SdkConfig) fails {PinnedMediaRequestError} {
+    match call.kind {
+        .FileList|.VoiceConsentList|.VideoList|.VideoDownloadContent=>{
+            ValidateEffectivePinnedMediaQuery(call.kind,MergeQuery(config.defaultQuery,ExtraMediaQuery(call.plan.query,call.options.extraQuery)),call.validation)?
+        },
+        _=>(),
+    }
+}
+pub fn PinnedMediaCall.Build(call:PinnedMediaCall,config:SdkConfig)->http.ClientRequest fails {SdkError,PinnedMediaRequestError} {
+    CheckPinnedMediaConfigQuery(call,config)?
+    BuildMediaCall(config,call.plan,call.options)?
+}
+pub fn PinnedMediaCall.SendRaw(call:PinnedMediaCall,config:SdkConfig)->http.ClientResponse needs {http.Client} fails {PreparedFailure,PinnedMediaRequestError} {
+    CheckPinnedMediaConfigQuery(call,config)?
+    SendMediaCallDetailed(config,call.plan,call.options)?
+}
+pub fn PinnedMediaCall.Open(call:PinnedMediaCall,config:SdkConfig)->http.OpenedResponse needs {http.Client} fails {PreparedFailure,PinnedMediaRequestError} {
+    CheckPinnedMediaConfigQuery(call,config)?
+    OpenMediaCallDetailed(config,call.plan,call.options)?
+}
+pub fn PinnedMediaCall.Read<T:std.Json>(call:PinnedMediaCall,config:SdkConfig)->T needs {http.Client} fails {PreparedFailure,PinnedMediaRequestError} {
+    CheckPinnedMediaConfigQuery(call,config)?
+    ReadMediaCallDetailed<T>(config,call.plan,call.options)?
+}
+pub fn PinnedMediaCall.ReadExact<T:std.Json>(call:PinnedMediaCall,config:SdkConfig)->ExactMediaHttp<T> needs {http.Client} fails {PreparedFailure,PinnedMediaRequestError} {
+    CheckPinnedMediaConfigQuery(call,config)?
+    ReadExactMediaCall<T>(config,call.plan,call.options)?
+}
+pub fn PinnedMediaCall.Azure<T>(call:PinnedMediaCall)->AzureMediaRequest<T> fails {SdkError} {PrepareAzureMedia<T>(call.plan,call.options)?}
+
+priv fn EmptyMediaObject()->std.json.Value {
+    let b=std.json.object()
+    std.json.ObjectBuilder.finish(move b)
+}
+priv fn WrapMediaField(name:str,value:std.json.Value)->std.json.Value {
+    let b=std.json.object()
+    b.push(name,value)
+    std.json.ObjectBuilder.finish(move b)
+}
+
+priv fn MakePinnedMediaCall(kind:PinnedMediaRequestKind,move plan:MediaPlan,base:std.json.Value,options:MediaCallOptions,validation:PinnedMediaValidationOptions)->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let input=if plan.payload is .Json {value} {value.clone()} else {base.clone()}
+    let effective=if options.extraBody is .Some(extra) {MergeMediaJson(input,extra)?} else {input.clone()}
+    let attachments:Vec<str>=[]
+    if plan.payload is .Form {parts} {
+        for part in parts {
+            if part is .File {name,file} {
+                let root=name.split("[")[0].clone()
+                let replaced=if options.extraBody is .Some(extra) {extra.get_view(root) is .Some(_)} else {false}
+                if !replaced {
+                    CheckMediaFile(file)?
+                    attachments.push(root.clone())
+                }
+            }
+        }
+    }
+    ValidatePinnedMediaRequest(kind,effective,attachments,validation)?
+    // Align the media Accept with the actual body, including a deliberate stream-field override.
+    match kind {
+        .ImageGenerate|.ImageEdit|.AudioTranscription=>{
+            let stream=if effective.get_view("stream") is .Some(flag) {flag.as_bool()==.Some(true)} else {false}
+            plan.accept=if stream {"text/event-stream"} else {"application/json"}
+        },
+        .AudioSpeech=>{
+            let sse=if effective.get_view("stream_format") is .Some(format) {format.as_str()==.Some("sse")} else {false}
+            plan.accept=if sse {"text/event-stream"} else {"application/octet-stream"}
+        },
+        _=>(),
+    }
+    PinnedMediaCall {plan:move plan,options:options.clone(),kind,validation}
+}
+
+pub fn PrepareCheckedGenerateImages(request:ImageGenerationRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareGenerateImages(request)?
+    MakePinnedMediaCall(.ImageGenerate,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedEditImages(request:ImageEditRequest,attachments:ImageEditFiles=ImageEditFiles {},options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareEditImages(request,attachments)?
+    MakePinnedMediaCall(.ImageEdit,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedEditImageSequence(request:ImageEditRequest,attachments:ImageEditFiles,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareEditImageSequence(request,attachments)?
+    MakePinnedMediaCall(.ImageEdit,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCreateImageVariation(move file:MediaFile,request:ImageVariationOptions=ImageVariationOptions {},options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateImageVariation(move file,request)?
+    MakePinnedMediaCall(.ImageVariation,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCreateTranscription(move file:MediaFile,request:TranscriptionRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateTranscription(move file,request)?
+    MakePinnedMediaCall(.AudioTranscription,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCreateTranslation(move file:MediaFile,request:TranslationRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateTranslation(move file,request)?
+    MakePinnedMediaCall(.AudioTranslation,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCreateSpeech(request:SpeechRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateSpeech(request)?
+    MakePinnedMediaCall(.AudioSpeech,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCreateUpload(request:UploadCreateRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateUpload(request)?
+    MakePinnedMediaCall(.UploadCreate,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCompleteUpload(uploadId:str,request:UploadCompleteRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCompleteUpload(uploadId,request)?
+    MakePinnedMediaCall(.UploadComplete,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCreateUploadPart(uploadId:str,move file:MediaFile,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateUploadPart(uploadId,move file)?
+    MakePinnedMediaCall(.UploadPartCreate,move plan,EmptyMediaObject(),options,validation)?
+}
+
+pub fn PrepareCheckedCreateContentProvenanceCheck(move file:MediaFile,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateContentProvenanceCheck(move file)?
+    MakePinnedMediaCall(.ContentProvenanceCheck,move plan,EmptyMediaObject(),options,validation)?
+}
+
+pub fn PrepareCheckedRemixVideo(videoId:str,request:VideoRemixRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareRemixVideo(videoId,request)?
+    MakePinnedMediaCall(.VideoRemix,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedUpdateVoiceConsent(consentId:str,request:VoiceConsentUpdateRequest,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareUpdateVoiceConsent(consentId,request)?
+    MakePinnedMediaCall(.VoiceConsentUpdate,move plan,MediaJsonValue(request)?,options,validation)?
+}
+
+pub fn PrepareCheckedCreateFile(move file:MediaFile,purpose:str,expiresAfter:Option<UploadExpiry>=.None,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let body=std.json.object()
+    body.push("purpose",std.json.Value.Str {value:purpose.clone()})
+    if expiresAfter is .Some(expiry) {body.push("expires_after",MediaJsonValue(expiry)?)}
+    let plan=PrepareCreateFile(move file,purpose,expiresAfter)?
+    MakePinnedMediaCall(.FileCreate,move plan,std.json.ObjectBuilder.finish(move body),options,validation)?
+}
+
+pub fn PrepareCheckedCreateVideo(request:VideoCreateOptions,reference:Option<VideoInputReference>=.None,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let body=MediaJsonValue(request)?
+    if reference is .Some(ref) {
+        let image:Option<ImageInputReferenceParam>=match ref {
+            .File {..}=>.None,
+            .FileId {id}=>.Some(ImageInputReferenceParam {fileId:.Some(id.clone())}),
+            .ImageUrl {url}=>.Some(ImageInputReferenceParam {imageUrl:.Some(url.clone())}),
+        }
+        if image is .Some(value) {body=MergeMediaJson(body,WrapMediaField("input_reference",MediaJsonValue(value)?))?}
+    }
+    let plan=PrepareCreateVideo(request,reference)?
+    MakePinnedMediaCall(.VideoCreate,move plan,body,options,validation)?
+}
+pub fn PrepareCheckedCreateVideoWithImageReference(request:VideoCreateOptions,reference:ImageInputReferenceParam,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let body=MergeMediaJson(MediaJsonValue(request)?,WrapMediaField("input_reference",MediaJsonValue(reference)?))?
+    let plan=PrepareCreateVideoWithImageReference(request,reference)?
+    MakePinnedMediaCall(.VideoCreate,move plan,body,options,validation)?
+}
+
+priv fn PinnedVideoModifyBody(prompt:str,seconds:Option<str>,source:VideoSource)->std.json.Value {
+    let body=std.json.object()
+    body.push("prompt",std.json.Value.Str {value:prompt.clone()})
+    if seconds is .Some(s) {body.push("seconds",std.json.Value.Str {value:s.clone()})}
+    if source is .Id {id} {body.push("video",WrapMediaField("id",std.json.Value.Str {value:id.clone()}))}
+    std.json.ObjectBuilder.finish(move body)
+}
+pub fn PrepareCheckedEditVideo(prompt:str,source:VideoSource,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareEditVideo(prompt,source)?
+    MakePinnedMediaCall(.VideoEdit,move plan,PinnedVideoModifyBody(prompt,.None,source),options,validation)?
+}
+pub fn PrepareCheckedExtendVideo(prompt:str,seconds:str,source:VideoSource,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareExtendVideo(prompt,seconds,source)?
+    MakePinnedMediaCall(.VideoExtend,move plan,PinnedVideoModifyBody(prompt,.Some(seconds.clone()),source),options,validation)?
+}
+pub fn PrepareCheckedCreateVideoCharacter(name:str,move file:MediaFile,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let plan=PrepareCreateVideoCharacter(name,move file)?
+    MakePinnedMediaCall(.VideoCharacterCreate,move plan,WrapMediaField("name",std.json.Value.Str {value:name.clone()}),options,validation)?
+}
+
+pub fn PrepareCheckedCreateVoice(name:str,source:MediaVoiceSource,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let body=std.json.object()
+    body.push("name",std.json.Value.Str {value:name.clone()})
+    match source {
+        .AudioSample {consent,..}=>{
+            body.push("type",std.json.Value.Str {value:"audio_sample"})
+            body.push("consent",std.json.Value.Str {value:consent.clone()})
+        },
+        .Prompt {prompt,model,scriptHint}=>{
+            body.push("type",std.json.Value.Str {value:"prompt"})
+            body.push("prompt",std.json.Value.Str {value:prompt.clone()})
+            if model is .Some(m) {body.push("model",std.json.Value.Str {value:m.clone()})}
+            if scriptHint is .Some(hint) {body.push("script_hint",std.json.Value.Str {value:hint.clone()})}
+        },
+    }
+    let plan=PrepareCreateVoice(name,source)?
+    MakePinnedMediaCall(.VoiceCreate,move plan,std.json.ObjectBuilder.finish(move body),options,validation)?
+}
+pub fn PrepareCheckedCreateVoiceConsent(language:str,name:str,move recording:MediaFile,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    let body=std.json.object()
+    body.push("language",std.json.Value.Str {value:language.clone()})
+    body.push("name",std.json.Value.Str {value:name.clone()})
+    let plan=PrepareCreateVoiceConsent(language,name,move recording)?
+    MakePinnedMediaCall(.VoiceConsentCreate,move plan,std.json.ObjectBuilder.finish(move body),options,validation)?
+}
+
+// The four pinned media queries have scalar fields. Validate their *effective encoded values*,
+// not just the typed arguments; a provider-specific unknown repeated key is retained untouched.
+priv fn KnownPinnedMediaQuery(kind:PinnedMediaRequestKind,name:str)->bool {
+    match kind {
+        .FileList=>name=="after" || name=="limit" || name=="order" || name=="purpose",
+        .VoiceConsentList=>name=="after" || name=="limit",
+        .VideoList=>name=="after" || name=="limit" || name=="order",
+        .VideoDownloadContent=>name=="variant",
+        _=>false,
+    }
+}
+priv fn ValidateEffectivePinnedMediaQuery(kind:PinnedMediaRequestKind,effective:Vec<QueryParam>,validation:PinnedMediaValidationOptions) fails {PinnedMediaRequestError} {
+    let seen:Set<str>=Set.new()
+    let body=std.json.object()
+    for query in effective {
+        if !seen.insert_str_view(query.name) {
+            if KnownPinnedMediaQuery(kind,query.name) {fail MediaRequestError(MediaRequestChild("",query.name),.WrongShape)}
+            continue
+        }
+        let value=if query.name=="limit" && KnownPinnedMediaQuery(kind,query.name) {
+            if query.value.trim()!=query.value {fail MediaRequestError("/limit",.WrongShape)}
+            try {std.json.decode<std.json.Value>(query.value)?} catch {_=>fail MediaRequestError("/limit",.WrongShape)}
+        } else {std.json.Value.Str {value:query.value.clone()}}
+        body.push(query.name,value)
+    }
+    ValidatePinnedMediaRequest(kind,std.json.ObjectBuilder.finish(move body),[],validation)?
+}
+priv fn MakePinnedMediaQueryCall(kind:PinnedMediaRequestKind,move plan:MediaPlan,options:MediaCallOptions,validation:PinnedMediaValidationOptions)->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    if options.extraBody is .Some(_) {fail SdkError.InvalidRequest}
+    ValidateEffectivePinnedMediaQuery(kind,ExtraMediaQuery(plan.query,options.extraQuery),validation)?
+    PinnedMediaCall {plan:move plan,options:options.clone(),kind,validation}
+}
+
+pub fn PrepareCheckedListFiles(request:FileListOptions=FileListOptions {},options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    MakePinnedMediaQueryCall(.FileList,PrepareListFiles(request)?,options,validation)?
+}
+pub fn PrepareCheckedListVoiceConsents(after:Option<str> = .None,limit:Option<u64> = .None,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    MakePinnedMediaQueryCall(.VoiceConsentList,PrepareListVoiceConsents(after,limit)?,options,validation)?
+}
+pub fn PrepareCheckedListVideos(after:Option<str> = .None,limit:Option<u64> = .None,order:Option<str> = .None,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    MakePinnedMediaQueryCall(.VideoList,PrepareListVideos(after,limit,order)?,options,validation)?
+}
+pub fn PrepareCheckedDownloadVideoContent(videoId:str,variant:Option<str> = .None,options:MediaCallOptions=MediaCallOptions {},validation:PinnedMediaValidationOptions=PinnedMediaValidationOptions {})->PinnedMediaCall fails {SdkError,PinnedMediaRequestError} {
+    MakePinnedMediaQueryCall(.VideoDownloadContent,PrepareDownloadVideoContent(videoId,variant)?,options,validation)?
+}

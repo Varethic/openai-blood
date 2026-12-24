@@ -1,0 +1,23 @@
+namespace openai
+
+@derive(std.Json)
+priv struct CustomOmitFixture {pub id:str}
+
+test "CustomHeaderOmissionIsExplicitSafeCaseInsensitiveAndPreservesRequestOverrides" {
+    let config=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1",allowCustomHeaders:true,defaultHeaders:[QueryParam {name:"X-Custom-One",value:"default-one"},QueryParam {name:"X-Custom-Two",value:"default-two"}]}
+    let op=PreparedRequest<CustomOmitFixture> {method:.Get,path:"/models",headers:[QueryParam {name:"x-custom-two",value:"explicit-two"}]}
+    let next=op.WithOptions(RequestOptions {omitCustomHeaders:["X-CUSTOM-ONE","x-custom-one"]})?.WithOptions(RequestOptions {omitCustomHeaders:["x-custom-two"]})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"id":"fixture"}"#)))} {
+        assert op.SendDetailed(config)?.id=="fixture"
+        assert next.SendDetailed(config)?.id=="fixture"
+        let reqs=http.ClientStubCtrl.requests()
+        assert reqs[0].headers.get("X-Custom-One")==.Some("default-one") && reqs[1].headers.get("X-Custom-One").is_none()
+        assert reqs[1].headers.get("X-Custom-Two")==.Some("explicit-two") && reqs[1].headers.get("Authorization")==.Some("Bearer fixture")
+        let restricted=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+        assert (try next.SendDetailed(restricted)) is .Err(.InvalidRequest)
+        for blocked in ["Authorization","Host","Cookie","User-Agent","x-forwarded-host","content-length","bad header"] {
+            assert (try op.WithOptions(RequestOptions {omitCustomHeaders:[blocked.clone()]})) is .Err(SdkError.InvalidRequest)
+        }
+        assert http.ClientStubCtrl.request_count()==2 && config.defaultHeaders.len()==2
+    }
+}

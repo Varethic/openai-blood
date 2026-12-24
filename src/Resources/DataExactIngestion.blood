@@ -1,0 +1,53 @@
+namespace openai
+
+/// Creation is never retried. Keep the successful creation record independently of later polling.
+pub struct ExactCreatePollResult<T> {
+    pub created: Option<DataModelRecord<T>> = .None
+    pub polling: Option<ExactPollResult<T>> = .None
+    pub cancelledBeforeCreate: bool = false
+    pub error: Option<DataWorkflowFailure> = .None
+}
+
+priv fn ExactIngestionRequestFailure(error:SdkError) -> DataWorkflowFailure { let _=error; .Transport(.InvalidRequest) }
+
+pub fn ExactCreateAndPollVectorStoreFile(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,input:DataExactFileCreateParams,policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> ExactCreatePollResult<DataExactVectorStoreFile> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
+    PollVectorPolicyCheck(policy)?
+    try { input.ValidateSemantics()? } catch { e => fail ExactIngestionRequestFailure(e) }
+    let create = try { PrepareExactCreateVectorStoreFile(vectorStoreId,input)? } catch { e => fail ExactIngestionRequestFailure(e) }
+    let retrieve = try { PrepareExactGetVectorStoreFile(vectorStoreId,input.fileId)? } catch { e => fail ExactIngestionRequestFailure(e) }
+    // Preflight both logical requests, including the inherited configuration, before the mutation.
+    let _=ReadyVerifiedData(create,config,catalog,verification)?
+    let _=ReadyVerifiedData(retrieve,config,catalog,verification)?
+    if PollCancelled(cancel) { return ExactCreatePollResult<DataExactVectorStoreFile> {cancelledBeforeCreate:true} }
+    let created=create.SendVerifiedDetailedRecord(config,catalog,verification)?
+    if created.model.id!=input.fileId || created.model.vectorStoreId!=vectorStoreId {
+        return ExactCreatePollResult<DataExactVectorStoreFile> {created:.Some(move created),error:.Some(.InvalidIdentity)}
+    }
+    let polling=try retrieve.PollVerified(config,catalog,policy,verification,cancel)
+    match move polling {
+        .Ok(value) => ExactCreatePollResult<DataExactVectorStoreFile> {created:.Some(move created),polling:.Some(move value)},
+        .Err(error) => ExactCreatePollResult<DataExactVectorStoreFile> {created:.Some(move created),error:.Some(move error)},
+    }
+}
+
+pub fn ExactCreateAndPollVectorStoreFileBatch(config:SdkConfig,catalog:DataContractCatalog,vectorStoreId:str,input:DataExactFileBatchCreateParams,policy:ExactPollPolicy = ExactPollPolicy {},verification:DataVerificationOptions = DataVerificationOptions {},cancel:Option<std.tasks.CancelToken> = .None) -> ExactCreatePollResult<DataExactVectorStoreFileBatch> needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {DataWorkflowFailure} {
+    PollVectorPolicyCheck(policy)?
+    try { input.ValidateSemantics()? } catch { e => fail ExactIngestionRequestFailure(e) }
+    let create=try { PrepareExactCreateVectorStoreFileBatch(vectorStoreId,input)? } catch { e => fail ExactIngestionRequestFailure(e) }
+    let _=ReadyVerifiedData(create,config,catalog,verification)?
+    if PollCancelled(cancel) { return ExactCreatePollResult<DataExactVectorStoreFileBatch> {cancelledBeforeCreate:true} }
+    let created=create.SendVerifiedDetailedRecord(config,catalog,verification)?
+    if created.model.id.trim().is_empty() || created.model.vectorStoreId!=vectorStoreId {
+        return ExactCreatePollResult<DataExactVectorStoreFileBatch> {created:.Some(move created),error:.Some(.InvalidIdentity)}
+    }
+    let retrieveResult=try PrepareExactGetVectorStoreFileBatch(vectorStoreId,created.model.id)
+    let retrieve=match move retrieveResult {
+        .Ok(value)=>move value,
+        .Err(e)=>return ExactCreatePollResult<DataExactVectorStoreFileBatch> {created:.Some(move created),error:.Some(ExactIngestionRequestFailure(e))},
+    }
+    let polling=try retrieve.PollVerified(config,catalog,policy,verification,cancel)
+    match move polling {
+        .Ok(value) => ExactCreatePollResult<DataExactVectorStoreFileBatch> {created:.Some(move created),polling:.Some(move value)},
+        .Err(error) => ExactCreatePollResult<DataExactVectorStoreFileBatch> {created:.Some(move created),error:.Some(move error)},
+    }
+}

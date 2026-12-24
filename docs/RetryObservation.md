@@ -45,3 +45,7 @@ The tests use simulated clocks, deterministic tasks and `http.Client.Stub`,
 including exact server delay source, backoff, timeout/no synthetic status,
 non-replayable mutation, retry exhaustion, byte/response ownership and
 cancellation. No live credential or endpoint is used.
+
+An optional [explicit HTTP 429 rate-limit budget](RateLimitBudget.md) can be
+shared or nested across observed calls. Use [structured configured-client tasks](ClientTasks.md)
+for bounded concurrent observed dispatch and unique correlation IDs.

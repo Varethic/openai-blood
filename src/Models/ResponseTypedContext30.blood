@@ -1,0 +1,433 @@
+namespace openai
+
+@derive(std.Json)
+pub struct ResponseTypedCustomToolInputFormatGrammar {
+    pub definition: str
+    pub syntax: ResponseTypedBetaCustomToolFormatGrammarSyntax
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaCustomToolFormatGrammarWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedToolSearchOutputNamespaceTool {
+    pub description: str
+    pub name: str
+    pub tools: Vec<ResponseTypedToolSearchOutputNamespaceToolTool>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaNamespaceToolReferenceWireType
+}
+
+pub enum ResponseTypedToolSearchOutputNamespaceToolTool {
+    ToolFunction(ResponseTypedToolSearchOutputNamespaceToolToolFunction),
+    CustomTool(ResponseTypedCustomTool),
+}
+
+impl std.Json for ResponseTypedToolSearchOutputNamespaceToolTool {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ToolFunction(v) => v.to_json(mut out, mut at),
+            .CustomTool(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolSearchOutputNamespaceToolTool.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("function") { if (try std.json.decode<ResponseTypedToolSearchOutputNamespaceToolToolFunction>(raw)) is .Ok(value) { return .ToolFunction(move value) } }
+        if kind == .Some("custom") { if (try std.json.decode<ResponseTypedCustomTool>(raw)) is .Ok(value) { return .CustomTool(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolSearchOutputNamespaceToolTool", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolSearchOutputNamespaceToolTool", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedToolSearchOutputNamespaceToolToolFunction {
+    pub name: str
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaFunctionToolReferenceWireType
+    @std.Json(rename: "allowed_callers")
+    pub allowedCallers: Option<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>> = .None
+    pub async: Option<bool> = .None
+    @std.Json(rename: "defer_loading")
+    pub deferLoading: Option<bool> = .None
+    pub description: Option<str> = .None
+    @std.Json(rename: "output_schema")
+    pub outputSchema: Option<Map<str, std.json.Value>> = .None
+    pub parameters: Option<std.json.Value> = .None
+    pub strict: Option<bool> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedToolSearchTool {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaToolSearchToolWireType
+    pub description: Option<str> = .None
+    pub execution: Option<ResponseTypedBetaToolSearchToolExecution> = .None
+    pub parameters: Option<std.json.Value> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedWebSearchPreviewTool {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaWebSearchPreviewToolWireType
+    @std.Json(rename: "search_content_types")
+    pub searchContentTypes: Option<Vec<ResponseTypedBetaWebSearchToolSearchContentTypesItem>> = .None
+    @std.Json(rename: "search_context_size")
+    pub searchContextSize: Option<ResponseTypedBetaResponseTextConfigVerbosity> = .None
+    @std.Json(rename: "user_location")
+    pub userLocation: Option<ResponseTypedWebSearchPreviewToolUserLocation> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedWebSearchPreviewToolUserLocation {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaWebSearchToolUserLocationWireType
+    pub city: Option<str> = .None
+    pub country: Option<str> = .None
+    @std.Json(rename: "region")
+    pub regionValue: Option<str> = .None
+    pub timezone: Option<str> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedApplyPatchTool {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaToolChoiceApplyPatchWireType
+    @std.Json(rename: "allowed_callers")
+    pub allowedCallers: Option<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseInputItemAdditionalTools {
+    pub role: ResponseTypedBetaResponseInputItemAdditionalToolsRole
+    pub tools: Vec<ResponseTypedReplayTool>
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseOutputItemAdditionalToolsWireType
+    pub id: Option<str> = .None
+}
+
+pub enum ResponseTypedReplayTool {
+    FunctionTool(ResponseTypedFunctionTool),
+    FileSearchTool(ResponseTypedFileSearchTool),
+    ComputerTool(ResponseTypedComputerTool),
+    ComputerUsePreviewTool(ResponseTypedComputerUsePreviewTool),
+    WebSearchTool(ResponseTypedWebSearchTool),
+    Mcp(ResponseTypedBetaToolMcp),
+    CodeInterpreter(ResponseTypedReplayToolCodeInterpreter),
+    ProgrammaticToolCalling(ResponseTypedBetaResponseToolSearchOutputItemParamToolProgrammaticToolCalling),
+    ImageGeneration(ResponseTypedBetaResponseToolSearchOutputItemParamToolImageGeneration),
+    LocalShell(ResponseTypedBetaResponseToolSearchOutputItemParamToolLocalShell),
+    FunctionShellTool(ResponseTypedFunctionShellTool),
+    CustomTool(ResponseTypedCustomTool),
+    NamespaceTool(ResponseTypedToolSearchOutputNamespaceTool),
+    ToolSearchTool(ResponseTypedToolSearchTool),
+    WebSearchPreviewTool(ResponseTypedWebSearchPreviewTool),
+    ApplyPatchTool(ResponseTypedApplyPatchTool),
+}
+
+impl std.Json for ResponseTypedReplayTool {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .FunctionTool(v) => v.to_json(mut out, mut at),
+            .FileSearchTool(v) => v.to_json(mut out, mut at),
+            .ComputerTool(v) => v.to_json(mut out, mut at),
+            .ComputerUsePreviewTool(v) => v.to_json(mut out, mut at),
+            .WebSearchTool(v) => v.to_json(mut out, mut at),
+            .Mcp(v) => v.to_json(mut out, mut at),
+            .CodeInterpreter(v) => v.to_json(mut out, mut at),
+            .ProgrammaticToolCalling(v) => v.to_json(mut out, mut at),
+            .ImageGeneration(v) => v.to_json(mut out, mut at),
+            .LocalShell(v) => v.to_json(mut out, mut at),
+            .FunctionShellTool(v) => v.to_json(mut out, mut at),
+            .CustomTool(v) => v.to_json(mut out, mut at),
+            .NamespaceTool(v) => v.to_json(mut out, mut at),
+            .ToolSearchTool(v) => v.to_json(mut out, mut at),
+            .WebSearchPreviewTool(v) => v.to_json(mut out, mut at),
+            .ApplyPatchTool(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedReplayTool.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("function") { if (try std.json.decode<ResponseTypedFunctionTool>(raw)) is .Ok(value) { return .FunctionTool(move value) } }
+        if kind == .Some("file_search") { if (try std.json.decode<ResponseTypedFileSearchTool>(raw)) is .Ok(value) { return .FileSearchTool(move value) } }
+        if kind == .Some("computer") { if (try std.json.decode<ResponseTypedComputerTool>(raw)) is .Ok(value) { return .ComputerTool(move value) } }
+        if kind == .Some("computer_use_preview") { if (try std.json.decode<ResponseTypedComputerUsePreviewTool>(raw)) is .Ok(value) { return .ComputerUsePreviewTool(move value) } }
+        if kind == .Some("web_search") || kind == .Some("web_search_2025_08_26") { if (try std.json.decode<ResponseTypedWebSearchTool>(raw)) is .Ok(value) { return .WebSearchTool(move value) } }
+        if kind == .Some("mcp") { if (try std.json.decode<ResponseTypedBetaToolMcp>(raw)) is .Ok(value) { return .Mcp(move value) } }
+        if kind == .Some("code_interpreter") { if (try std.json.decode<ResponseTypedReplayToolCodeInterpreter>(raw)) is .Ok(value) { return .CodeInterpreter(move value) } }
+        if kind == .Some("programmatic_tool_calling") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolProgrammaticToolCalling>(raw)) is .Ok(value) { return .ProgrammaticToolCalling(move value) } }
+        if kind == .Some("image_generation") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolImageGeneration>(raw)) is .Ok(value) { return .ImageGeneration(move value) } }
+        if kind == .Some("local_shell") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolLocalShell>(raw)) is .Ok(value) { return .LocalShell(move value) } }
+        if kind == .Some("shell") { if (try std.json.decode<ResponseTypedFunctionShellTool>(raw)) is .Ok(value) { return .FunctionShellTool(move value) } }
+        if kind == .Some("custom") { if (try std.json.decode<ResponseTypedCustomTool>(raw)) is .Ok(value) { return .CustomTool(move value) } }
+        if kind == .Some("namespace") { if (try std.json.decode<ResponseTypedToolSearchOutputNamespaceTool>(raw)) is .Ok(value) { return .NamespaceTool(move value) } }
+        if kind == .Some("tool_search") { if (try std.json.decode<ResponseTypedToolSearchTool>(raw)) is .Ok(value) { return .ToolSearchTool(move value) } }
+        if kind == .Some("web_search_preview") || kind == .Some("web_search_preview_2025_03_11") { if (try std.json.decode<ResponseTypedWebSearchPreviewTool>(raw)) is .Ok(value) { return .WebSearchPreviewTool(move value) } }
+        if kind == .Some("apply_patch") { if (try std.json.decode<ResponseTypedApplyPatchTool>(raw)) is .Ok(value) { return .ApplyPatchTool(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedReplayTool", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedReplayTool", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedReplayToolCodeInterpreter {
+    pub container: ResponseTypedReplayToolCodeInterpreterContainer
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaReplayToolCodeInterpreterWireType
+    @std.Json(rename: "allowed_callers")
+    pub allowedCallers: Option<Vec<ResponseTypedBetaToolSearchOutputNamespaceToolToolFunctionAllowedCallersItem>> = .None
+}
+
+pub enum ResponseTypedReplayToolCodeInterpreterContainer {
+    Str(str),
+    CodeInterpreterContainerCodeInterpreterToolAuto(ResponseTypedResponseToolSearchOutputItemParamToolCodeInterpreterContainerCodeInterpreterToolAuto),
+}
+
+impl std.Json for ResponseTypedReplayToolCodeInterpreterContainer {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Str(v) => v.to_json(mut out, mut at),
+            .CodeInterpreterContainerCodeInterpreterToolAuto(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedReplayToolCodeInterpreterContainer.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        if (try std.json.decode<str>(raw)) is .Ok(value) { return .Str(move value) }
+        if (try std.json.decode<ResponseTypedResponseToolSearchOutputItemParamToolCodeInterpreterContainerCodeInterpreterToolAuto>(raw)) is .Ok(value) { return .CodeInterpreterContainerCodeInterpreterToolAuto(move value) }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedReplayToolCodeInterpreterContainer", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedReplayToolCodeInterpreterContainer", found: .Missing } }
+}
+
+pub enum ResponseTypedReplayToolCodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy {
+    ContainerNetworkPolicyDisabled(ResponseTypedContainerNetworkPolicyDisabled),
+    ContainerNetworkPolicyAllowlist(ResponseTypedContainerNetworkPolicyAllowlist),
+}
+
+impl std.Json for ResponseTypedReplayToolCodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ContainerNetworkPolicyDisabled(v) => v.to_json(mut out, mut at),
+            .ContainerNetworkPolicyAllowlist(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedReplayToolCodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("disabled") { if (try std.json.decode<ResponseTypedContainerNetworkPolicyDisabled>(raw)) is .Ok(value) { return .ContainerNetworkPolicyDisabled(move value) } }
+        if kind == .Some("allowlist") { if (try std.json.decode<ResponseTypedContainerNetworkPolicyAllowlist>(raw)) is .Ok(value) { return .ContainerNetworkPolicyAllowlist(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedReplayToolCodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedReplayToolCodeInterpreterContainerCodeInterpreterToolAutoNetworkPolicy", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseConfigurationUpdateItemParam {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseConfigurationUpdateItemWireType
+    pub id: Option<str> = .None
+    pub reasoning: Option<ResponseTypedResponseConfigurationUpdateItemParamReasoning> = .None
+    pub text: Option<ResponseTypedResponseConfigurationUpdateItemParamText> = .None
+    pub tools: Option<ResponseTypedToolUpdate> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseConfigurationUpdateItemParamReasoning {
+    pub effort: Option<ResponseTypedReasoningEffort> = .None
+    pub experimental: Option<ResponseTypedBetaResponseConfigurationUpdateItemParamReasoningExperimental> = .None
+}
+
+@derive(std.Json)
+pub struct ResponseTypedResponseConfigurationUpdateItemParamText {
+    pub format: ResponseTypedResponseConfigurationUpdateItemParamTextFormat
+}
+
+pub enum ResponseTypedResponseConfigurationUpdateItemParamTextFormat {
+    ResponseFormatText(ResponseTypedResponseFormatText),
+    ResponseFormatTextJSONSchemaConfig(ResponseTypedResponseFormatTextJSONSchemaConfig),
+}
+
+impl std.Json for ResponseTypedResponseConfigurationUpdateItemParamTextFormat {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ResponseFormatText(v) => v.to_json(mut out, mut at),
+            .ResponseFormatTextJSONSchemaConfig(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedResponseConfigurationUpdateItemParamTextFormat.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("text") { if (try std.json.decode<ResponseTypedResponseFormatText>(raw)) is .Ok(value) { return .ResponseFormatText(move value) } }
+        if kind == .Some("json_schema") { if (try std.json.decode<ResponseTypedResponseFormatTextJSONSchemaConfig>(raw)) is .Ok(value) { return .ResponseFormatTextJSONSchemaConfig(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedResponseConfigurationUpdateItemParamTextFormat", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedResponseConfigurationUpdateItemParamTextFormat", found: .Missing } }
+}
+
+pub enum ResponseTypedToolUpdate {
+    ReplaceToolUpdate(ResponseTypedReplaceToolUpdate),
+    IncrementalToolUpdate(ResponseTypedIncrementalToolUpdate),
+}
+
+impl std.Json for ResponseTypedToolUpdate {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ReplaceToolUpdate(v) => v.to_json(mut out, mut at),
+            .IncrementalToolUpdate(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolUpdate.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let best: Option<ResponseTypedToolUpdate> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if (try std.json.decode<ResponseTypedReplaceToolUpdate>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["replace"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ReplaceToolUpdate(move value)); bestScore = score; bestExact = exact } }
+        if (try std.json.decode<ResponseTypedIncrementalToolUpdate>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["add","remove"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.IncrementalToolUpdate(move value)); bestScore = score; bestExact = exact } }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolUpdate", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolUpdate", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedReplaceToolUpdate {
+    pub replace: Vec<ResponseTypedToolUpdateEntry>
+}
+
+pub enum ResponseTypedToolUpdateEntry {
+    ToolDefinitionEntry(ResponseTypedToolDefinitionEntry),
+    ToolReferenceEntry(ResponseTypedToolReferenceEntry),
+}
+
+impl std.Json for ResponseTypedToolUpdateEntry {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .ToolDefinitionEntry(v) => v.to_json(mut out, mut at),
+            .ToolReferenceEntry(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolUpdateEntry.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let best: Option<ResponseTypedToolUpdateEntry> = .None
+        let bestScore: u64 = 0
+        let bestExact: bool = false
+        if (try std.json.decode<ResponseTypedToolDefinitionEntry>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["definition"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ToolDefinitionEntry(move value)); bestScore = score; bestExact = exact } }
+        if (try std.json.decode<ResponseTypedToolReferenceEntry>(raw)) is .Ok(value) { let score = ResponseTypedMatchFields(obj, ["reference"]); let exact = ResponseTypedWireExact(obj, value); if best.is_none() || (exact && !bestExact) || (exact == bestExact && score > bestScore) { best = .Some(.ToolReferenceEntry(move value)); bestScore = score; bestExact = exact } }
+        if best is .Some(value) { return move value }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolUpdateEntry", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolUpdateEntry", found: .Missing } }
+}
+
+@derive(std.Json)
+pub struct ResponseTypedToolDefinitionEntry {
+    pub definition: ResponseTypedToolDefinition
+}
+
+pub enum ResponseTypedToolDefinition {
+    Function(ResponseTypedToolSearchOutputNamespaceToolToolFunction),
+    FileSearchTool(ResponseTypedFileSearchTool),
+    ComputerTool(ResponseTypedComputerTool),
+    ComputerUsePreviewTool(ResponseTypedComputerUsePreviewTool),
+    WebSearchTool(ResponseTypedWebSearchTool),
+    Mcp(ResponseTypedBetaToolMcp),
+    CodeInterpreter(ResponseTypedReplayToolCodeInterpreter),
+    ClockTool(ResponseTypedClockTool),
+    ProgrammaticToolCalling(ResponseTypedBetaResponseToolSearchOutputItemParamToolProgrammaticToolCalling),
+    ImageGeneration(ResponseTypedBetaResponseToolSearchOutputItemParamToolImageGeneration),
+    FunctionShellTool(ResponseTypedFunctionShellTool),
+    CustomTool(ResponseTypedCustomTool),
+    NamespaceTool(ResponseTypedToolSearchOutputNamespaceTool),
+    ToolSearchTool(ResponseTypedToolSearchTool),
+    WebSearchPreviewTool(ResponseTypedWebSearchPreviewTool),
+    ApplyPatchTool(ResponseTypedApplyPatchTool),
+    ResponseVideoReadTool(ResponseTypedResponseVideoReadTool),
+}
+
+impl std.Json for ResponseTypedToolDefinition {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        match x {
+            .Function(v) => v.to_json(mut out, mut at),
+            .FileSearchTool(v) => v.to_json(mut out, mut at),
+            .ComputerTool(v) => v.to_json(mut out, mut at),
+            .ComputerUsePreviewTool(v) => v.to_json(mut out, mut at),
+            .WebSearchTool(v) => v.to_json(mut out, mut at),
+            .Mcp(v) => v.to_json(mut out, mut at),
+            .CodeInterpreter(v) => v.to_json(mut out, mut at),
+            .ClockTool(v) => v.to_json(mut out, mut at),
+            .ProgrammaticToolCalling(v) => v.to_json(mut out, mut at),
+            .ImageGeneration(v) => v.to_json(mut out, mut at),
+            .FunctionShellTool(v) => v.to_json(mut out, mut at),
+            .CustomTool(v) => v.to_json(mut out, mut at),
+            .NamespaceTool(v) => v.to_json(mut out, mut at),
+            .ToolSearchTool(v) => v.to_json(mut out, mut at),
+            .WebSearchPreviewTool(v) => v.to_json(mut out, mut at),
+            .ApplyPatchTool(v) => v.to_json(mut out, mut at),
+            .ResponseVideoReadTool(v) => v.to_json(mut out, mut at),
+        }
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { ResponseTypedToolDefinition.from_json_at(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let begin = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        let obj = std.json.decode<std.json.Value>(raw)?
+        let kind: Option<str> = match obj.get_view("type") { .Some(v) => v.as_str(), .None => .None }
+        if kind == .Some("function") { if (try std.json.decode<ResponseTypedToolSearchOutputNamespaceToolToolFunction>(raw)) is .Ok(value) { return .Function(move value) } }
+        if kind == .Some("file_search") { if (try std.json.decode<ResponseTypedFileSearchTool>(raw)) is .Ok(value) { return .FileSearchTool(move value) } }
+        if kind == .Some("computer") { if (try std.json.decode<ResponseTypedComputerTool>(raw)) is .Ok(value) { return .ComputerTool(move value) } }
+        if kind == .Some("computer_use_preview") { if (try std.json.decode<ResponseTypedComputerUsePreviewTool>(raw)) is .Ok(value) { return .ComputerUsePreviewTool(move value) } }
+        if kind == .Some("web_search") || kind == .Some("web_search_2025_08_26") { if (try std.json.decode<ResponseTypedWebSearchTool>(raw)) is .Ok(value) { return .WebSearchTool(move value) } }
+        if kind == .Some("mcp") { if (try std.json.decode<ResponseTypedBetaToolMcp>(raw)) is .Ok(value) { return .Mcp(move value) } }
+        if kind == .Some("code_interpreter") { if (try std.json.decode<ResponseTypedReplayToolCodeInterpreter>(raw)) is .Ok(value) { return .CodeInterpreter(move value) } }
+        if kind == .Some("clock") { if (try std.json.decode<ResponseTypedClockTool>(raw)) is .Ok(value) { return .ClockTool(move value) } }
+        if kind == .Some("programmatic_tool_calling") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolProgrammaticToolCalling>(raw)) is .Ok(value) { return .ProgrammaticToolCalling(move value) } }
+        if kind == .Some("image_generation") { if (try std.json.decode<ResponseTypedBetaResponseToolSearchOutputItemParamToolImageGeneration>(raw)) is .Ok(value) { return .ImageGeneration(move value) } }
+        if kind == .Some("shell") { if (try std.json.decode<ResponseTypedFunctionShellTool>(raw)) is .Ok(value) { return .FunctionShellTool(move value) } }
+        if kind == .Some("custom") { if (try std.json.decode<ResponseTypedCustomTool>(raw)) is .Ok(value) { return .CustomTool(move value) } }
+        if kind == .Some("namespace") { if (try std.json.decode<ResponseTypedToolSearchOutputNamespaceTool>(raw)) is .Ok(value) { return .NamespaceTool(move value) } }
+        if kind == .Some("tool_search") { if (try std.json.decode<ResponseTypedToolSearchTool>(raw)) is .Ok(value) { return .ToolSearchTool(move value) } }
+        if kind == .Some("web_search_preview") || kind == .Some("web_search_preview_2025_03_11") { if (try std.json.decode<ResponseTypedWebSearchPreviewTool>(raw)) is .Ok(value) { return .WebSearchPreviewTool(move value) } }
+        if kind == .Some("apply_patch") { if (try std.json.decode<ResponseTypedApplyPatchTool>(raw)) is .Ok(value) { return .ApplyPatchTool(move value) } }
+        if kind == .Some("video_read") { if (try std.json.decode<ResponseTypedResponseVideoReadTool>(raw)) is .Ok(value) { return .ResponseVideoReadTool(move value) } }
+        fail std.json.Bad { at: begin, expected: "ResponseTypedToolDefinition", found: .Other }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "ResponseTypedToolDefinition", found: .Missing } }
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedClockTool {
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaClockToolWireType
+}
+
+@derive(std.Json, Copy)
+pub struct ResponseTypedResponseVideoReadTool {
+    pub execution: ResponseTypedBetaResponseReturnedVideoReferenceExecution
+    @std.Json(rename: "type")
+    pub wireType: ResponseTypedBetaResponseVideoReadToolWireType
+}
+
+@derive(std.Json)
+pub struct ResponseTypedToolReferenceEntry {
+    pub reference: ResponseTypedToolReference
+}

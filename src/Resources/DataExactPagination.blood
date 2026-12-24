@@ -1,0 +1,159 @@
+namespace openai
+
+pub struct ExactCursorInfo {
+    pub count: u64
+    pub hasMore: Option<bool>
+    pub after: Option<str>
+}
+
+pub trait DataExactPageShape<Item> {
+    fn CursorInfo(value:Self) -> ExactCursorInfo
+    fn TakeItems(move value:Self) -> Vec<Item>
+}
+
+pub struct ExactDataPager<Item,Page> {
+    priv operation: DataOperation<Page>
+    priv scope: DataCursorState
+    priv seeded: bool = false
+    priv marker: Option<Item> = .None
+}
+
+pub struct ExactDataItems<Item,Page> {
+    priv pages: ExactDataPager<Item,Page>
+    priv pending: Vec<DataModelRecord<Item>> = []
+    priv exhausted: bool = false
+}
+
+pub struct ExactDataItemChunk<Item> {
+    pub items: Vec<DataModelRecord<Item>>
+    pub exhausted: bool
+    pub cancelled: bool = false
+    pub error: Option<DataWorkflowFailure> = .None
+}
+
+priv fn NewExactPager<Item,Page>(move operation:DataOperation<Page>) -> ExactDataPager<Item,Page> {
+    ExactDataPager<Item,Page> {operation:move operation,scope:DataCursorStart(.None)}
+}
+
+priv fn ExactCursorOptionalBool(value:DataOptionalField<bool>) -> Option<bool> {
+    if value is .Value(flag) { return .Some(flag) }
+    .None
+}
+
+priv fn ExactCursorOptionalId(value:DataOptionalField<str>) -> Option<str> {
+    if value is .Value(id) { return .Some(id.clone()) }
+    .None
+}
+
+priv fn SeedExactCursor<Item,Page>(mut pager:ExactDataPager<Item,Page>,config:SdkConfig) {
+    if pager.seeded { return }
+    let effective = MergeQuery(config.defaultQuery,pager.operation.query)
+    for param in effective {
+        if param.name == "after" { pager.scope.seen.insert(param.value.clone(),true) }
+    }
+    pager.seeded = true
+}
+
+/// Fetch a single exact buffered page; preserve raw JSON, status, and request ID.
+/// Construction and cursor changes are local; an already-seen cursor seals the pager.
+pub fn ExactDataPager.NextPage<Item,Page:std.Json + DataExactPageShape<Item>>(mut pager:ExactDataPager<Item,Page>,config:SdkConfig,catalog:DataContractCatalog,verification:DataVerificationOptions = DataVerificationOptions {}) -> Option<DataModelRecord<Page>> needs {http.Client} fails {DataWorkflowFailure} {
+    if pager.scope.done { return .None }
+    SeedExactCursor(mut pager,config)
+    let page = pager.operation.SendVerifiedDetailedRecord(config,catalog,verification)?
+    let info = page.model.CursorInfo()
+    let cursor = try { DataCursorAdvance(mut pager.scope,info.hasMore,info.after,info.count>0)? }
+        catch { e => { let _ = e; fail DataWorkflowFailure.InvalidCursor } }
+    if cursor is .Some(next) {
+        pager.operation = try { pager.operation.WithOptions(DataRequestOptions {query:[QueryParam {name:"after",value:next.clone()}]})? }
+            catch { e => { let _ = e; fail DataWorkflowFailure.Transport(.InvalidRequest) } }
+    }
+    .Some(move page)
+}
+
+pub fn ExactDataPager.Items<Item,Page>(move pager:ExactDataPager<Item,Page>) -> ExactDataItems<Item,Page> {
+    ExactDataItems<Item,Page> {pages:move pager}
+}
+
+priv fn ExactPageWire(value:DataWireNode) -> DataWireNode fails {DataWorkflowFailure} {
+    let data = try { value.Field("data")? } catch { e => { let _ = e; fail DataWorkflowFailure.InvalidPage } }
+    if data is .Value(node) { return node.clone() }
+    fail .InvalidPage
+}
+
+priv fn ExactItemWire(value:DataWireNode,index:u64) -> DataWireNode fails {DataWorkflowFailure} {
+    let item = try { value.At(index)? } catch { e => { let _ = e; fail DataWorkflowFailure.InvalidPage } }
+    if item is .Value(node) { return node.clone() }
+    fail .InvalidPage
+}
+
+/// Convert an already materialized exact page to its original ordered item records without any transport.
+pub fn TakeExactPageRecords<Item,Page:DataExactPageShape<Item>>(move record:DataModelRecord<Page>) -> Vec<DataModelRecord<Item>> fails {DataWorkflowFailure} {
+    let raw=ExactPageWire(record.wire)?
+    let statusCode=record.statusCode
+    let requestId=record.requestId.clone()
+    let records=(move record.model).TakeItems()
+    let count=records.len()
+    records.reverse()
+    let out:Vec<DataModelRecord<Item>>=[]
+    for i in 0..count {
+        let rawItem=ExactItemWire(raw,i)?
+        let value:Option<Item>=try records.pop()
+        let .Some(model)=move value else { fail DataWorkflowFailure.InvalidPage }
+        out.push(DataModelRecord<Item> {model:move model,wire:move rawItem,statusCode,requestId:requestId.clone()})
+    }
+    out
+}
+
+/// One item at a time, with the original raw item JSON rather than a re-encoded lossy typed model.
+pub fn ExactDataItems.Next<Item,Page:std.Json + DataExactPageShape<Item>>(mut items:ExactDataItems<Item,Page>,config:SdkConfig,catalog:DataContractCatalog,verification:DataVerificationOptions = DataVerificationOptions {}) -> Option<DataModelRecord<Item>> needs {http.Client} fails {DataWorkflowFailure} {
+    if items.exhausted { return .None }
+    if items.pending.is_empty() {
+        let next = items.pages.NextPage(config,catalog,verification)?
+        match move next {
+            .None => { items.exhausted=true; return .None },
+            .Some(record) => {
+                let buffered=TakeExactPageRecords<Item,Page>(move record)?
+                if buffered.is_empty() { items.exhausted=true; return .None }
+                buffered.reverse()
+                items.pending=move buffered
+            },
+        }
+    }
+    let value:Option<DataModelRecord<Item>> = try items.pending.pop()
+    if items.pending.is_empty() && items.pages.scope.done { items.exhausted=true }
+    value
+}
+
+pub fn ExactDataItems.NextCancellable<Item,Page:std.Json + DataExactPageShape<Item>>(mut items:ExactDataItems<Item,Page>,config:SdkConfig,catalog:DataContractCatalog,token:std.tasks.CancelToken,verification:DataVerificationOptions = DataVerificationOptions {}) -> Option<DataModelRecord<Item>> needs {http.Client,std.tasks.Tasks} fails {DataWorkflowFailure,std.tasks.Cancelled} {
+    if std.tasks.scope_cancelled() || token.is_cancelled() { fail std.tasks.Cancelled {} }
+    items.Next(config,catalog,verification)?
+}
+
+pub fn ExactDataItems.Take<Item,Page:std.Json + DataExactPageShape<Item>>(mut items:ExactDataItems<Item,Page>,config:SdkConfig,catalog:DataContractCatalog,limit:u64,verification:DataVerificationOptions = DataVerificationOptions {}) -> ExactDataItemChunk<Item> needs {http.Client} {
+    let result:Vec<DataModelRecord<Item>> = []
+    for _ in 0..limit {
+        let next = try items.Next(config,catalog,verification)
+        match move next {
+            .Ok(.Some(value)) => result.push(move value),
+            .Ok(.None) => break,
+            .Err(error) => return ExactDataItemChunk<Item> {items:move result,error:.Some(move error),exhausted:items.exhausted},
+        }
+    }
+    ExactDataItemChunk<Item> {items:move result,exhausted:items.exhausted}
+}
+
+pub fn ExactDataItems.TakeCancellable<Item,Page:std.Json + DataExactPageShape<Item>>(mut items:ExactDataItems<Item,Page>,config:SdkConfig,catalog:DataContractCatalog,limit:u64,token:std.tasks.CancelToken,verification:DataVerificationOptions = DataVerificationOptions {}) -> ExactDataItemChunk<Item> needs {http.Client,std.tasks.Tasks} {
+    let result:Vec<DataModelRecord<Item>> = []
+    for _ in 0..limit {
+        if std.tasks.scope_cancelled() || token.is_cancelled() {
+            return ExactDataItemChunk<Item> {items:move result,exhausted:items.exhausted,cancelled:true}
+        }
+        let next = try items.Next(config,catalog,verification)
+        match move next {
+            .Ok(.Some(value)) => result.push(move value),
+            .Ok(.None) => break,
+            .Err(error) => return ExactDataItemChunk<Item> {items:move result,error:.Some(move error),exhausted:items.exhausted},
+        }
+    }
+    ExactDataItemChunk<Item> {items:move result,exhausted:items.exhausted}
+}

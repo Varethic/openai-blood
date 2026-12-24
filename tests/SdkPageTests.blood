@@ -1,0 +1,113 @@
+namespace pagetest
+
+@derive(std.Json)
+priv struct GenericItem {pub id:str}
+@derive(std.Json)
+priv struct GenericPage {pub data:Vec<GenericItem>,pub hasMore:Option<bool>=.None}
+priv fn Config()->openai.SdkConfig {openai.SdkConfig {apiKey:"fixture-page",baseUrl:"https://example.test/v1/",defaultQuery:[openai.QueryParam {name:"keep",value:"default"},openai.QueryParam {name:"after",value:"old-default"}]}}
+priv fn Plan(method:http.Method=.Get)->openai.PreparedRequest<GenericPage> {openai.PreparedRequest<GenericPage> {method,path:"/items",query:[openai.QueryParam {name:"filter",value:"original"},openai.QueryParam {name:"after",value:"old"}]}}
+
+priv fn CursorValue(raw:str)->std.json.Value fails {std.json.Bad} {std.json.decode<std.json.Value>(raw)?}
+
+priv fn ExpectParam(value:std.json.Value,protocol:openai.SdkPageProtocol,name:str,cursor:str) fails {openai.SdkError} {
+    let info=openai.NextSdkPageInfo(value,protocol)?
+    if info is .Some(.Params {values}) {assert values.len()==1 && values[0].name==name && values[0].value==cursor} else {assert false}
+}
+
+test "GenericPageInfoUrlMergesRepeatedDecodedQueryAndRejectsOriginOrPrefixEscapes" {
+    let config=Config()
+    let plan=Plan()
+    let next=plan.WithPageInfo(config,.Url {value:"https://EXAMPLE.TEST:443/v1/new?after=a%2Fb+%2B&include=x&include=y&flag"})?
+    assert next.path=="/new" && next.query.len()==5
+    let route=http.StubRoute.text(.Get,.Url {url:"https://example.test/v1/new?keep=default&filter=original&after=a%2Fb%20%2B&include=x&include=y&flag="},200,r#"{"data":[]}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route))} {
+        assert next.SendDetailed(config)?.data.is_empty()
+        assert http.ClientStubCtrl.request_count()==1
+    }
+    for bad in ["http://example.test/v1/items","https://evil.test/v1/items","https://example.test:444/v1/items","https://example.test/v10/items","https://example.test/v1/../items","https://example.test/v1/%2E%2E/items","https://example.test/v1//evil","https://user@example.test/v1/items","https://example.test/v1/items#fragment","https://example.test/v1/items?after=%ZZ","https://example.test/v1/items?after=%0D%0A"] {
+        assert (try plan.WithPageInfo(config,.Url {value:bad.clone()})) is .Err(openai.SdkError.InvalidRequest)
+    }
+    assert plan.path=="/items" && plan.query[1].value=="old"
+}
+
+test "GenericPageInfoParamsAndBodyMergeWithoutMutation" {
+    let config=Config()
+    let op=Plan(.Post)
+    op.body=.Json {data:r#"{"keep":true,"cursor":"old"}"#}
+    let patch=Map.new<str,std.json.Value>()
+    patch.insert("cursor",CursorValue(r#""new""#)?)
+    patch.insert("nullable",.Null)
+    let changed=op.WithPageInfo(config,.JsonBody {values:patch.clone()})?
+    if changed.body is .Json {data} {assert data.contains(r#""keep":true"#) && data.contains(r#""cursor":"new""#) && data.contains(r#""nullable":null"#)} else {assert false}
+    assert (try Plan().WithPageInfo(config,.JsonBody {values:move patch})) is .Err(openai.SdkError.InvalidRequest)
+    assert op.body==.Json {data:r#"{"keep":true,"cursor":"old"}"#}
+    let query=op.WithPageInfo(config,.Params {values:[openai.QueryParam {name:"after",value:"next"}]})?
+    assert query.query.len()==2 && query.query[1].value=="next"
+}
+
+test "GenericPageProtocolsFollowPinnedHasMoreAndTokenEmptyPageRules" {
+    ExpectParam(CursorValue(r#"{"data":[{"id":"a"},{"id":"b"}]}"#)?,.Cursor,"after","b")?
+    ExpectParam(CursorValue(r#"{"data":[{"id":"a"}],"has_more":null,"last_id":"last"}"#)?,.ConversationCursor,"after","last")?
+    ExpectParam(CursorValue(r#"{"data":[{"id":"a"}],"next":"forward"}"#)?,.NextCursor,"after","forward")?
+    ExpectParam(CursorValue(r#"{"data":[],"next":"token","has_more":true}"#)?,.Token,"page","token")?
+    let empty=CursorValue(r#"{"data":[],"next":"token"}"#)?
+    assert openai.NextSdkPageInfo(empty,.Token)?.is_none()
+    assert openai.NextSdkPageInfo(CursorValue(r#"{"data":[],"next":"token","has_more":true}"#)?,.NextCursor)?.is_none()
+    assert openai.NextSdkPageInfo(CursorValue(r#"{"data":[{"id":"a"}],"has_more":false}"#)?,.Cursor)?.is_none()
+    assert openai.NextSdkPageInfo(CursorValue(r#"{"data":[{"id":"a"}]}"#)?,.Unpaged)?.is_none()
+    assert openai.NextSdkPageInfo(CursorValue(r#"{"data":[{"id":null}]}"#)?,.Cursor)?.is_none()
+    let url=openai.NextSdkPageInfo(CursorValue(r#"{"data":[{"id":"a"}],"next":"https://example.test/v1/items?after=a"}"#)?,.NextUrl)?
+    assert url is .Some(.Url {value:"https://example.test/v1/items?after=a"})
+    assert (try openai.NextSdkPageInfo(CursorValue(r#"{"data":[{}],"has_more":"true"}"#)?,.Cursor)) is .Err(openai.SdkError.InvalidResponse)
+    assert (try openai.NextSdkPageInfo(CursorValue(r#"{"data":{}}"#)?,.Cursor)) is .Err(openai.SdkError.InvalidResponse)
+}
+
+test "GenericPageCursorKeepsPageAtLimitResumesAndStopsRepeatedCursorWithoutExtraDispatch" {
+    let config=Config()
+    let first="https://example.test/v1/items?keep=default&filter=original&after=old"
+    let next="https://example.test/v1/items?keep=default&filter=original&after=a"
+    let headers=http.ClientHeaders.new();headers.set("x-request-id","page-first")?
+    let r1=http.StubRoute.ok(.Get,.Url {url:first},200,headers,std.bytes.of_str(r#"{"data":[{"id":"a"}],"has_more":true,"future":42}"#))
+    let r2=http.StubRoute.text(.Get,.Url {url:next},200,r#"{"data":[{"id":"a"}],"has_more":true}"#)
+    let stub=http.ClientStubConfig.empty().with_route(move r1).with_route(move r2)
+    let cursor=openai.NewSdkPageCursor(config,Plan(),.Cursor,1)?
+    provide {http.Client.Stub(move stub)} {
+        assert cursor.HasNext() && cursor.PagesRead()==0
+        let .Some(page)=cursor.Next(config)? else {assert false;return}
+        assert page.value.data[0].id=="a" && page.raw.get_view("future").is_some() && page.metadata.requestId==.Some("page-first")
+        assert page.stopReason==.PageLimit && page.nextInfo.is_some() && cursor.StopReason()==.PageLimit && !cursor.HasNext()
+        assert (cursor.Next(config)?).is_none() && http.ClientStubCtrl.request_count()==1
+        cursor.IncreaseLimit(3)?
+        let .Some(second)=cursor.Next(config)? else{assert false;return}
+        assert second.value.data[0].id=="a" && second.stopReason==.RepeatedCursor && second.nextInfo.is_none()
+        assert cursor.PagesRead()==2 && !cursor.HasNext() && (cursor.Next(config)?).is_none() && http.ClientStubCtrl.request_count()==2
+    }
+}
+
+test "GenericPageCursorRejectsUnsafeNextUrlButPreservesCurrentPageAndStateOnFailure" {
+    let config=Config();let cursor=openai.NewSdkPageCursor(config,Plan(),.NextUrl)?
+    let wrong=config.clone();wrong.baseUrl="https://example.test/other"
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try cursor.Next(wrong)) is .Err(openai.PreparedFailure.InvalidConfig)
+        assert http.ClientStubCtrl.request_count()==0 && cursor.HasNext()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status:503,body:std.bytes.of_str(r#"{"error":{"message":"retry later"}}"#)}))
+        assert (try cursor.Next(config)) is .Err(.Status {..})
+        assert cursor.PagesRead()==0 && cursor.HasNext()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status:200,body:std.bytes.of_str(r#"{"data":[{"id":"safe"}],"next":"https://evil.test/v1/items"}"#)}))
+        let .Some(page)=cursor.Next(config)? else{assert false;return}
+        assert page.value.data[0].id=="safe" && page.stopReason==.InvalidContinuation && !cursor.HasNext()
+        assert page.nextInfo.is_none() && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "GenericPageCursorConfiguredClientDispatchesAndStopsAtTerminalPage" {
+    let config=Config()
+    let client=openai.NewSdkClient(config)?
+    let cursor=openai.NewSdkPageCursor(config,Plan(),.Cursor)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"data":[{"id":"terminal"}],"has_more":false}"#))),std.sim.SimClockStore,std.sim.SimClock} {
+        let .Some(page)=cursor.NextWithClient(client)? else{assert false;return}
+        assert page.value.data[0].id=="terminal" && page.stopReason==.Done && !cursor.HasNext()
+        assert http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Package-Version")==.Some(openai.SdkVersion)
+        assert cursor.PagesRead()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

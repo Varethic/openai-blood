@@ -1,0 +1,49 @@
+namespace concurrenttest
+
+test "ConfiguredClientTasksMeasureBoundedOverlapAndAccurateOrder" {
+    let probe=std.sync.Shared.new_mutex<ActivityCount>(ActivityCount {})
+    defer std.sync.Shared.release_mutex<ActivityCount>(move probe)
+    let client=openai.NewSdkClient(Config())?
+    let stub=http.ClientStubConfig.empty()
+    let ops:Vec<openai.SdkClientTask<Example>>=[]
+    for i in 0..6u64 {
+        let path="/$i"
+        stub=stub.with_route(http.StubRoute.text(.Get,.Url {url:"https://sdk.test/v1$path"},200,"{\"number\":$i}"))
+        ops.push(openai.SdkClientTask<Example> {operation:Op(path)})
+    }
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(move stub),CountOverlap(OverlapProbe {state:probe.share()})} {
+        let results=openai.RunSdkClientTasks(client,ops,openai.ConcurrentRequestOptions {maxConcurrency:2})?
+        assert results.len()==6
+        for i in 0..6u64 {if results[i] is .Succeeded(value){assert value.number==i.to_i64()}else{assert false}}
+        let measured=std.sync.Shared.with_mutex<ActivityCount,ActivityCount>(probe,|mut c:ActivityCount| -> ActivityCount {c})
+        assert measured.active==0 && measured.peak>=1 && measured.peak<=2
+        if std.tasks.Tasks.width()>=2{assert measured.peak==2}
+        assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==6
+        for req in http.ClientStubCtrl.requests(){assert req.headers.get("X-Stainless-Package-Version")==.Some(openai.SdkVersion)}
+    }
+}
+
+test "ConfiguredClientRawTasksPreservePerCallByteBoundsAndEarlierFailure" {
+    let client=openai.NewSdkClient(Config())?
+    let tasks:Vec<openai.SdkClientTask<Example>>=[openai.SdkClientTask<Example> {operation:Op("/first")},openai.SdkClientTask<Example> {operation:Op("/limited"),options:openai.SdkCallOptions {request:openai.RequestOptions {maxResponseBytes:.Some(2)}}},openai.SdkClientTask<Example> {operation:Op("/later")}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Any,200,http.ClientHeaders.new(),[0,255,1]))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let results=openai.RunSdkClientRawTasks(client,tasks,openai.ConcurrentRequestOptions {maxConcurrency:1,stopAfterFailure:true})?
+        assert results.len()==3 && results[0] is .Succeeded {..} && results[1] is .Failed(.ResponseTooLarge {limit:2,..}) && results[2] is .NotStarted(.EarlierFailure)
+        if results[0] is .Succeeded(raw){assert raw.body==[0u8,255u8,1u8]}
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ProviderTasksSeparateBearerAndAdminAndJoinAllScopes" {
+    let client=openai.NewSdkProviderClient(openai.SdkClientOptions {baseUrl:.Some("https://sdk.test/v1")})?
+    let credentials=openai.SdkCredentialSet {bearer:.Some("fixture-bearer"),admin:.Some("fixture-admin")}
+    let tasks:Vec<openai.SdkProviderTask<Example>>=[openai.SdkProviderTask<Example> {operation:Op("/models")},openai.SdkProviderTask<Example> {operation:Op("/organization/users"),scope:.Admin}]
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"number":9}"#))),openai.StaticSdkCredentialProvider(move credentials,client.Origin()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let results=openai.RunSdkProviderTasks(client,tasks,openai.ConcurrentRequestOptions {maxConcurrency:1})?
+        assert results[0] is .Succeeded {..} && results[1] is .Succeeded {..}
+        let requests=http.ClientStubCtrl.requests();assert requests.len()==2
+        assert requests[0].headers.get("Authorization")==.Some("Bearer fixture-bearer") && requests[1].headers.get("Authorization")==.Some("Bearer fixture-admin")
+        let raw=openai.RunSdkProviderRawTasks(client,tasks,openai.ConcurrentRequestOptions {maxConcurrency:1})?
+        assert raw[0] is .Succeeded {..} && raw[1] is .Succeeded {..} && http.ClientStubCtrl.open_body_count()==0
+    }
+}

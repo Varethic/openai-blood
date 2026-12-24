@@ -1,0 +1,114 @@
+namespace verifiedflow
+
+priv fn FileState(id:str,store:str,status:str) -> str {
+    r#"{"id":"fileId","vector_store_id":"storeId","object":"vector_store.file","created_at":1,"usage_bytes":0,"status":"state"}"#.replace("fileId",id).replace("storeId",store).replace("state",status)
+}
+
+priv fn BatchState(id:str,remaining:u64) -> str {
+    r#"{"id":"batchId","vector_store_id":"vs","object":"vector_store.files_batch","created_at":1,"file_counts":{"cancelled":0,"completed":0,"failed":0,"in_progress":remaining,"total":1},"status":"in_progress"}"#.replace("batchId",id).replace("remaining","$remaining")
+}
+
+test "ExactCreateAndPollFileAttachesOnceThenOnlyReadsRequestedIdentity" {
+    let catalog=Catalog()?
+    let input=openai.DataExactFileCreateParams {fileId:"f"}
+    let replies:Vec<http.StubReply>=[PollReply(FileState("f","vs","in_progress")),PollReply(FileState("f","vs","in_progress")),PollReply(FileState("f","vs","completed"))]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=openai.ExactCreateAndPollVectorStoreFile(Config(),catalog,"vs",input,openai.ExactPollPolicy {pollIntervalMs:.Some(10)})?
+        assert result.error is .None && !result.cancelledBeforeCreate
+        let .Some(created)=result.created else {assert false;return}
+        let .Some(polling)=result.polling else {assert false;return}
+        assert created.model.id=="f" && created.model.status==.InProgress
+        assert polling.stop==.Terminal && polling.attempts==2
+        let .Some(last)=polling.last else {assert false;return}
+        assert last.model.status==.Completed
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==3 && requests[0].method==.Post && requests[1].method==.Get && requests[2].method==.Get
+        assert requests[1].url=="https://example.test/v1/vector_stores/vs/files/f"
+        assert requests[2].url==requests[1].url
+        assert http.ClientStubCtrl.open_body_count()==0 && std.sim.ClockCtrl.peek_ns()==10_000_000
+    }
+}
+
+test "ExactCreationPreservesResultOnZeroPollBudgetAndWrongIdentity" {
+    let catalog=Catalog()?
+    let input=openai.DataExactFileCreateParams {fileId:"f"}
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,FileState("f","vs","in_progress")))
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=openai.ExactCreateAndPollVectorStoreFile(Config(),catalog,"vs",input,openai.ExactPollPolicy {maxWaitMs:0})?
+        assert result.created is .Some(_) && result.error is .None
+        if result.polling is .Some(poll) { assert poll.stop==.TimedOut && poll.attempts==0 } else {assert false}
+        assert http.ClientStubCtrl.request_count()==1
+    }
+    let wrong=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,FileState("wrong","vs","in_progress")))
+    provide {http.Client.Stub(move wrong),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=openai.ExactCreateAndPollVectorStoreFile(Config(),catalog,"vs",input)?
+        assert result.created is .Some(_) && result.polling is .None && result.error is .Some(.InvalidIdentity)
+        assert http.ClientStubCtrl.request_count()==1
+    }
+}
+
+test "ExactCreateAndPollBatchUsesReturnedIdAndPreservesFailedProcessing" {
+    let catalog=Catalog()?
+    let input=openai.DataExactFileBatchCreateParams {fileIds:.Some(["f"])}
+    let done=BatchState("new-batch",0).replace(r#""failed":0"#,r#""failed":1"#)
+    let replies:Vec<http.StubReply>=[PollReply(BatchState("new-batch",1)),PollReply(done)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let result=openai.ExactCreateAndPollVectorStoreFileBatch(Config(),catalog,"vs",input)?
+        let .Some(created)=result.created else {assert false;return}
+        let .Some(polling)=result.polling else {assert false;return}
+        let .Some(last)=polling.last else {assert false;return}
+        assert created.model.id=="new-batch" && polling.stop==.Terminal && last.model.fileCounts.failed==1
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[0].method==.Post && requests[1].method==.Get
+        assert requests[1].url=="https://example.test/v1/vector_stores/vs/file_batches/new-batch"
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExactIngestionValidationAndCancellationPrecedeMutation" {
+    let catalog=Catalog()?
+    let input=openai.DataExactFileBatchCreateParams {fileIds:.Some(["f"]),files:.Some([openai.DataExactFileCreateParams {fileId:"g"}])}
+    let cancel=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move cancel)
+    cancel.cancel()
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let bad=try openai.ExactCreateAndPollVectorStoreFileBatch(Config(),catalog,"vs",input)
+        assert bad is .Err(.Transport(.InvalidRequest))
+        let invalidPolicy=try openai.ExactCreateAndPollVectorStoreFile(Config(),catalog,"vs",openai.DataExactFileCreateParams {fileId:"f"},openai.ExactPollPolicy {maxAttempts:0})
+        assert invalidPolicy is .Err(.Transport(.InvalidRequest))
+        let stopped=openai.ExactCreateAndPollVectorStoreFile(Config(),catalog,"vs",openai.DataExactFileCreateParams {fileId:"f"},openai.ExactPollPolicy {},openai.DataVerificationOptions {},.Some(cancel.token()))?
+        assert stopped.cancelledBeforeCreate && stopped.created is .None && stopped.polling is .None
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "ExactSemanticChecksKeepPresenceAndRejectDocumentedBounds" {
+    let batch=std.json.decode<openai.DataExactBatchCreateParams>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"f","metadata":null,"output_expires_after":{"anchor":"created_at","seconds":3600}}"#)?
+    batch.ValidateSemantics()?
+    assert batch.metadata is .Null
+    let badBatch=std.json.decode<openai.DataExactBatchCreateParams>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"f","output_expires_after":{"anchor":"created_at","seconds":3599}}"#)?
+    assert (try badBatch.ValidateSemantics()) is .Err(openai.SdkError.InvalidRequest)
+    let job=std.json.decode<openai.DataExactJobCreateParams>(r#"{"model":"fixture","training_file":"f","method":{"type":"dpo","supervised":{}}}"#)?
+    assert (try job.ValidateSemantics()) is .Err(openai.SdkError.InvalidRequest)
+    let search=std.json.decode<openai.DataExactVectorStoreSearchParams>(r#"{"query":"fixture","max_num_results":51}"#)?
+    assert (try search.ValidateSemantics()) is .Err(openai.SdkError.InvalidRequest)
+    let invalidChunk=std.json.decode<openai.DataExactFileCreateParams>(r#"{"file_id":"f","chunking_strategy":{"type":"static","static":{"max_chunk_size_tokens":100,"chunk_overlap_tokens":51}}}"#)?
+    assert (try invalidChunk.ValidateSemantics()) is .Err(openai.SdkError.InvalidRequest)
+    let validChunk=std.json.decode<openai.DataExactFileCreateParams>(r#"{"file_id":"f","chunking_strategy":{"type":"static","static":{"max_chunk_size_tokens":100,"chunk_overlap_tokens":50}}}"#)?
+    validChunk.ValidateSemantics()?
+    let patch=openai.DataExactFileUpdateParams {vectorStoreId:"vs",attributes:.Null}
+    patch.ValidateSemantics()?
+    assert patch.attributes is .Null
+}
+
+test "ZeroExplicitVectorPollIntervalRejectsBeforeAnyCreate" {
+    let catalog=Catalog()?
+    let file=openai.DataExactFileCreateParams {fileId:"f"}
+    let batch=openai.DataExactFileBatchCreateParams {fileIds:.Some(["f"])}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks = std.tasks.Tasks.Deterministic} {
+        let zero=openai.ExactPollPolicy {pollIntervalMs:.Some(0)}
+        assert (try openai.ExactCreateAndPollVectorStoreFile(Config(),catalog,"vs",file,zero)) is .Err(.Transport(.InvalidRequest))
+        assert (try openai.ExactCreateAndPollVectorStoreFileBatch(Config(),catalog,"vs",batch,zero)) is .Err(.Transport(.InvalidRequest))
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

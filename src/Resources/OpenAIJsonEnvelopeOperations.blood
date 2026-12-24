@@ -1,0 +1,54 @@
+namespace openai
+
+priv fn OpenAIJsonEnvelopeFromResponse<T:std.Json>(response:http.ClientResponse) -> OpenAIJsonEnvelope<T> fails {SdkError} {
+    let text=try {response.text()?} catch {_=>fail SdkError.InvalidResponse}
+    let envelope=ParseOpenAIJsonEnvelope<T>(text)?
+    envelope.record.statusCode=.Some(response.status)
+    envelope.record.requestId=response.headers.get("x-request-id")
+    envelope
+}
+
+pub fn PreparedRequest.SendJsonEnvelope<T:std.Json>(request:PreparedRequest<T>,config:SdkConfig) -> OpenAIJsonEnvelope<T> needs {http.Client} fails {SdkError} {
+    OpenAIJsonEnvelopeFromResponse<T>(request.SendRaw(config)?)?
+}
+
+pub fn PreparedRequest.SendJsonEnvelopeDetailed<T:std.Json>(request:PreparedRequest<T>,config:SdkConfig) -> OpenAIJsonEnvelope<T> needs {http.Client} fails {PreparedFailure} {
+    let response=request.SendRawDetailed(config)?
+    try {OpenAIJsonEnvelopeFromResponse<T>(response)?} catch {
+        _=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}
+    }
+}
+
+/// Apply the implicit embedding post-parser to the typed record only.
+/// Its wire node and original text still contain the exact base64 response.
+pub fn TypedEmbeddingPlan.SendJsonEnvelope(plan:TypedEmbeddingPlan,config:SdkConfig) -> OpenAIJsonEnvelope<EmbeddingResponse> needs {http.Client} fails {SdkError} {
+    let result=plan.request.SendJsonEnvelope(config)?
+    if plan.normalizeImplicit {result.record.model=NormalizeTypedEmbedding(result.record.model)?}
+    result
+}
+
+pub fn TypedEmbeddingPlan.SendJsonEnvelopeDetailed(plan:TypedEmbeddingPlan,config:SdkConfig) -> OpenAIJsonEnvelope<EmbeddingResponse> needs {http.Client} fails {PreparedFailure} {
+    let response=plan.request.SendRawDetailed(config)?
+    let result=try {OpenAIJsonEnvelopeFromResponse<EmbeddingResponse>(response)?} catch {
+        _=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}
+    }
+    if plan.normalizeImplicit {
+        result.record.model=try {NormalizeTypedEmbedding(result.record.model)?} catch {
+            _=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}
+        }
+    }
+    result
+}
+
+/// Retain original provider extras and field presence while returning the
+/// caller's parsed native model, including typed choices and tool arguments.
+pub fn TypedChatParsePlan.SendParsedJsonEnvelope<T:std.Json>(plan:TypedChatParsePlan<T>,config:SdkConfig) -> OpenAIJsonEnvelope<TypedChatParsedCompletion<T>> needs {http.Client} fails {SdkError,TypedChatParseError} {
+    let original=plan.request.SendJsonEnvelope(config)?
+    let parsed=ParseTypedChatCompletion<T>(original.record.model,plan.policy)?
+    OpenAIJsonEnvelope<TypedChatParsedCompletion<T>> {
+        originalText:original.originalText.clone(),
+        record:DataModelRecord<TypedChatParsedCompletion<T>> {
+            model:parsed,wire:original.record.wire.clone(),statusCode:original.record.statusCode,requestId:original.record.requestId.clone(),
+        },
+    }
+}

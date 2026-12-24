@@ -1,0 +1,282 @@
+namespace openai
+
+@derive(Copy, std.Eq)
+pub enum SocketAdapterError {
+    InvalidUpgrade, InvalidOptions, InvalidHandle, InvalidFrame, Transport, TlsVerification,
+    LimitExceeded, Closed, Timeout,
+}
+@derive(Copy)
+pub struct SocketAdapterOptions {
+    pub connectTimeoutMs: u64 = 10000
+    pub maxSendBytes: u64 = 1048576
+    pub maxReceiveBytes: u64 = 1048576
+}
+pub struct SocketAdapterUpgrade {
+    priv url: str
+    priv headers: Vec<(str,str)>
+}
+impl std.Show for SocketAdapterUpgrade {
+    fn show(_plan: Self,mut out: str) { out.push("SocketAdapterUpgrade([redacted])") }
+}
+pub fn SocketAdapterUpgrade.Url(plan: SocketAdapterUpgrade) -> str { plan.url.clone() }
+// Only a caller-authorized transport provider should consume these credential-bearing headers.
+pub fn SocketAdapterUpgrade.Headers(plan: SocketAdapterUpgrade) -> Vec<(str,str)> { plan.headers.clone() }
+@derive(Copy, std.Eq)
+pub struct SocketAdapterMint {
+    priv issuer: u64
+}
+pub fn SocketAdapterMint.New() -> SocketAdapterMint {
+    let issuer = std.sync.next_unique_id()
+    SocketAdapterMint {issuer:if issuer == 0 { std.sync.next_unique_id() } else { issuer }}
+}
+pub linear struct SocketAdapterHandle {
+    priv issuer: u64
+    priv slot: u32
+    priv generation: u32
+}
+pub fn SocketAdapterHandle.Mint(cap: SocketAdapterMint,slot: u32,generation: u32) -> SocketAdapterHandle {
+    SocketAdapterHandle {issuer:cap.issuer,slot:slot,generation:generation}
+}
+pub fn SocketAdapterHandle.Parts(cap: SocketAdapterMint,handle: SocketAdapterHandle) -> Option<(u32,u32)> {
+    if cap.issuer == handle.issuer { .Some((handle.slot,handle.generation)) } else { .None }
+}
+pub fn SocketAdapterHandle.Unpack(cap: SocketAdapterMint,move handle: SocketAdapterHandle) -> Option<(u32,u32)> {
+    let SocketAdapterHandle {issuer,slot,generation} = move handle
+    if cap.issuer == issuer { .Some((slot,generation)) } else { .None }
+}
+// Provider contract: verify WSS hostname/certificate and public destination policy, enforce receive
+// frame bounds before allocation, check issuer/generation, and consume underlying resources on close/abort.
+pub shareable service TrustedSocketTransport {
+    fn Open(plan: SocketAdapterUpgrade,options: SocketAdapterOptions) -> SocketAdapterHandle fails { SocketAdapterError }
+    fn Send(mut handle: SocketAdapterHandle,frame: http.WsMessage,deadline: u64) -> SocketWriteDisposition fails { SocketAdapterError }
+    fn Receive(mut handle: SocketAdapterHandle,deadline: u64) -> SocketRead fails { SocketAdapterError }
+    fn Close(move handle: SocketAdapterHandle,code: u16,reason: str,timeoutMs: u64) fails { SocketAdapterError }
+    fn Abort(move handle: SocketAdapterHandle)
+}
+@derive(Copy, std.Eq)
+pub enum AdaptedSocketState { Open, Closed, Failed }
+pub linear struct AdaptedSocket {
+    priv handle: SocketAdapterHandle
+    priv options: SocketAdapterOptions
+    priv state: AdaptedSocketState = .Open
+}
+pub enum AdaptedSocketEvent {
+    Event { data: std.json.Value },
+    Closed { code: u16, reason: str },
+    EndOfStream,
+}
+priv fn CheckSocketAdapterOptions(options: SocketAdapterOptions) fails { SocketAdapterError } {
+    if options.connectTimeoutMs == 0 || options.connectTimeoutMs > 120000 || options.maxSendBytes == 0 ||
+        options.maxSendBytes > 67108864 || options.maxReceiveBytes == 0 || options.maxReceiveBytes > 67108864 {
+        fail .InvalidOptions
+    }
+}
+priv fn AdapterHeaderName(name: str) -> bool {
+    if name.is_empty() || name.len() > 128 { return false }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !((b>=97 && b<=122) || (b>=48 && b<=57) || b==45 || b==95) { return false }
+    }
+    !(name=="host" || name=="connection" || name=="upgrade" || name=="cookie" || name=="set-cookie" ||
+      name=="content-length" || name=="transfer-encoding" || name=="proxy-authorization" ||
+      name=="proxy-connection" || name.starts_with("sec-websocket-"))
+}
+pub fn BuildSocketAdapterUpgrade(url: str,headers: Vec<(str,str)>) -> SocketAdapterUpgrade fails { SocketAdapterError } {
+    if !url.starts_with("wss://") || url.len()>8192 { fail .InvalidUpgrade }
+    let parsed = try { http.ws_parse_url(url)? } catch { _ => fail SocketAdapterError.InvalidUpgrade }
+    let host=if parsed.host.len()>2 && parsed.host.starts_with("[") && parsed.host.ends_with("]") {
+        parsed.host[1..parsed.host.len()-1].clone()
+    } else if parsed.host.ends_with(".") { parsed.host[0..parsed.host.len()-1].clone() }
+      else { parsed.host.clone() }
+    if !(parsed.scheme is .Https) || host.is_empty() || http.is_private(host) || host=="localhost" || host.ends_with(".localhost") { fail .InvalidUpgrade }
+    // Reject ambiguous all-numeric address spellings. DNS results and peer
+    // verification still belong to the caller's trusted transport provider.
+    let numeric=true
+    for i in 0..host.len() { let b=host.byte(i); if !((b>=48 && b<=57) || b==46) { numeric=false } }
+    if numeric && http.parse_ip(host) is .None { fail .InvalidUpgrade }
+    if headers.is_empty() || headers.len() > 128 { fail .InvalidUpgrade }
+    let seen: Set<str> = Set.new()
+    let auth: u64 = 0
+    let total: u64 = 0
+    for (key,value) in headers {
+        let name = std.text.ascii_lower_str(key)
+        if !AdapterHeaderName(name) || !seen.insert(name.clone()) || value.len()>8192 { fail SocketAdapterError.InvalidUpgrade }
+        total += key.len()+value.len()
+        if total>65536 { fail SocketAdapterError.InvalidUpgrade }
+        for i in 0..value.len() {
+            let b = value.byte(i)
+            if b < 32 || b == 127 { fail SocketAdapterError.InvalidUpgrade }
+        }
+        if name == "authorization" {
+            if !value.starts_with("Bearer ") || value.len() <= 7 { fail SocketAdapterError.InvalidUpgrade }
+            for i in 7..value.len() { if value.byte(i) <= 32 { fail SocketAdapterError.InvalidUpgrade } }
+            auth += 1
+        }
+        if name == "api-key" {
+            if value.trim().is_empty() || value.trim() != value { fail SocketAdapterError.InvalidUpgrade }
+            auth += 1
+        }
+    }
+    if auth != 1 { fail .InvalidUpgrade }
+    SocketAdapterUpgrade {url:url.clone(),headers:headers.clone()}
+}
+pub fn OpenSocketAdapterUpgrade(plan: SocketAdapterUpgrade,options: SocketAdapterOptions = SocketAdapterOptions {}) -> AdaptedSocket
+    needs { TrustedSocketTransport } fails { SocketAdapterError } {
+    CheckSocketAdapterOptions(options)?
+    let handle = TrustedSocketTransport.Open(plan,options)?
+    AdaptedSocket {handle:move handle,options:options}
+}
+pub fn ConnectAdaptedSocket(config: SdkConfig,endpoint: SocketEndpoint,query: Vec<QueryParam>,extraHeaders: Vec<QueryParam> = [],
+    options: SocketAdapterOptions = SocketAdapterOptions {}) -> AdaptedSocket needs { TrustedSocketTransport } fails { SocketAdapterError } {
+    let handshake = try { BuildSocketHandshakeWithHeaders(config,endpoint,query,extraHeaders)? }
+                    catch { _ => fail SocketAdapterError.InvalidUpgrade }
+    let plan = BuildSocketAdapterUpgrade(handshake.url,handshake.headers)?
+    OpenSocketAdapterUpgrade(plan,options)?
+}
+pub fn AdaptedSocket.State(socket: AdaptedSocket) -> AdaptedSocketState { socket.state }
+pub fn AdaptedSocket.SendRaw(mut socket: AdaptedSocket,frame: http.WsMessage,deadline: u64) -> SocketWriteDisposition
+    needs { TrustedSocketTransport } fails { SocketAdapterError } {
+    if socket.state != .Open { fail .Closed }
+    if SocketBytes(frame)>socket.options.maxSendBytes { fail .LimitExceeded }
+    let result = try { TrustedSocketTransport.Send(mut socket.handle,frame,deadline)? }
+                 catch { e => { socket.state = .Failed; fail e } }
+    if result == .Indeterminate { socket.state = .Failed }
+    result
+}
+pub fn AdaptedSocket.SendEvent(mut socket: AdaptedSocket,event: std.json.Value,deadline: u64) -> SocketWriteDisposition
+    needs { TrustedSocketTransport } fails { SocketAdapterError } {
+    let budget: u64 = 100000
+    try { WireTree(event,0,64,"",mut budget)?; let _ = SocketEventType(event)? }
+    catch { _ => fail SocketAdapterError.InvalidFrame }
+    socket.SendRaw(.Text(event.encode()),deadline)?
+}
+pub fn AdaptedSocket.ReceiveRaw(mut socket: AdaptedSocket,deadline: u64) -> SocketRead
+    needs { TrustedSocketTransport } fails { SocketAdapterError } {
+    if socket.state != .Open { return .EndOfStream }
+    let read = try { TrustedSocketTransport.Receive(mut socket.handle,deadline)? }
+               catch { e => { socket.state = .Failed; fail e } }
+    match read {
+        .Message {data} => if SocketBytes(data)>socket.options.maxReceiveBytes { socket.state = .Failed; fail SocketAdapterError.LimitExceeded },
+        .Closed {code,reason} => {
+            if code<1000 || code>4999 || reason.len()>123 { socket.state = .Failed; fail SocketAdapterError.InvalidFrame }
+            socket.state = .Closed
+        },
+        .EndOfStream => { socket.state = .Closed },
+    }
+    read
+}
+pub fn AdaptedSocket.ReceiveEvent(mut socket: AdaptedSocket,deadline: u64) -> AdaptedSocketEvent
+    needs { TrustedSocketTransport } fails { SocketAdapterError } {
+    match socket.ReceiveRaw(deadline)? {
+        .Closed {code,reason} => .Closed {code:code,reason:reason.clone()},
+        .EndOfStream => .EndOfStream,
+        .Message {data} => {
+            let raw=try {
+                let text=match data {
+                    .Text(value) => value.clone(),
+                    .Binary(bytes) => std.text.from_utf8_slice(bytes) ?? fail SocketAdapterError.InvalidFrame,
+                }
+                WireTextBounds(text,socket.options.maxReceiveBytes,64)?
+                let value=DecodeSocketEvent(text)?
+                let budget:u64=100000
+                WireTree(value,0,64,"",mut budget)?
+                value
+            } catch {
+                AdvancedWireError.ResourceLimit => {socket.state=.Failed;fail SocketAdapterError.LimitExceeded},
+                _ => {socket.state=.Failed;fail SocketAdapterError.InvalidFrame},
+            }
+            .Event {data:move raw}
+        },
+    }
+}
+pub fn AdaptedSocket.Close(move socket: AdaptedSocket,code: u16 = 1000,reason: str = "",timeoutMs: u64 = 5000)
+    needs { TrustedSocketTransport } fails { SocketAdapterError } {
+    let AdaptedSocket {handle,..} = move socket
+    if !((code>=1000 && code<=1014 && code!=1004 && code!=1005 && code!=1006) || (code>=3000 && code<=4999)) ||
+       reason.len()>123 || timeoutMs>60000 {
+        TrustedSocketTransport.Abort(move handle)
+        fail .InvalidFrame
+    }
+    TrustedSocketTransport.Close(move handle,code,reason,timeoutMs)?
+}
+pub fn AdaptedSocket.Abort(move socket: AdaptedSocket) needs { TrustedSocketTransport } {
+    let AdaptedSocket {handle,..} = move socket
+    TrustedSocketTransport.Abort(move handle)
+}
+priv fn AdapterQueueAdvance(mut queue: SocketSendQueue) {
+    queue.size -= SocketBytes(queue.frames[queue.start])
+    queue.frames[queue.start]=.Text("")
+    queue.start+=1
+    if queue.start==queue.frames.len() { queue.frames.clear();queue.start=0 }
+    else if queue.start>=64 && queue.start>=queue.Count() {
+        let remaining:Vec<http.WsMessage>=[]
+        remaining.reserve(queue.Count())
+        for i in queue.start..queue.frames.len() {remaining.push(queue.frames[i].clone())}
+        queue.frames=remaining;queue.start=0
+    }
+}
+pub fn SocketSendQueue.FlushAdapted(mut queue: SocketSendQueue,mut socket: AdaptedSocket,deadline: u64) -> u64
+    needs { TrustedSocketTransport } fails { SocketQueueError } {
+    let count: u64 = 0
+    while queue.Count()>0 {
+        let frame = queue.frames[queue.start].clone()
+        let sent = try { socket.SendRaw(frame,deadline)? } catch {
+            SocketAdapterError.LimitExceeded | SocketAdapterError.Closed | SocketAdapterError.InvalidFrame | SocketAdapterError.InvalidHandle => SocketWriteDisposition.NotSent,
+            SocketAdapterError.Transport | SocketAdapterError.Timeout | SocketAdapterError.TlsVerification |
+            SocketAdapterError.InvalidUpgrade | SocketAdapterError.InvalidOptions => SocketWriteDisposition.Indeterminate,
+        }
+        match sent {
+            .Written => { AdapterQueueAdvance(mut queue); count += 1 },
+            .NotSent => fail SocketQueueError.NotSent,
+            .Indeterminate => { AdapterQueueAdvance(mut queue); fail SocketQueueError.Indeterminate {frame:move frame} },
+        }
+    }
+    count
+}
+
+@derive(Copy)
+pub enum AdaptedReconnectError {
+    InvalidOptions, NotRecoverable {code:u16}, Aborted, Exhausted {attempts:u32},
+    InvalidUpgrade {error:SocketAdapterError}, VerificationFailed, RandomUnavailable,
+}
+// Explicit reconnect only. Never turn off certificate verification or replay a previous frame.
+pub fn ReconnectAdaptedSocket(config: SdkConfig,endpoint: SocketEndpoint,closeCode: u16,initialQuery: Vec<QueryParam>,
+    initialHeaders: Vec<QueryParam>,reconnect: SocketReconnectOptions,adapter: SocketAdapterOptions,
+    onReconnect: |SocketReconnectEvent| -> SocketReconnectDecision) -> AdaptedSocket
+    needs { TrustedSocketTransport,std.sys.Clock,std.sys.Random } fails { AdaptedReconnectError } {
+    if !IsRecoverableSocketClose(closeCode) { fail .NotRecoverable {code:closeCode} }
+    if reconnect.maxAttempts==0 { fail .Exhausted {attempts:0} }
+    try { CheckSocketAdapterOptions(adapter)?;let _ = SocketReconnectDelay(reconnect,1,0u8)? }
+    catch { _ => fail AdaptedReconnectError.InvalidOptions }
+    let query = initialQuery.clone()
+    let headers = initialHeaders.clone()
+    for i in 0..reconnect.maxAttempts {
+        let attempt:u32 = i+1
+        let random = std.sys.Random.bytes(1) ?? fail AdaptedReconnectError.RandomUnavailable
+        if random.len()!=1 { fail .RandomUnavailable }
+        let delay = try { SocketReconnectDelay(reconnect,attempt,random[0])? } catch { _ => fail AdaptedReconnectError.InvalidOptions }
+        match onReconnect(SocketReconnectEvent {attempt:attempt,maxAttempts:reconnect.maxAttempts,delayMs:delay,closeCode:closeCode,query:query.clone(),headers:headers.clone()}) {
+            .Abort => fail AdaptedReconnectError.Aborted,
+            .Continue => (),
+            .Replace {query:q,headers:h} => {
+                if q is .Some(value) { query=value.clone() }
+                if h is .Some(value) { headers=value.clone() }
+            },
+        }
+        let plan = try {
+            let handshake = BuildSocketHandshakeWithHeaders(config,endpoint,query,headers)?
+            BuildSocketAdapterUpgrade(handshake.url,handshake.headers)?
+        } catch { _ => fail AdaptedReconnectError.InvalidUpgrade {error:.InvalidUpgrade} }
+        if delay>0 { std.sys.Clock.sleep(std.time.Duration {ns:delay.to_i64()*1000000i64}) }
+        try {
+            let socket = OpenSocketAdapterUpgrade(plan,adapter)?
+            return move socket
+        } catch {
+            SocketAdapterError.TlsVerification => fail AdaptedReconnectError.VerificationFailed,
+            SocketAdapterError.Transport | SocketAdapterError.Timeout =>
+                if attempt==reconnect.maxAttempts { fail AdaptedReconnectError.Exhausted {attempts:attempt} },
+            other => fail AdaptedReconnectError.InvalidUpgrade {error:other},
+        }
+    }
+    fail .Exhausted {attempts:reconnect.maxAttempts}
+}

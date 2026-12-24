@@ -1,0 +1,47 @@
+namespace openai
+
+/// Exact original UTF-8 response text plus the existing typed/logical JSON
+/// DataModelRecord. The latter supplies field presence, extra keys, typed
+/// projections and safe response metadata; no duplicate wire-node system.
+pub struct OpenAIJsonEnvelope<T> {
+    pub record:DataModelRecord<T>
+    pub originalText:str
+}
+
+pub enum OpenAIJsonPathPart {
+    Key(str),
+    Index(u64),
+}
+
+/// Retrieve nested missing/null/value without inventing fields. A missing
+/// intermediate member remains missing; traversing into null or the wrong
+/// container kind is an invalid path rather than an implicit default.
+pub fn DataWireNode.AtPath(node:DataWireNode,path:Vec<OpenAIJsonPathPart>) -> DataOptionalField<DataWireNode> fails {SdkError} {
+    let current:DataOptionalField<DataWireNode>=if node.value is .Null {.Null}else{.Value(node.clone())}
+    for part in path {
+        match current {
+            .Missing=>return .Missing,
+            .Null=>fail SdkError.InvalidResponse,
+            .Value(value)=>{
+                current=match part {
+                    .Key(key)=>value.Field(key)?,
+                    .Index(index)=>value.At(index)?,
+                }
+            },
+        }
+    }
+    current
+}
+
+pub fn ParseOpenAIJsonEnvelope<T:std.Json>(text:str) -> OpenAIJsonEnvelope<T> fails {SdkError} {
+    OpenAIJsonEnvelope<T> {record:ParseDataModelRecord<T>(text)?,originalText:text.clone()}
+}
+
+/// A fresh typed view of the exact original JSON, without doing I/O. The
+/// response metadata is preserved, and the original wire text never changes.
+pub fn OpenAIJsonEnvelope.Reproject<T,U:std.Json>(envelope:OpenAIJsonEnvelope<T>) -> OpenAIJsonEnvelope<U> fails {SdkError} {
+    let result=ParseOpenAIJsonEnvelope<U>(envelope.originalText)?
+    result.record.statusCode=envelope.record.statusCode
+    result.record.requestId=envelope.record.requestId.clone()
+    result
+}

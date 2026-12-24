@@ -1,0 +1,12 @@
+namespace openai
+
+test "Checked advanced typed fields retain explicit missing versus null and reject wrong caller projection" {
+    let registry=AdvancedWireTestRegistry()?
+    let checked=registry.Decode("AdvLiveDecisionJSONObject",r#"{"zero":0,"null":null,"nested":{"label":"fixture"}}"#)?
+    assert checked.Read<i64>([.Field {name:"zero"}])? is .Present {value:0}
+    assert checked.Read<i64>([.Field {name:"null"}])? is .Null
+    assert checked.Read<str>([.Field {name:"absent"}])? is .Missing
+    assert checked.Read<str>([.Field {name:"nested"},.Field {name:"label"}])? is .Present {value:"fixture"}
+    assert try {let _=checked.Read<bool>([.Field {name:"zero"}])?;false} catch { AdvancedWireError.ProjectionFailed => true,other => fail other }
+    assert checked.Read<std.json.Value>([]) ? is .Present {value} && value==checked.Value()
+}

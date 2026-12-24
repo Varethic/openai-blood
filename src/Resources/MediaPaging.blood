@@ -44,8 +44,11 @@ pub fn WalkVideos(config: SdkConfig, after: Option<str>, limit: Option<u64>, ord
             if !onItem(item) { result.stopped = true; return result }
         }
         if page.data.is_empty() || page.hasMore == .Some(false) { return result }
-        let id = page.data[page.data.len()-1].id
-        if id.is_empty() || !seen.insert_str_view(id) { fail .InvalidResponse }
+        // The pinned Python Video list uses ConversationCursorPage's opaque last_id.
+        // Unlike Files and VoiceConsents, the last item's ID is not a fallback cursor.
+        let .Some(id) = page.lastId else { return result }
+        if id.is_empty() { return result }
+        if !seen.insert_str_view(id) { fail .InvalidResponse }
         if result.pages >= maxPages { result.nextCursor = .Some(id.clone()); return result }
         cursor = .Some(id.clone())
     }
