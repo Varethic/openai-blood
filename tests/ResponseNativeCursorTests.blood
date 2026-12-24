@@ -1,0 +1,51 @@
+namespace openai
+
+priv fn NativeCursorConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+priv fn NativeCursorPage(id:str,lastId:str,more:bool) -> str {
+    let continued=if more {"true"} else {"false"}
+    "{\"object\":\"list\",\"data\":[{\"id\":\"$id\",\"type\":\"message\",\"role\":\"user\",\"content\":[],\"status\":\"completed\",\"future_item\":true}],\"last_id\":\"$lastId\",\"has_more\":$continued,\"future_page\":true}"
+}
+
+test "NativeResponseCursorUsesSharedTypedProtocolAndRawMetadata" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let config=NativeCursorConfig()
+        let stable=PaginateNativeResponseItems(config,"resp_fixture")?
+        let beta=PaginateNativeBetaResponseItems(config,"resp_fixture",ResponseItemListParams{},["responses_multi_agent=v1"])?
+        assert http.ClientStubCtrl.request_count()==0 && stable.PagesRead()==0 && beta.PagesRead()==0
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/responses/resp_fixture/input_items"},200,NativeCursorPage("msg1","wrong_marker",true))
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/responses/resp_fixture/input_items?after=msg1"},200,NativeCursorPage("msg2","other_marker",false))
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/responses/resp_fixture/input_items?beta=true"},200,NativeCursorPage("beta1","wrong_marker",false))
+        let page=stable.Next(config)? ?? fail PreparedFailure.InvalidRequest
+        assert page.value.data.len()==1 && page.raw.get("future_page")?.as_bool()==.Some(true)
+        assert page.stopReason is .More && stable.PagesRead()==1
+        let next=stable.Next(config)? ?? fail PreparedFailure.InvalidRequest
+        assert next.value.lastId==.Some("other_marker") && next.stopReason is .Done && stable.PagesRead()==2
+        assert stable.Next(config)?.is_none()
+        let betaPage=beta.Next(config)? ?? fail PreparedFailure.InvalidRequest
+        assert betaPage.stopReason is .Done && http.ClientStubCtrl.requests()[2].headers.get("OpenAI-Beta")==.Some("responses_multi_agent=v1")
+        assert http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "NativeConversationCursorItemsRespectPageLimitAndLastId" {
+    let config=NativeCursorConfig()
+    let cursor=PaginateNativeConversationItems(config,"conv_fixture",ResponseItemListParams{},1)?
+    let iterator=IterateNativeResponseItems(move cursor)
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let body=r#"{"object":"list","data":[{"id":"msg1","type":"message","role":"user","content":[],"status":"completed"},{"id":"msg2","type":"message","role":"user","content":[],"status":"completed","future_item":true}],"last_id":"page_marker","has_more":true}"#
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/conversations/conv_fixture/items"},200,body)
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/conversations/conv_fixture/items?after=page_marker"},200,NativeCursorPage("msg3","final_marker",false))
+        let first=iterator.Next(config)? ?? fail PreparedFailure.InvalidRequest
+        assert first.value is .Message(message) && message.id=="msg1"
+        assert iterator.StopReason() is .More && iterator.NextPageInfo().is_none()
+        let second=iterator.Next(config)? ?? fail PreparedFailure.InvalidRequest
+        assert second.value is .Message(message) && message.id=="msg2" && second.raw.get("future_item")?.as_bool()==.Some(true)
+        assert iterator.StopReason() is .PageLimit && iterator.NextPageInfo().is_some()
+        assert iterator.Next(config)?.is_none() && http.ClientStubCtrl.request_count()==1
+        iterator.IncreaseLimit(2)?
+        let third=iterator.Next(config)? ?? fail PreparedFailure.InvalidRequest
+        assert third.value is .Message(message) && message.id=="msg3"
+        assert iterator.StopReason() is .Done && iterator.Next(config)?.is_none() && iterator.PagesRead()==2
+    }
+}

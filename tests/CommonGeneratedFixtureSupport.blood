@@ -1,0 +1,151 @@
+namespace openai
+
+priv fn CommonPinnedValueEqual(left:std.json.Value,right:std.json.Value)->bool {
+    if left.kind()!=right.kind(){return false}
+    match left {
+        .Object {keys,values}=>{
+            if right.len()!=keys.len(){return false}
+            for i in 0..keys.len(){
+                if right.get_view(keys[i]) is .Some(value){if !CommonPinnedValueEqual(values[i],value){return false}}
+                else{return false}
+            }
+            true
+        },
+        .List {items}=>{
+            if right.len()!=items.len(){return false}
+            for i in 0..items.len(){
+                if right.at_view(i) is .Some(value){if !CommonPinnedValueEqual(items[i],value){return false}}
+                else{return false}
+            }
+            true
+        },
+        .Number {..}=>left.as_f64()==right.as_f64(),
+        _=>std.json.encode(left)==std.json.encode(right),
+    }
+}
+priv fn CommonPinnedRequestBodyEqual(body:http.ClientBody,expected:Option<str>)->bool {
+    match body {
+        .Empty=>expected.is_none(),
+        .Json {data}=>{
+            let .Some(text)=expected else{return false}
+            let actual=try std.json.decode<std.json.Value>(data)
+            let expect=try std.json.decode<std.json.Value>(text)
+            if actual is .Ok(a) && expect is .Ok(b){return CommonPinnedValueEqual(a,b)}
+            false
+        },
+        _=>false,
+    }
+}
+priv fn CommonPinnedFixtureRead(move handle:http.BodyHandle)->Vec<u8> needs {http.Client} fails {http.ClientError} {
+    defer http.Client.close_body_quiet(move handle)
+    let bytes:Vec<u8>=[]
+    loop {
+        let chunk=http.Client.read_body(mut handle,17)?
+        for byte in chunk.data {bytes.push(byte)}
+        if chunk.done {break}
+    }
+    move bytes
+}
+priv fn CommonPinnedFixtureConfig()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn CommonPinnedStub(method:http.Method,url:str,body:str,media:str="application/json")->http.ClientStubConfig fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type",media)?
+    headers.set("X-Request-ID","request-common-fixture")?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(method,.Url {url:url.clone()},200,move headers,std.bytes.of_str(body))).with_chunk_size(13)
+}
+priv fn CommonPinnedObserved(method:http.Method,url:str,body:Option<str>,count:u64,diagnosticFrom:u64)->bool needs {http.ClientStubCtrl} {
+    let requests=http.ClientStubCtrl.requests()
+    if requests.len()!=count || http.ClientStubCtrl.open_body_count()!=0 {return false}
+    for i in 0..count {
+        let req=requests[i]
+        if req.method!=method || req.url!=url || !CommonPinnedRequestBodyEqual(req.body,body) || req.headers.get("Authorization")!=.Some("Bearer fixture"){return false}
+        if i>=diagnosticFrom && req.headers.get("X-Stainless-Lang")!=.Some("blood"){return false}
+    }
+    true
+}
+priv fn CommonPinnedJsonCaseOnce<T:std.Json>(op:PreparedRequest<T>,method:http.Method,url:str,body:Option<str>,fixture:str)->bool fails {SdkError,PreparedFailure,http.ClientError,http.InvalidHeader,std.json.Bad} {
+    let config=CommonPinnedFixtureConfig()
+    let client=NewSdkClient(config)?
+    let expected=std.json.encode(std.json.decode<T>(fixture)?)
+    let stub=CommonPinnedStub(method,url,fixture)?
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+        let typed=op.Send(config)?
+        let configured=client.Send(op)?
+        let raw=client.SendRaw(op)?
+        let good=std.json.encode(typed)==expected && std.json.encode(configured)==expected &&
+            http.ClientStubCtrl.open_body_count()==0 && raw.status==200 &&
+            raw.headers.get("X-Request-ID")==.Some("request-common-fixture") && raw.body==std.bytes.of_str(fixture)
+        good=good && std.json.encode(raw.json<T>()?)==expected
+        let opened=client.Open(op)?
+        good=good && http.ClientStubCtrl.open_body_count()==1
+        let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+        let bytes=CommonPinnedFixtureRead(move handle)?
+        good && status==200 && headers.get("X-Request-ID")==.Some("request-common-fixture") &&
+            bytes==std.bytes.of_str(fixture) && std.json.encode(std.json.decode_bytes<T>(bytes.view_of())?)==expected &&
+            CommonPinnedObserved(method,url,body,4,1)
+    }
+}
+priv fn CommonPinnedJsonCase<T:std.Json>(op:PreparedRequest<T>,method:http.Method,url:str,body:Option<str>,fixture:str) needs {std.tasks.Tasks} fails {SdkError,PreparedFailure,http.ClientError,http.InvalidHeader,std.json.Bad} {
+    assert CommonPinnedJsonCaseOnce(op,method,url,body,fixture)?
+    assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {let outcome:Option<bool>=try CommonPinnedJsonCaseOnce(op,method,url,body,fixture); outcome==.Some(true)})==[true]
+}
+
+priv fn CommonPinnedPullOne(move reader:TypedChatChunkReader)->bool needs {http.Client} fails {ChatPullError} {
+    defer reader.Close()
+    reader.Next()? is .Some(item) && item.id=="fixture-chat"
+}
+priv fn CommonPinnedRawSseOne(move reader:AdvancedEventReader)->bool needs {http.Client} fails {AdvancedEventReaderError,std.json.Bad} {
+    defer reader.Close()
+    let .Some(item)=reader.Next()? else {return false}
+    std.json.decode<CommonTypedChatCompletionChunk>(std.json.encode(item.data))?.id=="fixture-chat"
+}
+priv fn CommonPinnedStreamCaseOnce(op:PreparedRequest<CommonTypedChatCompletionChunk>,url:str,body:str)->bool fails {SdkError,PreparedFailure,http.InvalidHeader,std.json.Bad,ChatPullError,AdvancedEventReaderError} {
+    let config=CommonPinnedFixtureConfig()
+    let client=NewSdkClient(config)?
+    let chunk=r#"{"id":"fixture-chat","object":"chat.completion.chunk","created":1,"model":"fixture","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#
+    let fixture="data: $chunk\n\ndata: [DONE]\n\n"
+    let stub=CommonPinnedStub(.Post,url,fixture,"text/event-stream")?
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+        let count:u64=0
+        let completed=StreamPreparedTypedChatCompletion(op,config) {item=>count+=1;item.id=="fixture-chat"}?
+        let good=completed && count==1 && http.ClientStubCtrl.open_body_count()==0
+        // The raw stream overload parses an open SSE stream, rather than
+        // treating its body as an ordinary buffered JSON completion.
+        let reader=OpenPreparedTypedChatPullStream(op,config)?
+        good=good && http.ClientStubCtrl.open_body_count()==1
+        let pulled=CommonPinnedPullOne(move reader)?
+        good=good && pulled && http.ClientStubCtrl.open_body_count()==0
+        let opened=client.Open(op)?
+        good=good && http.ClientStubCtrl.open_body_count()==1
+        let eventReader=AdvancedEventReader.Open(move opened)?
+        let rawParsed=CommonPinnedRawSseOne(move eventReader)?
+        good && rawParsed && CommonPinnedObserved(.Post,url,.Some(body.clone()),3,2)
+    }
+}
+priv fn CommonPinnedStreamCase(op:PreparedRequest<CommonTypedChatCompletionChunk>,url:str,body:str) needs {std.tasks.Tasks} fails {SdkError,PreparedFailure,http.InvalidHeader,std.json.Bad,ChatPullError,AdvancedEventReaderError} {
+    assert CommonPinnedStreamCaseOnce(op,url,body)?
+    assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {let outcome:Option<bool>=try CommonPinnedStreamCaseOnce(op,url,body); outcome==.Some(true)})==[true]
+}
+
+priv fn CommonPinnedEmbeddingCaseOnce(plan:TypedEmbeddingPlan,url:str,body:str,fixture:str)->bool fails {SdkError,PreparedFailure,http.InvalidHeader} {
+    let config=CommonPinnedFixtureConfig()
+    let client=NewSdkClient(config)?
+    let stub=CommonPinnedStub(.Post,url,fixture)?
+    provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+        let direct=plan.Send(config)?
+        let typed=plan.SendDetailed(config)?
+        let raw=client.SendRaw(plan.request)?
+        let good=http.ClientStubCtrl.open_body_count()==0 && raw.body==std.bytes.of_str(fixture) &&
+            std.json.encode(plan.ParseRawResponse(raw)?)==std.json.encode(direct) && std.json.encode(typed)==std.json.encode(direct)
+        let opened=client.Open(plan.request)?
+        let openCount=http.ClientStubCtrl.open_body_count()==1
+        let parsed=plan.ParseOpenedResponse(move opened)?
+        good && openCount && std.json.encode(parsed)==std.json.encode(direct) &&
+            direct.data.len()==1 && direct.data[0].embedding.GetFloats()?==[0.125,-2.5,3.75] &&
+            CommonPinnedObserved(.Post,url,.Some(body.clone()),4,2)
+    }
+}
+priv fn CommonPinnedEmbeddingCase(plan:TypedEmbeddingPlan,url:str,body:str,fixture:str) needs {std.tasks.Tasks} fails {SdkError,PreparedFailure,http.InvalidHeader} {
+    assert CommonPinnedEmbeddingCaseOnce(plan,url,body,fixture)?
+    assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {let outcome:Option<bool>=try CommonPinnedEmbeddingCaseOnce(plan,url,body,fixture); outcome==.Some(true)})==[true]
+}

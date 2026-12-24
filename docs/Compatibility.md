@@ -204,3 +204,24 @@ can safely support it, and [behavior audit](BehaviorParity.md). The whole
 upstream test declaration denominator is 6,422; complete verified evidence is
 86/6,404 applicable/unknown definitions (1.342911%), **not** a claimed SDK
 implementation parity percentage.
+
+
+### v0.18.0 exact generated behavior
+
+The integrated offline Linux native test declaration gate passed 7,836/7,836
+all fresh; independent external public consumers 41/41; local synthetic
+TLS/WSS verifier 4/4. The four official locked package fingerprints are
+unchanged. The refreshed runtime baseline resolves 268 compiler symbols across
+56 source groups, retaining every prior 247 exact signature and definition
+hash; 21 new concrete names and zero drift. Re-run the source-derived Common,
+Data, Media and Advanced behavior generators, [behavior audit](BehaviorParity.md)
+and [scope partition](BehaviorScopes.md) as well as the usual exact declaration
+gate. This includes original request-parameter and path refusal checks, not just
+route name inventories.
+
+Windows native portable specific overlays Data61/61, Media87/87 plus seven
+attachment extraction tests, Responses10/10 and Advanced9/9 passed independently.
+No full Windows SDK native suite is claimed. The source-qualified SDK-facing
+candidate whole-definition verification floor is 1,359/6,053 (22.451677% including
+documented idiomatic alternatives), not implementation completeness.
+No live API/mTLS/production security assurance.

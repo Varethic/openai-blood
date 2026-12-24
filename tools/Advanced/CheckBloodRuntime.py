@@ -1131,6 +1131,226 @@ Groups.update({'Pinned retry parsing, date/numeric compatibility, timeout/observ
                                                                                                            'std.sys.TlsRoots.Empty '
                                                                                                            'http.WsConn.is_tls')})
 
+# Verified v0.18 exact accepted source and native fixture review groups.
+Groups.update({'Data pinned SDK options, bulk workflow and native request fixtures': (['src/Resources/DataDeprecations.blood',
+                                                                         'src/Resources/DataSdkClient.blood',
+                                                                         'tests/DataBehaviorBatchesTests.blood',
+                                                                         'tests/DataBehaviorEvalsTests.blood',
+                                                                         'tests/DataBehaviorFineTuningTests.blood',
+                                                                         'tests/DataBehaviorFixtureSupport.blood',
+                                                                         'tests/DataBehaviorVectorStoresTests.blood',
+                                                                         'tests/DataSdkClientParityTests.blood',
+                                                                         'tests/DataVectorPollBehaviorTests.blood',
+                                                                         'tests/DataVectorUploadConcurrencyTests.blood'],
+                                                                        'http.Client http.ClientResponse '
+                                                                        'http.ClientResponse.json '
+                                                                        'http.ClientRequest '
+                                                                        'http.ClientHeaders '
+                                                                        'http.OpenedResponse '
+                                                                        'http.OpenedResponse.into_parts '
+                                                                        'http.Client.read_body '
+                                                                        'http.Client.close_body_quiet '
+                                                                        'std.Json std.json.Value '
+                                                                        'std.json.decode std.json.encode '
+                                                                        'std.json.decode_bytes '
+                                                                        'std.tasks.for_n_bounded '
+                                                                        'std.tasks.PoolTasks '
+                                                                        'std.tasks.CancelToken '
+                                                                        'std.tasks.CancelToken.is_cancelled '
+                                                                        'std.sync.Shared.with_mutex '
+                                                                        'std.sim.ClockCtrl.advance '
+                                                                        'std.sys.Clock.now '
+                                                                        'std.sys.Clock.sleep '
+                                                                        'std.sys.Clock.wall'),
+ 'Media client reader upload and pinned generated wire/poll/Azure fixtures': (['src/Resources/MediaClientUpload.blood',
+                                                                               'tests/AzureBehaviorParityTests.blood',
+                                                                               'tests/MediaClientUploadTests.blood',
+                                                                               'tests/MediaGeneratedBehaviorHelpers.blood',
+                                                                               'tests/MediaGeneratedBehaviorTests.blood',
+                                                                               'tests/MediaImageBehaviorParityTests.blood',
+                                                                               'tests/MediaManagedPollParityTests.blood'],
+                                                                              'http.Client http.ClientBody '
+                                                                              'http.ClientBody.default_content_type '
+                                                                              'http.ClientRequest '
+                                                                              'http.ClientHeaders '
+                                                                              'http.ClientResponse '
+                                                                              'http.OpenedResponse.into_parts '
+                                                                              'http.Client.read_body '
+                                                                              'http.Client.close_body_quiet '
+                                                                              'std.Json std.Eq std.sys.Fs '
+                                                                              'std.sys.Fs.open '
+                                                                              'std.sys.Fs.stat_fd '
+                                                                              'std.sys.Fs.close_quiet '
+                                                                              'std.sys.IoError std.sys.Clock '
+                                                                              'std.path.file_name '
+                                                                              'std.num.min std.tasks.Tasks '
+                                                                              'std.tasks.PoolTasks '
+                                                                              'std.tasks.for_n_bounded '
+                                                                              'std.Set.new '
+                                                                              'std.Set.insert_str_view '
+                                                                              'std.json.Value '
+                                                                              'std.json.decode '
+                                                                              'std.json.encode'),
+ 'Immutable native media attachment extraction and exact JSON array/object preservation': (['src/Resources/MediaAttachments.blood',
+                                                                                            'tests/MediaAttachmentTests.blood'],
+                                                                                           'std.Eq std.Json '
+                                                                                           'std.json.Value '
+                                                                                           'std.json.Value.is_array '
+                                                                                           'std.json.Value.is_object '
+                                                                                           'std.json.object '
+                                                                                           'std.json.ObjectBuilder.push '
+                                                                                           'std.json.ObjectBuilder.finish '
+                                                                                           'std.buf.new '
+                                                                                           'std.buf.push '
+                                                                                           'std.Vec.push '
+                                                                                           'std.Vec.reverse '
+                                                                                           'std.Vec.pop '
+                                                                                           'std.Set.new '
+                                                                                           'std.Set.insert_str_view '
+                                                                                           'std.json.decode '
+                                                                                           'std.json.encode'),
+ 'Responses exact native cursor, typed event and operation graph': (['src/Resources/ResponseNativeCursor.blood',
+                                                                     'src/Resources/ResponseNativeEventOperations.blood',
+                                                                     'src/Resources/ResponseNativeOperations.blood',
+                                                                     'tests/ResponseNativeCursorTests.blood',
+                                                                     'tests/ResponseNativeEventOperationsTests.blood',
+                                                                     'tests/ResponseNativeOperationsTests.blood'],
+                                                                    'std.Json std.json.Value std.json.decode '
+                                                                    'std.json.encode std.json.decode_bytes '
+                                                                    'std.enc.base64_str std.Vec.reverse '
+                                                                    'std.Vec.pop http.Client '
+                                                                    'http.ClientResponse '
+                                                                    'http.ClientResponse.text '
+                                                                    'http.OpenedResponse '
+                                                                    'http.OpenedResponse.into_parts '
+                                                                    'http.Client.read_body '
+                                                                    'http.Client.close_body_quiet'),
+ 'Advanced source-derived path/positive request behavior and native task predispatch': (['tests/Advanced/PathValidation1Tests.blood',
+                                                                                         'tests/Advanced/PathValidation2Tests.blood',
+                                                                                         'tests/Advanced/PathValidation3Tests.blood',
+                                                                                         'tests/Advanced/PathValidation4Tests.blood',
+                                                                                         'tests/Advanced/PathValidation5Tests.blood',
+                                                                                         'tests/Advanced/PathValidation6Tests.blood',
+                                                                                         'tests/Advanced/PathValidation7Tests.blood',
+                                                                                         'tests/Advanced/PathValidation8Tests.blood',
+                                                                                         'tests/Advanced/PinnedAdvancedPositiveHelpers.blood',
+                                                                                         'tests/Advanced/PinnedPositiveBehavior1Tests.blood'],
+                                                                                        'std.tasks.Tasks '
+                                                                                        'std.tasks.PoolTasks '
+                                                                                        'std.tasks.for_n_bounded '
+                                                                                        'std.Json std.Eq '
+                                                                                        'std.json.Value '
+                                                                                        'std.json.Value.get_view '
+                                                                                        'std.json.Value.parse '
+                                                                                        'std.json.decode '
+                                                                                        'std.json.decode_bytes '
+                                                                                        'std.json.encode '
+                                                                                        'std.num.parse_f64 '
+                                                                                        'std.f64.is_finite '
+                                                                                        'std.Set.new '
+                                                                                        'std.Set.insert_str_view '
+                                                                                        'std.bytes.of_str '
+                                                                                        'std.text.from_utf8_slice '
+                                                                                        'http.Client '
+                                                                                        'http.ClientResponse '
+                                                                                        'http.ClientResponse.text '
+                                                                                        'http.OpenedResponse.into_parts '
+                                                                                        'http.Client.read_body '
+                                                                                        'http.Client.close_body_quiet '
+                                                                                        'http.ClientHeaders.get'),
+ 'Common generated typed route fidelity, strict chat snapshot and explicit lazy embedding body': (['src/Models/ChatStructuredParsing.blood',
+                                                                                                   'src/Resources/ChatStructuredStream.blood',
+                                                                                                   'src/Resources/CommonTypedOperations.blood',
+                                                                                                   'src/Resources/EmbeddingLazyParse.blood',
+                                                                                                   'tests/ChatStructuredStreamTests.blood',
+                                                                                                   'tests/CommonGeneratedFixtureSupport.blood',
+                                                                                                   'tests/CommonGeneratedPinnedTests.blood',
+                                                                                                   'tests/CommonPinnedFidelityTests.blood'],
+                                                                                                  'http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES '
+                                                                                                  'http.CLIENT_READ_CHUNK_BYTES '
+                                                                                                  'http.Client '
+                                                                                                  'http.Client.read_body '
+                                                                                                  'http.Client.close_body_quiet '
+                                                                                                  'http.ClientHeaders '
+                                                                                                  'http.ClientResponse '
+                                                                                                  'http.OpenedResponse.into_parts '
+                                                                                                  'std.json.decode_bytes '
+                                                                                                  'std.json.Value.kind '
+                                                                                                  'std.json.Value.at_view '
+                                                                                                  'std.json.Value.as_f64 '
+                                                                                                  'std.json.Value.get_view '
+                                                                                                  'std.json.Value '
+                                                                                                  'std.json.decode '
+                                                                                                  'std.json.encode '
+                                                                                                  'std.Json '
+                                                                                                  'std.num.min '
+                                                                                                  'std.u64.saturating_add '
+                                                                                                  'std.tasks.for_n_bounded '
+                                                                                                  'std.tasks.PoolTasks'),
+ 'Advanced explicit fileless encoded multipart and optional attachment route compatibility': (['src/Resources/Advanced/AttachmentCompatibility.blood',
+                                                                                               'src/Resources/Advanced/EncodedMultipart.blood',
+                                                                                               'tests/Advanced/AttachmentCompatibilityTests.blood',
+                                                                                               'tests/Advanced/EncodedMultipartParityTests.blood'],
+                                                                                              'http.Client '
+                                                                                              'http.ClientBody '
+                                                                                              'http.ClientResponse '
+                                                                                              'http.ClientResponse.json '
+                                                                                              'http.OpenedResponse.into_parts '
+                                                                                              'http.Client.read_body '
+                                                                                              'http.Client.close_body_quiet '
+                                                                                              'std.json.Value '
+                                                                                              'std.json.Value.as_str '
+                                                                                              'std.json.Value.parse '
+                                                                                              'std.json.encode '
+                                                                                              'std.json.decode_bytes '
+                                                                                              'std.json.object '
+                                                                                              'std.json.ObjectBuilder.push '
+                                                                                              'std.json.ObjectBuilder.finish '
+                                                                                              'std.Set.new '
+                                                                                              'std.Set.insert_str_view '
+                                                                                              'std.Set.contains_str '
+                                                                                              'std.u64.saturating_add '
+                                                                                              'std.bytes.of_str '
+                                                                                              'std.text.from_utf8_slice'),
+ 'Exact source fixture mock HTTP dispatch, response handle tracking and native clock/tasks': (['tests/Advanced/AttachmentCompatibilityTests.blood',
+                                                                                               'tests/Advanced/EncodedMultipartParityTests.blood',
+                                                                                               'tests/Advanced/PathValidation1Tests.blood',
+                                                                                               'tests/Advanced/PathValidation2Tests.blood',
+                                                                                               'tests/Advanced/PathValidation3Tests.blood',
+                                                                                               'tests/Advanced/PathValidation4Tests.blood',
+                                                                                               'tests/Advanced/PathValidation5Tests.blood',
+                                                                                               'tests/Advanced/PathValidation6Tests.blood',
+                                                                                               'tests/Advanced/PathValidation7Tests.blood',
+                                                                                               'tests/Advanced/PathValidation8Tests.blood',
+                                                                                               'tests/Advanced/PinnedAdvancedPositiveHelpers.blood',
+                                                                                               'tests/Advanced/PinnedPositiveBehavior1Tests.blood',
+                                                                                               'tests/CommonGeneratedFixtureSupport.blood',
+                                                                                               'tests/CommonGeneratedPinnedTests.blood',
+                                                                                               'tests/CommonPinnedFidelityTests.blood',
+                                                                                               'tests/DataBehaviorBatchesTests.blood',
+                                                                                               'tests/DataBehaviorEvalsTests.blood',
+                                                                                               'tests/DataBehaviorFineTuningTests.blood',
+                                                                                               'tests/DataBehaviorFixtureSupport.blood',
+                                                                                               'tests/DataBehaviorVectorStoresTests.blood',
+                                                                                               'tests/MediaGeneratedBehaviorHelpers.blood',
+                                                                                               'tests/MediaGeneratedBehaviorTests.blood',
+                                                                                               'tests/MediaImageBehaviorParityTests.blood'],
+                                                                                              'http.Client.Stub '
+                                                                                              'http.ClientStubConfig '
+                                                                                              'http.ClientStubConfig.empty '
+                                                                                              'http.ClientStubConfig.with_route '
+                                                                                              'http.ClientStubCtrl '
+                                                                                              'http.ClientStubCtrl.requests '
+                                                                                              'http.ClientStubCtrl.request_count '
+                                                                                              'http.ClientStubCtrl.open_body_count '
+                                                                                              'http.ClientStubCtrl.clear_routes '
+                                                                                              'http.ClientStubCtrl.add_route '
+                                                                                              'http.StubRoute.ok '
+                                                                                              'http.StubRoute.text '
+                                                                                              'std.sys.Clock.Live '
+                                                                                              'std.tasks.PoolTasks '
+                                                                                              'std.tasks.for_n_bounded')})
+
 def collect(compiler, sdk):
     symbols=sorted({n for _, (_, group) in Groups.items() for n in group.split()})
     res=subprocess.run([compiler, "--json", "show", "--sig", *symbols], cwd=sdk, capture_output=True, text=True)

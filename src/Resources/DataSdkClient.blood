@@ -1,0 +1,21 @@
+namespace openai
+
+/// Send a logical Data operation through a configured SDK client without losing its
+/// route-aware compatibility decoder. The record retains original JSON and request metadata.
+pub fn SdkClient.SendDataRecord<T:std.Json>(client:SdkClient,op:DataOperation<T>,options:SdkCallOptions = SdkCallOptions {}) -> DataModelRecord<T> needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let response=client.SendRaw(op.AsPrepared(),options)?
+    let requestId=response.headers.get("x-request-id")
+    let model=try {op.ParseResponse(response)?} catch {
+        _=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:requestId.clone(),body:PreparedErrorBody(response.body)}
+    }
+    let raw=try {response.json<std.json.Value>()?} catch {
+        _=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:requestId.clone(),body:PreparedErrorBody(response.body)}
+    }
+    DataModelRecord<T> {model:move model,wire:DataWireNode {value:move raw},statusCode:.Some(response.status),requestId:move requestId}
+}
+
+/// Configured client retry, timeout and headers plus the original Data operation semantics.
+pub fn SdkClient.SendData<T:std.Json>(client:SdkClient,op:DataOperation<T>,options:SdkCallOptions = SdkCallOptions {}) -> T needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let record=client.SendDataRecord(op,options)?
+    move record.model
+}

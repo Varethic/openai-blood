@@ -1,0 +1,109 @@
+namespace openai
+
+priv fn NativeEventFixtureConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+priv fn NativeEventFixtureRoute(method:http.Method,target:str,body:str) -> http.StubRoute {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream") ?? ()
+    http.StubRoute.ok(method,.Target {target:target.clone()},200,move headers,std.bytes.of_str(body))
+}
+priv fn NativeEventFixture(beta:bool) -> str {
+    let delta=if beta {r#"{"type":"response.output_text.delta","sequence_number":1,"output_index":0,"content_index":0,"item_id":"msg_fixture","delta":"hello 🌍","logprobs":[],"agent":null,"future":true}"#}
+        else {r#"{"type":"response.output_text.delta","sequence_number":1,"output_index":0,"content_index":0,"item_id":"msg_fixture","delta":"hello 🌍","logprobs":[],"future":true}"#}
+    let final=r#"{"type":"response.completed","sequence_number":2,"response":{"id":"resp_fixture","model":"example","created_at":1.5,"object":"response","output":[],"parallel_tool_calls":false,"tool_choice":"auto","tools":[],"status":"completed"}}"#
+    std.text.join(["data: ",delta,"\n\ndata: ",final,"\n\n"],"")
+}
+
+test "ResponseNativeSseStableAndBetaTypedDispatch" {
+    let stub=http.ClientStubConfig.empty().with_route(NativeEventFixtureRoute(.Post,"/v1/responses",NativeEventFixture(false)))
+        .with_route(NativeEventFixtureRoute(.Post,"/v1/responses?beta=true",NativeEventFixture(true))).with_chunk_size(1)
+    provide {http.Client.Stub(move stub)} {
+        let config=NativeEventFixtureConfig()
+        let operation=ResponsePreparedOperation.CreateStream {body:r#"{"stream":true}"#}
+        let stable:u64=0
+        let stableResult=StreamTypedResponseEvents(config,operation,|event:NativeResponseEvent<ResponseTypedResponseStreamEvent>|->bool {
+            if event.value is .ResponseTextDeltaEvent(delta) {assert delta.delta=="hello 🌍" && delta.logprobs.is_empty()}
+            if event.value is .ResponseCompletedEvent(final) {assert final.response.id=="resp_fixture"}
+            stable+=1
+            true
+        })?
+        assert stable==2 && stableResult is .Completed
+        let beta:u64=0
+        let betaResult=StreamTypedBetaResponseEvents(config,operation,["responses_multi_agent=v1"],|event:NativeResponseEvent<ResponseTypedBetaResponseStreamEvent>|->bool {
+            if event.value is .BetaResponseTextDeltaEvent(delta) {assert delta.delta=="hello 🌍" && delta.agent.is_none()}
+            if event.value is .BetaResponseCompletedEvent(final) {assert final.response.id=="resp_fixture"}
+            beta+=1
+            true
+        })?
+        assert beta==2 && betaResult is .Completed
+        assert http.ClientStubCtrl.requests()[1].headers.get("OpenAI-Beta")==.Some("responses_multi_agent=v1") && http.ClientStubCtrl.open_body_count()==0
+        let managed=OpenManagedResponse(config,operation)?
+        let first=try managed.NextNative<ResponseTypedResponseStreamEvent>()
+        let result=managed.Finish()
+        assert first is .Ok(.Some(event)) && event.value is .ResponseTextDeltaEvent(_)
+        assert result.result is .Completed && result.accumulator.GetCollectedText()=="hello 🌍" && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseNativeTypedSseInvalidAndFutureRawPreservation" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let config=NativeEventFixtureConfig()
+        http.ClientStubCtrl.add_route(NativeEventFixtureRoute(.Post,"/v1/responses","data: {\"type\":\"response.future_event\",\"sequence_number\":1,\"future\":true}\n\n"))
+        let operation=ResponsePreparedOperation.CreateStream {body:r#"{"stream":true}"#}
+        assert (try StreamTypedResponseEvents(config,operation,|event:NativeResponseEvent<ResponseTypedResponseStreamEvent>|->bool {let _=event;true})) is .Err(SdkError.InvalidResponse)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let managed=OpenManagedResponse(config,operation)?
+        let failed=try managed.NextNative<ResponseTypedResponseStreamEvent>()
+        let result=managed.Finish()
+        assert failed is .Err(SdkError.InvalidResponse) && result.failure is .Some(ResponseManagedFailure.InvalidResponse {error:SdkError.InvalidResponse})
+        assert http.ClientStubCtrl.open_body_count()==0
+        let raw=DecodeResponseStreamEvent(http.SseEvent {data:r#"{"type":"response.future_event","sequence_number":1,"future":true}"#})?
+        assert raw.wireType=="response.future_event" && raw.payload.get("future")?.as_bool()==.Some(true)
+        let known=DecodeResponseStreamEvent(http.SseEvent {data:r#"{"type":"response.output_text.delta","sequence_number":1,"output_index":0,"content_index":0,"item_id":"msg_fixture","delta":"x","logprobs":[],"future":true}"#})?
+        let native=DecodeNativeResponseEvent<ResponseTypedResponseStreamEvent>(known)?
+        assert native.value is .ResponseTextDeltaEvent(_) && native.wire.payload.get("future")?.as_bool()==.Some(true)
+        let bad=known.clone()
+        bad.sequenceNumber=.Some(9)
+        assert (try DecodeNativeResponseEvent<ResponseTypedResponseStreamEvent>(bad)) is .Err(SdkError.InvalidResponse)
+        http.ClientStubCtrl.add_route(NativeEventFixtureRoute(.Get,"/v1/responses/resp_fixture?stream=true","data: {\"type\":\"response.completed\",\"sequence_number\":1,\"response\":{\"id\":\"resp_fixture\",\"object\":\"response\"}}\n\n"))
+        let terminal=OpenManagedResponse(config,.RetrieveStream {responseId:"resp_fixture",params:ResponseRetrieveParams{}})?
+        let invalid=try terminal.NextNative<ResponseTypedResponseStreamEvent>()
+        let incomplete=terminal.Finish()
+        assert invalid is .Err(SdkError.InvalidResponse)
+        assert incomplete.result is .Cancelled && incomplete.failure.is_some() && !incomplete.resumeSafe
+        assert incomplete.accumulator.finalResponse.is_none() && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ResponseNativeSocketTypedWireClientServerDialect" {
+    let append=std.json.decode<ResponseTypedResponsesClientEvent>(r#"{"type":"content_part_buffer.append","buffer_id":"buffer_fixture","data":"AQI=","stream_id":"stream_fixture"}"#)?
+    let payload=EncodeTypedResponsesClientEvent(append)?
+    assert payload.get("data")?.as_str()==.Some("AQI=")
+    let inject=std.json.decode<ResponseTypedBetaResponsesClientEvent>(r#"{"type":"response.inject","response_id":"resp_fixture","input":[{"role":"user","content":"hello"}]}"#)?
+    let beta=EncodeTypedBetaResponsesClientEvent(inject)?
+    assert beta.get("input")?.len()==1 && (try ValidateResponseSocketClientEvent(beta,.Stable)) is .Err(SdkError.InvalidRequest)
+    let bad=std.json.decode<ResponseTypedResponsesClientEvent>(r#"{"type":"content_part_buffer.delete","buffer_id":""}"#)?
+    assert (try EncodeTypedResponsesClientEvent(bad)) is .Err(SdkError.InvalidRequest)
+    let raw=std.json.decode<std.json.Value>(r#"{"type":"response.output_text.delta","sequence_number":1,"output_index":0,"content_index":0,"item_id":"msg_fixture","delta":"x","logprobs":[],"stream_id":"stream_fixture","future":true}"#)?
+    let event=DecodeResponseSocketEvent(raw)?
+    let stable=DecodeNativeResponseSocketEvent<ResponseTypedResponsesServerEvent>(event)?
+    assert stable.value is .ResponseTextWsDelta(delta) && delta.streamId==.Some("stream_fixture") && delta.delta=="x"
+    assert stable.wire.streamId==.Some("stream_fixture") && stable.wire.event.payload.get("future")?.as_bool()==.Some(true)
+    let betaEvent=DecodeNativeResponseSocketEvent<ResponseTypedBetaResponsesServerEvent>(event)?
+    assert betaEvent.value is .BetaResponseTextWsDelta(_)
+}
+
+test "ResponseBufferMediaEncodesExactBinaryAndTypedDialects" {
+    let file=MediaFile {filename:"fixture.raw",data:[0u8,1u8,255u8]}
+    let raw=BuildResponseBufferAppendFromFile("buffer_fixture",file,.Some("stream_fixture"))?
+    assert raw.data=="AAH/" && raw.streamId==.Some("stream_fixture")
+    let stable=BuildTypedResponseBufferAppendFromFile("buffer_fixture",file,.Some("stream_fixture"))?
+    assert stable is .ResponseContentPartBufferAppendEvent(value) && value.data=="AAH/"
+    let beta=BuildTypedBetaResponseBufferAppendFromFile("buffer_fixture",file)?
+    assert beta is .BetaResponseContentPartBufferAppendEvent(value) && value.data=="AAH/"
+    let wire=EncodeTypedResponsesClientEvent(stable)?
+    assert wire.get("type")?.as_str()==.Some("content_part_buffer.append") && wire.get("data")?.as_str()==.Some("AAH/")
+    assert (try BuildResponseBufferAppendFromFile("buffer_fixture",file,.None,2)) is .Err(SdkError.InvalidRequest)
+    assert (try BuildResponseBufferAppendFromFile("",file)) is .Err(SdkError.InvalidRequest)
+    assert (try BuildResponseBufferAppendFromFile("buffer_fixture",file,.Some(""))) is .Err(SdkError.InvalidRequest)
+}

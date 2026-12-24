@@ -1,0 +1,127 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+pub enum ClientUploadMetadataPolicy { Exact, ProviderDeclared }
+pub struct ClientUploadOptions {
+    pub transfer:ReaderUploadOptions=ReaderUploadOptions {}
+    pub metadataPolicy:ClientUploadMetadataPolicy=.Exact
+    pub maxSourceBytes:u64=8_589_934_592
+}
+pub struct ClientPathUploadOptions {
+    pub filename:Option<str>=.None
+    pub declaredBytes:Option<u64>=.None
+    pub upload:ClientUploadOptions=ClientUploadOptions {}
+}
+pub struct ClientUploadReport {
+    pub reservation:Upload
+    pub completed:Upload
+    pub progress:ReaderUploadProgress
+    pub declaredBytes:u64
+    pub metadataMatchesSource:bool
+}
+pub enum ClientUploadOutcome {
+    Completed {report:ClientUploadReport},
+    Cancelled {reservation:Upload,progress:ReaderUploadProgress,declaredBytes:u64},
+}
+priv struct ClientUploadState {
+    pub reservation:Upload
+    pub progress:ReaderUploadProgress
+    pub declaredBytes:u64
+    pub cancelled:bool=false
+}
+priv fn ValidateClientUpload(request:UploadCreateRequest,actualBytes:u64,options:ClientUploadOptions) fails {ReaderUploadError} {
+    if options.maxSourceBytes==0 || options.maxSourceBytes>8_589_934_592 ||
+       actualBytes>options.maxSourceBytes || request.byteCount>8_589_934_592 ||
+       (options.metadataPolicy==.Exact && request.byteCount!=actualBytes) {fail .InvalidInput}
+    let actual=request.clone()
+    actual.byteCount=actualBytes
+    ValidateReaderUpload(actual,options.transfer)?
+}
+// All upload steps are non-idempotent POSTs; no hidden helper-level or same-key replay.
+priv fn ClientUploadSend<T:std.Json>(client:SdkClient,plan:MediaPlan)->T needs {http.Client,std.sys.Clock} fails {PreparedFailure} {
+    let op=try {plan.Prepared<T>()?} catch {error=>fail MediaBuildFailure(error)}
+    let policy=client.retryPolicy
+    policy.retryNonIdempotent=false
+    client.Send(op,SdkCallOptions {retryPolicy:.Some(policy)})?
+}
+priv fn StartClientUpload(client:SdkClient,request:UploadCreateRequest,actualBytes:u64,onProgress:|ReaderUploadTick|->bool,options:ClientUploadOptions)->ClientUploadState needs {http.Client,std.sys.Clock} fails {ReaderUploadError} {
+    ValidateClientUpload(request,actualBytes,options)?
+    let plan=try {PrepareCreateUpload(request)?} catch {_=>fail ReaderUploadError.InvalidInput}
+    let reservation=try {ClientUploadSend<Upload>(client,plan)?} catch {error=>fail ReaderUploadError.Start {error}}
+    let progress=ReaderUploadProgress {uploadId:reservation.id.clone(),expectedBytes:actualBytes}
+    let id:Option<str>=try EncodePathSegment(reservation.id)
+    if id.is_none() || reservation.status!="pending" || (options.metadataPolicy==.Exact && reservation.byteCount!=actualBytes) {
+        fail ReaderUploadStop(.Part,progress,.UploadMismatch)
+    }
+    let cancelled=!ReaderUploadNotify(progress,onProgress)
+    ClientUploadState {reservation:move reservation,progress:move progress,declaredBytes:request.byteCount,cancelled}
+}
+priv fn TransferClientUpload(client:SdkClient,move state:ClientUploadState,onProgress:|ReaderUploadTick|->bool,options:ClientUploadOptions)->ClientUploadState needs {http.Client,std.sys.Clock,MediaInputReader} fails {ReaderUploadError} {
+    if state.cancelled {return move state}
+    let ended=false
+    let known:Set<str>=Set.new()
+    while state.progress.confirmedBytes<state.progress.expectedBytes {
+        let left=state.progress.expectedBytes-state.progress.confirmedBytes
+        let count=std.num.min<u64>(options.transfer.partSize,left)
+        let data=try {ReadReaderUploadPart(count,options.transfer.readSize,mut ended)?} catch {issue=>fail ReaderUploadStop(.Source,state.progress,issue)}
+        if count<left && ended {fail ReaderUploadStop(.Source,state.progress,.SourceShort)}
+        if count==left {
+            try {ConfirmReaderUploadEnd(ended)?} catch {issue=>fail ReaderUploadStop(.Source,state.progress,issue)}
+            ended=true
+        }
+        let file=MediaFile {filename:"upload",contentType:"application/octet-stream",data:move data,headers:options.transfer.partHeaders.clone()}
+        let plan=try {PrepareCreateUploadPart(state.progress.uploadId,move file)?} catch {error=>fail ReaderUploadStop(.Part,state.progress,.Reader {error})}
+        let part=try {ClientUploadSend<UploadPart>(client,plan)?} catch {error=>fail ReaderUploadStop(.Part,state.progress,.Api {error})}
+        if part.uploadId!=state.progress.uploadId || part.id.trim().is_empty() || !known.insert_str_view(part.id) {
+            fail ReaderUploadStop(.Part,state.progress,.PartMismatch)
+        }
+        state.progress.partIds.push(part.id.clone())
+        state.progress.confirmedBytes+=count
+        if !ReaderUploadNotify(state.progress,onProgress) {
+            state.cancelled=true
+            return move state
+        }
+    }
+    if !ended {try {ConfirmReaderUploadEnd(false)?} catch {issue=>fail ReaderUploadStop(.Source,state.progress,issue)}}
+    move state
+}
+priv fn FinishClientUpload(client:SdkClient,move state:ClientUploadState,options:ClientUploadOptions)->ClientUploadOutcome needs {http.Client,std.sys.Clock} fails {ReaderUploadError} {
+    if state.cancelled {
+        return .Cancelled {reservation:move state.reservation,progress:move state.progress,declaredBytes:state.declaredBytes}
+    }
+    let plan=try {PrepareCompleteUpload(state.progress.uploadId,UploadCompleteRequest {partIds:state.progress.partIds.clone(),md5:options.transfer.md5.clone()})?} catch {error=>fail ReaderUploadStop(.Complete,state.progress,.Reader {error})}
+    let complete=try {ClientUploadSend<Upload>(client,plan)?} catch {error=>fail ReaderUploadStop(.Complete,state.progress,.Api {error})}
+    if complete.id!=state.progress.uploadId || complete.status!="completed" || (options.metadataPolicy==.Exact && complete.byteCount!=state.progress.expectedBytes) {
+        fail ReaderUploadStop(.Complete,state.progress,.CompletionMismatch)
+    }
+    let matches=state.progress.expectedBytes==state.declaredBytes && state.progress.expectedBytes==state.reservation.byteCount && state.progress.expectedBytes==complete.byteCount
+    .Completed {report:ClientUploadReport {reservation:move state.reservation,completed:move complete,progress:move state.progress,declaredBytes:state.declaredBytes,metadataMatchesSource:matches}}
+}
+// Required memory metadata is explicit, matching the Python helper without guessing filename/size.
+pub fn UploadBytesWithClient(client:SdkClient,move data:Vec<u8>,mimeType:str,purpose:str,filename:Option<str>,declaredBytes:Option<u64>,onProgress:|ReaderUploadTick|->bool,options:ClientUploadOptions=ClientUploadOptions {})->ClientUploadOutcome needs {http.Client,std.sys.Clock} fails {ReaderUploadError} {
+    let .Some(name)=filename else {fail .InvalidInput}
+    let .Some(declared)=declaredBytes else {fail .InvalidInput}
+    let request=UploadCreateRequest {filename:name.clone(),byteCount:declared,mimeType:mimeType.clone(),purpose:purpose.clone()}
+    let started=StartClientUpload(client,request,data.len(),onProgress,options)?
+    let state=provide {BufferedUploadSource(move data)} {
+        TransferClientUpload(client,move started,onProgress,options)?
+    }
+    FinishClientUpload(client,move state,options)?
+}
+// The provider-declared metadata may intentionally differ only through explicit opt-in.
+// The real file length/mtime and read bound remain authoritative for local transfer safety.
+pub fn UploadPathWithClient(client:SdkClient,path:str,mimeType:str,purpose:str,onProgress:|ReaderUploadTick|->bool,options:ClientPathUploadOptions=ClientPathUploadOptions {})->ClientUploadOutcome needs {http.Client,std.sys.Clock,std.sys.Fs} fails {ReaderUploadError,std.sys.IoError} {
+    let name=if options.filename is .Some(filename) && !filename.is_empty() {filename.clone()} else {try {std.path.file_name(path)?} catch {_=>fail ReaderUploadError.InvalidInput}}
+    let fd=std.sys.Fs.open(path,.ReadNonBlock)?
+    let stat=try {std.sys.Fs.stat_fd(fd)?} catch {error=>{std.sys.Fs.close_quiet(move fd);fail error}}
+    if !(stat.kind is .File) {std.sys.Fs.close_quiet(move fd);fail .InvalidInput}
+    let declared=options.declaredBytes ?? stat.len
+    let request=UploadCreateRequest {filename:name,byteCount:declared,mimeType:mimeType.clone(),purpose:purpose.clone()}
+    let started=try {StartClientUpload(client,request,stat.len,onProgress,options.upload)?}
+                catch {error=>{std.sys.Fs.close_quiet(move fd);fail error}}
+    let transfer=provide {FileUploadSource(move fd,stat.len,stat.modified.ns)} {
+        TransferClientUpload(client,move started,onProgress,options.upload)?
+    }
+    // The source layer has closed its owned descriptor before the completion request.
+    FinishClientUpload(client,move transfer,options.upload)?
+}

@@ -1,0 +1,185 @@
+namespace openai
+
+// Explicit binary leaves avoid treating JSON strings or local-looking paths as files.
+pub enum MediaAttachmentValue {
+    Scalar {value:std.json.Value},
+    File {file:MediaFile},
+    Object {fields:Vec<MediaAttachmentField>},
+    Array {items:Vec<MediaAttachmentValue>},
+    Omitted,
+}
+pub struct MediaAttachmentField {
+    pub name:str
+    pub value:MediaAttachmentValue
+}
+@derive(std.Eq,Copy)
+pub enum MediaAttachmentArrayFormat { Brackets, Repeat, Comma, Indices }
+pub enum MediaAttachmentStep { Key(str), Each }
+pub struct MediaAttachmentLimits {
+    pub maxDepth:u64=32
+    pub maxNodes:u64=10000
+    pub maxPaths:u64=128
+    pub maxFileBytes:u64=536870912
+    pub maxTextBytes:u64=16777216
+}
+pub struct MediaAttachmentExtraction {
+    pub files:Vec<MediaPart>
+    pub residual:MediaAttachmentValue
+}
+priv struct MediaAttachmentBudget {
+    pub nodes:u64
+    pub fileBytes:u64
+    pub textBytes:u64
+}
+priv fn MediaAttachmentKey(name:str)->bool {
+    if name.is_empty() || name.len()>256 {return false}
+    for i in 0..name.len() {if !MediaTokenByte(name.byte(i)) {return false}}
+    true
+}
+priv fn MediaAttachmentBounds(limits:MediaAttachmentLimits) fails {SdkError} {
+    if limits.maxDepth==0 || limits.maxDepth>64 || limits.maxNodes==0 || limits.maxNodes>100000 ||
+       limits.maxPaths==0 || limits.maxPaths>512 || limits.maxFileBytes>8_589_934_592 || limits.maxTextBytes>67108864 {fail .InvalidRequest}
+}
+priv fn MediaAttachmentCharge(size:u64,mut remaining:u64) fails {SdkError} {
+    if size>remaining {fail .InvalidRequest}
+    remaining-=size
+}
+priv fn ValidateMediaAttachmentTree(node:MediaAttachmentValue,depth:u64,limits:MediaAttachmentLimits,mut budget:MediaAttachmentBudget) fails {SdkError} {
+    if depth>limits.maxDepth || budget.nodes==0 {fail .InvalidRequest}
+    budget.nodes-=1
+    match node {
+        .File {file}=>{
+            CheckMediaFile(file)?
+            MediaAttachmentCharge(file.data.len(),mut budget.fileBytes)?
+            MediaAttachmentCharge(file.filename.len(),mut budget.textBytes)?
+            MediaAttachmentCharge(file.contentType.len(),mut budget.textBytes)?
+            for h in file.headers {MediaAttachmentCharge(h.name.len(),mut budget.textBytes)?;MediaAttachmentCharge(h.value.len(),mut budget.textBytes)?}
+        },
+        .Scalar {value}=>{
+            if value.is_array() || value.is_object() {fail SdkError.InvalidRequest}
+            match value {.Str {value:s}=>MediaAttachmentCharge(s.len(),mut budget.textBytes)?,.Number {value:n}=>MediaAttachmentCharge(n.text.len(),mut budget.textBytes)?,_=>()}
+        },
+        .Object {fields}=>{
+            let names:Set<str>=Set.new()
+            for field in fields {
+                if !MediaAttachmentKey(field.name) || !names.insert_str_view(field.name) {fail SdkError.InvalidRequest}
+                MediaAttachmentCharge(field.name.len(),mut budget.textBytes)?
+                ValidateMediaAttachmentTree(field.value,depth+1,limits,mut budget)?
+            }
+        },
+        .Array {items}=>{for item in items {ValidateMediaAttachmentTree(item,depth+1,limits,mut budget)?}},
+        .Omitted=>(),
+    }
+}
+priv fn MediaAttachmentSuffix(format:MediaAttachmentArrayFormat,index:u64)->str {
+    match format {.Brackets=>"[]",.Repeat=>"",.Comma=>"",.Indices=>"[$index]"}
+}
+priv fn MediaAttachmentMarkersOnly(path:[MediaAttachmentStep],at:u64)->bool {
+    for i in at..path.len() {if !(path[i] is .Each) {return false}}
+    true
+}
+priv fn PushMediaAttachment(name:str,move file:MediaFile,mut files:Vec<MediaPart>) fails {SdkError} {
+    if name.len()>4096 || !MediaFieldName(name) {fail .InvalidRequest}
+    files.push(.File {name:name.clone(),file:move file})
+}
+priv fn FinishMediaAttachment(move node:MediaAttachmentValue,name:str,format:MediaAttachmentArrayFormat,mut files:Vec<MediaPart>) fails {SdkError} {
+    match move node {
+        .File {file}=>PushMediaAttachment(name,move file,mut files)?,
+        .Array {items}=>{
+            items.reverse()
+            let index:u64=0
+            while !items.is_empty() {
+                let next:Option<MediaAttachmentValue>=try items.pop()
+                let .Some(.File {file})=move next else {fail SdkError.InvalidRequest}
+                let suffix=MediaAttachmentSuffix(format,index)
+                PushMediaAttachment("$name$suffix",move file,mut files)?
+                index+=1
+            }
+        },
+        .Omitted=>(),
+        _=>fail SdkError.InvalidRequest,
+    }
+}
+// Move the copied tree through transformations; each binary leaf is transferred once.
+priv fn ExtractMediaAttachmentNode(move node:MediaAttachmentValue,path:[MediaAttachmentStep],at:u64,name:str,format:MediaAttachmentArrayFormat,mut files:Vec<MediaPart>)->Option<MediaAttachmentValue> fails {SdkError} {
+    if at==path.len() {
+        FinishMediaAttachment(move node,name,format,mut files)?
+        return .None
+    }
+    match move node {
+        .Object {fields}=>{
+            let .Key(key)=path[at] else {return .Some(.Object {fields:move fields})}
+            fields.reverse()
+            let residual:Vec<MediaAttachmentField>=[]
+            while !fields.is_empty() {
+                let next:Option<MediaAttachmentField>=try fields.pop()
+                let .Some(field)=move next else {fail SdkError.InvalidRequest}
+                if field.name!=key {residual.push(move field);continue}
+                let child=if name.is_empty() {field.name.clone()} else {"${name}[${field.name}]"}
+                let remainder=ExtractMediaAttachmentNode(move field.value,path,at+1,child,format,mut files)?
+                match move remainder {.Some(value)=>{residual.push(MediaAttachmentField {name:move field.name,value:move value})},.None=>()}
+            }
+            .Some(.Object {fields:move residual})
+        },
+        .Array {items}=>{
+            if !(path[at] is .Each) {return .Some(.Array {items:move items})}
+            items.reverse()
+            let residual:Vec<MediaAttachmentValue>=[]
+            let index:u64=0
+            while !items.is_empty() {
+                let next:Option<MediaAttachmentValue>=try items.pop()
+                let .Some(item)=move next else {fail SdkError.InvalidRequest}
+                let suffix=MediaAttachmentSuffix(format,index)
+                let remainder=ExtractMediaAttachmentNode(move item,path,at+1,"$name$suffix",format,mut files)?
+                match move remainder {.Some(value)=>{residual.push(move value)},.None=>()}
+                index+=1
+            }
+            if MediaAttachmentMarkersOnly(path,at) {.None} else {.Some(.Array {items:move residual})}
+        },
+        .File {file}=>.Some(.File {file:move file}),
+        .Scalar {value}=>.Some(.Scalar {value:move value}),
+        .Omitted=>.Some(.Omitted),
+    }
+}
+// Borrowed convenience returns a residual copy, not an edited caller object.
+pub fn ExtractMediaAttachments(root:MediaAttachmentValue,paths:Vec<Vec<MediaAttachmentStep>>,format:MediaAttachmentArrayFormat=.Brackets,limits:MediaAttachmentLimits=MediaAttachmentLimits {})->MediaAttachmentExtraction fails {SdkError} {
+    MediaAttachmentBounds(limits)?
+    if !(root is .Object {..}) || paths.len()>limits.maxPaths {fail .InvalidRequest}
+    let budget=MediaAttachmentBudget {nodes:limits.maxNodes,fileBytes:limits.maxFileBytes,textBytes:limits.maxTextBytes}
+    ValidateMediaAttachmentTree(root,0,limits,mut budget)?
+    for path in paths {
+        if path.is_empty() || path.len()>limits.maxDepth || !(path[0] is .Key(_)) {fail SdkError.InvalidRequest}
+        for step in path {if step is .Key(key) && !MediaAttachmentKey(key) {fail SdkError.InvalidRequest}}
+    }
+    let current=root.clone()
+    let files:Vec<MediaPart>=[]
+    for path in paths {
+        let result=ExtractMediaAttachmentNode(move current,path.view_of(),0,"",format,mut files)?
+        let .Some(value)=move result else {fail SdkError.InvalidRequest}
+        current=move value
+    }
+    MediaAttachmentExtraction {files:move files,residual:move current}
+}
+priv fn MediaAttachmentJson(node:MediaAttachmentValue)->std.json.Value fails {SdkError} {
+    match node {
+        .Scalar {value}=>value.clone(),
+        .Object {fields}=>{
+            let result=std.json.object()
+            for field in fields {if !(field.value is .Omitted) {result.push(field.name,MediaAttachmentJson(field.value)?)}}
+            std.json.ObjectBuilder.finish(move result)
+        },
+        .Array {items}=>{
+            let result=std.buf.new<std.json.Value>()
+            for item in items {let value=MediaAttachmentJson(item)?;std.buf.push(mut result,move value)}
+            .List {items:move result}
+        },
+        _=>fail SdkError.InvalidRequest,
+    }
+}
+// Reject unextracted attachments and omitted array entries rather than silently dropping them.
+pub fn MediaAttachmentResidualJson(root:MediaAttachmentValue,limits:MediaAttachmentLimits=MediaAttachmentLimits {})->std.json.Value fails {SdkError} {
+    MediaAttachmentBounds(limits)?
+    let budget=MediaAttachmentBudget {nodes:limits.maxNodes,fileBytes:limits.maxFileBytes,textBytes:limits.maxTextBytes}
+    ValidateMediaAttachmentTree(root,0,limits,mut budget)?
+    MediaAttachmentJson(root)?
+}

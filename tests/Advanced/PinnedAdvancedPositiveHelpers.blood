@@ -1,0 +1,147 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedAdvancedFixtureFailure { Build, Decode, Request, Dispatch }
+@derive(Copy)
+priv enum PinnedAdvancedPositiveMode {Method,Raw,Open}
+@derive(Copy)
+priv enum PinnedAdvancedPositiveResult {Json,Raw,Empty}
+
+// Exact object membership (order-independent); response projection may add optional defaults.
+// Numeric-equivalent representations only coalesce safely bounded values; larger numbers retain exact text.
+priv fn PinnedAdvancedPositiveEqual(expected:std.json.Value,actual:std.json.Value,extra:bool=false)->bool {
+    match expected {
+        .Object {keys,values}=>{
+            let .Object {keys:actualKeys,..}=actual else{return false}
+            if !extra && keys.len()!=actualKeys.len(){return false}
+            for i in 0..keys.len(){
+                let .Some(found)=actual.get_view(keys[i]) else{return false}
+                if !PinnedAdvancedPositiveEqual(values[i],found,extra){return false}
+            }
+            true
+        },
+        .List {items}=>{
+            let .List {items:found}=actual else{return false}
+            if items.len()!=found.len(){return false}
+            for i in 0..items.len(){if !PinnedAdvancedPositiveEqual(items[i],found[i],extra){return false}}
+            true
+        },
+        .Number {value:a}=>{
+            let .Number {value:b}=actual else{return false}
+            if a.text==b.text{return true}
+            let first:Option<f64>=try std.num.parse_f64(a.text)
+            let second:Option<f64>=try std.num.parse_f64(b.text)
+            if first is .Some(x) && second is .Some(y){std.f64.is_finite(x) && x>= -9007199254740991.0 && x<=9007199254740991.0 && x==y}else{false}
+        },
+        _=>expected==actual,
+    }
+}
+
+// Ignore ordering between distinct query names, never the order/count of repeated values.
+priv fn PinnedAdvancedPositiveTarget(expected:str,actual:str)->bool {
+    let a=expected.split("?")
+    let b=actual.split("?")
+    if a.len()!=b.len() || a.len()==0 || a[0]!=b[0]{return false}
+    if a.len()==1{return true}
+    if a.len()!=2{return false}
+    let ap=a[1].split("&")
+    let bp=b[1].split("&")
+    if ap.len()!=bp.len(){return false}
+    let names:Set<str>=Set.new()
+    for pair in ap {
+        let key=pair.split("=")[0]
+        if !names.insert_str_view(key){continue}
+        let orderedA:Vec<str>=[]
+        let orderedB:Vec<str>=[]
+        for item in ap {if item.split("=")[0]==key{orderedA.push(item.clone())}}
+        for item in bp {if item.split("=")[0]==key{orderedB.push(item.clone())}}
+        if orderedA!=orderedB{return false}
+    }
+    true
+}
+
+priv fn PinnedAdvancedPositiveDecode<T:std.Json>(registry:AdvancedWireRegistry,binding:str,expected:str,actual:str,kind:PinnedAdvancedPositiveResult)->bool fails {PinnedAdvancedFixtureFailure} {
+    try {
+        if kind is .Empty{return actual.is_empty()}
+        let original=std.json.Value.parse(expected)?
+        let received=std.json.Value.parse(actual)?
+        assert PinnedAdvancedPositiveEqual(original,received)
+        if kind is .Raw {
+            // The pinned binary content mock exposes JSON {foo:"bar"} as a raw response.
+            assert received.get("foo")?.as_str()==.Some("bar")
+            return true
+        }
+        let checked=registry.Decode("${binding}.response",actual)?
+        assert PinnedAdvancedPositiveEqual(original,checked.Value())
+        let typed=checked.Project<T>()?
+        let loose=std.json.decode<T>(actual)?
+        assert PinnedAdvancedPositiveEqual(original,std.json.Value.parse(std.json.encode(typed))?,true)
+        assert PinnedAdvancedPositiveEqual(original,std.json.Value.parse(std.json.encode(loose))?,true)
+        true
+    } catch {_=>fail PinnedAdvancedFixtureFailure.Decode}
+}
+
+priv fn PinnedAdvancedPositiveRequest(request:http.ClientRequest,method:http.Method,expectedUrl:str,body:Option<str>,beta:Option<str>,accept:str,idempotency:Option<str>,clientHeader:bool)->bool fails {PinnedAdvancedFixtureFailure} {
+    try {
+        assert request.method==method && PinnedAdvancedPositiveTarget(expectedUrl,request.url)
+        assert request.headers.get("Authorization")==.Some("Bearer fixture")
+        if clientHeader {assert request.headers.get("X-Stainless-Lang")==.Some("blood")}
+        assert request.headers.get("OpenAI-Beta")==beta
+        assert request.headers.get("Accept")==.Some(accept.clone())
+        assert request.headers.get("Idempotency-Key")==idempotency
+        if body is .Some(expected){
+            let .Json {data}=request.body else {fail SdkError.InvalidRequest}
+            assert PinnedAdvancedPositiveEqual(std.json.Value.parse(expected)?,std.json.Value.parse(data)?)
+        } else {assert request.body.is_empty()}
+        true
+    } catch {_=>fail PinnedAdvancedFixtureFailure.Request}
+}
+
+priv fn PinnedAdvancedPositiveCheck<T:std.Json>(call:AdvancedCall,graph:str,binding:str,method:http.Method,target:str,
+    body:Option<str>,beta:Option<str>,accept:str,idempotency:Option<str>,responseBody:str,kind:PinnedAdvancedPositiveResult,
+    modes:Vec<PinnedAdvancedPositiveMode>)->bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {PinnedAdvancedFixtureFailure} {
+    try {
+        let catalog=AdvancedOperationWireCatalog.New(graph)?
+        let registry=AdvancedWireRegistry.New(graph)?
+        let _=call.CheckOperationRequest(catalog,binding)?
+        let client=NewSdkClient(call.config)?
+        let op=call.Prepared<T>()
+        let headers=http.ClientHeaders.new()
+        headers.set("Content-Type","application/json")?
+        let status=if binding=="BetaAgentsSessionsEventsCreate" {202u16} else if kind is .Empty {204u16} else {200u16}
+        let expectedUrl="https://example.test${target}"
+        for mode in modes {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.add_route(http.StubRoute.ok(method,.Any,status,headers.clone(),std.bytes.of_str(responseBody)))
+            let before=http.ClientStubCtrl.request_count()
+            if mode is .Open {
+                let opened=client.Open(op)?
+                assert http.ClientStubCtrl.open_body_count()==1
+                {
+                    let (receivedStatus,_,handle)=http.OpenedResponse.into_parts(move opened)
+                    defer http.Client.close_body_quiet(move handle)
+                    assert receivedStatus==status
+                    let received=http.Client.read_body(mut handle,1048576)?
+                    assert received.done && received.data==std.bytes.of_str(responseBody)
+                    let parsed=std.text.from_utf8_slice(received.data.view_of())?
+                    assert PinnedAdvancedPositiveDecode<T>(registry,binding,responseBody,parsed,kind)?
+                }
+            } else if mode is .Method && kind is .Json {
+                // Actual prepared typed normal dispatch; strict model projection is separately checked below.
+                let value=client.Send(op)?
+                assert PinnedAdvancedPositiveEqual(std.json.Value.parse(responseBody)?,std.json.Value.parse(std.json.encode(value))?,true)
+            } else {
+                let raw=client.SendRaw(op)?
+                assert raw.status==status && http.ClientStubCtrl.open_body_count()==0
+                assert raw.body==std.bytes.of_str(responseBody)
+                assert PinnedAdvancedPositiveDecode<T>(registry,binding,responseBody,raw.text()?,kind)?
+            }
+            assert http.ClientStubCtrl.request_count()==before+1 && http.ClientStubCtrl.open_body_count()==0
+            let request=http.ClientStubCtrl.requests()[before]
+            assert PinnedAdvancedPositiveRequest(request,method,expectedUrl,body,beta,accept,idempotency,true)?
+        }
+        // Independently validate the strict typed model for the exact synthetic response even when only a normal call was required.
+        if kind is .Json {assert PinnedAdvancedPositiveDecode<T>(registry,binding,responseBody,responseBody,kind)?}
+        true
+    } catch {_=>fail PinnedAdvancedFixtureFailure.Dispatch}
+}

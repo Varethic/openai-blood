@@ -1,0 +1,146 @@
+namespace verifiedflow
+
+@derive(Copy)
+priv struct VectorUploadActivity {pub active:u64=0,pub peak:u64=0,pub completed:u64=0}
+
+priv struct VectorUploadProbe {
+    pub state:std.sync.Shared<std.sync.Mutex<VectorUploadActivity>>
+    pub target:u64
+}
+
+priv fn VectorUploadEnter(probe:VectorUploadProbe) {
+    std.sync.Shared.with_mutex<VectorUploadActivity,()>(probe.state,|mut a:VectorUploadActivity| {
+        a.active+=1
+        if a.active>a.peak {a.peak=a.active}
+    })
+}
+
+priv fn VectorUploadLeave(probe:VectorUploadProbe) {
+    std.sync.Shared.with_mutex<VectorUploadActivity,()>(probe.state,|mut a:VectorUploadActivity| {a.active-=1;a.completed+=1})
+}
+
+priv fn VectorUploadMeasured(probe:VectorUploadProbe)->VectorUploadActivity {
+    std.sync.Shared.with_mutex<VectorUploadActivity,VectorUploadActivity>(probe.state,|mut a:VectorUploadActivity|->VectorUploadActivity {a})
+}
+
+priv fn VectorUploadProbeDrop(move probe:VectorUploadProbe) {std.sync.Shared.release_mutex<VectorUploadActivity>(move probe.state)}
+priv fn VectorUploadLeaveIf(probe:VectorUploadProbe,upload:bool) {if upload {VectorUploadLeave(probe)}}
+priv fn ForwardVectorFixture(req:http.ClientRequest)->http.ClientRequest fails {http.ClientError} {
+    CheckUploadRequest(req)
+    let .Bytes {data}=req.body else {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"expected multipart"}}}
+    let text=try {std.text.from_utf8_slice(data.view_of())?} catch { _=>fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"invalid fixture bytes"}}}
+    let found:Option<u64>=.None
+    for i in 0..4u64 {
+        if text.contains("filename=\"file$i.txt\"") {
+            assert text.contains("ABC$i")
+            found=.Some(i)
+        }
+    }
+    let .Some(i)=found else {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"unknown fixture file"}}}
+    let forwarded=req.clone()
+    forwarded.url="https://example.test/v1/fixture-upload/$i"
+    forwarded
+}
+
+// Match actual SDK multipart bytes; only the inner mock transport uses this synthetic URL.
+priv layer ObserveVectorUpload(move probe:VectorUploadProbe):http.Client needs {http.Client,std.sys.Clock} {
+    defer VectorUploadProbeDrop(move probe)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        let upload=req.method==.Post && req.url=="https://example.test/v1/files"
+        let forwarded=if upload {ForwardVectorFixture(req)?}else{req.clone()}
+        if upload {VectorUploadEnter(probe)}
+        defer VectorUploadLeaveIf(probe,upload)
+        if upload {
+            for _ in 0..200u64 {
+                if VectorUploadMeasured(probe).peak>=probe.target {break}
+                std.sys.Clock.sleep(std.time.Duration {ns:1_000_000})
+            }
+        }
+        http.Client.open(forwarded)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+priv fn NativeUploadFiles()->Vec<openai.MediaFile> {
+    let files:Vec<openai.MediaFile>=[]
+    for i in 0..4u64 {
+        files.push(openai.MediaFile {filename:"file$i.txt",contentType:"text/plain",data:[65u8,66u8,67u8,(48+i).to_u8()]})
+    }
+    files
+}
+
+priv fn NativeUploadStub(firstFails:bool)->http.ClientStubConfig {
+    let stub=http.ClientStubConfig.empty()
+    for i in 0..4u64 {
+        let status=if firstFails && i==0 {500u16}else{200u16}
+        let payload=if status==500 {r#"{"error":{"code":"synthetic-upload-failure"}}"#}
+            else {UploadedFile("uploaded-$i").replace(r#""bytes":3"#,r#""bytes":4"#).replace("fixture.txt","file$i.txt")}
+        stub=stub.with_route(http.StubRoute.text(.Post,.Exact {path:"/v1/fixture-upload/$i"},status,payload))
+    }
+    stub.with_route(http.StubRoute.text(.Post,.Exact {path:"/v1/vector_stores/vs/file_batches"},200,BatchState("joined",0)))
+        .with_route(http.StubRoute.text(.Get,.Exact {path:"/v1/vector_stores/vs/file_batches/joined"},200,BatchState("joined",0)))
+}
+
+test "NativeVectorUploadsMeasureActualWorkerOverlapKeepDistinctIdsAndOriginalBytes" {
+    let catalog=Catalog()?
+    let files=NativeUploadFiles()
+    for limit in [1u64,2u64] {
+        let shared=std.sync.Shared.new_mutex<VectorUploadActivity>(VectorUploadActivity {})
+        defer std.sync.Shared.release_mutex<VectorUploadActivity>(move shared)
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(NativeUploadStub(false)),ObserveVectorUpload(VectorUploadProbe {state:shared.share(),target:limit})} {
+            let result=openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",files,["existing-first","existing-second"],limit)?
+            assert result.uploads.len()==4 && result.attachment is .Some(_) && result.polling is .Some(_) && result.error is .None
+            for i in 0..4u64 {
+                let .Uploaded(record)=result.uploads[i] else {assert false;return}
+                assert record.model.id=="uploaded-$i" && files[i].filename=="file$i.txt" && files[i].data==[65u8,66u8,67u8,(48+i).to_u8()]
+            }
+            let seen=http.ClientStubCtrl.requests()
+            assert seen.len()==6 && seen[4].url.ends_with("/vector_stores/vs/file_batches") && seen[5].url.ends_with("/joined")
+            let .Json {data}=seen[4].body else {assert false;return}
+            let payload=std.json.decode<openai.DataExactFileBatchCreateParams>(data)?
+            assert payload.fileIds==.Some(["existing-first","existing-second","uploaded-0","uploaded-1","uploaded-2","uploaded-3"])
+            let measured=std.sync.Shared.with_mutex<VectorUploadActivity,VectorUploadActivity>(shared,|mut a:VectorUploadActivity|->VectorUploadActivity {a})
+            assert measured.active==0 && measured.completed==4 && measured.peak>=1 && measured.peak<=limit
+            if std.tasks.Tasks.width()>=limit {assert measured.peak==limit}
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "NativeVectorUploadOverlappingFailureJoinsStartedSiblingAndNeverAttaches" {
+    let catalog=Catalog()?
+    let shared=std.sync.Shared.new_mutex<VectorUploadActivity>(VectorUploadActivity {})
+    defer std.sync.Shared.release_mutex<VectorUploadActivity>(move shared)
+    let files=NativeUploadFiles()
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(NativeUploadStub(true)),ObserveVectorUpload(VectorUploadProbe {state:shared.share(),target:2})} {
+        let result=openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",files,[],2)?
+        assert result.uploads.len()==4 && result.attachment is .None && result.polling is .None
+        assert result.uploads[0] is .Failed(.Status {..})
+        let measured=std.sync.Shared.with_mutex<VectorUploadActivity,VectorUploadActivity>(shared,|mut a:VectorUploadActivity|->VectorUploadActivity {a})
+        assert measured.active==0 && measured.completed==http.ClientStubCtrl.request_count() && measured.peak<=2
+        if std.tasks.Tasks.width()>=2 {
+            assert measured.peak==2
+            assert result.uploads[1] is .Uploaded(_) || result.uploads[2] is .Uploaded(_) || result.uploads[3] is .Uploaded(_)
+        }
+        for req in http.ClientStubCtrl.requests() {assert req.url.contains("/fixture-upload/")}
+        assert files.len()==4 && files[0].data==[65u8,66u8,67u8,48u8] && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "NativeVectorBatchCancellationAfterStartedUploadKeepsCallerBytesAndNoAttachment" {
+    let catalog=Catalog()?
+    let stop=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move stop)
+    let files=NativeUploadFiles()
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Exact {path:"/v1/files"},200,UploadedFile("uploaded-first")))
+    provide {http.Client.Stub(move stub),CancelAfterUpload(stop.share()),std.tasks.Tasks=std.tasks.Tasks.Deterministic,std.sim.SimClockStore,std.sim.SimClock} {
+        let result=openai.ExactUploadAndPollVectorStoreFileBatch(Config(),catalog,"vs",files,[],1,openai.ExactVectorAttachmentOptions {},openai.ExactPollPolicy {},openai.DataVerificationOptions {},.Some(stop.token()))?
+        assert result.cancelledBeforeAttach && result.attachment is .None && result.polling is .None
+        assert result.uploads[0] is .Uploaded(_) && result.uploads[1] is .NotStarted(_)
+        assert result.uploads[2] is .NotStarted(_) && result.uploads[3] is .NotStarted(_)
+        assert files[0].data==[65u8,66u8,67u8,48u8] && files[3].data==[65u8,66u8,67u8,51u8]
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

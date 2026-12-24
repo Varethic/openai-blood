@@ -197,8 +197,16 @@ priv fn AcceptTypedChatChunk<T:std.Json>(mut state:TypedChatParsedStreamState<T>
     state.state.PushChunk(broad)?
     if state.policy.parseContent || !state.policy.strictToolNames.is_empty() {
         for choice in chunk.choices {
-            if choice.finishReason is .Some(.Length){fail TypedChatParseError.Length {choiceIndex:choice.index,completion:.None}}
-            if choice.finishReason is .Some(.ContentFilter){fail TypedChatParseError.ContentFilter {choiceIndex:choice.index,completion:.None}}
+            if choice.finishReason is .Some(.Length) || choice.finishReason is .Some(.ContentFilter) {
+                // Preserve the accumulated completion when representable by the
+                // strict completion DTO. Do not invent unfinished sibling choices.
+                let completion:Option<CommonTypedChatCompletion>=try {
+                    let value=state.state.GetCompletion()?
+                    std.json.decode<CommonTypedChatCompletion>(std.json.encode(value))?
+                }
+                if choice.finishReason is .Some(.Length){fail TypedChatParseError.Length {choiceIndex:choice.index,completion}}
+                fail TypedChatParseError.ContentFilter {choiceIndex:choice.index,completion}
+            }
         }
     }
     let snapshot=state.Snapshot()?

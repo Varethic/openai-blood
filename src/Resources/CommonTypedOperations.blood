@@ -92,32 +92,12 @@ pub struct CommonTypedCursorPage<T> {
     pub object: Option<str> = .None
 }
 
-priv fn CommonTypedPageLimit(value: Option<i64>) -> Option<u64> fails { SdkError } {
-    if value is .Some(n) {
-        if n <= 0 { fail .InvalidRequest }
-        return .Some(n.to_u64())
-    }
-    .None
-}
-
 pub fn PrepareListTypedChatCompletions(params: CommonTypedCompletionListParams) -> PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletion>> fails { SdkError } {
-    let order: Option<ChatSortOrder> = match params.order {
-        .Some(.Asc) => .Some(.Ascending),
-        .Some(.Desc) => .Some(.Descending),
-        .None => .None,
-    }
-    let metadata: Option<Map<str,str>> = match params.metadata {
-        .Value(value) => .Some(value.value.clone()),
-        _ => .None,
-    }
-    let query = BuildChatCompletionListQuery(ChatCompletionListRequest {
-        after: params.after.clone(),
-        limit: CommonTypedPageLimit(params.limit)?,
-        order,
-        model: params.model.clone(),
-        metadata,
-    })?
-    PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletion>> { method: http.Method.Get, path: "/chat/completions", query }
+    // The pinned resource forwards zero/negative limits to the server and
+    // merges logical query roots before flattening. Preserve explicit null
+    // and empty metadata overrides as root removals, not literal form values.
+    let query=try {std.json.decode<std.json.Value>(std.json.encode(params))?} catch {_=>fail SdkError.InvalidRequest}
+    PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletion>> {method:http.Method.Get,path:"/chat/completions"}.WithStructuredQuery(query)?
 }
 
 pub fn ListTypedChatCompletions(config: SdkConfig, params: CommonTypedCompletionListParams) -> CommonTypedCursorPage<CommonTypedChatCompletion> needs { http.Client } fails { SdkError } {
@@ -125,14 +105,9 @@ pub fn ListTypedChatCompletions(config: SdkConfig, params: CommonTypedCompletion
 }
 
 pub fn PrepareListTypedChatCompletionMessages(id: str, params: CommonTypedMessageListParams) -> PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletionStoreMessage>> fails { SdkError } {
-    let path = ChatCompletionPath(id)?
-    let order: Option<ChatSortOrder> = match params.order {
-        .Some(.Asc) => .Some(.Ascending),
-        .Some(.Desc) => .Some(.Descending),
-        .None => .None,
-    }
-    let query = ChatPageQuery(params.after, CommonTypedPageLimit(params.limit)?, order)?
-    PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletionStoreMessage>> { method: http.Method.Get, path: "$path/messages", query }
+    let path=ChatCompletionPath(id)?
+    let query=try {std.json.decode<std.json.Value>(std.json.encode(params))?} catch {_=>fail SdkError.InvalidRequest}
+    PreparedRequest<CommonTypedCursorPage<CommonTypedChatCompletionStoreMessage>> {method:http.Method.Get,path:"$path/messages"}.WithStructuredQuery(query)?
 }
 
 pub fn ListTypedChatCompletionMessages(config: SdkConfig, id: str, params: CommonTypedMessageListParams) -> CommonTypedCursorPage<CommonTypedChatCompletionStoreMessage> needs { http.Client } fails { SdkError } {

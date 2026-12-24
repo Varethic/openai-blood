@@ -1,0 +1,114 @@
+namespace openai
+
+priv struct ParityWire {
+    pub method:http.Method
+    pub url:str
+    pub accept:str="application/json"
+    pub fields:Vec<(str,str)>=[]
+    pub fileNames:Vec<str>=[]
+    pub jsonBody:Option<str>=.None
+    pub multipart:bool=false
+}
+priv fn ParitySample()->MediaFile fails {SdkError} {
+    MediaFileFromBytes(std.bytes.of_str("Example data"))?
+}
+priv fn ParityJsonSame(a:std.json.Value,b:std.json.Value)->bool {
+    match a {
+        .Object {keys,values}=>{
+            let .Object {keys:otherKeys,..}=b else {return false}
+            if keys.len()!=otherKeys.len() || keys.len()!=values.len() {return false}
+            for i in 0..keys.len() {
+                let .Some(value)=b.get_view(keys[i]) else {return false}
+                if !ParityJsonSame(values[i],value.to_owned()) {return false}
+            }
+            true
+        },
+        .List {items}=>{
+            let .List {items:other}=b else {return false}
+            if items.len()!=other.len() {return false}
+            for i in 0..items.len() {if !ParityJsonSame(items[i],other[i]) {return false}}
+            true
+        },
+        .Number {value:number}=>{
+            let .Number {value:other}=b else {return false}
+            if number.text==other.text {return true}
+            let first:Option<f64>=try std.num.parse_f64(number.text)
+            let second:Option<f64>=try std.num.parse_f64(other.text)
+            first.is_some() && first==second
+        },
+        _=>std.json.encode(a)==std.json.encode(b),
+    }
+}
+priv fn VerifyParityWire(req:http.ClientRequest,expected:ParityWire)->bool fails {SdkError} {
+    if req.method!=expected.method || req.url!=expected.url || req.headers.get("Accept")!=.Some(expected.accept.clone()) || req.headers.get("X-Stainless-Lang")!=.Some("blood") ||
+       req.headers.get("Authorization")!=.Some("Bearer fixture") {return false}
+    if expected.multipart {
+        let .Bytes {data}=req.body else {return false}
+        if !(req.headers.get("Content-Type") ?? "").starts_with("multipart/form-data; boundary=") {return false}
+        let .Ok(text)=(try std.text.from_utf8_slice(data)) else {return false}
+        if text.split("Content-Disposition: form-data; name=").len()!=expected.fileNames.len()+expected.fields.len()+1 {return false}
+        for (name,value) in expected.fields {
+            let part="name=\"$name\"\r\n\r\n$value\r\n"
+            if text.contains(part) {continue}
+            if name=="temperature" && value=="0" && text.contains("name=\"temperature\"\r\n\r\n0.0\r\n") {continue}
+            return false
+        }
+        for name in expected.fileNames {
+            if !text.contains("name=\"$name\"; filename=\"upload\"\r\nContent-Type: application/octet-stream\r\n\r\nExample data\r\n") {return false}
+        }
+        return true
+    }
+    if expected.jsonBody is .Some(body) {
+        let effective:Option<str>=if req.headers.get("Content-Type") is .Some(value) {.Some(value.clone())} else {req.body.default_content_type()}
+        if effective!=.Some("application/json") {return false}
+        let .Json {data}=req.body else {return false}
+        return ParityJsonSame(DecodeMediaJson<std.json.Value>(data)?,DecodeMediaJson<std.json.Value>(body)?)
+    }
+    req.body is .Empty
+}
+priv fn VerifyParityReply(raw:std.json.Value,kind:PinnedMediaResponseKind,paged:bool)->bool fails {PinnedMediaResponseError} {
+    if paged {
+        let .Some(data)=raw.get_view("data") else {return false}
+        let .List {items}=data.to_owned() else {return false}
+        if items.len()==0 {return false}
+        for i in 0..items.len() {ValidatePinnedMediaResponse(kind,items[i])?}
+    } else {ValidatePinnedMediaResponse(kind,raw)?}
+    true
+}
+priv fn ProbeParityJson<T:std.Json>(client:SdkClient,op:PreparedRequest<T>,kind:PinnedMediaResponseKind,paged:bool,reply:str)->bool needs {http.Client,std.sys.Clock} fails {PreparedFailure,SdkError,PinnedMediaResponseError} {
+    let expected=DecodeMediaJson<T>(reply)?
+    let first=client.Send(op)?
+    if !ParityJsonSame(DecodeMediaJson<std.json.Value>(std.json.encode(first))?,DecodeMediaJson<std.json.Value>(std.json.encode(expected))?) {return false}
+    let raw=client.SendRaw(op)?
+    if raw.status!=200 || raw.headers.get("x-request-id")!=.Some("fixture-media") || raw.body!=std.bytes.of_str(reply) {return false}
+    let typed=MediaTypedDetailed<T>(raw)?
+    if !ParityJsonSame(DecodeMediaJson<std.json.Value>(std.json.encode(typed))?,DecodeMediaJson<std.json.Value>(std.json.encode(expected))?) {return false}
+    if !VerifyParityReply(MediaTypedDetailed<std.json.Value>(raw)?,kind,paged)? {return false}
+    let opened=client.Open(op)?
+    let body=BufferMediaBody(move opened)?
+    if body.data!=std.bytes.of_str(reply) || body.status!=200 {return false}
+    let streamed=body.Json<T>()?
+    ParityJsonSame(DecodeMediaJson<std.json.Value>(std.json.encode(streamed))?,DecodeMediaJson<std.json.Value>(std.json.encode(expected))?) &&
+        VerifyParityReply(body.Json<std.json.Value>()?,kind,paged)?
+}
+priv fn ProbeParityBinary(client:SdkClient,op:PreparedRequest<std.json.Value>,reply:str)->bool needs {http.Client,std.sys.Clock} fails {PreparedFailure,SdkError} {
+    let expected=std.bytes.of_str(reply)
+    let first=client.SendRaw(op)?
+    if first.body!=expected {return false}
+    let raw=client.SendRaw(op)?
+    if raw.body!=expected || raw.headers.get("x-request-id")!=.Some("fixture-media") {return false}
+    let json=MediaTypedDetailed<std.json.Value>(raw)?
+    let .Some(value)=json.get_view("foo") else {return false}
+    if value.as_str()!=.Some("bar") {return false}
+    let opened=client.Open(op)?
+    let result=BufferMediaBody(move opened)?
+    result.data==expected && result.Text()?==reply
+}
+priv fn ProbeParitySse<T:std.Json>(client:SdkClient,op:PreparedRequest<std.json.Value>,family:PinnedMediaEventFamily)->bool needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {PreparedFailure,SdkSseError,PinnedMediaResponseError} {
+    let opened=client.Open(op)?
+    http.OpenedResponse.close_quiet(move opened)
+    let raw=client.Open(op)?
+    let seen:u64=0
+    let report=ConsumePinnedMediaEvents<T>(move raw,family,|_:PinnedMediaStreamEvent<T>|->bool {seen+=1;true},PinnedMediaStreamOptions {termination:.Compatible})?
+    report.finish is .Completed && report.eventsRead==0 && seen==0
+}

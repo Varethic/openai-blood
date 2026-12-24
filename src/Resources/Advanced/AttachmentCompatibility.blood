@@ -1,0 +1,48 @@
+namespace openai
+
+/// Additive explicit default flag for skill version creation. With no file parts, preserve
+/// the pinned JSON-body alternative; when files are present, encode default as an ordinary
+/// form field before the supplied file bytes. Existing PrepareSkillsVersionsCreate is unchanged.
+pub fn PrepareSkillsVersionsCreateWithDefault(config:SdkConfig,skillId:str,files:SkillUpload,setDefault:Option<bool>=.None)->AdvancedCall fails {SdkError} {
+    if setDefault.is_none(){return PrepareSkillsVersionsCreate(config,skillId,files)?}
+    let flag=setDefault ?? fail SdkError.InvalidRequest
+    let path=EncodePathSegment(skillId)?
+    let parts:Vec<MediaPart>=[]
+    match files {
+        .Omitted=>(),
+        .File {file}=>parts.push(.File {name:"files",file:file.clone()}),
+        .Files {files:values}=>{for file in values{parts.push(.File {name:"files[]",file:file.clone()})}},
+    }
+    if parts.is_empty(){
+        let fields=std.json.object();fields.push("default",.Bool {value:flag})
+        return AdvancedCall {config:config.clone(),verb:.Post,relativePath:"/skills/$path/versions",query:[],payload:.Json {data:std.json.ObjectBuilder.finish(move fields).encode()},mediaType:.None,headers:[]}
+    }
+    let formParts:Vec<MediaPart>=[.Field {name:"default",value:if flag{"true"}else{"false"}}]
+    for part in parts {formParts.push(part.clone())}
+    let form=EncodeMediaMultipart(formParts)?
+    AdvancedCall {config:config.clone(),verb:.Post,relativePath:"/skills/$path/versions",query:[],payload:.Bytes {data:move form.data},mediaType:.Some(move form.contentType),headers:[]}
+}
+
+pub fn SkillsVersionsCreateWithDefault(config:SdkConfig,skillId:str,files:SkillUpload,setDefault:Option<bool>=.None)->SkillsVersionsCreateResult needs {http.Client} fails {SdkError} {
+    PrepareSkillsVersionsCreateWithDefault(config,skillId,files,setDefault)?.Decode<SkillsVersionsCreateResult>()?
+}
+
+/// Explicit source-compatible optional input surface. The original strict ContainerFileSource
+/// still requires one unambiguous input. This wrapper deliberately forwards omission or both
+/// supplied values for server-side validation; file bytes are caller-owned, never read from paths.
+pub fn PrepareContainersFilesCreateOptional(config:SdkConfig,containerId:str,file:Option<MediaFile>=.None,fileId:Option<str>=.None)->AdvancedCall fails {SdkError} {
+    let id=EncodePathSegment(containerId)?
+    if fileId is .Some(value){if value.trim().is_empty(){fail .InvalidRequest}}
+    if file is .Some(value){
+        if fileId.is_none(){return PrepareContainersFilesCreate(config,containerId,.Upload {file:value.clone()})?}
+        let parts:Vec<MediaPart>=[.Field {name:"file_id",value:(fileId ?? fail SdkError.InvalidRequest).clone()},.File {name:"file",file:value.clone()}]
+        let form=EncodeMediaMultipart(parts)?
+        return AdvancedCall {config:config.clone(),verb:.Post,relativePath:"/containers/$id/files",query:[],payload:.Bytes {data:move form.data},mediaType:.Some(move form.contentType),headers:[]}
+    }
+    if fileId is .Some(value){return PrepareContainersFilesCreate(config,containerId,.Existing {id:value.clone()})?}
+    AdvancedCall {config:config.clone(),verb:.Post,relativePath:"/containers/$id/files",query:[],payload:.Json {data:"{}"},mediaType:.None,headers:[]}
+}
+
+pub fn ContainersFilesCreateOptional(config:SdkConfig,containerId:str,file:Option<MediaFile>=.None,fileId:Option<str>=.None)->ContainersFilesCreateResult needs {http.Client} fails {SdkError} {
+    PrepareContainersFilesCreateOptional(config,containerId,file,fileId)?.Decode<ContainersFilesCreateResult>()?
+}

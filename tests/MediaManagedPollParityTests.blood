@@ -1,0 +1,75 @@
+namespace openai
+
+priv fn PinnedPollClient()->SdkClient fails {SdkError} {
+    NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1",allowCustomHeaders:true,
+        defaultHeaders:[QueryParam {name:"X-Client-Option",value:"client"}],
+        defaultQuery:[QueryParam {name:"client_query",value:"inherited"}],
+        timeout:.Some(http.ClientTimeout {connect_ms:11000,headers_ms:11000,total_ms:11000,idle_ms:11000})})?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+}
+test "ManagedVideoPinnedTerminalStatusesReturnWithoutSleepingAndPreserveFailureError" {
+    let client=PinnedPollClient()?
+    for state in ["completed","failed","future_terminal_status"] {
+        let text=if state=="failed" {
+            r#"{"id":"video_synthetic","created_at":123,"model":"sora-2","object":"video","progress":0,"seconds":"4","size":"720x1280","status":"failed","error":{"code":"synthetic_failure","message":"Synthetic failure"}}"#
+        } else {PollManagedVideoBody("video_synthetic",state)}
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,text))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+            let got=PollVideoWithClient(client,"video_synthetic")?
+            assert got.checks==1 && std.sim.ClockCtrl.peek_ns()==0 && http.ClientStubCtrl.request_count()==1
+            assert http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Poll-Helper")==.Some("true")
+            let .Some(last)=got.last else {assert false;return}
+            assert last.value.typed.id=="video_synthetic" && last.value.typed.status==state
+            if state=="failed" {assert last.value.typed.error is .Some(error) && error.code=="synthetic_failure"} else if state=="future_terminal_status" {assert got.stop is .UnknownStatus}
+        }
+    }
+}
+test "ManagedVideoCreatePollOnlyCreationReceivesExtraHeadersQueryBodyAndTimeout" {
+    let client=PinnedPollClient()?
+    let responses:Vec<(u16,str)>=[(200,PollManagedVideoBody("video_synthetic","queued")),(200,PollManagedVideoBody("video_synthetic","completed"))]
+    let reference=MediaFile {filename:"reference.png",contentType:"image/png",data:std.bytes.of_str("synthetic-reference")}
+    let options=MediaCallOptions {extraHeaders:[QueryParam {name:"X-Create-Only",value:"creation"}],extraQuery:[QueryParam {name:"create_query",value:"creation"}],extraBody:.Some(std.json.Value.parse(r#"{"extension_field":"creation"}"#)?),timeout:.Some(http.ClientTimeout {connect_ms:3250,headers_ms:3250,total_ms:3250,idle_ms:3250})}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),PollManagedFixture(responses),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let got=CreateVideoAndPollWithClient(client,VideoCreateOptions {prompt:"Synthetic video",model:.Some("sora-2"),seconds:.Some("4"),size:.Some("720x1280")},.Some(.File {file:reference.clone()}),MediaManagedPollOptions {intervalMs:.Some(25)},options)?
+        let .Some(last)=got.last else {assert false;return}
+        assert last.value.typed.status=="completed" && got.jobId=="video_synthetic" && got.checks==1 && std.sim.ClockCtrl.peek_ns()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[0].method==.Post && requests[0].url=="https://example.test/v1/videos?client_query=inherited&create_query=creation"
+        assert requests[0].headers.get("X-Create-Only")==.Some("creation") && requests[0].timeout.total_ms==3250 && requests[0].timeout.idle_ms==3250
+        let .Bytes {data}=requests[0].body else {assert false;return}
+        for field in ["name=\"prompt\"\r\n\r\nSynthetic video","name=\"model\"\r\n\r\nsora-2","name=\"seconds\"\r\n\r\n4","name=\"size\"\r\n\r\n720x1280","name=\"extension_field\"\r\n\r\ncreation","synthetic-reference"] {
+            assert MediaContainsBytes(data.view_of(),field)
+        }
+        assert requests[1].method==.Get && requests[1].url=="https://example.test/v1/videos/video_synthetic?client_query=inherited"
+        assert !requests[1].headers.contains("X-Create-Only") && requests[1].headers.get("X-Stainless-Custom-Poll-Interval")==.Some("25")
+        assert requests[1].timeout.total_ms==11000 && requests[1].timeout.idle_ms==11000
+        for req in requests {assert req.headers.get("X-Client-Option")==.Some("client")}
+    }
+}
+test "ManagedVideoPinnedCreateAndInitialRetrievalFailuresNeverSleepOrDispatchAnotherRequest" {
+    let client=PinnedPollClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,404,r#"{"error":{"message":"Synthetic missing video"}}"#))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let got=PollVideoWithClient(client,"video_synthetic")?
+        assert got.stop is .Failure(.Status {error}) && error.statusCode==404 && got.last.is_none()
+        assert http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.peek_ns()==0
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,400,r#"{"error":{"message":"Synthetic creation failure"}}"#))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        assert try {let _=CreateVideoAndPollWithClient(client,VideoCreateOptions {prompt:"Synthetic video"})?;false}
+            catch {PreparedFailure.Status {error}=>error.statusCode==400,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.requests()[0].method==.Post && std.sim.ClockCtrl.peek_ns()==0
+    }
+}
+priv layer PollCancelDuringSleep(move stop:std.tasks.CancelSource):std.sys.Clock needs {std.sys.Clock} {
+    defer std.tasks.CancelSource.close(move stop)
+    fn now()->u64 {std.sys.Clock.now()}
+    fn wall()->std.time.Timestamp {std.sys.Clock.wall()}
+    fn zone_offset(t:std.time.Timestamp)->i64 fails {std.sys.IoError} {std.sys.Clock.zone_offset(t)?}
+    fn sleep(d:std.time.Duration) {stop.cancel();std.sys.Clock.sleep(d)}
+}
+test "ManagedVideoNativeCancellationDuringPollSleepStopsAfterFirstConfirmedResponse" {
+    let client=PinnedPollClient()?
+    let source=std.tasks.CancelSource.new()
+    defer std.tasks.CancelSource.close(move source)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,PollManagedVideoBody("video_synthetic","queued")))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic,PollCancelDuringSleep(source.share())} {
+        let got=PollVideoWithClient(client,"video_synthetic",MediaManagedPollOptions {},.Some(source.token()))?
+        assert got.stop is .Cancelled && got.checks==1 && got.last.is_some() && http.ClientStubCtrl.request_count()==1
+    }
+}

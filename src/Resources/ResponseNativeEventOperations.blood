@@ -1,0 +1,88 @@
+namespace openai
+
+pub struct NativeResponseEvent<T> {
+    pub value:T
+    pub wire:ResponseStreamEvent
+}
+pub struct NativeResponseSocketEvent<T> {
+    pub value:T
+    pub wire:ResponseSocketEvent
+}
+
+pub fn DecodeNativeResponseEvent<T:std.Json>(event:ResponseStreamEvent) -> NativeResponseEvent<T> fails {SdkError} {
+    let checked=DecodeResponseStreamEvent(http.SseEvent {event:event.wireType.clone(),data:std.json.encode(event.payload)})?
+    if checked.kind!=event.kind || checked.wireType!=event.wireType || checked.sequenceNumber!=event.sequenceNumber {fail .InvalidResponse}
+    NativeResponseEvent<T> {value:DecodeTypedResponseValue<T>(event.payload)?,wire:event.clone()}
+}
+
+pub fn DecodeNativeResponseSocketEvent<T:std.Json>(event:ResponseSocketEvent) -> NativeResponseSocketEvent<T> fails {SdkError} {
+    let checked=DecodeResponseSocketEvent(event.event.payload)?
+    if checked.streamId!=event.streamId {fail .InvalidResponse}
+    let native=DecodeNativeResponseEvent<T>(event.event)?
+    NativeResponseSocketEvent<T> {value:move native.value,wire:event.clone()}
+}
+
+priv fn StreamNativeResponseEvents<T:std.Json>(config:SdkConfig,operation:ResponsePreparedOperation,options:ResponsePreparedOptions,onEvent:|NativeResponseEvent<T>|->bool) -> ResponseStreamResult needs {http.Client} fails {SdkError} {
+    if !(operation is .CreateStream {..}) && !(operation is .RetrieveStream {..}) {fail .InvalidRequest}
+    let call=PrepareResponseOperation(config,operation,options)?
+    let decodeFailed=false
+    let result=StreamPreparedResponses(call,|event:ResponseStreamEvent|->bool {
+        let typed=try DecodeNativeResponseEvent<T>(event)
+        if typed is .Ok(value) {onEvent(value)} else {decodeFailed=true;false}
+    })?
+    if decodeFailed {fail .InvalidResponse}
+    result
+}
+
+pub fn StreamTypedResponseEvents(config:SdkConfig,operation:ResponsePreparedOperation,onEvent:|NativeResponseEvent<ResponseTypedResponseStreamEvent>|->bool) -> ResponseStreamResult needs {http.Client} fails {SdkError} {
+    StreamNativeResponseEvents<ResponseTypedResponseStreamEvent>(config,operation,ResponsePreparedOptions{},onEvent)?
+}
+pub fn StreamTypedBetaResponseEvents(config:SdkConfig,operation:ResponsePreparedOperation,betas:Vec<str>,onEvent:|NativeResponseEvent<ResponseTypedBetaResponseStreamEvent>|->bool) -> ResponseStreamResult needs {http.Client} fails {SdkError} {
+    StreamNativeResponseEvents<ResponseTypedBetaResponseStreamEvent>(config,operation,ResponsePreparedOptions {dialect:.Beta,betas:betas.clone()},onEvent)?
+}
+
+pub fn ResponseManagedStream.NextNative<T:std.Json>(mut stream:ResponseManagedStream) -> Option<NativeResponseEvent<T>> needs {http.Client} fails {SdkError} {
+    let .Some(event)=stream.Next()? else {return .None}
+    let typed=try {DecodeNativeResponseEvent<T>(event)?} catch {
+        error=>{
+            stream.failure=.Some(.InvalidResponse {error})
+            stream.resumeSafe=false
+            stream.accumulator.terminal=.None
+            stream.accumulator.finalResponse=.None
+            fail error
+        },
+    }
+    .Some(typed)
+}
+
+pub fn EncodeTypedResponsesClientEvent(event:ResponseTypedResponsesClientEvent) -> std.json.Value fails {SdkError} {EncodeResponseSocketClientEvent(event,.Stable)?}
+pub fn EncodeTypedBetaResponsesClientEvent(event:ResponseTypedBetaResponsesClientEvent) -> std.json.Value fails {SdkError} {EncodeResponseSocketClientEvent(event,.Beta)?}
+pub fn SendTypedResponsesSocketEvent(mut conn:http.WsConn,event:ResponseTypedResponsesClientEvent,deadline:u64) needs {std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Random} fails {SdkError} {
+    SendSocketEvent(mut conn,EncodeTypedResponsesClientEvent(event)?,deadline)?
+}
+pub fn SendTypedBetaResponsesSocketEvent(mut conn:http.WsConn,event:ResponseTypedBetaResponsesClientEvent,deadline:u64) needs {std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Random} fails {SdkError} {
+    SendSocketEvent(mut conn,EncodeTypedBetaResponsesClientEvent(event)?,deadline)?
+}
+pub fn ReceiveTypedResponsesSocketEvent(mut conn:http.WsConn,deadline:u64) -> Option<NativeResponseSocketEvent<ResponseTypedResponsesServerEvent>> needs {std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Random} fails {SdkError} {
+    let next=ReceiveResponsesSocketEvent(mut conn,deadline)?
+    if next is .Some(event) {.Some(DecodeNativeResponseSocketEvent<ResponseTypedResponsesServerEvent>(event)?)} else {.None}
+}
+pub fn ReceiveTypedBetaResponsesSocketEvent(mut conn:http.WsConn,deadline:u64) -> Option<NativeResponseSocketEvent<ResponseTypedBetaResponsesServerEvent>> needs {std.sys.Net,std.sys.Poll,std.sys.Clock,std.sys.Random} fails {SdkError} {
+    let next=ReceiveResponsesSocketEvent(mut conn,deadline)?
+    if next is .Some(event) {.Some(DecodeNativeResponseSocketEvent<ResponseTypedBetaResponsesServerEvent>(event)?)} else {.None}
+}
+
+pub fn BuildResponseBufferAppendFromFile(bufferId:str,file:MediaFile,streamId:Option<str>=.None,maxInputBytes:u64=786432) -> ResponseContentPartBufferAppendEvent fails {SdkError} {
+    RequireResponseSocketId(bufferId)?
+    if streamId is .Some(id) {RequireResponseSocketId(id)?}
+    if maxInputBytes==0 || maxInputBytes>16777216 || file.data.is_empty() || file.data.len()>maxInputBytes {fail .InvalidRequest}
+    ResponseContentPartBufferAppendEvent {bufferId:bufferId.clone(),data:std.enc.base64_str(file.data,.Standard),streamId:streamId.clone()}
+}
+pub fn BuildTypedResponseBufferAppendFromFile(bufferId:str,file:MediaFile,streamId:Option<str>=.None,maxInputBytes:u64=786432) -> ResponseTypedResponsesClientEvent fails {SdkError} {
+    let raw=BuildResponseBufferAppendFromFile(bufferId,file,streamId,maxInputBytes)?
+    .ResponseContentPartBufferAppendEvent(ResponseTypedBetaResponseContentPartBufferAppendEvent {bufferId:raw.bufferId.clone(),data:raw.data.clone(),wireType:.ContentPartBufferAppend,streamId:raw.streamId.clone()})
+}
+pub fn BuildTypedBetaResponseBufferAppendFromFile(bufferId:str,file:MediaFile,streamId:Option<str>=.None,maxInputBytes:u64=786432) -> ResponseTypedBetaResponsesClientEvent fails {SdkError} {
+    let raw=BuildResponseBufferAppendFromFile(bufferId,file,streamId,maxInputBytes)?
+    .BetaResponseContentPartBufferAppendEvent(ResponseTypedBetaResponseContentPartBufferAppendEvent {bufferId:raw.bufferId.clone(),data:raw.data.clone(),wireType:.ContentPartBufferAppend,streamId:raw.streamId.clone()})
+}

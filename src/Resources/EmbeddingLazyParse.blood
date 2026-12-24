@@ -1,0 +1,43 @@
+namespace openai
+
+/// Bind lazy parsing to the original request encoding preference. This
+/// consumes no network and does not modify the supplied buffered bytes.
+priv fn ParseEmbeddingReplyBytes(plan:TypedEmbeddingPlan,status:u16,headers:http.ClientHeaders,body:Vec<u8>) -> EmbeddingResponse fails {PreparedFailure} {
+    let requestId=headers.get("x-request-id")
+    let limit=plan.request.maxResponseBytes??http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES
+    if body.len()>limit {fail PreparedFailure.ResponseTooLarge {statusCode:status,requestId,seen:body.len(),limit}}
+    if status<200 || status>=300 {fail PreparedFailure.Status {error:PreparedStatus(status,headers,body)}}
+    let value=try {std.json.decode_bytes<EmbeddingResponse>(body.view_of())?} catch {
+        _=>fail PreparedFailure.InvalidResponse {statusCode:status,requestId,body:PreparedErrorBody(body)}
+    }
+    if plan.normalizeImplicit {
+        return try {NormalizeTypedEmbedding(value)?} catch {
+            _=>fail PreparedFailure.InvalidResponse {statusCode:status,requestId,body:PreparedErrorBody(body)}
+        }
+    }
+    value
+}
+
+pub fn TypedEmbeddingPlan.ParseRawResponse(plan:TypedEmbeddingPlan,response:http.ClientResponse) -> EmbeddingResponse fails {PreparedFailure} {
+    ParseEmbeddingReplyBytes(plan,response.status,response.headers,response.body)?
+}
+
+/// Parse a previously opened response, draining and closing the owned body
+/// exactly once even on malformed input, response-limit or transport failure.
+/// The request itself is not sent again.
+pub fn TypedEmbeddingPlan.ParseOpenedResponse(plan:TypedEmbeddingPlan,move opened:http.OpenedResponse) -> EmbeddingResponse needs {http.Client} fails {PreparedFailure} {
+    let (status,headers,handle)=http.OpenedResponse.into_parts(move opened)
+    defer http.Client.close_body_quiet(move handle)
+    let limit=plan.request.maxResponseBytes??http.CLIENT_DEFAULT_MAX_RESPONSE_BYTES
+    let body:Vec<u8>=[]
+    loop {
+        let ask=std.num.min<u64>(http.CLIENT_READ_CHUNK_BYTES,std.u64.saturating_add(limit-body.len(),1))
+        let chunk=try {http.Client.read_body(mut handle,ask)?} catch {e=>fail PreparedTransportFailure(e)}
+        let seen=std.u64.saturating_add(body.len(),chunk.data.len())
+        if seen>limit {fail PreparedFailure.ResponseTooLarge {statusCode:status,requestId:headers.get("x-request-id"),seen,limit}}
+        for byte in chunk.data {body.push(byte)}
+        if chunk.done {break}
+        if chunk.data.is_empty(){fail PreparedFailure.Connection}
+    }
+    ParseEmbeddingReplyBytes(plan,status,headers,body)?
+}

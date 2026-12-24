@@ -1,0 +1,63 @@
+namespace openai
+
+priv fn AzureParityDeployment(deployment:Option<str>=.None)->AzureClient fails {SdkError} {
+    NewAzureClient(AzureSettings {location:.Resource {endpoint:"https://azure.example.invalid",deployment:deployment.clone()},apiVersion:"2024-02-01",trustedCustomOrigin:.Some("https://azure.example.invalid")},.ApiKey {value:"fixture-key"})?
+}
+priv fn AzureParityOp(path:str,model:str)->PreparedRequest<std.json.Value> {
+    let body=std.json.object()
+    body.push("model",.Str {value:model.clone()})
+    PreparedRequest<std.json.Value> {method:.Post,path:path.clone(),body:.Json {data:std.json.encode(std.json.ObjectBuilder.finish(move body))}}
+}
+priv fn AzureParityEndpoints()->Vec<str> {
+    ["/completions","/chat/completions","/embeddings","/audio/transcriptions","/audio/translations","/audio/speech","/images/generations","/images/edits"]
+}
+test "AzurePinnedDevelopmentModelMatrixExplicitlyMeasuresSafeAndRefusedCases" {
+    let client=AzureParityDeployment()?
+    let safe:Vec<(str,str)>=[
+        ("my-deployment_1.2","my-deployment_1.2"),(".hidden",".hidden"),("...","..."),("a/b","a%2Fb"),
+        ("a?api-version=other&x=y","a%3Fapi-version%3Dother%26x%3Dy"),("a#fragment","a%23fragment"),("a b","a%20b"),
+    ]
+    let refused=["../other/operation#","a/./b/../c","%2e%2E%2fother%3fquery%23fragment","%252e%252e%252fother","%2e",".%2E","%2e.","a\\b","a\r\n/b"]
+    let accepted:u64=0
+    let rejected:u64=0
+    for path in AzureParityEndpoints() {
+        for (model,encoded) in safe {
+            let request=client.Build(AzureParityOp(path,model))?
+            assert request.method==.Post && request.url=="https://azure.example.invalid/openai/deployments/${encoded}${path}?api-version=2024-02-01"
+            let .Json {data}=request.body else {assert false;return}
+            assert DecodeMediaJson<std.json.Value>(data)?.get("model")?.as_str()==.Some(model.clone())
+            accepted+=1
+        }
+        for model in refused {
+            assert (try client.Build(AzureParityOp(path,model))) is .Err(SdkError.InvalidRequest)
+            rejected+=1
+        }
+        for model in [".",".."] {
+            assert (try client.Build(AzureParityOp(path,model))) is .Err(SdkError.InvalidRequest)
+        }
+    }
+    assert accepted==56 && rejected==72
+}
+test "AzurePinnedDeploymentRewriteKeepsFixedAndNonDeploymentBodyModelWithoutRoutingIt" {
+    let deployments:Vec<Option<str>>=[.None,.Some("fixed-deployment")]
+    for deployment in deployments {
+        let client=AzureParityDeployment(deployment)?
+        for path in ["/chat/completions","/responses","/files"] {
+            let model=if deployment.is_some() || path!="/chat/completions" {".."} else {"ordinary-model"}
+            let request=client.Build(AzureParityOp(path,model))?
+            let prefix=if path=="/chat/completions" {"/deployments/${deployment ?? model}"} else {""}
+            assert request.url=="https://azure.example.invalid/openai${prefix}${path}?api-version=2024-02-01"
+            let .Json {data}=request.body else {assert false;return}
+            assert DecodeMediaJson<std.json.Value>(data)?.get("model")?.as_str()==.Some(model.clone())
+        }
+    }
+}
+test "AzurePinnedDotSegmentsAreRefusedBeforeActualHttpDispatch" {
+    let client=AzureParityDeployment()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        for model in [".",".."] {
+            assert (try client.Send(AzureParityOp("/chat/completions",model))) is .Err(SdkError.InvalidRequest)
+        }
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

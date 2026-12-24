@@ -4,7 +4,7 @@ This is a bounded, reproducible audit, not an estimate of all possible SDK behav
 The reference is [openai-python at 3e432ed070623e8b2ea7e131d06b297ca0d36b73](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73),
 with an exact official source archive SHA-256 of
 `8835c08e1bc2499fbe74a81007f5397e16e669eecaf14c44a65d225e0cea8949`.
-The baseline SDK release is v0.16.0 (`727772013499f33b15fc2df909af7a979874c511`).
+Initial audit baseline: v0.16.0 (`727772013499f33b15fc2df909af7a979874c511`). Latest reviewed increment builds on published v0.17.0 (`e15bb015e7ad09335043bfd40097908083d2e15f`).
 
 ## A denominator distinct from declarations
 
@@ -48,38 +48,56 @@ The strict numerator excludes alternate representations; a second percentage
 includes them. Neither figure is a statistical or weighted estimate of total
 SDK parity. Reviewed fraction is audit progress, never implementation progress.
 
-## Accepted-source audit snapshot for v0.17.0
+## Accepted-source audit snapshot for v0.18.0
 
-The review covers the exact accepted source slices on top of the v0.16.0
-baseline, excluding the larger pending API fixture matrices. It has reviewed
-4,690/6,422 definitions (73.03% review progress). Of the 6,404 definitions
-remaining after the 18 individually justified not-applicable rows,
-6 are verified-equivalent (strict floor **0.093691%**) and 80 additional
-verified-alternate. The combined complete verified floor is **86/6,404 =
-1.342911%**. This is a conservative count of whole upstream test definitions
-with explicit reviewed evidence, **not** a claim that just 1.34% of the SDK is
-implemented or that the remaining definitions would fail.
+The review incorporates exact accepted native-tested Common, Data, Media,
+Responses and Advanced increments on the v0.17.0 baseline, plus reviewed
+Core and Advanced assertions where actual prior fixture evidence exists.
+It has reviewed 4,920/6,422 definitions (76.61% review progress). The complete
+review inventory retains examples and Python repository workflow tests:
+6 equivalent + 1,353 explicit native-alternate = **1,359/6,397 =
+21.244333%** whole-definition verified floor, after 25 individually justified
+not-applicable rows. Strict equivalent only is 0.093794%.
 
-| Upstream area | Total | Equivalent | Alternate | Partial | Missing | Unverified | N/A | Not reviewed |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Generated API resources | 3,793 | 0 | 0 | 3,250 | 0 | 543 | 0 | 0 |
-| Library tests | 1,352 | 0 | 47 | 201 | 241 | 123 | 10 | 730 |
-| Other tests and examples | 1,277 | 6 | 33 | 88 | 118 | 22 | 8 | 1,002 |
-| All test definitions | 6,422 | 6 | 80 | 3,539 | 359 | 688 | 18 | 1,732 |
+For the SDK-facing candidate review universe, the separate reproducible
+[scope audit](BehaviorScopes.md) identifies 6,078 definitions; after the
+25 explicit Python-only N/A rows, 6,053 remain applicable or unknown.
+**1,359/6,053 = 22.451677%** is the conservative whole-definition
+verification floor including native alternates. The strict equivalent floor
+is **6/6,053 = 0.099124%**. The optimistic non-missing ceiling is
+95.076821%; it assumes every other incomplete or unreviewed non-missing
+definition could eventually be verified, not that they pass today.
+Neither boundary estimates all possible SDK behavior. In particular neither
+the 100% indexed route/helper/type-name coverage nor the native test count
+is a substitute for this audit.
 
-Every partial row now references actual named Blood native fixture declarations;
-those 3,539 partial cases are evidence of substantive implemented behavior,
-not proof of all upstream assertions. The 359 missing rows include non-indexed
-example application obligations (including the pinned embedding queue example)
-and advanced multi-lane/runner behaviors, not 359 missing REST routes.
-Whole-case promotion requires exact evidence for all applicable assertions and
-parameter cases, with a documented native adaptation where needed. Partial and
-unknown rows remain in the denominator.
+| Scope | Total | Equivalent | Alternate | Partial | Missing | Unverified | N/A | Not reviewed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Generated SDK resources | 3,793 | 0 | 1,218 | 2,542 | 0 | 33 | 0 | 0 |
+| Specialized SDK library candidates | 1,351 | 0 | 89 | 216 | 276 | 119 | 12 | 639 |
+| Cross-cutting SDK candidates | 934 | 6 | 46 | 199 | 22 | 3 | 13 | 645 |
+| SDK-facing candidate subtotal | 6,078 | 6 | 1,353 | 2,957 | 298 | 155 | 25 | 1,284 |
+| Example-app tests (separate scope) | 236 | 0 | 0 | 5 | 101 | 20 | 0 | 110 |
+| Python repository workflow (separate scope) | 108 | 0 | 0 | 0 | 0 | 0 | 0 | 108 |
+| All test definitions | 6,422 | 6 | 1,353 | 2,962 | 399 | 175 | 25 | 1,502 |
 
-The [machine ledger](BehaviorEvidence.json) also lists 39 separately reviewed
-source-only capabilities: 1 verified-equivalent, 21 verified-alternate,
-9 partial, 5 missing, and 3 unverified. These are useful engineering checklist
-items; they may overlap tests and are **not** combined with the 6,422 count.
+The generated resource subset has 1,218/3,793 (32.111785%) complete
+verified native-alternate definitions, after exact argument/route/body,
+typed result, raw/open lifetime or pre-network path rejection fixtures came
+through native gates. Deprecation warnings, Python runtime/class identity
+and remaining modes are explicitly limited where not verified. The
+2,962 partial rows all still reference actual native fixture declarations,
+a substantial evidence base without proof of all upstream assertions.
+The 101 missing example-app rows are separate application implementations,
+not 101 missing public SDK methods; portable SDK assertions in example
+modules remain eligible for separately reviewed capabilities.
+
+The [machine ledger](BehaviorEvidence.json) also lists 48 separate
+source-only capabilities: 1 verified-equivalent, 29 verified-alternate,
+11 partial, 4 missing and 3 unverified. They are not added to the
+6,422 test-declaration count. The ledger's 177 referenced native fixture
+files are byte-fingerprinted; semantic verification still requires actual
+reviewed tests and documented release gates, not just this static checker.
 
 ## Other measured dimensions
 
@@ -116,6 +134,8 @@ execution; those require source review and the documented release native gate.
 ```sh
 python tools/AuditBehaviorParity.py --upstream-archive /path/to/pinned-source.tar.gz --repo .
 python tools/tests/TestAuditBehaviorParity.py
+python tools/AuditBehaviorScopes.py --upstream-archive /path/to/pinned-source.tar.gz --repo .
+python tools/tests/TestAuditBehaviorScopes.py
 ```
 
 Review new upstream test definitions on every upstream pin update and keep

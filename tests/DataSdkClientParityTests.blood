@@ -1,0 +1,86 @@
+namespace verifiedflow
+
+test "ConfiguredDataClientRetainsLogicalCompatibilityRetryHeadersAndOriginalWireRecord" {
+    let client=openai.NewSdkClient(Config())?
+    let op=openai.PrepareExactGetVectorStoreFileBatch("vs_test","vsfb_test")?
+    let payload=CompatibilityBatchPayload("vector_store.file_batch")
+    let replies:Vec<http.StubReply>=[PollReply(r#"{"error":{"code":"retry-fixture"}}"#,500),PollReply(payload)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+        let options=openai.SdkCallOptions {maxRetries:.Some(1),request:openai.RequestOptions {
+            query:[openai.QueryParam {name:"fixture",value:"configured"}],
+            timeout:.Some(http.ClientTimeout {total_ms:10_000}),
+        }}
+        let record=client.SendDataRecord(op,options)?
+        assert record.model.id=="vsfb_test" && record.model.objectType==.VectorStoreFilesBatch
+        assert record.wire.Encode()==std.json.encode(std.json.decode<std.json.Value>(payload)?)
+        let sent=http.ClientStubCtrl.requests()
+        assert sent.len()==2
+        for i in 0..sent.len() {
+            assert sent[i].url.ends_with("?fixture=configured") && sent[i].headers.get("X-Stainless-Lang")==.Some("blood")
+            assert sent[i].headers.get("OpenAI-Beta")==.Some("assistants=v2") && sent[i].headers.get("X-Stainless-Retry-Count")==.Some("$i")
+            assert sent[i].timeout.total_ms>0 && sent[i].timeout.total_ms<=10_000
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ConfiguredDataClientTypedDecodeFailureRetainsOriginalBodyAndRequestMetadata" {
+    let client=openai.NewSdkClient(Config())?
+    let op=openai.PrepareExactGetVectorStoreFileBatch("vs_test","vsfb_test")?
+    let payload=CompatibilityBatchPayload("vector_store.file_batch").replace(r#""status":"completed""#,r#""status":"unknown""#)
+    let route=CompatibilityReply(payload)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock} {
+        let result=try client.SendData(op,openai.SdkCallOptions {maxRetries:.Some(0)})
+        let .Err(.InvalidResponse {statusCode,requestId,body:.Json {value}})=move result else {assert false;return}
+        assert statusCode==200 && requestId==.Some("req_test")
+        assert std.json.encode(value)==std.json.encode(std.json.decode<std.json.Value>(payload)?)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "NativeTasksCoverAllVectorBatchResponseSpellingsAndOperations" {
+    let catalog=Catalog()?
+    let cfg=Config()
+    let input=openai.DataExactFileBatchCreateParams {fileIds:.Some(["file_test"])}
+    let create=openai.PrepareExactCreateVectorStoreFileBatch("vs_test",input)?
+    let retrieve=openai.PrepareExactGetVectorStoreFileBatch("vs_test","vsfb_test")?
+    let cancel=openai.PrepareExactCancelVectorStoreFileBatch("vs_test","vsfb_test")?
+    for spelling in ["vector_store.file_batch","vector_store.files_batch"] {
+        let payload=CompatibilityBatchPayload(spelling)
+        let headers=http.ClientHeaders.new()
+        headers.set("x-request-id","req_test")?
+        let stub=http.ClientStubConfig.empty()
+            .with_route(http.StubRoute.ok(.Post,.Any,200,headers.clone(),std.bytes.of_str(payload)))
+            .with_route(http.StubRoute.ok(.Get,.Any,200,move headers,std.bytes.of_str(payload)))
+        let operations:Vec<openai.DataOperation<openai.DataExactVectorStoreFileBatch>>=[create.clone(),retrieve.clone(),cancel.clone()]
+        provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+            let results=openai.RunVerifiedDataOperations(cfg,catalog,operations,openai.ConcurrentRequestOptions {maxConcurrency:2})?
+            assert results.len()==3
+            for result in results {
+                let .Succeeded(record)=result else {assert false;return}
+                assert CheckCompatibilityRecord(record,payload,spelling)?
+            }
+            let polled=std.tasks.for_n_bounded<Result<bool,str>>(1,1,|_|->Result<bool,str> {
+                try {
+                    let result=retrieve.PollVerified(cfg,catalog,openai.ExactPollPolicy {maxAttempts:1})?
+                    let .Some(record)=result.last else {return .Err("Missing polled record")}
+                    .Ok(result.stop==.Terminal && result.attempts==1 && CheckCompatibilityRecord(record,payload,spelling)?)
+                } catch { unexpected=>{let _=unexpected;.Err("Native vector batch poll failed")} }
+            })
+            assert polled.len()==1 && polled[0] is .Ok(true)
+            assert http.ClientStubCtrl.request_count()==4 && http.ClientStubCtrl.open_body_count()==0 && std.sim.ClockCtrl.sleeps()==0
+        }
+    }
+}
+
+test "TypedDeprecationNoticeSurvivesOperationAndVerifiedOptionsWithoutNetwork" {
+    let retrieve=openai.PrepareExactGetCheckpointPermissions("checkpoint",openai.DataExactPermissionListParams {})?
+    let list=openai.PrepareExactListCheckpointPermissions("checkpoint",openai.DataExactPermissionListParams {})?
+    let updated=retrieve.WithOptions(openai.DataRequestOptions {query:[openai.QueryParam {name:"limit",value:"1"}]})?.PrepareVerified().WithOptions(openai.RequestOptions {headers:[openai.QueryParam {name:"X-Client-Request-ID",value:"fixture"}]})?
+    let .Some(notice)=updated.DeprecationNotice() else {assert false;return}
+    let .Some(listNotice)=list.DeprecationNotice() else {assert false;return}
+    assert notice.operation=="client.fine_tuning.checkpoints.permissions.retrieve" && notice.message=="Retrieve is deprecated. Please swap to the paginated list method instead."
+    assert listNotice.operation=="client.fine_tuning.checkpoints.permissions.list" && listNotice.message=="deprecated"
+    assert openai.PrepareExactGetBatch("batch")?.PrepareVerified().DeprecationNotice() is .None
+    assert openai.DataRouteDeprecation("not-a-route") is .None
+}

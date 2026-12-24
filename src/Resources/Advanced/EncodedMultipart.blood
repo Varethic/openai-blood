@@ -1,0 +1,123 @@
+namespace openai
+
+/// Fileless form values; explicit JSON null and omitted values are intentionally distinct.
+pub enum EncodedMultipartValue { Omitted, Value {value:std.json.Value} }
+pub struct EncodedMultipartField { pub name:str, pub value:EncodedMultipartValue }
+pub struct EncodedMultipartContent { pub name:str, pub contentType:str, pub asJson:bool=false }
+@derive(Copy)
+pub struct EncodedMultipartLimits {
+    pub maxFields:u64=256, pub maxNodes:u64=16384, pub maxDepth:u64=32, pub maxBytes:u64=8388608,
+}
+pub struct EncodedMultipartBody {pub body:http.ClientBody, pub contentType:str}
+
+priv fn EncodedMultipartBudget(value:std.json.Value,depth:u64,limits:EncodedMultipartLimits,mut nodes:u64,mut bytes:u64) fails {SdkError} {
+    if depth>limits.maxDepth || nodes>=limits.maxNodes{fail .InvalidRequest}
+    nodes+=1
+    match value {
+        .Object {keys,values}=>{
+            if keys.len()!=values.len() || keys.len()>limits.maxNodes-nodes{fail .InvalidRequest}
+            let seen:Set<str>=Set.new()
+            for i in 0..keys.len(){
+                if !seen.insert_str_view(keys[i]){fail SdkError.InvalidRequest}
+                bytes=std.u64.saturating_add(bytes,keys[i].len())
+                if bytes>limits.maxBytes{fail SdkError.InvalidRequest}
+                EncodedMultipartBudget(values[i],depth+1,limits,mut nodes,mut bytes)?
+            }
+        },
+        .List {items}=>{
+            if items.len()>limits.maxNodes-nodes{fail .InvalidRequest}
+            for i in 0..items.len() {EncodedMultipartBudget(items[i],depth+1,limits,mut nodes,mut bytes)?}
+        },
+        .Str {value:text}=>bytes=std.u64.saturating_add(bytes,text.len()),
+        .Number {value:number}=>bytes=std.u64.saturating_add(bytes,number.text.len()),
+        _=>bytes=std.u64.saturating_add(bytes,5),
+    }
+    if bytes>limits.maxBytes{fail .InvalidRequest}
+}
+
+priv fn EncodedMultipartCheckFields(fields:Vec<EncodedMultipartField>,limits:EncodedMultipartLimits) fails {SdkError} {
+    if fields.len()>limits.maxFields{fail .InvalidRequest}
+    let seen:Set<str>=Set.new()
+    let nodes:u64=0
+    let bytes:u64=0
+    for field in fields {
+        if field.name.len()>4096 || !MediaFieldName(field.name) || !seen.insert_str_view(field.name){fail .InvalidRequest}
+        bytes=std.u64.saturating_add(bytes,field.name.len())
+        if bytes>limits.maxBytes{fail .InvalidRequest}
+        if field.value is .Value {value}{EncodedMultipartBudget(value,0,limits,mut nodes,mut bytes)?}
+    }
+}
+
+priv fn EncodedMultipartMerge(original:Vec<EncodedMultipartField>,overrides:Vec<EncodedMultipartField>,limits:EncodedMultipartLimits)->Vec<EncodedMultipartField> fails {SdkError} {
+    EncodedMultipartCheckFields(original,limits)?
+    EncodedMultipartCheckFields(overrides,limits)?
+    let merged:Vec<EncodedMultipartField>=[]
+    for item in original {
+        let pick=for replacement in overrides {if replacement.name==item.name{break replacement.value.clone()}} else {item.value.clone()}
+        if !(pick is .Omitted){merged.push(EncodedMultipartField {name:item.name.clone(),value:move pick})}
+    }
+    for item in overrides {
+        let existed=for base in original {if base.name==item.name{break true}} else {false}
+        if !existed && !(item.value is .Omitted){merged.push(item.clone())}
+    }
+    EncodedMultipartCheckFields(merged,limits)?
+    merged
+}
+
+/// Encode explicitly typed fileless MIME fields without flattening JSON payloads. Unencoded
+/// ordinary fields use the same bounded form flattening as other multipart requests.
+/// A raw alternative is permitted only if the merged payload consists of that field alone.
+pub fn EncodeFilelessMultipart(original:Vec<EncodedMultipartField>,overrides:Vec<EncodedMultipartField>,encodings:Vec<EncodedMultipartContent>,
+    rawField:Option<str>=.None,limits:EncodedMultipartLimits=EncodedMultipartLimits{})->EncodedMultipartBody fails {SdkError} {
+    if limits.maxFields==0 || limits.maxFields>4096 || limits.maxNodes==0 || limits.maxNodes>500000 || limits.maxDepth>64 || limits.maxBytes==0 || limits.maxBytes>67_108_864 || encodings.len()>limits.maxFields{fail .InvalidRequest}
+    let names:Set<str>=Set.new()
+    let rawType:Option<str>=.None
+    for e in encodings {
+        if e.name.len()>4096 || !MediaFieldName(e.name) || !MediaPartMime(e.contentType) || !names.insert_str_view(e.name){fail .InvalidRequest}
+        if rawField==.Some(e.name.clone()) {
+            if e.asJson{fail .InvalidRequest}
+            rawType=.Some(e.contentType.clone())
+        }
+    }
+    if rawField.is_some() && rawType.is_none(){fail .InvalidRequest}
+    let merged=EncodedMultipartMerge(original,overrides,limits)?
+    if merged.len()==1 && rawField==.Some(merged[0].name.clone()) {
+        let .Value {value:.Str {value:text}}=merged[0].value else{fail .InvalidRequest}
+        return EncodedMultipartBody {body:.Text {data:text.clone()},contentType:rawType ?? fail SdkError.InvalidRequest}
+    }
+    let ordinary=std.json.object()
+    for field in merged {
+        if !names.contains_str(field.name) {
+            let .Value {value}=field.value else{fail .InvalidRequest}
+            ordinary.push(field.name,value)
+        }
+    }
+    let parts=MediaFormFields(std.json.ObjectBuilder.finish(move ordinary))?
+    for encoding in encodings {
+        for field in merged {
+            if field.name!=encoding.name{continue}
+            let .Value {value}=field.value else{fail .InvalidRequest}
+            let text=if encoding.asJson{std.json.encode(value)}else{(value.as_str() ?? fail SdkError.InvalidRequest).clone()}
+            if text.len()>limits.maxBytes{fail .InvalidRequest}
+            parts.push(.File {name:field.name.clone(),file:MediaFile {filename:"",data:std.bytes.of_str(text),contentType:encoding.contentType.clone(),omitFilename:true}})
+        }
+    }
+    if parts.len()>limits.maxNodes{fail .InvalidRequest}
+    let form=EncodeMediaMultipart(parts)?
+    if form.data.len()>limits.maxBytes{fail .InvalidRequest}
+    EncodedMultipartBody {body:.Bytes {data:move form.data},contentType:move form.contentType}
+}
+
+/// Additive Realtime call preparation with explicit extra-body replacement, including omitted and
+/// null settings. An absent required SDP offer is rejected before any transport invocation.
+pub fn PrepareRealtimeCallsCreateWithOverrides(config:SdkConfig,sdp:str,session:Option<std.json.Value>,overrides:Vec<EncodedMultipartField>,
+    limits:EncodedMultipartLimits=EncodedMultipartLimits{})->AdvancedCall fails {SdkError} {
+    if sdp.is_empty(){fail .InvalidRequest}
+    for field in overrides {if field.name=="sdp" {if field.value is .Value {value:.Str {value:text}} {if text.is_empty(){fail .InvalidRequest}}else{fail .InvalidRequest}}}
+    let original:Vec<EncodedMultipartField>=[
+        EncodedMultipartField {name:"sdp",value:.Value {value:.Str {value:sdp.clone()}}},
+        EncodedMultipartField {name:"session",value:if session is .Some(value){.Value {value:value.clone()}}else{.Omitted}},
+    ]
+    let encoded=EncodeFilelessMultipart(original,overrides,[EncodedMultipartContent {name:"sdp",contentType:"application/sdp"},EncodedMultipartContent {name:"session",contentType:"application/json",asJson:true}],.Some("sdp"),limits)?
+    AdvancedCall {config:config.clone(),verb:.Post,relativePath:"/realtime/calls",query:[],payload:move encoded.body,mediaType:.Some(move encoded.contentType),headers:[QueryParam {name:"Accept",value:"application/sdp"}]}
+}

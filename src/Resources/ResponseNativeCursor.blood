@@ -1,0 +1,82 @@
+namespace openai
+
+@derive(std.Json)
+pub struct NativeResponseCursorPage<T> {
+    pub data: Vec<T>
+    @std.Json(rename:"has_more")
+    pub hasMore: Option<bool> = .None
+    @std.Json(rename:"last_id")
+    pub lastId: Option<str> = .None
+    @std.Json(rename:"first_id")
+    pub firstId: Option<str> = .None
+    @std.Json(rename:"object")
+    pub objectType: Option<str> = .None
+}
+
+pub struct NativeResponseRecord<T> {
+    pub value:T
+    pub raw:std.json.Value
+}
+
+pub fn DecodeNativeResponseRecord<T:std.Json>(raw:std.json.Value) -> NativeResponseRecord<T> fails {SdkError} {
+    NativeResponseRecord<T> {value:DecodeTypedResponseValue<T>(raw)?,raw:raw.clone()}
+}
+
+pub fn PaginateNativeResponseItems(config:SdkConfig,responseId:str,params:ResponseItemListParams=ResponseItemListParams{},maxPages:u64=1000) -> SdkPageCursor<NativeResponseCursorPage<ResponseTypedResponseItem>> fails {SdkError} {
+    let plan=PrepareResponseOperation(config,.ListInputItems {responseId:responseId.clone(),params:params.clone()},ResponsePreparedOptions{})?.Prepared<NativeResponseCursorPage<ResponseTypedResponseItem>>()
+    NewSdkPageCursor(config,plan,.Cursor,maxPages)?
+}
+
+pub fn PaginateNativeBetaResponseItems(config:SdkConfig,responseId:str,params:ResponseItemListParams=ResponseItemListParams{},betas:Vec<str>=[],maxPages:u64=1000) -> SdkPageCursor<NativeResponseCursorPage<ResponseTypedBetaResponseItem>> fails {SdkError} {
+    let plan=PrepareResponseOperation(config,.ListInputItems {responseId:responseId.clone(),params:params.clone()},ResponsePreparedOptions {dialect:.Beta,betas:betas.clone()})?.Prepared<NativeResponseCursorPage<ResponseTypedBetaResponseItem>>()
+    NewSdkPageCursor(config,plan,.Cursor,maxPages)?
+}
+
+pub fn PaginateNativeConversationItems(config:SdkConfig,conversationId:str,params:ResponseItemListParams=ResponseItemListParams{},maxPages:u64=1000) -> SdkPageCursor<NativeResponseCursorPage<ResponseTypedConversationItem>> fails {SdkError} {
+    let plan=PrepareConversationOperation(config,.ListItems {conversationId:conversationId.clone(),params:params.clone()})?.Prepared<NativeResponseCursorPage<ResponseTypedConversationItem>>()
+    NewSdkPageCursor(config,plan,.ConversationCursor,maxPages)?
+}
+
+pub struct NativeResponseItemIterator<T> {
+    priv cursor:SdkPageCursor<NativeResponseCursorPage<T>>
+    priv buffered:Vec<NativeResponseRecord<T>>=[]
+    priv nextInfo:Option<SdkPageInfo>=.None
+}
+
+pub fn IterateNativeResponseItems<T>(move cursor:SdkPageCursor<NativeResponseCursorPage<T>>) -> NativeResponseItemIterator<T> {
+    NativeResponseItemIterator<T> {cursor:move cursor}
+}
+
+pub fn NativeResponseItemIterator.Next<T:std.Json>(mut iterator:NativeResponseItemIterator<T>,config:SdkConfig) -> Option<NativeResponseRecord<T>> needs {http.Client} fails {PreparedFailure} {
+    if iterator.buffered.is_empty() {
+        let fetched=iterator.cursor.Next(config)?
+        let .Some(page)=move fetched else {return .None}
+        let raw=try {page.raw.get("data")?} catch {_=>fail PreparedFailure.InvalidResponse {statusCode:page.metadata.statusCode,requestId:page.metadata.requestId.clone(),body:.Empty}}
+        let .List {items}=raw else {fail PreparedFailure.InvalidResponse {statusCode:page.metadata.statusCode,requestId:page.metadata.requestId.clone(),body:.Empty}}
+        if items.len()!=page.value.data.len() {fail PreparedFailure.InvalidResponse {statusCode:page.metadata.statusCode,requestId:page.metadata.requestId.clone(),body:.Empty}}
+        iterator.nextInfo=page.nextInfo.clone()
+        let records=move page.value.data
+        records.reverse()
+        let buffer:Vec<NativeResponseRecord<T>>=[]
+        for i in 0..items.len() {
+            let item:Option<T>=try records.pop()
+            let .Some(value)=move item else {fail PreparedFailure.InvalidResponse {statusCode:page.metadata.statusCode,requestId:page.metadata.requestId.clone(),body:.Empty}}
+            buffer.push(NativeResponseRecord<T> {value:move value,raw:items.get(i).clone()})
+        }
+        buffer.reverse()
+        iterator.buffered=move buffer
+    }
+    let result:Option<NativeResponseRecord<T>>=try iterator.buffered.pop()
+    result
+}
+
+pub fn NativeResponseItemIterator.StopReason<T>(iterator:NativeResponseItemIterator<T>) -> SdkPageStopReason {
+    if !iterator.buffered.is_empty() {return .More}
+    iterator.cursor.StopReason()
+}
+pub fn NativeResponseItemIterator.PagesRead<T>(iterator:NativeResponseItemIterator<T>) -> u64 {iterator.cursor.PagesRead()}
+pub fn NativeResponseItemIterator.IncreaseLimit<T>(mut iterator:NativeResponseItemIterator<T>,maxPages:u64) fails {SdkError} {iterator.cursor.IncreaseLimit(maxPages)?}
+pub fn NativeResponseItemIterator.NextPageInfo<T>(iterator:NativeResponseItemIterator<T>) -> Option<SdkPageInfo> {
+    if !iterator.buffered.is_empty() {return .None}
+    iterator.nextInfo.clone()
+}

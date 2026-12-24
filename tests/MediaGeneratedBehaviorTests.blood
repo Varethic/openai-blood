@@ -1,0 +1,1654 @@
+namespace openai
+
+// Exact test call inputs generated from openai-python 3e432ed070623e8b2ea7e131d06b297ca0d36b73; synthetic responses, offline effects.
+
+test "MediaPinnedGeneratedSpeechMethodCreate" {
+    let plan=PrepareCreateSpeech(std.json.decode<SpeechRequest>(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/speech",accept:"application/octet-stream",fields:[],fileNames:[],jsonBody:.Some(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"foo":"bar"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityBinary(client,op,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedSpeechMethodCreateWithAllParams" {
+    let plan=PrepareCreateSpeech(std.json.decode<SpeechRequest>(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash","instructions":"instructions","response_format":"mp3","speed":0.25,"stream_format":"sse"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/speech",accept:"application/octet-stream",fields:[],fileNames:[],jsonBody:.Some(r#"{"input":"input","model":"gpt-4o-mini-tts","voice":"ash","instructions":"instructions","response_format":"mp3","speed":0.25,"stream_format":"sse"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"foo":"bar"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityBinary(client,op,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload1" {
+    let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaAudioTranscription>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"text":"synthetic"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaAudioTranscription>(client,op,.TranscriptionCreateResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaAudioTranscription>(client,op,.TranscriptionCreateResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload1" {
+    let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","chunking_strategy":"auto","include":["logprobs"],"keywords":["string"],"known_speaker_names":["string"],"known_speaker_references":["string"],"language":"language","languages":["string"],"prompt":"prompt","response_format":"json","stream":false,"temperature":0,"timestamp_granularities":["word"]}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe"),("chunking_strategy","auto"),("include[]","logprobs"),("keywords[]","string"),("known_speaker_names[]","string"),("known_speaker_references[]","string"),("language","language"),("languages[]","string"),("prompt","prompt"),("response_format","json"),("stream","false"),("temperature","0"),("timestamp_granularities[]","word")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaAudioTranscription>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"text":"synthetic"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaAudioTranscription>(client,op,.TranscriptionCreateResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaAudioTranscription>(client,op,.TranscriptionCreateResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedTranscriptionsMethodCreateOverload2" {
+    let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","stream":true}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe"),("stream","true")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply="data: [DONE]\n\n"
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParitySse<ExactMediaTranscriptionEvent>(client,op,.Transcription)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaTranscriptionEvent>(client,op,.Transcription); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==5
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedTranscriptionsMethodCreateWithAllParamsOverload2" {
+    let plan=PrepareCreateTranscription(ParitySample()?,std.json.decode<TranscriptionRequest>(r#"{"model":"gpt-transcribe","stream":true,"chunking_strategy":"auto","include":["logprobs"],"keywords":["string"],"known_speaker_names":["string"],"known_speaker_references":["string"],"language":"language","languages":["string"],"prompt":"prompt","response_format":"json","temperature":0,"timestamp_granularities":["word"]}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/transcriptions",accept:"application/json",fields:[("model","gpt-transcribe"),("stream","true"),("chunking_strategy","auto"),("include[]","logprobs"),("keywords[]","string"),("known_speaker_names[]","string"),("known_speaker_references[]","string"),("language","language"),("languages[]","string"),("prompt","prompt"),("response_format","json"),("temperature","0"),("timestamp_granularities[]","word")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply="data: [DONE]\n\n"
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParitySse<ExactMediaTranscriptionEvent>(client,op,.Transcription)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaTranscriptionEvent>(client,op,.Transcription); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==5
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedTranslationsMethodCreate" {
+    let plan=PrepareCreateTranslation(ParitySample()?,std.json.decode<TranslationRequest>(r#"{"model":"whisper-1"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/translations",accept:"application/json",fields:[("model","whisper-1")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<AudioTranslation>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"text":"synthetic"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<AudioTranslation>(client,op,.TranslationCreateResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<AudioTranslation>(client,op,.TranslationCreateResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedTranslationsMethodCreateWithAllParams" {
+    let plan=PrepareCreateTranslation(ParitySample()?,std.json.decode<TranslationRequest>(r#"{"model":"whisper-1","prompt":"prompt","response_format":"json","temperature":0}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/translations",accept:"application/json",fields:[("model","whisper-1"),("prompt","prompt"),("response_format","json"),("temperature","0")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<AudioTranslation>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"text":"synthetic"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<AudioTranslation>(client,op,.TranslationCreateResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<AudioTranslation>(client,op,.TranslationCreateResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsMethodCreate" {
+    let plan=PrepareCreateVoiceConsent("language","name",ParitySample()?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voice_consents",accept:"application/json",fields:[("language","language"),("name","name")],fileNames:["recording"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoiceConsent>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"consent_id","created_at":1,"name":"name","language":"language","object":"audio.voice_consent"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsMethodRetrieve" {
+    let plan=PrepareRetrieveVoiceConsent("consent_id")?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/audio/voice_consents/consent_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoiceConsent>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"consent_id","created_at":1,"name":"name","language":"language","object":"audio.voice_consent"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsPathParamsRetrieve" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareRetrieveVoiceConsent("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsMethodUpdate" {
+    let plan=PrepareUpdateVoiceConsent("consent_id",std.json.decode<VoiceConsentUpdateRequest>(r#"{"name":"name"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voice_consents/consent_id",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"name":"name"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoiceConsent>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"consent_id","created_at":1,"name":"name","language":"language","object":"audio.voice_consent"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsent>(client,op,.VoiceConsent,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsPathParamsUpdate" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareUpdateVoiceConsent("",std.json.decode<VoiceConsentUpdateRequest>(r#"{"name":"name"}"#)?)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsMethodList" {
+    let plan=PrepareListVoiceConsents(.None,.None)?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/audio/voice_consents",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<DataPage<ExactMediaVoiceConsent>>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"object":"list","data":[{"id":"consent_id","created_at":1,"name":"name","language":"language","object":"audio.voice_consent"}],"has_more":false}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,op,.VoiceConsent,true,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,op,.VoiceConsent,true,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsMethodListWithAllParams" {
+    let plan=PrepareListVoiceConsents(.Some("after"),.Some(0))?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/audio/voice_consents?after=after&limit=0",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<DataPage<ExactMediaVoiceConsent>>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"object":"list","data":[{"id":"consent_id","created_at":1,"name":"name","language":"language","object":"audio.voice_consent"}],"has_more":false}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,op,.VoiceConsent,true,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVoiceConsent>>(client,op,.VoiceConsent,true,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsMethodDelete" {
+    let plan=PrepareDeleteVoiceConsent("consent_id")?
+    let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/audio/voice_consents/consent_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoiceConsentDeleted>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"consent_id","deleted":true,"object":"audio.voice_consent"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoiceConsentDeleted>(client,op,.VoiceConsentDeleted,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceConsentDeleted>(client,op,.VoiceConsentDeleted,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoiceConsentsPathParamsDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareDeleteVoiceConsent("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVoicesMethodCreateOverload1" {
+    let plan=PrepareCreateVoiceSample("x","consent",ParitySample()?,false)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("consent","consent"),("name","x")],fileNames:["audio_sample"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoice>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"voice_id","created_at":1,"name":"x","object":"audio.voice","type":"audio_sample"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload1" {
+    let plan=PrepareCreateVoiceSample("x","consent",ParitySample()?,true)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("consent","consent"),("name","x"),("type","audio_sample")],fileNames:["audio_sample"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoice>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"voice_id","created_at":1,"name":"x","object":"audio.voice","type":"audio_sample"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoicesMethodCreateOverload2" {
+    let plan=PrepareCreateVoice("x",.Prompt {prompt:"prompt",model:.None,scriptHint:.None})?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("name","x"),("prompt","prompt"),("type","prompt")],fileNames:[],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoice>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"voice_id","created_at":1,"name":"x","object":"audio.voice","type":"prompt"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoicesMethodCreateWithAllParamsOverload2" {
+    let plan=PrepareCreateVoice("x",.Prompt {prompt:"prompt",model:.Some("auto"),scriptHint:.Some("script_hint")})?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/audio/voices",accept:"application/json",fields:[("name","x"),("prompt","prompt"),("type","prompt"),("model","auto"),("script_hint","script_hint")],fileNames:[],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoice>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"voice_id","created_at":1,"name":"x","object":"audio.voice","type":"prompt"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoice>(client,op,.Voice,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoicesMethodDelete" {
+    let plan=PrepareDeleteVoice("voice_id")?
+    let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/audio/voices/voice_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVoiceDeleted>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"voice_id","deleted":true,"object":"audio.voice.deleted"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVoiceDeleted>(client,op,.VoiceDeleted,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVoiceDeleted>(client,op,.VoiceDeleted,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVoicesPathParamsDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareDeleteVoice("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedContentProvenanceChecksMethodCreate" {
+    let plan=PrepareCreateContentProvenanceCheck(ParitySample()?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/content_provenance_checks",accept:"application/json",fields:[],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaProvenanceCheck>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"created_at":1,"object":"content_provenance_check","results":[]}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaProvenanceCheck>(client,op,.ContentProvenanceCheck,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaProvenanceCheck>(client,op,.ContentProvenanceCheck,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodCreate" {
+    let plan=PrepareCreateFile(ParitySample()?,"assistants",.None)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/files",accept:"application/json",fields:[("purpose","assistants")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaFileObject>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"file_id","bytes":12,"created_at":1,"filename":"upload","object":"file","purpose":"assistants","status":"processed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodCreateWithAllParams" {
+    let plan=PrepareCreateFile(ParitySample()?,"assistants",.Some(std.json.decode<UploadExpiry>(r#"{"anchor":"created_at","seconds":3600}"#)?))?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/files",accept:"application/json",fields:[("purpose","assistants"),("expires_after[anchor]","created_at"),("expires_after[seconds]","3600")],fileNames:["file"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaFileObject>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"file_id","bytes":12,"created_at":1,"filename":"upload","object":"file","purpose":"assistants","status":"processed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodRetrieve" {
+    let plan=PrepareRetrieveFile("file_id")?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files/file_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaFileObject>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"file_id","bytes":12,"created_at":1,"filename":"upload","object":"file","purpose":"assistants","status":"processed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileObject>(client,op,.FileObject,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesPathParamsRetrieve" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareRetrieveFile("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodList" {
+    let plan=PrepareListFiles(FileListOptions {})?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<DataPage<ExactMediaFileObject>>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"object":"list","data":[{"id":"file_id","bytes":12,"created_at":1,"filename":"upload","object":"file","purpose":"assistants","status":"processed"}],"has_more":false}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<DataPage<ExactMediaFileObject>>(client,op,.FileObject,true,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaFileObject>>(client,op,.FileObject,true,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodListWithAllParams" {
+    let plan=PrepareListFiles(FileListOptions {after:.Some("after"),limit:.Some(0),order:.Some("asc"),purpose:.Some("purpose")})?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files?after=after&limit=0&order=asc&purpose=purpose",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<DataPage<ExactMediaFileObject>>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"object":"list","data":[{"id":"file_id","bytes":12,"created_at":1,"filename":"upload","object":"file","purpose":"assistants","status":"processed"}],"has_more":false}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<DataPage<ExactMediaFileObject>>(client,op,.FileObject,true,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaFileObject>>(client,op,.FileObject,true,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodDelete" {
+    let plan=PrepareDeleteFile("file_id")?
+    let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/files/file_id",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaFileDeleted>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"file_id","deleted":true,"object":"file"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaFileDeleted>(client,op,.FileDeleted,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaFileDeleted>(client,op,.FileDeleted,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesPathParamsDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareDeleteFile("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodContent" {
+    let plan=PrepareFileContent("file_id")?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files/file_id/content",accept:"application/binary",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"foo":"bar"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityBinary(client,op,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesPathParamsContent" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareFileContent("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedFilesMethodRetrieveContent" {
+    let plan=PrepareRetrieveFileContent("file_id")?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/files/file_id/content",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"foo":"bar"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityBinary(client,op,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedFilesPathParamsRetrieveContent" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareRetrieveFileContent("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodCreateVariation" {
+    let plan=PrepareCreateImageVariation(ParitySample()?,std.json.decode<ImageVariationOptions>(r#"{}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/variations",accept:"application/json",fields:[],fileNames:["image"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaImagesResponse>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"created":1,"data":[{"b64_json":"eA=="}]}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodCreateVariationWithAllParams" {
+    let plan=PrepareCreateImageVariation(ParitySample()?,std.json.decode<ImageVariationOptions>(r#"{"model":"gpt-image-1.5","n":1,"response_format":"url","size":"1024x1024","user":"user-1234"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/variations",accept:"application/json",fields:[("model","gpt-image-1.5"),("n","1"),("response_format","url"),("size","1024x1024"),("user","user-1234")],fileNames:["image"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaImagesResponse>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"created":1,"data":[{"b64_json":"eA=="}]}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodEditOverload1" {
+    let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"Add a watercolor effect to this image","model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaImagesResponse>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"created":1,"data":[{"b64_json":"eA=="}]}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload1" {
+    let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","background":"transparent","complexity":"low","encrypted_edit_state":"encrypted_edit_state","frame_count":2,"frame_duration_ms":20,"images":[{"file_id":"file-abc123","image_url":"https://example.com/source-image.png"}],"input_fidelity":"high","model":"gpt-image-2.6-flare","moderation":"auto","n":1,"output_compression":100,"output_format":"png","partial_images":1,"previous_request_id":"req_123","quality":"high","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","store":true,"stream":false,"svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?,ImageEditFiles {images:[ParitySample()?],mask:.Some(ParitySample()?),markup:.Some(ParitySample()?)})?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[("prompt","Add a watercolor effect to this image"),("background","transparent"),("complexity","low"),("encrypted_edit_state","encrypted_edit_state"),("frame_count","2"),("frame_duration_ms","20"),("images[][file_id]","file-abc123"),("images[][image_url]","https://example.com/source-image.png"),("input_fidelity","high"),("model","gpt-image-2.6-flare"),("moderation","auto"),("n","1"),("output_compression","100"),("output_format","png"),("partial_images","1"),("previous_request_id","req_123"),("quality","high"),("response_format","url"),("safety_identifier","user-1234"),("size","1024x1024"),("store","true"),("stream","false"),("svg[model]","x"),("svg[reasoning][effort]","none"),("user","user-1234")],fileNames:["image","mask","markup"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaImagesResponse>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"created":1,"data":[{"b64_json":"eA=="}]}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodEditOverload2" {
+    let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply="data: [DONE]\n\n"
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParitySse<ExactMediaEditedImageEvent>(client,op,.EditedImage)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaEditedImageEvent>(client,op,.EditedImage); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==5
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodEditWithAllParamsOverload2" {
+    let plan=PrepareEditImages(std.json.decode<ImageEditRequest>(r#"{"prompt":"Add a watercolor effect to this image","stream":true,"model":"gpt-image-2.6-flare","previous_request_id":"req_123","quality":"high","size":"1024x1024","background":"transparent","complexity":"low","encrypted_edit_state":"encrypted_edit_state","frame_count":2,"frame_duration_ms":20,"images":[{"file_id":"file-abc123","image_url":"https://example.com/source-image.png"}],"input_fidelity":"high","moderation":"auto","n":1,"output_compression":100,"output_format":"png","partial_images":1,"response_format":"url","safety_identifier":"user-1234","store":true,"svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?,ImageEditFiles {images:[ParitySample()?],mask:.Some(ParitySample()?),markup:.Some(ParitySample()?)})?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/edits",accept:"application/json",fields:[("prompt","Add a watercolor effect to this image"),("stream","true"),("model","gpt-image-2.6-flare"),("previous_request_id","req_123"),("quality","high"),("size","1024x1024"),("background","transparent"),("complexity","low"),("encrypted_edit_state","encrypted_edit_state"),("frame_count","2"),("frame_duration_ms","20"),("images[][file_id]","file-abc123"),("images[][image_url]","https://example.com/source-image.png"),("input_fidelity","high"),("moderation","auto"),("n","1"),("output_compression","100"),("output_format","png"),("partial_images","1"),("response_format","url"),("safety_identifier","user-1234"),("store","true"),("svg[model]","x"),("svg[reasoning][effort]","none"),("user","user-1234")],fileNames:["image","mask","markup"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply="data: [DONE]\n\n"
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParitySse<ExactMediaEditedImageEvent>(client,op,.EditedImage)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaEditedImageEvent>(client,op,.EditedImage); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==5
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodGenerateOverload1" {
+    let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaImagesResponse>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"created":1,"data":[{"b64_json":"eA=="}]}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload1" {
+    let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","stream":false,"style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter","background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","stream":false,"style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaImagesResponse>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"created":1,"data":[{"b64_json":"eA=="}]}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaImagesResponse>(client,op,.ImagesResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodGenerateOverload2" {
+    let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","stream":true}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter","stream":true}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply="data: [DONE]\n\n"
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParitySse<ExactMediaGeneratedImageEvent>(client,op,.GeneratedImage)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaGeneratedImageEvent>(client,op,.GeneratedImage); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==5
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedImagesMethodGenerateWithAllParamsOverload2" {
+    let plan=PrepareGenerateImages(std.json.decode<ImageGenerationRequest>(r#"{"prompt":"A cute baby sea otter","stream":true,"background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/images/generations",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"A cute baby sea otter","stream":true,"background":"transparent","complexity":"low","frame_count":2,"frame_duration_ms":20,"model":"gpt-image-2.6-flare","moderation":"low","n":1,"output_compression":100,"output_format":"png","partial_images":1,"quality":"medium","response_format":"url","safety_identifier":"user-1234","size":"1024x1024","style":"vivid","svg":{"model":"x","reasoning":{"effort":"none"}},"user":"user-1234"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply="data: [DONE]\n\n"
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParitySse<ExactMediaGeneratedImageEvent>(client,op,.GeneratedImage)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParitySse<ExactMediaGeneratedImageEvent>(client,op,.GeneratedImage); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==5
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedUploadsMethodCreate" {
+    let plan=PrepareCreateUpload(std.json.decode<UploadCreateRequest>(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaUpload>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"upload_abc123","bytes":0,"created_at":1,"expires_at":2,"filename":"filename","object":"upload","purpose":"assistants","status":"pending"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedUploadsMethodCreateWithAllParams" {
+    let plan=PrepareCreateUpload(std.json.decode<UploadCreateRequest>(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants","expires_after":{"anchor":"created_at","seconds":3600}}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"bytes":0,"filename":"filename","mime_type":"mime_type","purpose":"assistants","expires_after":{"anchor":"created_at","seconds":3600}}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaUpload>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"upload_abc123","bytes":0,"created_at":1,"expires_at":2,"filename":"filename","object":"upload","purpose":"assistants","status":"pending"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedUploadsMethodCancel" {
+    let plan=PrepareCancelUpload("upload_abc123")?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/cancel",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaUpload>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"upload_abc123","bytes":0,"created_at":1,"expires_at":2,"filename":"filename","object":"upload","purpose":"assistants","status":"cancelled"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedUploadsPathParamsCancel" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareCancelUpload("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedUploadsMethodComplete" {
+    let plan=PrepareCompleteUpload("upload_abc123",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"]}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/complete",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"part_ids":["string"]}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaUpload>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"upload_abc123","bytes":0,"created_at":1,"expires_at":2,"filename":"filename","object":"upload","purpose":"assistants","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedUploadsMethodCompleteWithAllParams" {
+    let plan=PrepareCompleteUpload("upload_abc123",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"],"md5":"md5"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/complete",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"part_ids":["string"],"md5":"md5"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaUpload>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"upload_abc123","bytes":0,"created_at":1,"expires_at":2,"filename":"filename","object":"upload","purpose":"assistants","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUpload>(client,op,.Upload,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedUploadsPathParamsComplete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareCompleteUpload("",std.json.decode<UploadCompleteRequest>(r#"{"part_ids":["string"]}"#)?)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodCreate" {
+    let plan=PrepareCreateVideo(std.json.decode<VideoCreateOptions>(r#"{"prompt":"x"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos",accept:"application/json",fields:[("prompt","x")],fileNames:[],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVideo>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodCreateWithAllParams" {
+    let plan=PrepareCreateVideo(std.json.decode<VideoCreateOptions>(r#"{"prompt":"x","model":"sora-2","seconds":"4","size":"720x1280"}"#)?,.Some(.File {file:ParitySample()?}))?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos",accept:"application/json",fields:[("prompt","x"),("model","sora-2"),("seconds","4"),("size","720x1280")],fileNames:["input_reference"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVideo>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodRetrieve" {
+    let plan=PrepareRetrieveVideo("video_123")?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/video_123",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVideo>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosPathParamsRetrieve" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareRetrieveVideo("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodList" {
+    let plan=PrepareListVideos(.None,.None,.None)?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<DataPage<ExactMediaVideo>>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"object":"list","data":[{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}],"has_more":false}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<DataPage<ExactMediaVideo>>(client,op,.Video,true,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVideo>>(client,op,.Video,true,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodListWithAllParams" {
+    let plan=PrepareListVideos(.Some("after"),.Some(0),.Some("asc"))?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos?after=after&limit=0&order=asc",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<DataPage<ExactMediaVideo>>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"object":"list","data":[{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}],"has_more":false}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<DataPage<ExactMediaVideo>>(client,op,.Video,true,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<DataPage<ExactMediaVideo>>(client,op,.Video,true,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodDelete" {
+    let plan=PrepareDeleteVideo("video_123")?
+    let expected=ParityWire {method:.Delete,url:"https://media.example.test/v1/videos/video_123",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVideoDeleted>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"video_123","deleted":true,"object":"video.deleted"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVideoDeleted>(client,op,.VideoDeleteResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideoDeleted>(client,op,.VideoDeleteResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosPathParamsDelete" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareDeleteVideo("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodCreateCharacter" {
+    let plan=PrepareCreateVideoCharacter("x",ParitySample()?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/characters",accept:"application/json",fields:[("name","x")],fileNames:["video"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<VideoCharacter>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"char_123","created_at":1,"name":"x"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<VideoCharacter>(client,op,.VideoCreateCharacterResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<VideoCharacter>(client,op,.VideoCreateCharacterResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodDownloadContent" {
+    let plan=PrepareDownloadVideoContent("video_123",.None)?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/video_123/content",accept:"application/binary",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"foo":"bar"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityBinary(client,op,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodDownloadContentWithAllParams" {
+    let plan=PrepareDownloadVideoContent("video_123",.Some("video"))?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/video_123/content?variant=video",accept:"application/binary",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<std.json.Value>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"foo":"bar"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityBinary(client,op,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityBinary(client,op,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosPathParamsDownloadContent" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareDownloadVideoContent("",.None)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodEdit" {
+    let plan=PrepareEditVideo("x",.File {file:ParitySample()?})?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/edits",accept:"application/json",fields:[("prompt","x")],fileNames:["video"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVideo>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodExtend" {
+    let plan=PrepareExtendVideo("x","4",.File {file:ParitySample()?})?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/extensions",accept:"application/json",fields:[("prompt","x"),("seconds","4")],fileNames:["video"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVideo>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodGetCharacter" {
+    let plan=PrepareGetVideoCharacter("char_123")?
+    let expected=ParityWire {method:.Get,url:"https://media.example.test/v1/videos/characters/char_123",accept:"application/json",fields:[],fileNames:[],multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<VideoCharacter>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"char_123","created_at":1,"name":"x"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<VideoCharacter>(client,op,.VideoGetCharacterResponse,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<VideoCharacter>(client,op,.VideoGetCharacterResponse,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosPathParamsGetCharacter" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareGetVideoCharacter("")) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedVideosMethodRemix" {
+    let plan=PrepareRemixVideo("video_123",std.json.decode<VideoRemixRequest>(r#"{"prompt":"x"}"#)?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/videos/video_123/remix",accept:"application/json",fields:[],fileNames:[],jsonBody:.Some(r#"{"prompt":"x"}"#),multipart:false}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaVideo>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"video_123","created_at":1,"model":"sora-2","object":"video","progress":100,"seconds":"4","size":"720x1280","status":"completed"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaVideo>(client,op,.Video,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedVideosPathParamsRemix" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareRemixVideo("",std.json.decode<VideoRemixRequest>(r#"{"prompt":"x"}"#)?)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+test "MediaPinnedGeneratedPartsMethodCreate" {
+    let plan=PrepareCreateUploadPart("upload_abc123",ParitySample()?)?
+    let expected=ParityWire {method:.Post,url:"https://media.example.test/v1/uploads/upload_abc123/parts",accept:"application/json",fields:[],fileNames:["data"],multipart:true}
+    // Explicit content-negotiation compatibility; ordinary stream plans use text/event-stream.
+    plan.accept=expected.accept.clone()
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1"})?
+    let op=plan.Prepared<ExactMediaUploadPart>()?
+    assert VerifyParityWire(client.Build(op)?,expected)?
+    let reply=r#"{"id":"part_1","created_at":1,"object":"upload.part","upload_id":"upload_abc123"}"#
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","application/json")?
+    headers.set("x-request-id","fixture-media")?
+    let route=http.StubRoute.ok(expected.method,.Url {url:expected.url.clone()},200,headers,std.bytes.of_str(reply))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks} {
+        assert ProbeParityJson<ExactMediaUploadPart>(client,op,.UploadPart,false,reply)?
+        let openCheck=client.Open(op)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move openCheck)
+        assert http.ClientStubCtrl.open_body_count()==0
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ProbeParityJson<ExactMediaUploadPart>(client,op,.UploadPart,false,reply); outcome==.Some(true)})
+        assert results==[true] && http.ClientStubCtrl.open_body_count()==0
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==7
+        for request in requests {assert VerifyParityWire(request,expected)?}
+    }
+}
+
+test "MediaPinnedGeneratedPartsPathParamsCreate" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try PrepareCreateUploadPart("",ParitySample()?)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

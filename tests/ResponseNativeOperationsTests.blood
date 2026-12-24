@@ -1,0 +1,86 @@
+namespace openai
+
+priv fn NativeStableFixture() -> str {
+    r#"{"id":"resp_fixture","model":"example","created_at":1.5,"object":"response","output":[{"id":"msg_fixture","content":[{"annotations":[],"text":"hello","type":"output_text","logprobs":null}],"role":"assistant","status":"completed","type":"message","phase":"final_answer"}],"parallel_tool_calls":false,"tool_choice":"auto","tools":[],"status":"completed","future":true}"#
+}
+priv fn NativeBetaFixture() -> str {
+    r#"{"id":"resp_beta","model":"example","created_at":1.5,"object":"response","output":[{"id":"agent_message_fixture","author":"agent_a","content":[{"type":"text","text":"fixture"}],"recipient":"agent_b","type":"agent_message"}],"parallel_tool_calls":false,"tool_choice":"auto","tools":[],"status":"completed","future":true}"#
+}
+priv fn NativeGraphConfig() -> SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+
+test "ResponseNativeOperationsStableTypedInputCreateRetrieveCancelAndUnknownRetention" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let config=NativeGraphConfig()
+        let input=std.json.decode<ResponseTypedResponseInput>(r#"[{"content":"hello","role":"user"}]"#)?
+        let params=ResponseCreateParams {model:.Some("example")}.WithTypedInput(input)?
+        http.ClientStubCtrl.on_post("/v1/responses",200,NativeStableFixture())
+        http.ClientStubCtrl.on_get("/v1/responses/resp_fixture",200,NativeStableFixture())
+        http.ClientStubCtrl.on_post("/v1/responses/resp_fixture/cancel",200,NativeStableFixture())
+        let created=CreateTypedResponse(config,params)?
+        assert created.value.id=="resp_fixture" && created.value.output.len()==1
+        if created.value.output[0] is .ResponseOutputMessage(message) {
+            assert message.status is .Completed
+            if message.content[0] is .ResponseOutputText(text) {assert text.text=="hello"} else {assert false}
+        } else {assert false}
+        assert created.raw.get("future")?.as_bool()==.Some(true)
+        assert RetrieveTypedResponse(config,"resp_fixture",ResponseRetrieveParams{})?.value.id=="resp_fixture"
+        assert CancelTypedResponse(config,"resp_fixture")?.value.id=="resp_fixture"
+        let reqs=http.ClientStubCtrl.requests()
+        assert reqs.len()==3 && http.ClientStubCtrl.open_body_count()==0
+        if reqs[0].body is .Json {data} {
+            let raw=std.json.decode<std.json.Value>(data)?
+            assert DecodeTypedResponseValue<ResponseTypedResponseInput>(raw.get("input")?)?.value.len()==1
+        } else {assert false}
+    }
+}
+
+test "ResponseNativeOperationsBetaTypedAgentMessageAndHeader" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let config=NativeGraphConfig()
+        let input=std.json.decode<ResponseTypedBetaResponseInput>(r#"[{"content":"hello","role":"user"}]"#)?
+        let params=BetaResponseCreateParams {request:ResponseCreateParams {model:.Some("example")}}.WithTypedInput(input)?
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/responses?beta=true"},200,NativeBetaFixture())
+        http.ClientStubCtrl.on(.Get,.Target {target:"/v1/responses/resp_beta?beta=true"},200,NativeBetaFixture())
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/responses/resp_beta/cancel?beta=true"},200,NativeBetaFixture())
+        let features:Vec<str>=["responses_multi_agent=v1"]
+        let record=CreateTypedBetaResponse(config,params,features)?
+        if record.value.output[0] is .AgentMessage(message) {assert message.author=="agent_a" && message.recipient=="agent_b"} else {assert false}
+        assert RetrieveTypedBetaResponse(config,"resp_beta",ResponseRetrieveParams{},features)?.value.id=="resp_beta"
+        assert CancelTypedBetaResponse(config,"resp_beta",features)?.value.id=="resp_beta"
+        for request in http.ClientStubCtrl.requests() {assert request.headers.get("OpenAI-Beta")==.Some("responses_multi_agent=v1")}
+    }
+}
+
+test "ResponseNativeOperationsCompactionKeepsDetailedUsage" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let config=NativeGraphConfig()
+        let body=r#"{"id":"compact_fixture","created_at":10,"object":"response.compaction","output":[],"usage":{"input_tokens":4,"input_tokens_details":{"cache_write_tokens":2,"cached_tokens":1,"cache_write_tokens_details":{"ttl_12h_tokens":1,"ttl_30m_tokens":1}},"output_tokens":2,"output_tokens_details":{"reasoning_tokens":1},"total_tokens":6},"future":true}"#
+        http.ClientStubCtrl.on_post("/v1/responses/compact",200,body)
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/responses/compact?beta=true"},200,body)
+        let stable=CompactTypedResponse(config,ResponseCompactParams {model:"example"})?
+        let details=stable.value.usage.inputTokensDetails.cacheWriteTokensDetails ?? fail SdkError.InvalidResponse
+        assert details.ttl12hTokens==1 && stable.raw.get("future")?.as_bool()==.Some(true)
+        let beta=CompactTypedBetaResponse(config,ResponseCompactParams {model:"example"})?
+        assert beta.value.usage.outputTokensDetails.reasoningTokens==1
+    }
+}
+
+priv fn NativeConversationPage() -> str {
+    r#"{"data":[{"id":"item1","content":[],"role":"user","status":"completed","type":"message"}],"first_id":"item1","last_id":"item1","has_more":false,"object":"list","future":true}"#
+}
+test "ResponseNativeConversationCreateListRetrieveTyped" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let config=NativeGraphConfig()
+        let item=std.json.decode<ResponseTypedConversationInputItemParam>(r#"{"content":"hello","role":"user"}"#)?
+        http.ClientStubCtrl.on_post("/v1/conversations/conv_fixture/items",200,NativeConversationPage())
+        http.ClientStubCtrl.on_get("/v1/conversations/conv_fixture/items",200,NativeConversationPage())
+        http.ClientStubCtrl.on_get("/v1/conversations/conv_fixture/items/item1",200,r#"{"id":"item1","content":[],"role":"user","status":"completed","type":"message"}"#)
+        let created=CreateTypedConversationItems(config,"conv_fixture",[item])?
+        assert created.value.data.len()==1 && created.raw.get("future")?.as_bool()==.Some(true)
+        assert ListTypedConversationItems(config,"conv_fixture",ResponseItemListParams{})?.value.lastId=="item1"
+        let selected=RetrieveTypedConversationItem(config,"conv_fixture","item1")?
+        if selected.value is .Message(message) {assert message.id=="item1"} else {assert false}
+        assert (try CreateTypedConversationItems(config,"conv_fixture",[])) is .Err(SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

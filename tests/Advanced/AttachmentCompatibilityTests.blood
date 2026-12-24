@@ -1,0 +1,83 @@
+namespace openai
+
+priv fn PinnedAttachmentConfig()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn PinnedAttachmentFile()->MediaFile {MediaFile {filename:"upload",data:std.bytes.of_str("Example data"),contentType:"application/octet-stream"}}
+priv fn PinnedAttachmentMultipart(req:http.ClientRequest)->str fails {SdkError} {
+    let contentType=req.headers.get("Content-Type") ?? fail SdkError.InvalidResponse
+    if !contentType.starts_with("multipart/form-data; boundary="){fail .InvalidResponse}
+    let .Bytes {data}=req.body else{fail .InvalidResponse}
+    try {std.text.from_utf8_slice(data.view_of())?} catch {_=>fail SdkError.InvalidResponse}
+}
+
+test "Skill version default flag follows pinned JSON omission and in-memory file multipart alternatives" {
+    let cfg=PinnedAttachmentConfig()
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/skills/skill_123/versions"},200,r#"{"id":"fixture","created_at":1,"description":"fixture","name":"fixture","object":"skill.version","skill_id":"fixture","version":"fixture"}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live} {
+        let client=NewSdkClient(cfg)?
+        let omitted=PrepareSkillsVersionsCreateWithDefault(cfg,"skill_123",.Omitted)?
+        let selected=PrepareSkillsVersionsCreateWithDefault(cfg,"skill_123",.Omitted,.Some(true))?
+        let multipart=PrepareSkillsVersionsCreateWithDefault(cfg,"skill_123",.Files {files:[PinnedAttachmentFile()]},.Some(true))?
+        let off=PrepareSkillsVersionsCreateWithDefault(cfg,"skill_123",.File {file:PinnedAttachmentFile()},.Some(false))?
+        for call in [omitted,selected,multipart,off] {
+            let plan=call.Prepared<SkillsVersionsCreateResult>()
+            let raw=client.SendRaw(plan)?
+            assert raw.status==200 && raw.json<SkillsVersionsCreateResult>()?.id=="fixture" && http.ClientStubCtrl.open_body_count()==0
+            let opened=client.Open(plan)?
+            assert http.ClientStubCtrl.open_body_count()==1
+            {
+                let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+                defer http.Client.close_body_quiet(move handle)
+                let body=http.Client.read_body(mut handle,65536)?
+                assert status==200 && body.done && std.json.decode_bytes<SkillsVersionsCreateResult>(body.data.view_of())?.id=="fixture"
+            }
+        }
+        assert SkillsVersionsCreateWithDefault(cfg,"skill_123",.Files {files:[PinnedAttachmentFile()]},.Some(true))?.id=="fixture"
+        let requests=http.ClientStubCtrl.requests()
+        let .Json {data:empty}=requests[0].body else{fail SdkError.InvalidResponse}
+        let .Json {data:flag}=requests[2].body else{fail SdkError.InvalidResponse}
+        assert empty=="{}" && std.json.Value.parse(flag)?.get("default")?.as_bool()==.Some(true)
+        let multi=PinnedAttachmentMultipart(requests[4])?
+        assert multi.contains("name=\"default\"\r\n\r\ntrue\r\n") && multi.contains("name=\"files[]\"; filename=\"upload\"") && multi.contains("\r\n\r\nExample data\r\n")
+        let single=PinnedAttachmentMultipart(requests[6])?
+        assert single.contains("name=\"default\"\r\n\r\nfalse\r\n") && single.contains("name=\"files\"; filename=\"upload\"")
+        assert requests.len()==9
+        for i in 0..requests.len(){assert requests[i].headers.get("Authorization")==.Some("Bearer fixture");if i<8{assert requests[i].headers.get("X-Stainless-Lang")==.Some("blood")}}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "Container optional surface forwards pinned omitted reference and both supplied file bytes and ID while strict wrapper remains" {
+    let cfg=PinnedAttachmentConfig()
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/containers/container_id/files"},200,r#"{"id":"fixture","bytes":1,"container_id":"fixture","created_at":1,"object":"container.file","path":"fixture","source":"fixture"}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live} {
+        let client=NewSdkClient(cfg)?
+        let omitted=PrepareContainersFilesCreateOptional(cfg,"container_id")?
+        let both=PrepareContainersFilesCreateOptional(cfg,"container_id",.Some(PinnedAttachmentFile()),.Some("file_id"))?
+        let reference=PrepareContainersFilesCreateOptional(cfg,"container_id",.None,.Some("file_id"))?
+        let strict=PrepareContainersFilesCreate(cfg,"container_id",.Existing {id:"file_id"})?
+        for call in [omitted,both,reference,strict] {
+            let plan=call.Prepared<ContainersFilesCreateResult>()
+            let raw=client.SendRaw(plan)?
+            assert raw.status==200 && raw.json<ContainersFilesCreateResult>()?.id=="fixture" && http.ClientStubCtrl.open_body_count()==0
+            let opened=client.Open(plan)?
+            assert http.ClientStubCtrl.open_body_count()==1
+            {
+                let (status,_,handle)=http.OpenedResponse.into_parts(move opened)
+                defer http.Client.close_body_quiet(move handle)
+                let body=http.Client.read_body(mut handle,65536)?
+                assert status==200 && body.done && std.json.decode_bytes<ContainersFilesCreateResult>(body.data.view_of())?.id=="fixture"
+            }
+        }
+        assert ContainersFilesCreateOptional(cfg,"container_id",.Some(PinnedAttachmentFile()),.Some("file_id"))?.id=="fixture"
+        let requests=http.ClientStubCtrl.requests()
+        let .Json {data:empty}=requests[0].body else{fail SdkError.InvalidResponse}
+        assert empty=="{}"
+        let multi=PinnedAttachmentMultipart(requests[2])?
+        assert multi.contains("name=\"file_id\"\r\n\r\nfile_id\r\n") && multi.contains("name=\"file\"; filename=\"upload\"") && multi.contains("\r\n\r\nExample data\r\n")
+        let .Json {data:one}=requests[4].body else{fail SdkError.InvalidResponse}
+        let .Json {data:existing}=requests[6].body else{fail SdkError.InvalidResponse}
+        assert one==existing && std.json.Value.parse(one)?.get("file_id")?.as_str()==.Some("file_id")
+        assert try {let _=PrepareContainersFilesCreateOptional(cfg,"container_id",.Some(PinnedAttachmentFile()),.Some(""))?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==9 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

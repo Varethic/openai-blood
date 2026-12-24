@@ -1,0 +1,43 @@
+namespace exactmodels
+
+// Generated from exact pinned upstream resource-test call arguments.
+
+test "PinnedBehaviorCreateBatch" {
+    assert openai.DataRouteDeprecation("client.batches.create") is .None
+    let input1=std.json.decode<openai.DataExactBatchCreateParams>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"input_file_id","metadata":{"foo":"string"},"output_expires_after":{"anchor":"created_at","seconds":3600}}"#)?
+    let op1=openai.PrepareExactCreateBatch(input1)?
+    assert op1.DeprecationNotice() is .None
+    RunPinnedBehaviorCase(op1,.Post,"/v1/batches","https://example.test/v1/batches",.Some(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"input_file_id","metadata":{"foo":"string"},"output_expires_after":{"anchor":"created_at","seconds":3600}}"#),r#"{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}"#,false)?
+    let input2=std.json.decode<openai.DataExactBatchCreateParams>(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"input_file_id"}"#)?
+    let op2=openai.PrepareExactCreateBatch(input2)?
+    assert op2.DeprecationNotice() is .None
+    RunPinnedBehaviorCase(op2,.Post,"/v1/batches","https://example.test/v1/batches",.Some(r#"{"completion_window":"24h","endpoint":"/v1/responses","input_file_id":"input_file_id"}"#),r#"{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}"#,false)?
+}
+
+test "PinnedBehaviorGetBatch" {
+    assert openai.DataRouteDeprecation("client.batches.retrieve") is .None
+    let op1=openai.PrepareExactGetBatch("batch_id")?
+    assert op1.DeprecationNotice() is .None
+    RunPinnedBehaviorCase(op1,.Get,"/v1/batches/batch_id","https://example.test/v1/batches/batch_id",.None,r#"{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}"#,false)?
+    assert (try openai.PrepareExactGetBatch("")) is .Err(openai.SdkError.InvalidRequest)
+}
+
+test "PinnedBehaviorListBatches" {
+    assert openai.DataRouteDeprecation("client.batches.list") is .None
+    let input1=std.json.decode<openai.DataExactBatchListParams>(r#"{"after":"after","limit":0}"#)?
+    let op1=openai.PrepareExactListBatches(input1)?
+    assert op1.DeprecationNotice() is .None
+    RunPinnedBehaviorCase(op1,.Get,"/v1/batches","https://example.test/v1/batches?after=after&limit=0",.None,r#"{"data":[{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}]}"#,false)?
+    let input2=std.json.decode<openai.DataExactBatchListParams>(r#"{}"#)?
+    let op2=openai.PrepareExactListBatches(input2)?
+    assert op2.DeprecationNotice() is .None
+    RunPinnedBehaviorCase(op2,.Get,"/v1/batches","https://example.test/v1/batches",.None,r#"{"data":[{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}]}"#,false)?
+}
+
+test "PinnedBehaviorCancelBatch" {
+    assert openai.DataRouteDeprecation("client.batches.cancel") is .None
+    let op1=openai.PrepareExactCancelBatch("batch_id")?
+    assert op1.DeprecationNotice() is .None
+    RunPinnedBehaviorCase(op1,.Post,"/v1/batches/batch_id/cancel","https://example.test/v1/batches/batch_id/cancel",.None,r#"{"completion_window":"fixture","created_at":1,"endpoint":"fixture","id":"fixture","input_file_id":"fixture","object":"batch","status":"validating"}"#,false)?
+    assert (try openai.PrepareExactCancelBatch("")) is .Err(openai.SdkError.InvalidRequest)
+}

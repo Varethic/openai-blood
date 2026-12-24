@@ -1,0 +1,95 @@
+namespace openai
+
+// Offline fixture calls generated from the exact pinned upstream AST.
+
+test "PinnedCommonGeneratedDeleteModel" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareDeleteModel(r#"YOUR_FINE_TUNED_MODEL_ID"#)?,.Delete,r#"https://example.test/v1/models/YOUR_FINE_TUNED_MODEL_ID"#,.None,r#"{"id":"YOUR_FINE_TUNED_MODEL_ID","object":"model","deleted":true}"#)?
+        assert (try PrepareDeleteModel(r#""#)) is .Err(SdkError.InvalidRequest)
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {(try PrepareDeleteModel(r#""#)) is .Err(SdkError.InvalidRequest)})==[true]
+    }
+}
+
+test "PinnedCommonGeneratedDeleteTypedChatCompletion" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareDeleteTypedChatCompletion(r#"completion_id"#)?,.Delete,r#"https://example.test/v1/chat/completions/completion_id"#,.None,r#"{"id":"completion_id","object":"chat.completion.deleted","deleted":true}"#)?
+        assert (try PrepareDeleteTypedChatCompletion(r#""#)) is .Err(SdkError.InvalidRequest)
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {(try PrepareDeleteTypedChatCompletion(r#""#)) is .Err(SdkError.InvalidRequest)})==[true]
+    }
+}
+
+test "PinnedCommonGeneratedListTypedChatCompletionMessages" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareListTypedChatCompletionMessages(r#"completion_id"#,std.json.decode<CommonTypedMessageListParams>(r#"{"after":"after","limit":0,"order":"asc"}"#)?)?,.Get,r#"https://example.test/v1/chat/completions/completion_id/messages?after=after&limit=0&order=asc"#,.None,r#"{"data":[{"id":"fixture-message","role":"assistant","content":"ok"}],"object":"list","has_more":false}"#)?
+        CommonPinnedJsonCase(PrepareListTypedChatCompletionMessages(r#"completion_id"#,std.json.decode<CommonTypedMessageListParams>(r#"{}"#)?)?,.Get,r#"https://example.test/v1/chat/completions/completion_id/messages"#,.None,r#"{"data":[{"id":"fixture-message","role":"assistant","content":"ok"}],"object":"list","has_more":false}"#)?
+        let negativeParams=std.json.decode<CommonTypedMessageListParams>(r#"{}"#)?
+        assert (try PrepareListTypedChatCompletionMessages(r#""#,negativeParams)) is .Err(SdkError.InvalidRequest)
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {(try PrepareListTypedChatCompletionMessages(r#""#,negativeParams)) is .Err(SdkError.InvalidRequest)})==[true]
+    }
+}
+
+test "PinnedCommonGeneratedListTypedChatCompletions" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareListTypedChatCompletions(std.json.decode<CommonTypedCompletionListParams>(r#"{"after":"after","limit":0,"metadata":{"foo":"string"},"model":"model","order":"asc"}"#)?)?,.Get,r#"https://example.test/v1/chat/completions?after=after&limit=0&metadata%5Bfoo%5D=string&model=model&order=asc"#,.None,r#"{"data":[{"id":"fixture-chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}],"object":"list","has_more":false}"#)?
+        CommonPinnedJsonCase(PrepareListTypedChatCompletions(std.json.decode<CommonTypedCompletionListParams>(r#"{}"#)?)?,.Get,r#"https://example.test/v1/chat/completions"#,.None,r#"{"data":[{"id":"fixture-chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}],"object":"list","has_more":false}"#)?
+    }
+}
+
+test "PinnedCommonGeneratedListTypedModels" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareListTypedModels(),.Get,r#"https://example.test/v1/models"#,.None,r#"{"data":[{"id":"fixture-model","object":"model","created":1,"owned_by":"fixture"}],"object":"list"}"#)?
+    }
+}
+
+test "PinnedCommonGeneratedRetrieveTypedChatCompletion" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareRetrieveTypedChatCompletion(r#"completion_id"#)?,.Get,r#"https://example.test/v1/chat/completions/completion_id"#,.None,r#"{"id":"fixture-chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#)?
+        assert (try PrepareRetrieveTypedChatCompletion(r#""#)) is .Err(SdkError.InvalidRequest)
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {(try PrepareRetrieveTypedChatCompletion(r#""#)) is .Err(SdkError.InvalidRequest)})==[true]
+    }
+}
+
+test "PinnedCommonGeneratedRetrieveTypedModel" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareRetrieveTypedModel(r#"gpt-6.3-astra"#)?,.Get,r#"https://example.test/v1/models/gpt-6.3-astra"#,.None,r#"{"id":"gpt-6.3-astra","object":"model","created":1,"owned_by":"fixture"}"#)?
+        assert (try PrepareRetrieveTypedModel(r#""#)) is .Err(SdkError.InvalidRequest)
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {(try PrepareRetrieveTypedModel(r#""#)) is .Err(SdkError.InvalidRequest)})==[true]
+    }
+}
+
+test "PinnedCommonGeneratedTypedChatCompletion" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareTypedChatCompletion(std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"messages":[{"content":"Say hello in one sentence.","role":"user","name":"name"}],"model":"gpt-6.2-sol","audio":{"format":"wav","voice":"alloy"},"frequency_penalty":-2,"function_call":"none","functions":[{"name":"name","description":"description","parameters":{"foo":"bar"}}],"logit_bias":{"foo":0},"logprobs":true,"max_completion_tokens":0,"max_tokens":0,"metadata":{"foo":"string"},"modalities":["text"],"moderation":{"model":"model","policy":{"input":{"mode":"score"},"output":{"mode":"score"}}},"n":1,"parallel_tool_calls":true,"prediction":{"content":"string","type":"content"},"presence_penalty":-2,"prompt_cache_key":"prompt-cache-key-1234","prompt_cache_options":{"mode":"implicit","ttl":"30m"},"prompt_cache_retention":"in_memory","reasoning_effort":"none","response_format":{"type":"text"},"safety_identifier":"safety-identifier-1234","seed":-9007199254740991,"service_tier":"auto","stop":"\n","store":true,"stream":false,"stream_options":{"include_obfuscation":true,"include_usage":true},"temperature":1,"tool_choice":"none","tools":[{"function":{"name":"name","description":"description","parameters":{"foo":"bar"},"strict":true},"type":"function"}],"top_logprobs":0,"top_p":1,"user":"user-1234","verbosity":"low","web_search_options":{"search_context_size":"low","user_location":{"approximate":{"city":"city","country":"country","region":"region","timezone":"timezone"},"type":"approximate"}}}"#)?),.Post,r#"https://example.test/v1/chat/completions"#,.Some(r#"{"messages":[{"content":"Say hello in one sentence.","role":"user","name":"name"}],"model":"gpt-6.2-sol","audio":{"format":"wav","voice":"alloy"},"frequency_penalty":-2,"function_call":"none","functions":[{"name":"name","description":"description","parameters":{"foo":"bar"}}],"logit_bias":{"foo":0},"logprobs":true,"max_completion_tokens":0,"max_tokens":0,"metadata":{"foo":"string"},"modalities":["text"],"moderation":{"model":"model","policy":{"input":{"mode":"score"},"output":{"mode":"score"}}},"n":1,"parallel_tool_calls":true,"prediction":{"content":"string","type":"content"},"presence_penalty":-2,"prompt_cache_key":"prompt-cache-key-1234","prompt_cache_options":{"mode":"implicit","ttl":"30m"},"prompt_cache_retention":"in_memory","reasoning_effort":"none","response_format":{"type":"text"},"safety_identifier":"safety-identifier-1234","seed":-9007199254740991,"service_tier":"auto","stop":"\n","store":true,"stream":false,"stream_options":{"include_obfuscation":true,"include_usage":true},"temperature":1,"tool_choice":"none","tools":[{"function":{"name":"name","description":"description","parameters":{"foo":"bar"},"strict":true},"type":"function"}],"top_logprobs":0,"top_p":1,"user":"user-1234","verbosity":"low","web_search_options":{"search_context_size":"low","user_location":{"approximate":{"city":"city","country":"country","region":"region","timezone":"timezone"},"type":"approximate"}}}"#),r#"{"id":"fixture-chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#)?
+        CommonPinnedJsonCase(PrepareTypedChatCompletion(std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-6.2-sol","messages":[{"content":"Say hello in one sentence.","role":"user"}]}"#)?),.Post,r#"https://example.test/v1/chat/completions"#,.Some(r#"{"model":"gpt-6.2-sol","messages":[{"content":"Say hello in one sentence.","role":"user"}]}"#),r#"{"id":"fixture-chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#)?
+    }
+}
+
+test "PinnedCommonGeneratedTypedChatStream" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedStreamCase(PrepareTypedChatStream(std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"gpt-6.2-sol","messages":[{"content":"Say hello in one sentence.","role":"user","name":"name"}],"stream":true,"audio":{"format":"wav","voice":"alloy"},"frequency_penalty":-2,"function_call":"none","functions":[{"name":"name","description":"description","parameters":{"foo":"bar"}}],"logit_bias":{"foo":0},"logprobs":true,"max_completion_tokens":0,"max_tokens":0,"metadata":{"foo":"string"},"modalities":["text"],"moderation":{"model":"model","policy":{"input":{"mode":"score"},"output":{"mode":"score"}}},"n":1,"parallel_tool_calls":true,"prediction":{"content":"string","type":"content"},"presence_penalty":-2,"prompt_cache_key":"prompt-cache-key-1234","prompt_cache_options":{"mode":"implicit","ttl":"30m"},"prompt_cache_retention":"in_memory","reasoning_effort":"none","response_format":{"type":"text"},"safety_identifier":"safety-identifier-1234","seed":-9007199254740991,"service_tier":"auto","stop":"\n","store":true,"stream_options":{"include_obfuscation":true,"include_usage":true},"temperature":1,"tool_choice":"none","tools":[{"function":{"name":"name","description":"description","parameters":{"foo":"bar"},"strict":true},"type":"function"}],"top_logprobs":0,"top_p":1,"user":"user-1234","verbosity":"low","web_search_options":{"search_context_size":"low","user_location":{"approximate":{"city":"city","country":"country","region":"region","timezone":"timezone"},"type":"approximate"}}}"#)?),r#"https://example.test/v1/chat/completions"#,r#"{"model":"gpt-6.2-sol","messages":[{"content":"Say hello in one sentence.","role":"user","name":"name"}],"stream":true,"audio":{"format":"wav","voice":"alloy"},"frequency_penalty":-2,"function_call":"none","functions":[{"name":"name","description":"description","parameters":{"foo":"bar"}}],"logit_bias":{"foo":0},"logprobs":true,"max_completion_tokens":0,"max_tokens":0,"metadata":{"foo":"string"},"modalities":["text"],"moderation":{"model":"model","policy":{"input":{"mode":"score"},"output":{"mode":"score"}}},"n":1,"parallel_tool_calls":true,"prediction":{"content":"string","type":"content"},"presence_penalty":-2,"prompt_cache_key":"prompt-cache-key-1234","prompt_cache_options":{"mode":"implicit","ttl":"30m"},"prompt_cache_retention":"in_memory","reasoning_effort":"none","response_format":{"type":"text"},"safety_identifier":"safety-identifier-1234","seed":-9007199254740991,"service_tier":"auto","stop":"\n","store":true,"stream_options":{"include_obfuscation":true,"include_usage":true},"temperature":1,"tool_choice":"none","tools":[{"function":{"name":"name","description":"description","parameters":{"foo":"bar"},"strict":true},"type":"function"}],"top_logprobs":0,"top_p":1,"user":"user-1234","verbosity":"low","web_search_options":{"search_context_size":"low","user_location":{"approximate":{"city":"city","country":"country","region":"region","timezone":"timezone"},"type":"approximate"}}}"#)?
+        CommonPinnedStreamCase(PrepareTypedChatStream(std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"gpt-6.2-sol","messages":[{"content":"Say hello in one sentence.","role":"user"}],"stream":true}"#)?),r#"https://example.test/v1/chat/completions"#,r#"{"model":"gpt-6.2-sol","messages":[{"content":"Say hello in one sentence.","role":"user"}],"stream":true}"#)?
+    }
+}
+
+test "PinnedCommonGeneratedTypedEmbedding" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedEmbeddingCase(PrepareTypedEmbedding(std.json.decode<CommonTypedEmbeddingCreateParams>(r#"{"input":"The quick brown fox jumped over the lazy dog","model":"text-embedding-3-small","dimensions":1,"encoding_format":"float","user":"user-1234"}"#)?),r#"https://example.test/v1/embeddings"#,r#"{"input":"The quick brown fox jumped over the lazy dog","model":"text-embedding-3-small","dimensions":1,"encoding_format":"float","user":"user-1234"}"#,r#"{"data":[{"embedding":[0.125,-2.5,3.75],"index":0,"object":"embedding"}],"model":"fixture","object":"list","usage":{"prompt_tokens":1,"total_tokens":1}}"#)?
+        CommonPinnedEmbeddingCase(PrepareTypedEmbedding(std.json.decode<CommonTypedEmbeddingCreateParams>(r#"{"input":"The quick brown fox jumped over the lazy dog","model":"text-embedding-3-small"}"#)?),r#"https://example.test/v1/embeddings"#,r#"{"input":"The quick brown fox jumped over the lazy dog","model":"text-embedding-3-small","encoding_format":"base64"}"#,r#"{"data":[{"embedding":"AAAAPgAAIMAAAHBA","index":0,"object":"embedding"}],"model":"fixture","object":"list","usage":{"prompt_tokens":1,"total_tokens":1}}"#)?
+    }
+}
+
+test "PinnedCommonGeneratedTypedModeration" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareTypedModeration(std.json.decode<CommonTypedModerationCreateParams>(r#"{"input":"...text to classify goes here...","model":"omni-moderation-latest"}"#)?),.Post,r#"https://example.test/v1/moderations"#,.Some(r#"{"input":"...text to classify goes here...","model":"omni-moderation-latest"}"#),r#"{"id":"fixture-mod","model":"fixture","results":[{"flagged":false,"categories":{"harassment":false,"harassment/threatening":false,"hate":false,"hate/threatening":false,"illicit":false,"illicit/violent":false,"self-harm":false,"self-harm/instructions":false,"self-harm/intent":false,"sexual":false,"sexual/minors":false,"violence":false,"violence/graphic":false},"category_scores":{"harassment":0,"harassment/threatening":0,"hate":0,"hate/threatening":0,"illicit":0,"illicit/violent":0,"self-harm":0,"self-harm/instructions":0,"self-harm/intent":0,"sexual":0,"sexual/minors":0,"violence":0,"violence/graphic":0},"category_applied_input_types":{"harassment":["text"],"harassment/threatening":["text"],"hate":["text"],"hate/threatening":["text"],"illicit":["text"],"illicit/violent":["text"],"self-harm":["text"],"self-harm/instructions":["text"],"self-harm/intent":["text"],"sexual":["text"],"sexual/minors":["text"],"violence":["text"],"violence/graphic":["text"]}}]}"#)?
+        CommonPinnedJsonCase(PrepareTypedModeration(std.json.decode<CommonTypedModerationCreateParams>(r#"{"input":"...text to classify goes here..."}"#)?),.Post,r#"https://example.test/v1/moderations"#,.Some(r#"{"input":"...text to classify goes here..."}"#),r#"{"id":"fixture-mod","model":"fixture","results":[{"flagged":false,"categories":{"harassment":false,"harassment/threatening":false,"hate":false,"hate/threatening":false,"illicit":false,"illicit/violent":false,"self-harm":false,"self-harm/instructions":false,"self-harm/intent":false,"sexual":false,"sexual/minors":false,"violence":false,"violence/graphic":false},"category_scores":{"harassment":0,"harassment/threatening":0,"hate":0,"hate/threatening":0,"illicit":0,"illicit/violent":0,"self-harm":0,"self-harm/instructions":0,"self-harm/intent":0,"sexual":0,"sexual/minors":0,"violence":0,"violence/graphic":0},"category_applied_input_types":{"harassment":["text"],"harassment/threatening":["text"],"hate":["text"],"hate/threatening":["text"],"illicit":["text"],"illicit/violent":["text"],"self-harm":["text"],"self-harm/instructions":["text"],"self-harm/intent":["text"],"sexual":["text"],"sexual/minors":["text"],"violence":["text"],"violence/graphic":["text"]}}]}"#)?
+    }
+}
+
+test "PinnedCommonGeneratedUpdateTypedChatCompletion" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        CommonPinnedJsonCase(PrepareUpdateTypedChatCompletion(r#"completion_id"#,std.json.decode<CommonTypedCompletionUpdateParams>(r#"{"metadata":{"foo":"string"}}"#)?)?,.Post,r#"https://example.test/v1/chat/completions/completion_id"#,.Some(r#"{"metadata":{"foo":"string"}}"#),r#"{"id":"fixture-chat","object":"chat.completion","created":1,"model":"fixture","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}"#)?
+        let negativeParams=std.json.decode<CommonTypedCompletionUpdateParams>(r#"{"metadata":{"foo":"string"}}"#)?
+        assert (try PrepareUpdateTypedChatCompletion(r#""#,negativeParams)) is .Err(SdkError.InvalidRequest)
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {(try PrepareUpdateTypedChatCompletion(r#""#,negativeParams)) is .Err(SdkError.InvalidRequest)})==[true]
+    }
+}

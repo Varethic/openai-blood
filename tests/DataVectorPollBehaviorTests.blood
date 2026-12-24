@@ -1,0 +1,205 @@
+namespace verifiedflow
+
+priv layer TimedVectorReplies(move replies:Vec<http.StubReply>,move elapsed:Vec<u64>):http.Client needs {http.Client,http.ClientStubCtrl,std.sim.ClockCtrl} {
+    fn open(req:http.ClientRequest) -> http.OpenedResponse fails {http.ClientError} {
+        let n=http.ClientStubCtrl.request_count()
+        if n<replies.len() {
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.set_default_reply(.Some(replies[n].clone()))
+        }
+        if n<elapsed.len() {std.sim.ClockCtrl.advance(elapsed[n])}
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64) -> http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64) -> Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max_in_flight)}
+}
+
+test "PinnedVectorFileDeadlineCaps625MillisecondsAndPreventsNextRetrieval" {
+    let pending=FileState("file","vs","in_progress")
+    for i in 0..2u64 {
+        let interval:Option<u64>=if i==0 {.None}else{.Some(250)}
+        let cfg=Config()
+        let stub=http.ClientStubConfig.empty().with_default_reply(PollReply(pending,200,.Some("10000")))
+        provide {http.Client.Stub(move stub),std.sim.SimClockStore,std.sim.SimClock} {
+            let timeout=try {let _=openai.PollVectorStoreFile(cfg,"vs","file",openai.VectorPollOptions {maxWaitMs:.Some(625),pollIntervalMs:interval})?;false}
+                catch {openai.VectorPollError.TimedOut=>true,unexpected=>{let _=unexpected;assert false;false}}
+            let expected=if i==0 {1u64}else{3u64}
+            assert timeout && http.ClientStubCtrl.request_count()==expected && std.sim.ClockCtrl.sleeps()==expected
+            assert std.sim.ClockCtrl.peek_ns()==625_000_000 && http.ClientStubCtrl.open_body_count()==0
+            for req in http.ClientStubCtrl.requests() {
+                assert req.headers.get("X-Stainless-Poll-Helper")==.Some("true")
+                if i==0 {assert req.headers.get("X-Stainless-Custom-Poll-Interval").is_none()}
+                else {assert req.headers.get("X-Stainless-Custom-Poll-Interval")==.Some("250")}
+            }
+        }
+    }
+}
+
+test "PinnedVectorFileDeadlineCountsRequestTimeAndKeepsOriginalTransportTimeout" {
+    let pending=FileState("file","vs","in_progress")
+    for delay in [500_000_000u64,3_000_000_000u64] {
+        let cfg=Config()
+        cfg.timeout=.Some(http.ClientTimeout {total_ms:12_345})
+        let replies:Vec<http.StubReply>=[PollReply(pending),PollReply(pending)]
+        let elapsed:Vec<u64>=[delay,delay]
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,TimedVectorReplies(move replies,move elapsed)} {
+            let timeout=try {let _=openai.PollVectorStoreFile(cfg,"vs","file",openai.VectorPollOptions {maxWaitMs:.Some(2500)})?;false}
+                catch {openai.VectorPollError.TimedOut=>true,unexpected=>{let _=unexpected;assert false;false}}
+            assert timeout
+            if delay==500_000_000 {assert http.ClientStubCtrl.request_count()==2 && std.sim.ClockCtrl.sleeps()==2 && std.sim.ClockCtrl.peek_ns()==2_500_000_000}
+            else {assert http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.sleeps()==0 && std.sim.ClockCtrl.peek_ns()==3_000_000_000}
+            for req in http.ClientStubCtrl.requests() {assert req.timeout.total_ms==12_345}
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "PinnedVectorTerminalResultSurvivesExpiredInFlightDeadlineAllStatuses" {
+    for status in ["completed","failed","cancelled"] {
+        let replies:Vec<http.StubReply>=[PollReply(FileState("file","vs",status))]
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,TimedVectorReplies(move replies,[2_000_000_000u64])} {
+            let file=openai.PollVectorStoreFile(Config(),"vs","file",openai.VectorPollOptions {maxWaitMs:.Some(1000)})?
+            assert file.id=="file" && file.status==status && std.sim.ClockCtrl.peek_ns()==2_000_000_000
+            assert std.sim.ClockCtrl.sleeps()==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "PinnedVectorOmittedWaitRemainsUnboundedAndZeroWaitNeverSleeps" {
+    let progress=FileState("file","vs","in_progress")
+    let terminal=FileState("file","vs","completed")
+    let replies:Vec<http.StubReply>=[PollReply(progress),PollReply(progress),PollReply(terminal)]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+        let file=openai.PollVectorStoreFile(Config(),"vs","file",openai.VectorPollOptions {pollIntervalMs:.Some(3_600_000)})?
+        assert file.status=="completed" && std.sim.ClockCtrl.peek_ns()==7_200_000_000_000u64
+        assert http.ClientStubCtrl.request_count()==3 && std.sim.ClockCtrl.sleeps()==2
+    }
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock} {
+        let timeout=try {let _=openai.PollVectorStoreFile(Config(),"vs","file",openai.VectorPollOptions {maxWaitMs:.Some(0)})?;false}
+            catch {openai.VectorPollError.TimedOut=>true,unexpected=>{let _=unexpected;assert false;false}}
+        assert timeout && std.sim.ClockCtrl.peek_ns()==0 && std.sim.ClockCtrl.sleeps()==0
+        assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "PinnedVectorHelpersStartPollingDeadlineOnlyAfterUploadAndAttachment" {
+    for upload in [false,true] {
+        let progress=FileState("file","vs","in_progress")
+        let replies:Vec<http.StubReply>=[]
+        let elapsed:Vec<u64>=[]
+        if upload {replies.push(PollReply(UploadedFile("file")));elapsed.push(10_000_000_000)}
+        replies.push(PollReply(progress));elapsed.push(10_000_000_000)
+        replies.push(PollReply(progress));elapsed.push(0)
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,TimedVectorReplies(move replies,move elapsed)} {
+            let opts=openai.VectorPollOptions {maxWaitMs:.Some(500)}
+            let timeout=try {
+                if upload {let _=openai.UploadAndPollVectorStoreFile(Config(),"vs",UploadFixture(),.None,.None,opts)?}
+                else {let _=openai.CreateAndPollVectorStoreFile(Config(),"vs",openai.CreateVectorStoreFileRequest {fileId:"file"},opts)?}
+                false
+            } catch {openai.VectorPollError.TimedOut=>true,unexpected=>{let _=unexpected;assert false;false}}
+            let got=http.ClientStubCtrl.requests()
+            assert timeout && std.sim.ClockCtrl.sleeps()==1
+            if upload {assert got.len()==3 && std.sim.ClockCtrl.peek_ns()==20_500_000_000;CheckUploadRequest(got[0])}
+            else {assert got.len()==2 && std.sim.ClockCtrl.peek_ns()==10_500_000_000}
+            assert got[got.len()-1].method==.Get && got[got.len()-2].method==.Post && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+priv fn RunLegacyVectorPoll(isBatch:bool,opts:openai.VectorPollOptions) -> bool needs {http.Client,std.sys.Clock} fails {openai.SdkError,openai.VectorPollError} {
+    if isBatch {
+        let batch=openai.PollVectorStoreFileBatch(Config(),"vs","batch",opts)?
+        return batch.id=="batch" && batch.fileCounts.inProgress==0
+    }
+    let file=openai.PollVectorStoreFile(Config(),"vs","file",opts)?
+    file.id=="file" && file.status=="completed"
+}
+
+test "PinnedVectorFileAndBatchPollDefaultHintExplicitAndInitialErrors" {
+    for isBatch in [false,true] {
+        let pending=if isBatch {BatchState("batch",1)}else{FileState("file","vs","in_progress")}
+        let terminal=if isBatch {BatchState("batch",0)}else{FileState("file","vs","completed")}
+        for mode in 0..3u64 {
+            let hint:Option<str>=if mode==0 {.None}else{.Some("2000")}
+            let interval:Option<u64>=if mode==2 {.Some(250)}else{.None}
+            let expectedNs=if mode==0 {1_000_000_000u64}else if mode==1 {2_000_000_000u64}else{250_000_000u64}
+            let replies:Vec<http.StubReply>=[PollReply(pending,200,hint),PollReply(terminal)]
+            provide {http.Client.Stub(http.ClientStubConfig.empty()),Scripted(move replies),std.sim.SimClockStore,std.sim.SimClock} {
+                assert RunLegacyVectorPoll(isBatch,openai.VectorPollOptions {pollIntervalMs:interval})?
+                assert std.sim.ClockCtrl.sleeps()==1 && std.sim.ClockCtrl.peek_ns()==expectedNs
+                let got=http.ClientStubCtrl.requests()
+                assert got.len()==2 && http.ClientStubCtrl.open_body_count()==0
+                for req in got {
+                    assert req.headers.get("X-Stainless-Poll-Helper")==.Some("true")
+                    if mode==2 {assert req.headers.get("X-Stainless-Custom-Poll-Interval")==.Some("250")}
+                    else {assert req.headers.get("X-Stainless-Custom-Poll-Interval").is_none()}
+                }
+            }
+        }
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_default_reply(PollReply(terminal))),std.sim.SimClockStore,std.sim.SimClock} {
+            assert RunLegacyVectorPoll(isBatch,openai.VectorPollOptions {})?
+            assert http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.sleeps()==0
+            assert http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Poll-Helper")==.Some("true")
+        }
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_default_reply(PollReply("synthetic error",500))),std.sim.SimClockStore,std.sim.SimClock} {
+            let failed=try {let _=RunLegacyVectorPoll(isBatch,openai.VectorPollOptions {})?;false}
+                catch {openai.SdkError.HttpStatus {status:500}=>true,unexpected=>{let _=unexpected;assert false;false}}
+            assert failed && http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.sleeps()==0 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+priv layer CancelDuringVectorSleep(move source:std.tasks.CancelSource):std.sys.Clock needs {std.sys.Clock} {
+    defer std.tasks.CancelSource.close(move source)
+    fn now()->u64 {std.sys.Clock.now()}
+    fn wall()->std.time.Timestamp {std.sys.Clock.wall()}
+    fn zone_offset(t:std.time.Timestamp)->i64 fails {std.sys.IoError} {std.sys.Clock.zone_offset(t)?}
+    fn sleep(d:std.time.Duration) {
+        std.sys.Clock.sleep(d)
+        source.cancel()
+    }
+}
+
+test "NativeVectorFileAndBatchCancellationDuringSleepKeepsLastAndStopsFurtherFetches" {
+    let catalog=Catalog()?
+    for isBatch in [false,true] {
+        let stop=std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move stop)
+        let payload=if isBatch {BatchState("batch",1)}else{FileState("file","vs","in_progress")}
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_default_reply(PollReply(payload))),std.sim.SimClockStore,std.sim.SimClock,CancelDuringVectorSleep(stop.share()),std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+            let policy=openai.ExactPollPolicy {pollIntervalMs:.Some(250)}
+            if isBatch {
+                let op=openai.PrepareExactGetVectorStoreFileBatch("vs","batch")?
+                let result=op.PollVerified(Config(),catalog,policy,openai.DataVerificationOptions {},.Some(stop.token()))?
+                assert result.stop==.Cancelled && result.attempts==1 && result.last is .Some(_)
+            } else {
+                let op=openai.PrepareExactGetVectorStoreFile("vs","file")?
+                let result=op.PollVerified(Config(),catalog,policy,openai.DataVerificationOptions {},.Some(stop.token()))?
+                assert result.stop==.Cancelled && result.attempts==1 && result.last is .Some(_)
+            }
+            assert stop.token().is_cancelled() && std.sim.ClockCtrl.sleeps()==1
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "NativeVectorInvalidWaitOverflowRejectedBeforeEveryHelperSideEffect" {
+    let catalog=Catalog()?
+    let legacy=openai.VectorPollOptions {maxWaitMs:.Some(9_223_372_036_855u64)}
+    let exact=openai.ExactPollPolicy {maxWaitMs:86_400_001u64}
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let poll=try {let _=openai.PollVectorStoreFile(Config(),"vs","file",legacy)?;false}
+            catch {openai.SdkError.InvalidRequest=>true,unexpected=>{let _=unexpected;assert false;false}}
+        let attach=try {let _=openai.CreateAndPollVectorStoreFile(Config(),"vs",openai.CreateVectorStoreFileRequest {fileId:"file"},legacy)?;false}
+            catch {openai.SdkError.InvalidRequest=>true,unexpected=>{let _=unexpected;assert false;false}}
+        let upload=try {let _=openai.UploadAndPollVectorStoreFile(Config(),"vs",UploadFixture(),.None,.None,legacy)?;false}
+            catch {openai.SdkError.InvalidRequest=>true,unexpected=>{let _=unexpected;assert false;false}}
+        assert poll && attach && upload
+        let op=openai.PrepareExactGetVectorStoreFile("vs","file")?
+        assert (try op.PollVerified(Config(),catalog,exact)) is .Err(.Transport(.InvalidRequest))
+        assert (try openai.ExactCreateAndPollVectorStoreFile(Config(),catalog,"vs",openai.DataExactFileCreateParams {fileId:"file"},exact)) is .Err(.Transport(.InvalidRequest))
+        assert (try openai.ExactUploadAndPollVectorStoreFile(Config(),catalog,"vs",UploadFixture(),openai.ExactVectorAttachmentOptions {},exact)) is .Err(.Transport(.InvalidRequest))
+        assert http.ClientStubCtrl.request_count()==0 && std.sim.ClockCtrl.sleeps()==0
+    }
+}

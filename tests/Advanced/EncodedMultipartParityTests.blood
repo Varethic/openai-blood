@@ -1,0 +1,104 @@
+namespace openai
+
+priv fn PinnedMultipartOffer()->str {"v=0\r\ns=Unicode π\r\n"}
+priv fn PinnedMultipartFields()->Vec<EncodedMultipartContent> {[
+    EncodedMultipartContent {name:"offer",contentType:"application/sdp"},
+    EncodedMultipartContent {name:"settings",contentType:"application/json",asJson:true},
+]}
+priv fn PinnedMultipartValue(name:str,value:std.json.Value)->EncodedMultipartField {EncodedMultipartField {name:name.clone(),value:.Value {value:value.clone()}}}
+priv fn PinnedMultipartOmit(name:str)->EncodedMultipartField {EncodedMultipartField {name:name.clone(),value:.Omitted}}
+priv fn PinnedMultipartOriginal()->EncodedMultipartField {PinnedMultipartValue("offer",.Str {value:PinnedMultipartOffer()})}
+priv fn PinnedMultipartParts(encoded:EncodedMultipartBody)->Vec<str> fails {SdkError} {
+    let prefix="multipart/form-data; boundary="
+    if !encoded.contentType.starts_with(prefix){fail .InvalidResponse}
+    let boundary=encoded.contentType[prefix.len()..encoded.contentType.len()]
+    let .Bytes {data}=encoded.body else{fail .InvalidResponse}
+    let body=try {std.text.from_utf8_slice(data.view_of())?} catch {_=>fail SdkError.InvalidResponse}
+    let pieces=body.split("--${boundary}")
+    if pieces.len()<3 || pieces[0]!="" || pieces[pieces.len()-1]!="--\r\n"{fail .InvalidResponse}
+    let parts:Vec<str>=[]
+    for i in 1..pieces.len()-1 {parts.push(pieces[i].clone())}
+    parts
+}
+priv fn PinnedMultipartText(part:str,name:str,media:str)->str fails {SdkError} {
+    let prefix="\r\nContent-Disposition: form-data; name=\"${name}\"\r\nContent-Type: $media\r\n\r\n"
+    if !part.starts_with(prefix) || !part.ends_with("\r\n") || part.len()<prefix.len()+2{fail .InvalidResponse}
+    part[prefix.len()..part.len()-2].clone()
+}
+
+test "Pinned multipart exact Unicode offer and nested JSON override stay two fileless media parts" {
+    let settings=std.json.Value.parse(r#"{"nested":{"future":[false,null,"π"]}}"#)?
+    let original:Vec<EncodedMultipartField>=[PinnedMultipartOriginal(),PinnedMultipartValue("settings",std.json.Value.parse(r#"{"old":true}"#)?)]
+    let encoded=EncodeFilelessMultipart(original,[PinnedMultipartValue("settings",settings)],PinnedMultipartFields())?
+    let parts=PinnedMultipartParts(encoded)?
+    assert parts.len()==2
+    assert PinnedMultipartText(parts[0],"offer","application/sdp")?==PinnedMultipartOffer()
+    let actual=PinnedMultipartText(parts[1],"settings","application/json")?
+    assert std.json.Value.parse(actual)?==settings
+    assert !parts[0].contains("filename=") && !parts[1].contains("filename=")
+}
+
+test "Pinned multipart omitted settings select exact raw Unicode offer with no form parts" {
+    let encoded=EncodeFilelessMultipart([PinnedMultipartOriginal(),PinnedMultipartOmit("settings")],[],PinnedMultipartFields(),.Some("offer"))?
+    assert encoded.contentType=="application/sdp"
+    let .Text {data}=encoded.body else{fail SdkError.InvalidResponse}
+    assert data==PinnedMultipartOffer()
+}
+
+test "Pinned multipart explicit JSON null produces a fileless settings part not raw SDP" {
+    let encoded=EncodeFilelessMultipart([PinnedMultipartOriginal(),PinnedMultipartValue("settings",.Null)],[],PinnedMultipartFields(),.Some("offer"))?
+    let parts=PinnedMultipartParts(encoded)?
+    assert parts.len()==2
+    assert PinnedMultipartText(parts[0],"offer","application/sdp")?==PinnedMultipartOffer()
+    assert PinnedMultipartText(parts[1],"settings","application/json")?=="null"
+}
+
+test "Pinned multipart extra body creates settings and prevents raw-body alternative" {
+    let settings=std.json.Value.parse(r#"{"future":true}"#)?
+    let encoded=EncodeFilelessMultipart([PinnedMultipartOriginal()],[PinnedMultipartValue("settings",settings)],PinnedMultipartFields(),.Some("offer"))?
+    let parts=PinnedMultipartParts(encoded)?
+    assert parts.len()==2 && std.json.Value.parse(PinnedMultipartText(parts[1],"settings","application/json")?)?==settings
+}
+
+test "Pinned multipart omit override removes supplied settings and preserves raw offer" {
+    let encoded=EncodeFilelessMultipart([PinnedMultipartOriginal(),PinnedMultipartValue("settings",std.json.Value.parse("{}")?)],[PinnedMultipartOmit("settings")],PinnedMultipartFields(),.Some("offer"))?
+    assert encoded.contentType=="application/sdp"
+    let .Text {data}=encoded.body else{fail SdkError.InvalidResponse}
+    assert data==PinnedMultipartOffer()
+}
+
+test "Encoded multipart validates duplicate fields and encodings, unsafe names MIME and bounded payloads" {
+    let original:Vec<EncodedMultipartField>=[PinnedMultipartOriginal()]
+    let fields=PinnedMultipartFields()
+    assert try {let _=EncodeFilelessMultipart([PinnedMultipartOriginal(),PinnedMultipartOriginal()],[],fields)?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+    assert try {let _=EncodeFilelessMultipart(original,[],[fields[0].clone(),fields[0].clone()])?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+    assert try {let _=EncodeFilelessMultipart(original,[PinnedMultipartOmit("bad\"field")],fields)?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+    assert try {let _=EncodeFilelessMultipart(original,[],[EncodedMultipartContent {name:"offer",contentType:"text/plain\r\nInjected: yes"}])?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+    assert try {let _=EncodeFilelessMultipart([PinnedMultipartValue("offer",.Null)],[],fields,.Some("offer"))?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+    assert try {let _=EncodeFilelessMultipart(original,[],fields,.Some("offer"),EncodedMultipartLimits {maxBytes:2})?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+}
+
+test "Realtime exact encoded-part overrides reach authenticated raw and multipart routes without dropping JSON" {
+    let cfg=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/realtime/calls"},200,r#"{"foo":"bar"}"#)
+    let settings=std.json.Value.parse(r#"{"future":true}"#)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sys.Clock.Live} {
+        let raw=PrepareRealtimeCallsCreateWithOverrides(cfg,PinnedMultipartOffer(),.Some(settings.clone()),[PinnedMultipartOmit("session")])?
+        let replacement=PrepareRealtimeCallsCreateWithOverrides(cfg,PinnedMultipartOffer(),.None,[PinnedMultipartValue("session",settings.clone())])?
+        let client=NewSdkClient(cfg)?
+        assert client.SendRaw(raw.Prepared<std.json.Value>())?.json<std.json.Value>()?.get("foo")?.as_str()==.Some("bar")
+        assert client.SendRaw(replacement.Prepared<std.json.Value>())?.json<std.json.Value>()?.get("foo")?.as_str()==.Some("bar")
+        assert try {let _=PrepareRealtimeCallsCreateWithOverrides(cfg,PinnedMultipartOffer(),.None,[PinnedMultipartOmit("sdp")])?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && http.ClientStubCtrl.open_body_count()==0
+        let .Text {data}=requests[0].body else{fail SdkError.InvalidResponse}
+        assert data==PinnedMultipartOffer() && requests[0].headers.get("Content-Type")==.Some("application/sdp")
+        let typeValue=requests[1].headers.get("Content-Type") ?? fail SdkError.InvalidResponse
+        let parts=PinnedMultipartParts(EncodedMultipartBody {body:requests[1].body.clone(),contentType:typeValue})?
+        assert PinnedMultipartText(parts[0],"sdp","application/sdp")?==PinnedMultipartOffer()
+        assert std.json.Value.parse(PinnedMultipartText(parts[1],"session","application/json")?)?==settings
+        for request in requests {
+            assert request.url=="https://example.test/v1/realtime/calls" && request.headers.get("Accept")==.Some("application/sdp") && request.headers.get("Authorization")==.Some("Bearer fixture") && request.headers.get("X-Stainless-Lang")==.Some("blood")
+        }
+    }
+}

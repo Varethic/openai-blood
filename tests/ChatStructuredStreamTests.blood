@@ -89,7 +89,7 @@ test "TypedChatParsedStreamFunctionArgumentDeltaAndToolTransition" {
 test "TypedChatParsedStreamLimitsAndPoisonedFinishes" {
     let state=NewTypedChatParsedStream<TypedChatStreamAnswer>(TypedChatParsePolicy {parseContent:true})?
     let length=TypedChatStreamChunkFixture(r#"[{"index":0,"delta":{"role":"assistant","content":"{"},"finish_reason":"length"}]"#)?
-    let rejected=try {let _=state.Accept(length)?;false} catch {TypedChatParseError.Length {choiceIndex:0,completion:.None}=>true,_=>?}
+    let rejected=try {let _=state.Accept(length)?;false} catch {TypedChatParseError.Length {choiceIndex:0,completion:.Some(_)}=>true,_=>?}
     assert rejected
     let poisoned=try {let _=state.Finish()?;false} catch {SdkError.InvalidResponse=>true,_=>?}
     assert poisoned

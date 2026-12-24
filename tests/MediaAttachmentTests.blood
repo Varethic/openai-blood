@@ -1,0 +1,131 @@
+namespace openai
+
+priv fn AttachmentText(value:str)->MediaAttachmentValue {.Scalar {value:.Str {value:value.clone()}}}
+priv fn AttachmentNumber(value:u64)->MediaAttachmentValue {.Scalar {value:std.json.Value.from_u64(value)}}
+priv fn AttachmentFile(value:str,filename:str="upload",mediaType:str="application/octet-stream")->MediaAttachmentValue {
+    .File {file:MediaFile {filename:filename.clone(),contentType:mediaType.clone(),data:std.bytes.of_str(value)}}
+}
+priv fn AttachmentField(name:str,move value:MediaAttachmentValue)->MediaAttachmentField {MediaAttachmentField {name:name.clone(),value:move value}}
+priv fn AttachmentObject(move fields:Vec<MediaAttachmentField>)->MediaAttachmentValue {.Object {fields:move fields}}
+priv fn AttachmentArray(move items:Vec<MediaAttachmentValue>)->MediaAttachmentValue {.Array {items:move items}}
+priv fn AttachmentFileNames(parts:Vec<MediaPart>)->Vec<str> fails {SdkError} {
+    let output:Vec<str>=[]
+    for part in parts {let .File {name,..}=part else {fail SdkError.InvalidRequest};output.push(name.clone())}
+    output
+}
+priv fn AttachmentFileData(parts:Vec<MediaPart>)->Vec<str> fails {SdkError} {
+    let output:Vec<str>=[]
+    for part in parts {let .File {file,..}=part else {fail SdkError.InvalidRequest};let text=try {std.text.from_utf8_slice(file.data)?} catch {error=>{let _=error;fail SdkError.InvalidResponse}};output.push(move text)}
+    output
+}
+priv fn AttachmentResidual(res:MediaAttachmentExtraction)->str fails {SdkError} {std.json.encode(MediaAttachmentResidualJson(res.residual)?)}
+test "MediaExtractPinnedNoPathsAndSingleNestedRemovalPreservesResidualFields" {
+    let empty=AttachmentObject([AttachmentField("foo",AttachmentText("bar"))])
+    let none=ExtractMediaAttachments(empty,[])?
+    assert none.files.is_empty() && AttachmentResidual(none)?==r#"{"foo":"bar"}"#
+    let simple=AttachmentObject([AttachmentField("foo",AttachmentFile("Bar")),AttachmentField("hello",AttachmentText("world"))])
+    let got=ExtractMediaAttachments(simple,[[.Key("foo")]])?
+    assert AttachmentFileNames(got.files)?==["foo"] && AttachmentFileData(got.files)?==["Bar"]
+    assert AttachmentResidual(got)?==r#"{"hello":"world"}"#
+    let repeated=ExtractMediaAttachments(simple,[[.Key("foo")]])?
+    assert AttachmentFileData(repeated.files)?==["Bar"] && AttachmentResidual(repeated)?==r#"{"hello":"world"}"#
+    let nested=AttachmentObject([AttachmentField("foo",AttachmentObject([AttachmentField("foo",AttachmentObject([AttachmentField("bar",AttachmentFile("Bar"))]))])),AttachmentField("hello",AttachmentText("world"))])
+    let next=ExtractMediaAttachments(nested,[[.Key("foo"),.Key("foo"),.Key("bar")]])?
+    assert AttachmentFileNames(next.files)?==["foo[foo][bar]"] && AttachmentFileData(next.files)?==["Bar"]
+    assert AttachmentResidual(next)?==r#"{"foo":{"foo":{}},"hello":"world"}"#
+    let siblings=AttachmentObject([AttachmentField("foo",AttachmentObject([AttachmentField("bar",AttachmentFile("Bar")),AttachmentField("baz",AttachmentText("foo"))])),AttachmentField("hello",AttachmentText("world"))])
+    let final=ExtractMediaAttachments(siblings,[[.Key("foo"),.Key("bar")]])?
+    assert AttachmentFileNames(final.files)?==["foo[bar]"] && AttachmentFileData(final.files)?==["Bar"]
+    assert AttachmentResidual(final)?==r#"{"foo":{"baz":"foo"},"hello":"world"}"#
+}
+test "MediaExtractPinnedArraysOfObjectsRetainEmptyElementsAndWholeFileArraysDisappear" {
+    let docs=AttachmentObject([AttachmentField("documents",AttachmentArray([AttachmentObject([AttachmentField("file",AttachmentFile("My first file"))]),AttachmentObject([AttachmentField("file",AttachmentFile("My second file"))])]))])
+    let nested=ExtractMediaAttachments(docs,[[.Key("documents"),.Each,.Key("file")]])?
+    assert AttachmentFileNames(nested.files)?==["documents[][file]","documents[][file]"]
+    assert AttachmentFileData(nested.files)?==["My first file","My second file"] && AttachmentResidual(nested)?==r#"{"documents":[{},{}]}"#
+    let top=AttachmentObject([AttachmentField("files",AttachmentArray([AttachmentFile("file one"),AttachmentFile("file two")])),AttachmentField("title",AttachmentText("hello"))])
+    let got=ExtractMediaAttachments(top,[[.Key("files"),.Each]])?
+    assert AttachmentFileNames(got.files)?==["files[]","files[]"] && AttachmentFileData(got.files)?==["file one","file two"]
+    assert AttachmentResidual(got)?==r#"{"title":"hello"}"#
+    let tail=ExtractMediaAttachments(top,[[.Key("files")]])?
+    assert AttachmentFileNames(tail.files)?==["files[]","files[]"] && AttachmentFileData(tail.files)?==["file one","file two"]
+    assert AttachmentResidual(tail)?==r#"{"title":"hello"}"#
+}
+test "MediaExtractPinnedScalarAndTupleFallbackAfterArrayMismatchKeepsOriginal" {
+    for name in ["upload","skill.zip"] {
+        let original=AttachmentObject([AttachmentField("files",AttachmentFile("zip contents",name)),AttachmentField("title",AttachmentText("hello"))])
+        let mismatch=ExtractMediaAttachments(original,[[.Key("files"),.Each]])?
+        assert mismatch.files.is_empty() && (try MediaAttachmentResidualJson(mismatch.residual)) is .Err(.InvalidRequest)
+        let found=ExtractMediaAttachments(mismatch.residual,[[.Key("files"),.Each],[.Key("files")]])?
+        assert AttachmentFileNames(found.files)?==["files"] && AttachmentFileData(found.files)?==["zip contents"]
+        assert found.files[0] is .File {file,..} && file.filename==name
+        assert AttachmentResidual(found)?==r#"{"title":"hello"}"#
+        assert (try MediaAttachmentResidualJson(original)) is .Err(.InvalidRequest)
+    }
+}
+test "MediaExtractPinnedUnknownOrWrongShapeIntermediatePathsAreIgnored" {
+    let dict=AttachmentObject([AttachmentField("foo",AttachmentObject([AttachmentField("bar",AttachmentText("baz"))]))])
+    let array=AttachmentObject([AttachmentField("foo",AttachmentArray([AttachmentText("bar"),AttachmentText("baz")]))])
+    let wrong=ExtractMediaAttachments(dict,[[.Key("foo"),.Each,.Key("bar")],[.Key("foo"),.Key("foo")]])?
+    assert wrong.files.is_empty() && AttachmentResidual(wrong)?==r#"{"foo":{"bar":"baz"}}"#
+    let unsupported=ExtractMediaAttachments(array,[[.Key("foo"),.Key("bar")]])?
+    assert unsupported.files.is_empty() && AttachmentResidual(unsupported)?==r#"{"foo":["bar","baz"]}"#
+}
+test "MediaExtractPinnedArrayFormatsControlOrderedFileFieldNames" {
+    let top=AttachmentObject([AttachmentField("files",AttachmentArray([AttachmentFile("a"),AttachmentFile("b")]))])
+    let nested=AttachmentObject([AttachmentField("items",AttachmentArray([AttachmentObject([AttachmentField("file",AttachmentFile("a"))]),AttachmentObject([AttachmentField("file",AttachmentFile("b"))])]))])
+    let formats:Vec<(MediaAttachmentArrayFormat,Vec<str>,Vec<str>)>=[
+        (.Brackets,["files[]","files[]"],["items[][file]","items[][file]"]),
+        (.Repeat,["files","files"],["items[file]","items[file]"]),
+        (.Comma,["files","files"],["items[file]","items[file]"]),
+        (.Indices,["files[0]","files[1]"],["items[0][file]","items[1][file]"]),
+    ]
+    for (format,topNames,nestedNames) in formats {
+        let out=ExtractMediaAttachments(top,[[.Key("files"),.Each]],format)?
+        assert AttachmentFileNames(out.files)?==topNames && AttachmentFileData(out.files)?==["a","b"] && AttachmentResidual(out)?=="{}"
+        let inner=ExtractMediaAttachments(nested,[[.Key("items"),.Each,.Key("file")]],format)?
+        assert AttachmentFileNames(inner.files)?==nestedNames && AttachmentFileData(inner.files)?==["a","b"] && AttachmentResidual(inner)?==r#"{"items":[{},{}]}"#
+    }
+}
+test "MediaExtractPinnedInputPreservesOriginalTupleMetadataAndNestedArrayFields" {
+    let file=MediaFile {filename:"custom-name.jsonl",contentType:"application/jsonl",data:std.bytes.of_str("contents"),headers:[QueryParam {name:"X-Test",value:"1"}]}
+    let original=AttachmentObject([AttachmentField("file",.File {file:file.clone()}),AttachmentField("purpose",AttachmentText("batch"))])
+    let picked=ExtractMediaAttachments(original,[[.Key("file")]])?
+    assert AttachmentFileNames(picked.files)?==["file"] && AttachmentFileData(picked.files)?==["contents"]
+    assert picked.files[0] is .File {file:metadata,..} && metadata.filename=="custom-name.jsonl" && metadata.contentType=="application/jsonl" && metadata.headers.len()==1 && metadata.headers[0].name=="X-Test" && metadata.headers[0].value=="1"
+    assert AttachmentResidual(picked)?==r#"{"purpose":"batch"}"#
+    let again=ExtractMediaAttachments(original,[[.Key("file")]])?
+    assert AttachmentFileData(again.files)?==["contents"] && AttachmentResidual(again)?==r#"{"purpose":"batch"}"#
+    let inner=AttachmentObject([AttachmentField("items",AttachmentArray([AttachmentObject([AttachmentField("file",AttachmentFile("f1")),AttachmentField("extra",AttachmentNumber(1))]),AttachmentObject([AttachmentField("file",AttachmentFile("f2")),AttachmentField("extra",AttachmentNumber(2))])])),AttachmentField("title",AttachmentText("example"))])
+    let first=ExtractMediaAttachments(inner,[[.Key("items"),.Each,.Key("file")]])?
+    let second=ExtractMediaAttachments(inner,[[.Key("items"),.Each,.Key("file")]])?
+    assert AttachmentFileData(first.files)?==["f1","f2"] && AttachmentFileData(second.files)?==["f1","f2"]
+    assert AttachmentResidual(first)?==r#"{"items":[{"extra":1},{"extra":2}],"title":"example"}"# && AttachmentResidual(second)?==AttachmentResidual(first)?
+}
+test "MediaExtractRejectsUnsafeDuplicateUnextractedOrOversizedTreesBeforeAnyHttp" {
+    let original=AttachmentObject([AttachmentField("file",AttachmentFile("contents")),AttachmentField("other",AttachmentText("value"))])
+    let mixed=AttachmentObject([AttachmentField("files",AttachmentArray([AttachmentFile("file one"),AttachmentText("not file")]))])
+    let duplicate=AttachmentObject([AttachmentField("file",AttachmentFile("a")),AttachmentField("file",AttachmentFile("b"))])
+    let unsafe=AttachmentObject([AttachmentField("x[bad]",AttachmentFile("a"))])
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        assert (try ExtractMediaAttachments(mixed,[[.Key("files"),.Each]])) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(duplicate,[])) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(unsafe,[])) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(original,[[.Key("file")]],.Brackets,MediaAttachmentLimits {maxFileBytes:1})) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(original,[[.Key("file")]],.Brackets,MediaAttachmentLimits {maxNodes:1})) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(original,[[.Key("file")]],.Brackets,MediaAttachmentLimits {maxTextBytes:1})) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(original,[[.Key("file")],[.Key("other")]],.Brackets,MediaAttachmentLimits {maxPaths:1})) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(mixed,[[.Key("files"),.Each]],.Brackets,MediaAttachmentLimits {maxDepth:1})) is .Err(SdkError.InvalidRequest)
+        assert (try ExtractMediaAttachments(original,[[.Each]])) is .Err(SdkError.InvalidRequest)
+        let notFile=AttachmentObject([AttachmentField("file",AttachmentText("foo"))])
+        assert (try ExtractMediaAttachments(notFile,[[.Key("file")]])) is .Err(SdkError.InvalidRequest)
+        let nullable=AttachmentObject([AttachmentField("file",.Scalar {value:.Null})])
+        assert (try ExtractMediaAttachments(nullable,[[.Key("file")]])) is .Err(SdkError.InvalidRequest)
+        let omitted=ExtractMediaAttachments(AttachmentObject([AttachmentField("file",.Omitted)]),[[.Key("file")]])?
+        assert omitted.files.is_empty() && AttachmentResidual(omitted)?=="{}"
+        assert (try MediaAttachmentResidualJson(original)) is .Err(SdkError.InvalidRequest)
+        let found=ExtractMediaAttachments(original,[[.Key("file")]])?
+        assert AttachmentFileData(found.files)?==["contents"] && AttachmentResidual(found)?==r#"{"other":"value"}"#
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

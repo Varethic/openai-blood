@@ -1,0 +1,177 @@
+namespace openai
+
+priv fn ImageParityConfig()->SdkConfig {SdkConfig {apiKey:"synthetic-key",baseUrl:"https://images.example.test/v1"}}
+priv fn ImageParityStub(reply:str,stream:bool,status:u16=200)->http.ClientStubConfig {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type",if stream && status==200 {"text/event-stream"} else {"application/json"}) ?? ()
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Any,status,headers,std.bytes.of_str(reply))).with_chunk_size(13)
+}
+priv fn ImageSafetyReply(generated:bool,stream:bool,form:u64)->str {
+    let kind=if generated {"image_generation.completed"} else {"image_edit.completed"}
+    let base=if stream {
+        "{\"type\":\"$kind\",\"b64_json\":\"c3ludGhldGlj\",\"created_at\":1620000000,\"size\":\"1024x1024\",\"quality\":\"high\",\"background\":\"transparent\",\"output_format\":\"png\",\"usage\":{\"total_tokens\":100,\"input_tokens\":50,\"output_tokens\":50,\"input_tokens_details\":{\"text_tokens\":10,\"image_tokens\":40}}"
+    } else {"{\"created\":1620000000,\"data\":[{\"b64_json\":\"c3ludGhldGlj\"}]"}
+    let suffix=match form {0=>",\"safety_identifier\":\"synthetic-image-safety-user\"}",1=>",\"safety_identifier\":null}",_=>"}"}
+    if stream {"data: $base$suffix\n\n"} else {"$base$suffix"}
+}
+priv fn ImageSafetyValue(expected:Option<str>,form:u64,typed:Option<str>,raw:std.json.Value)->bool {
+    if typed!=expected {return false}
+    let has=raw.get_view("safety_identifier")
+    if form==2 {return has.is_none()}
+    let .Some(field)=has else {return false}
+    if form==1 {return field.is_null()}
+    field.as_str()==expected
+}
+priv fn ImageSafetyProbe(call:PinnedMediaCall,cfg:SdkConfig,generated:bool,stream:bool,form:u64)->bool needs {http.Client,std.tasks.Tasks} fails {PreparedFailure,PinnedMediaRequestError,PinnedMediaResponseError,SdkSseError} {
+    let expected:Option<str>=if form==0 {.Some("synthetic-image-safety-user")} else {.None}
+    if !stream {
+        let result=call.ReadPinned<ExactMediaImagesResponse>(cfg,.ImagesResponse)?
+        return ImageSafetyValue(expected,form,result.value.typed.safetyIdentifier,result.value.raw)
+    }
+    let seen:u64=0
+    let valid=true
+    if generated {
+        let result=call.StreamPinned<ExactMediaGeneratedImageEvent>(cfg,.GeneratedImage,|event:PinnedMediaStreamEvent<ExactMediaGeneratedImageEvent>|->bool {
+            seen+=1
+            if event.value.typed is .Completed {safetyIdentifier,..} {valid=valid && ImageSafetyValue(expected,form,safetyIdentifier,event.value.raw)} else {valid=false}
+            true
+        },PinnedMediaStreamOptions {termination:.Compatible})?
+        return result.finish is .Completed && result.eventsRead==1 && seen==1 && valid
+    }
+    let result=call.StreamPinned<ExactMediaEditedImageEvent>(cfg,.EditedImage,|event:PinnedMediaStreamEvent<ExactMediaEditedImageEvent>|->bool {
+        seen+=1
+        if event.value.typed is .Completed {safetyIdentifier,..} {valid=valid && ImageSafetyValue(expected,form,safetyIdentifier,event.value.raw)} else {valid=false}
+        true
+    },PinnedMediaStreamOptions {termination:.Compatible})?
+    result.finish is .Completed && result.eventsRead==1 && seen==1 && valid
+}
+test "ImagePinnedSafetyIdentifierAllGenerateEditStreamNullOmittedValueAndNativeTaskCases" {
+    let cfg=ImageParityConfig()
+    for generated in [true,false] {
+        for stream in [true,false] {
+            for form in 0..3u64 {
+                let call=if generated {
+                    PrepareCheckedGenerateImages(ImageGenerationRequest {prompt:"A synthetic image",stream:.Some(stream),safetyIdentifier:.Some("synthetic-request-user"),user:.Some("legacy-user")})?
+                } else {
+                    let file=MediaFile {filename:"test.png",data:std.bytes.of_str("synthetic"),contentType:"image/png"}
+                    PrepareCheckedEditImages(ImageEditRequest {prompt:"A synthetic image",stream:.Some(stream),safetyIdentifier:.Some("synthetic-request-user"),user:.Some("legacy-user")},ImageEditFiles {images:[file]})?
+                }
+                provide {http.Client.Stub(ImageParityStub(ImageSafetyReply(generated,stream,form),stream)),std.tasks.Tasks=std.tasks.PoolTasks} {
+                    assert ImageSafetyProbe(call,cfg,generated,stream,form)?
+                    let asyncResult=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ImageSafetyProbe(call,cfg,generated,stream,form); outcome==.Some(true)})
+                    assert asyncResult==[true] && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+                    for req in http.ClientStubCtrl.requests() {
+                        assert req.method==.Post && req.url==(if generated {"https://images.example.test/v1/images/generations"} else {"https://images.example.test/v1/images/edits"})
+                        if generated {
+                            let .Json {data}=req.body else {assert false;return}
+                            let body=std.json.Value.parse(data)?
+                            assert body.get("safety_identifier")?.as_str()==.Some("synthetic-request-user") && body.get("user")?.as_str()==.Some("legacy-user")
+                        } else {
+                            let .Bytes {data}=req.body else {assert false;return}
+                            assert MediaContainsBytes(data.view_of(),"name=\"safety_identifier\"\r\n\r\nsynthetic-request-user") && MediaContainsBytes(data.view_of(),"name=\"user\"\r\n\r\nlegacy-user")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+priv fn ImageReferenceProbe(call:PinnedMediaCall,cfg:SdkConfig,stream:bool)->bool needs {http.Client,std.tasks.Tasks} fails {PreparedFailure,PinnedMediaRequestError,PinnedMediaResponseError,SdkSseError} {
+    if stream {
+        let report=call.StreamPinned<ExactMediaEditedImageEvent>(cfg,.EditedImage,|_|false,PinnedMediaStreamOptions {termination:.Compatible})?
+        return report.eventsRead==0 && report.finish is .Completed
+    }
+    let result=call.ReadPinned<ExactMediaImagesResponse>(cfg,.ImagesResponse)?
+    result.value.typed.data is .Some(items) && items.is_empty()
+}
+test "ImagePinnedBothReferenceOnlyOptionsAndStreamModesUseJsonExactly" {
+    let cfg=ImageParityConfig()
+    for reference in [ImageReference {fileId:.Some("file-abc")},ImageReference {imageUrl:.Some("https://example.test/image.png")}] {
+        for stream in [false,true] {
+            let call=PrepareCheckedEditImages(ImageEditRequest {prompt:"Synthetic edit",images:.Some([reference.clone()]),stream:.Some(stream),store:.Some(false)})?
+            let reply=if stream {"data: [DONE]\n\n"} else {r#"{"created":1,"data":[]}"#}
+            provide {http.Client.Stub(ImageParityStub(reply,stream)),std.tasks.Tasks=std.tasks.PoolTasks} {
+                assert ImageReferenceProbe(call,cfg,stream)?
+                let asyncResult=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {let outcome:Option<bool>=try ImageReferenceProbe(call,cfg,stream); outcome==.Some(true)})
+                assert asyncResult==[true] && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+                for req in http.ClientStubCtrl.requests() {
+                    let effective:Option<str>=if req.headers.get("Content-Type") is .Some(value) {.Some(value.clone())} else {req.body.default_content_type()}
+                    assert effective==.Some("application/json")
+                    let .Json {data}=req.body else {assert false;return}
+                    let .Object {keys,..}=std.json.Value.parse(data)? else {assert false;return}
+                    assert keys.len()==4
+                    let decoded=std.json.decode<ImageEditRequest>(data)?
+                    assert decoded.prompt=="Synthetic edit" && decoded.stream==.Some(stream) && decoded.store==.Some(false)
+                    let .Some(images)=decoded.images else {assert false;return}
+                    assert images.len()==1 && images[0].fileId==reference.fileId && images[0].imageUrl==reference.imageUrl
+                }
+            }
+        }
+    }
+}
+test "ImagePinnedMissingPromptCannotReachTheHttpTransport" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())} {
+        let file=MediaFile {filename:"image.png",data:[1,2,3],contentType:"image/png"}
+        assert (try std.json.decode<ImageEditRequest>(r#"{"previous_request_id":"req_123"}"#)) is .Err {..}
+        assert (try std.json.decode<ImageEditRequest>(r#"{}"#)) is .Err {..}
+        assert try {let _=PrepareEditImages(ImageEditRequest {prompt:""},ImageEditFiles {images:[file]})?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert try {let _=PrepareEditImages(ImageEditRequest {prompt:"",previousRequestId:.Some("req_123")})?;false} catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+
+priv fn ContainsParityBinary(data:[u8],needle:[u8])->bool {
+    if needle.is_empty() {return true}
+    if needle.len()>data.len() {return false}
+    std.bytes.find(data,0,data.len(),needle)<data.len()
+}
+priv fn ImageUploadParityProbe(call:PinnedMediaCall,cfg:SdkConfig,stream:bool,status:u16)->bool needs {http.Client,std.tasks.Tasks} {
+    try {
+        let ok=ImageReferenceProbe(call,cfg,stream)?
+        ok && status==200
+    } catch {
+        PreparedFailure.Status {error}=>status==400 && error.statusCode==400 && !"${error}".contains("synthetic-key") && !"${error}".contains("Synthetic edit"),
+        unexpected=>{let _=unexpected;false},
+    }
+}
+test "ImagePinnedUploadMarkupMaskAndBorrowedFilesAcrossSuccessErrorsAndStreamModes" {
+    let cfg=ImageParityConfig()
+    let original:Vec<u8>=[137,80,78,71,13,10,0,255,1,2,3]
+    let overlay:Vec<u8>=[137,80,78,71,13,10,4,5,6]
+    provide {std.sys.MemFs} {
+        std.sys.Fs.write("/original.png",original)?
+        std.sys.Fs.write("/overlay.png",overlay)?
+        let input=std.sys.Fs.open("/original.png",.ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move input)
+        let mask=std.sys.Fs.open("/overlay.png",.ReadNonBlock)?
+        defer std.sys.Fs.close_quiet(move mask)
+        for field in ["none","markup","mask"] {
+            for stream in [false,true] {
+                for status in [200u16,400u16] {
+                    let image=MediaFileFromDescriptor(input,"original.png")?
+                    let attachment=MediaFileFromDescriptor(mask,"overlay.png")?
+                    let files=ImageEditFiles {images:[image],markup:if field=="markup" {.Some(attachment.clone())} else {.None},mask:if field=="mask" {.Some(attachment.clone())} else {.None}}
+                    let call=PrepareCheckedEditImages(ImageEditRequest {prompt:"Synthetic edit",stream:.Some(stream)},files)?
+                    let reply=if status==400 {r#"{"error":{"message":"Synthetic failure","type":"invalid_request_error"}}"#} else if stream {"data: [DONE]\n\n"} else {r#"{"created":1,"data":[]}"#}
+                    provide {http.Client.Stub(ImageParityStub(reply,stream,status)),std.tasks.Tasks=std.tasks.PoolTasks} {
+                        assert ImageUploadParityProbe(call,cfg,stream,status)
+                        let asyncResult=std.tasks.for_n_bounded<bool>(1,1,|_:u64|->bool {ImageUploadParityProbe(call,cfg,stream,status)})
+                        assert asyncResult==[true] && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+                        for req in http.ClientStubCtrl.requests() {
+                            assert req.url=="https://images.example.test/v1/images/edits" && req.method==.Post && req.headers.get("Authorization")==.Some("Bearer synthetic-key")
+                            assert (req.headers.get("Content-Type") ?? "").starts_with("multipart/form-data; boundary=")
+                            let .Bytes {data}=req.body else {assert false;return}
+                            assert MediaContainsBytes(data.view_of(),"name=\"image\"; filename=\"original.png\"\r\nContent-Type: image/png")
+                            assert MediaContainsBytes(data.view_of(),"name=\"prompt\"\r\n\r\nSynthetic edit") && MediaContainsBytes(data.view_of(),if stream {"name=\"stream\"\r\n\r\ntrue"} else {"name=\"stream\"\r\n\r\nfalse"})
+                            assert ContainsParityBinary(data.view_of(),original.view_of())
+                            if field!="none" {
+                                assert MediaContainsBytes(data.view_of(),"name=\"$field\"; filename=\"overlay.png\"\r\nContent-Type: image/png") && ContainsParityBinary(data.view_of(),overlay.view_of())
+                            } else {assert !ContainsParityBinary(data.view_of(),overlay.view_of())}
+                        }
+                    }
+                }
+            }
+        }
+        assert std.sys.Fs.read_exact_at(input,0,original.len())?==original && std.sys.Fs.read_exact_at(mask,0,overlay.len())?==overlay
+    }
+}

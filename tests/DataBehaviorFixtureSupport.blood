@@ -1,0 +1,75 @@
+namespace exactmodels
+
+priv fn ReadPinnedBehaviorBody(move handle:http.BodyHandle) -> Vec<u8> needs {http.Client} fails {http.ClientError} {
+    defer http.Client.close_body_quiet(move handle)
+    let bytes:Vec<u8>=[]
+    loop {
+        let part=http.Client.read_body(mut handle,17)?
+        for byte in part.data { bytes.push(byte) }
+        if part.done {break}
+    }
+    move bytes
+}
+
+priv fn PinnedBehaviorRoundTrip<T:std.Json>(model:T,expected:std.json.Value) -> bool fails {std.json.Bad} {
+    ExactFixtureEqual(std.json.decode<std.json.Value>(std.json.encode(model))?,expected)
+}
+
+priv fn CheckPinnedBehaviorOnce<T:std.Json>(op:openai.DataOperation<T>,method:http.Method,path:str,url:str,body:Option<str>,fixture:str,beta:bool) -> bool fails {openai.SdkError,openai.DataContractFailure,openai.PreparedFailure,http.InvalidHeader,http.ClientError,std.json.Bad} {
+    let cfg=openai.SdkConfig {apiKey:"offline",baseUrl:"https://example.test/v1"}
+    let client=openai.NewSdkClient(cfg)?
+    let catalog=openai.LoadPinnedDataContracts()?
+    let expected=std.json.decode<std.json.Value>(fixture)?
+    let headers=http.ClientHeaders.new()
+    headers.set("X-Request-ID","request-behavior")?
+    let route=http.StubRoute.ok(method,.Exact {path:path.clone()},200,move headers,std.bytes.of_str(fixture))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(move route)),std.sim.SimClockStore,std.sim.SimClock} {
+        let good=http.ClientStubCtrl.request_count()==0
+        // The exact prepared public call and strict wire-contract variant decode the same response.
+        let direct=op.Send(cfg)?
+        let checked=op.SendVerifiedRecord(cfg,catalog)?
+        good=good && PinnedBehaviorRoundTrip(direct,expected)? && PinnedBehaviorRoundTrip(checked.model,expected)?
+        good=good && ExactFixtureEqual(checked.wire.Json(),expected) && checked.requestId==.Some("request-behavior")
+        // The configured typed Data façade retains logical route metadata and adds the language marker.
+        let configured=client.SendData(op)?
+        good=good && PinnedBehaviorRoundTrip(configured,expected)?
+        // The SDK client façade buffers raw bodies.
+        let buffered=client.SendRaw(op.AsPrepared())?
+        good=good && http.ClientStubCtrl.open_body_count()==0
+        good=good && buffered.status==200 && buffered.text()?==fixture && buffered.headers.get("x-request-id")==.Some("request-behavior")
+        good=good && PinnedBehaviorRoundTrip(op.ParseResponse(buffered)?,expected)?
+        // The independent streaming response gives a live linear handle; parse and close explicitly.
+        let opened=client.Open(op.AsPrepared())?
+        good=good && http.ClientStubCtrl.open_body_count()==1
+        let (status,streamHeaders,handle)=http.OpenedResponse.into_parts(move opened)
+        let received=ReadPinnedBehaviorBody(move handle)?
+        good=good && status==200 && streamHeaders.get("x-request-id")==.Some("request-behavior")
+        good=good && received==std.bytes.of_str(fixture) && http.ClientStubCtrl.open_body_count()==0
+        let fromStream=try std.text.from_utf8_slice(received.view_of())
+        if fromStream is .Ok(text) {
+            good=good && PinnedBehaviorRoundTrip(std.json.decode<T>(text)?,expected)?
+        } else {good=false}
+        let observed=http.ClientStubCtrl.requests()
+        good=good && observed.len()==5
+        for i in 0..observed.len() {
+            let request=observed[i]
+            good=good && request.method==method && request.url==url && SameBody(request.body,body)
+            good=good && request.headers.get("Authorization")==.Some("Bearer offline")
+            if beta {good=good && request.headers.get("OpenAI-Beta")==.Some("assistants=v2")}
+            if i>=2 {good=good && request.headers.get("X-Stainless-Lang")==.Some("blood")}
+        }
+        good
+    }
+}
+
+// Re-run the same observed request/response behavior in a native bounded task as well.
+// The Python asyncio/httpx/aiohttp runtime itself is not simulated.
+priv fn RunPinnedBehaviorCase<T:std.Json + std.Portable>(op:openai.DataOperation<T>,method:http.Method,path:str,url:str,body:Option<str>,fixture:str,beta:bool) fails {openai.SdkError,openai.DataContractFailure,openai.PreparedFailure,http.InvalidHeader,http.ClientError,std.json.Bad} {
+    assert CheckPinnedBehaviorOnce(op,method,path,url,body,fixture,beta)?
+    provide {std.tasks.Tasks=std.tasks.Tasks.Deterministic} {
+        let native=std.tasks.for_n_bounded<Result<bool,str>>(1,1,|_| -> Result<bool,str> {
+            try { .Ok(CheckPinnedBehaviorOnce(op,method,path,url,body,fixture,beta)?) } catch { unexpected=>{let _=unexpected;.Err("Native Data task failed")} }
+        })
+        assert native.len()==1 && native[0] is .Ok(true)
+    }
+}

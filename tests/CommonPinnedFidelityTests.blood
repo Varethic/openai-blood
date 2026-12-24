@@ -1,0 +1,275 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PinnedChatOutput {pub value:str}
+priv fn PinnedCommonConfig()->SdkConfig {SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}}
+priv fn PinnedChatSchema()->ChatStrictResponseSchema fails {std.json.Bad} {
+    ChatStrictResponseSchema {name:"Output",schema:std.json.decode<std.json.Value>(r#"{"type":"object","properties":{"value":{"type":"string"}},"required":["value"]}"#)?}
+}
+priv fn PinnedChatSseStub(body:str)->http.ClientStubConfig fails {http.InvalidHeader} {
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Url {url:"https://example.test/v1/chat/completions"},200,move headers,std.bytes.of_str(body))).with_chunk_size(3)
+}
+priv fn PinnedFilterRequest()->CommonTypedCompletionCreateParamsNonStreaming fails {std.json.Bad} {
+    std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[]}"#)?
+}
+priv fn PinnedFilterStreamingRequest()->CommonTypedCompletionCreateParamsStreaming fails {std.json.Bad} {
+    std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"gpt-4o-2024-08-06","messages":[],"stream":true}"#)?
+}
+priv fn PinnedFilterCheck(error:TypedChatParseError,expected:Option<str>,usage:Option<i64>)->bool {
+    let .ContentFilter {choiceIndex,completion:.Some(value)}=error else {return false}
+    if choiceIndex!=0 || value.id!="chatcmpl-example" || value.choices.len()!=1 {return false}
+    if value.choices[0].finishReason!=.ContentFilter || value.choices[0].message.content!=expected {return false}
+    if usage is .Some(total) {
+        let .Some(actual)=value.usage else {return false}
+        if actual.totalTokens!=total {return false}
+    } else {if value.usage.is_some(){return false}}
+    let text=""
+    error.show(mut text)
+    text=="Could not parse response content as the request was rejected by the content filter"
+}
+priv fn PinnedFilterDirect()->bool needs {http.Client} fails {std.json.Bad,SdkError,TypedChatParseError} {
+    let plan=PrepareParsedTypedChatCompletion<PinnedChatOutput>(PinnedFilterRequest()?,.Some(PinnedChatSchema()?))?
+    try {let _=plan.Send(PinnedCommonConfig())?;false} catch {
+        TypedChatParseError.ContentFilter {choiceIndex,completion}=>PinnedFilterCheck(TypedChatParseError.ContentFilter {choiceIndex,completion},.None,.Some(5)),
+        _=>?,
+    }
+}
+priv fn PinnedFilterStream(partial:Option<str>)->bool needs {http.Client} fails {std.json.Bad,SdkError,TypedChatParseError,ChatPullError} {
+    let plan=PrepareParsedTypedChatStream<PinnedChatOutput>(PinnedFilterStreamingRequest()?,.Some(PinnedChatSchema()?))?
+    let callback=try {let _=plan.Stream(PinnedCommonConfig()) {event=>let _=event;true}?;false} catch {
+        TypedChatParseError.ContentFilter {choiceIndex,completion}=>PinnedFilterCheck(TypedChatParseError.ContentFilter {choiceIndex,completion},partial,.None),
+        _=>?,
+    }
+    let reader=plan.OpenPull(PinnedCommonConfig())?
+    defer reader.Close()
+    let pulled=try {let _=reader.GetFinalCompletion()?;false} catch {
+        TypedChatParseError.ContentFilter {choiceIndex,completion}=>PinnedFilterCheck(TypedChatParseError.ContentFilter {choiceIndex,completion},partial,.None),
+        _=>?,
+    }
+    callback && pulled
+}
+priv fn PinnedFilterBody(partial:Option<str>)->str {
+    let body=""
+    if partial is .Some(content) {
+        body.push("data: {\"id\":\"chatcmpl-example\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gpt-4o-2024-08-06\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":${std.json.encode(content)}},\"finish_reason\":null}]}\n\n")
+    }
+    body.push("data: {\"id\":\"chatcmpl-example\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"gpt-4o-2024-08-06\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"},\"finish_reason\":\"content_filter\"}]}\n\ndata: [DONE]\n\n")
+    body
+}
+test "PinnedContentFilterErrorWithoutCompletionAndSafeShow" {
+    let err=TypedChatParseError.ContentFilter {choiceIndex:0,completion:.None}
+    assert err is .ContentFilter {completion:.None,..}
+    let text=""
+    err.show(mut text)
+    assert text=="Could not parse response content as the request was rejected by the content filter"
+}
+test "PinnedContentFilterDirectCompletionBothTaskModes" {
+    let body=r#"{"id":"chatcmpl-example","object":"chat.completion","created":0,"model":"gpt-4o-2024-08-06","choices":[{"index":0,"message":{"role":"assistant","content":null},"finish_reason":"content_filter"}],"usage":{"prompt_tokens":5,"completion_tokens":0,"total_tokens":5}}"#
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(PinnedChatSseStub(body)?)} {
+        assert PinnedFilterDirect()?
+        assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| { let outcome:Option<bool>=try PinnedFilterDirect(); outcome==.Some(true) })==[true]
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "PinnedContentFilterStreamImmediateAndPartialBothTaskModes" {
+    let fragments:Vec<Option<str>>=[.None,.Some(r#"{"value": "example"#)]
+    for content in fragments {
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(PinnedChatSseStub(PinnedFilterBody(content))?)} {
+            assert PinnedFilterStream(content)?
+            assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {let outcome:Option<bool>=try PinnedFilterStream(content); outcome==.Some(true)})==[true]
+            assert http.ClientStubCtrl.request_count()==4 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+priv fn PinnedEmbeddingFixture(mode:u64)->str {
+    let vector=if mode==1 {"[0.125,-2.5,3.75]"} else {r#""AAAAPgAAIMAAAHBA""#}
+    "{\"data\":[{\"embedding\":$vector,\"index\":0,\"object\":\"embedding\"}],\"model\":\"text-embedding-3-small\",\"object\":\"list\",\"usage\":{\"prompt_tokens\":1,\"total_tokens\":1}}"
+}
+priv fn PinnedEmbeddingPlan(mode:u64)->TypedEmbeddingPlan fails {std.json.Bad} {
+    let params=std.json.decode<CommonTypedEmbeddingCreateParams>(r#"{"input":"test input","model":"text-embedding-3-small","user":"fake-user","dimensions":3}"#)?
+    if mode==1 {params.encodingFormat=.Some(.Float)}
+    if mode==2 {params.encodingFormat=.Some(.Base64)}
+    PrepareTypedEmbedding(params)
+}
+priv fn PinnedEmbeddingResult(value:EmbeddingResponse,mode:u64)->bool {
+    if value.data.len()!=1 || value.model!="text-embedding-3-small" || value.usage.totalTokens!=1 {return false}
+    if mode==2 {return std.json.encode(value.data[0].embedding)==r#""AAAAPgAAIMAAAHBA""#}
+    std.json.encode(value.data[0].embedding)=="[0.125,-2.5,3.75]"
+}
+priv fn PinnedEmbeddingThreeModes(mode:u64)->bool needs {http.Client} fails {SdkError,std.json.Bad,PreparedFailure} {
+    let plan=PinnedEmbeddingPlan(mode)?
+    let normal=plan.Send(PinnedCommonConfig())?
+    let raw=plan.SendRaw(PinnedCommonConfig())?
+    let buffered=plan.ParseRawResponse(raw)?
+    let opened=plan.Open(PinnedCommonConfig())?
+    let lazy=plan.ParseOpenedResponse(move opened)?
+    PinnedEmbeddingResult(normal,mode) && PinnedEmbeddingResult(buffered,mode) && PinnedEmbeddingResult(lazy,mode)
+}
+priv fn PinnedEmbeddingStub(body:str)->http.ClientStubConfig {
+    http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Url {url:"https://example.test/v1/embeddings"},200,body)).with_chunk_size(3)
+}
+test "PinnedEmbeddingCreateDecoderEveryWireEncodingAndLazyMode" {
+    for mode in 0..3u64 {
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(PinnedEmbeddingStub(PinnedEmbeddingFixture(mode)))} {
+            assert PinnedEmbeddingThreeModes(mode)?
+            assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {let outcome:Option<bool>=try PinnedEmbeddingThreeModes(mode); outcome==.Some(true)})==[true]
+            let requests=http.ClientStubCtrl.requests()
+            assert requests.len()==6 && http.ClientStubCtrl.open_body_count()==0
+            for item in requests {
+                let .Json {data}=item.body else {assert false;return}
+                let decoded=std.json.decode<std.json.Value>(data)?
+                let expected=if mode==1 {"float"} else {"base64"}
+                assert decoded.get("input")? is .Str {value:"test input"}
+                assert decoded.get("model")? is .Str {value:"text-embedding-3-small"}
+                assert decoded.get("user")? is .Str {value:"fake-user"}
+                assert std.json.encode(decoded.get("dimensions")?)=="3"
+                assert decoded.get("encoding_format")? is .Str {value:encoding} && encoding==expected
+                let .Object {keys:members,..}=decoded else {assert false;return}
+                assert members.len()==5
+            }
+        }
+    }
+}
+test "PinnedEmbeddingLazyOriginalEncodingAndFutureOptionsPreserved" {
+    let original=PinnedEmbeddingPlan(0)?
+    let extras:Map<str,std.json.Value>=Map.new()
+    extras.insert("encoding_format",std.json.decode<std.json.Value>(r#""float""#)?)
+    extras.insert("future_option",std.json.decode<std.json.Value>(r#"{"enabled":true}"#)?)
+    let changed=original.WithOptions(RequestOptions {extraJson:.Some(extras)})?
+    provide {http.Client.Stub(PinnedEmbeddingStub(PinnedEmbeddingFixture(0)))} {
+        let raw=changed.SendRaw(PinnedCommonConfig())?
+        assert std.json.encode(raw.json<EmbeddingResponse>()?.data[0].embedding)==r#""AAAAPgAAIMAAAHBA""#
+        let parsed=changed.ParseRawResponse(raw)?
+        assert PinnedEmbeddingResult(parsed,0)
+        assert PinnedEmbeddingResult(original.ParseRawResponse(raw)?,0)
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+        let .Json {data}=requests[0].body else {assert false;return}
+        let node=std.json.decode<std.json.Value>(data)?
+        assert node.get("encoding_format")? is .Str {value:"float"}
+        assert node.get("future_option")?.get("enabled")? is .Bool {value:true}
+        let .Json {data:before}=original.request.body else {assert false;return}
+        assert !before.contains("future_option")
+    }
+}
+test "PinnedEmbeddingLazyMalformedAndBoundedBodiesCloseExactlyOnce" {
+    for malformed in ["not-json",r#"{"model":"text-embedding-3-small","object":"list","usage":{"prompt_tokens":1,"total_tokens":1},"data":[]}"#] {
+        provide {http.Client.Stub(PinnedEmbeddingStub(malformed))} {
+            let plan=PinnedEmbeddingPlan(0)?
+            let raw=plan.SendRaw(PinnedCommonConfig())?
+            assert (try plan.ParseRawResponse(raw)) is .Err(PreparedFailure.InvalidResponse {..})
+            let open=plan.Open(PinnedCommonConfig())?
+            assert (try plan.ParseOpenedResponse(move open)) is .Err(PreparedFailure.InvalidResponse {..})
+            assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==2
+        }
+    }
+    provide {http.Client.Stub(PinnedEmbeddingStub(PinnedEmbeddingFixture(0)))} {
+        let plan=PinnedEmbeddingPlan(0)?
+        let limited=plan.WithOptions(RequestOptions {maxResponseBytes:.Some(4)})?
+        let raw=plan.SendRaw(PinnedCommonConfig())?
+        assert (try limited.ParseRawResponse(raw)) is .Err(PreparedFailure.ResponseTooLarge {limit:4,..})
+        let open=plan.Open(PinnedCommonConfig())?
+        assert (try limited.ParseOpenedResponse(move open)) is .Err(PreparedFailure.ResponseTooLarge {limit:4,..})
+        assert http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==2
+    }
+}
+
+priv fn PinnedModerationResult(flagged:bool)->str {
+    let score=if flagged {"0.75"}else{"0.0"}
+    "{\"type\":\"moderation_results\",\"model\":\"test-moderation\",\"results\":[{\"type\":\"moderation_result\",\"model\":\"test-moderation\",\"flagged\":$flagged,\"categories\":{\"violence\":$flagged},\"category_scores\":{\"violence\":$score},\"category_applied_input_types\":{\"violence\":[\"text\"]}}]}"
+}
+priv fn PinnedModerationReport(input:str,output:str)->str {"{\"input\":$input,\"output\":$output}"}
+priv fn PinnedModerationCanonical(report:Option<str>)->str fails {std.json.Bad} {
+    if report is .Some(value){return std.json.encode(std.json.decode<CommonTypedChatCompletionModeration>(value)?)}
+    "null"
+}
+priv fn PinnedModerationWire(mode:u64)->(str,Vec<str>,Vec<str>,str) fails {std.json.Bad} {
+    let success=PinnedModerationReport(PinnedModerationResult(false),PinnedModerationResult(true))
+    let err=r#"{"type":"error","code":"test_error","message":"Synthetic moderation error"}"#
+    let failure=if mode==2{PinnedModerationReport(err,PinnedModerationResult(false))}else{PinnedModerationReport(PinnedModerationResult(true),err)}
+    let initial:Option<str>=if mode==3 || mode==4{.Some(failure.clone())}else{.None}
+    let finalReport:Option<str>=if mode==0 || mode==4{.Some(success)}else if mode==1 || mode==2{.Some(failure)}else{.None}
+    let expected=if finalReport.is_some(){finalReport.clone()}else{initial.clone()}
+    let reports:Vec<str>=[PinnedModerationCanonical(initial)?, "null", PinnedModerationCanonical(finalReport)?, "null"]
+    let snapshots:Vec<str>=[reports[0].clone(),reports[0].clone(),PinnedModerationCanonical(expected)?,PinnedModerationCanonical(expected)?]
+    let body=""
+    let firstChoice=r#"[{"index":0,"delta":{"role":"assistant","content":"o"},"finish_reason":null}]"#
+    let secondChoice=r#"[{"index":0,"delta":{"content":"k"},"finish_reason":"stop"}]"#
+    for i in 0..4u64 {
+        let choices=if i==0{firstChoice}else if i==1{secondChoice}else{"[]"}
+        let moderation=""
+        if i==0 && initial.is_some() {moderation.push(",\"moderation\":${initial??"null"}")}
+        if i==2 && finalReport.is_some() {moderation.push(",\"moderation\":${finalReport??"null"}")}
+        if i==3 {moderation.push(r#","moderation":null,"usage":{"prompt_tokens":1,"completion_tokens":1,"total_tokens":2}"#)}
+        body.push("data: {\"id\":\"chatcmpl-test\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"test-model\",\"choices\":$choices$moderation}\n\n")
+    }
+    body.push("data: [DONE]\n\n")
+    (body,reports,snapshots,PinnedModerationCanonical(expected)?)
+}
+priv fn CanonicalRawModeration(chunk:CommonTypedChatCompletionChunk)->str fails {std.json.Bad} {
+    PinnedModerationCanonical(if chunk.moderation is .Some(value){.Some(std.json.encode(value))}else{.None})?
+}
+priv fn PinnedModerationScenario(reports:Vec<str>,snapshots:Vec<str>,expected:str)->bool needs {http.Client} fails {SdkError,std.json.Bad,TypedChatParseError,ChatPullError} {
+    let params=std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"test-model","messages":[],"stream":true}"#)?
+    let raw:Vec<str>=[]
+    let done=StreamTypedChatCompletion(PinnedCommonConfig(),params) {chunk=>raw.push(CanonicalRawModeration(chunk)?);true}?
+    if !done || raw!=reports{return false}
+    let plan=PrepareParsedTypedChatStream<PinnedChatOutput>(params)?
+    let stream=plan.OpenPull(PinnedCommonConfig())?
+    defer stream.Close()
+    let eventTypes:Vec<str>=[]
+    let chunkReports:Vec<str>=[]
+    let snapshotReports:Vec<str>=[]
+    loop {
+        let .Some(event)=stream.Next()? else {break}
+        match event {
+            .Chunk {chunk,snapshot}=>{
+                eventTypes.push("chunk")
+                chunkReports.push(CanonicalRawModeration(chunk)?)
+                snapshotReports.push(PinnedModerationCanonical(if snapshot.moderation is .Some(value){.Some(std.json.encode(value))}else{.None})?)
+            },
+            .ContentDelta {..}=>eventTypes.push("content.delta"),
+            .ContentDone {..}=>eventTypes.push("content.done"),
+            _=>eventTypes.push("unexpected"),
+        }
+    }
+    let final=stream.Final()?.completion
+    if final.choices.len()!=1 || final.choices[0].message.content!=.Some("ok") || final.choices[0].finishReason!=.Stop {return false}
+    let .Some(usage)=final.usage else {return false}
+    usage.totalTokens==2 && std.json.encode(final.moderation)==expected &&
+        chunkReports==reports && chunkReports==raw && snapshotReports==snapshots &&
+        eventTypes==["chunk","content.delta","chunk","content.delta","content.done","chunk","chunk"]
+}
+test "PinnedChatModerationAllSixScenariosRetainLatestAndExactEventsBothTaskModes" {
+    for mode in 0..6u64 {
+        let (body,reports,snapshots,expected)=PinnedModerationWire(mode)?
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live,http.Client.Stub(PinnedChatSseStub(body)?)} {
+            assert PinnedModerationScenario(reports,snapshots,expected)?
+            assert std.tasks.for_n_bounded<bool>(1,1,|_i:u64| {let outcome:Option<bool>=try PinnedModerationScenario(reports,snapshots,expected); outcome==.Some(true)})==[true]
+            assert http.ClientStubCtrl.request_count()==4 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}
+
+test "PinnedCommonTypedListZeroLimitAndLogicalMetadataDefaults" {
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture",defaultQuery:[QueryParam {name:"metadata[old]",value:"x"},QueryParam {name:"another",value:"keep"},QueryParam {name:"limit",value:"2"}]}
+    let supplied=std.json.decode<CommonTypedCompletionListParams>(r#"{"after":"after","limit":0,"metadata":{"foo":"string"},"model":"model","order":"asc"}"#)?
+    let plan=PrepareListTypedChatCompletions(supplied)?
+    let req=BuildPreparedRequest(plan,config)?
+    assert req.url.contains("limit=0") && req.url.contains("metadata%5Bfoo%5D=string") && !req.url.contains("metadata%5Bold%5D")
+    assert req.url.contains("after=after") && req.url.contains("model=model") && req.url.contains("order=asc") && req.url.contains("another=keep")
+    for body in [r#"{"metadata":null}"#,r#"{"metadata":{}}"#] {
+        let empty=std.json.decode<CommonTypedCompletionListParams>(body)?
+        let request=BuildPreparedRequest(PrepareListTypedChatCompletions(empty)?,config)?
+        assert !request.url.contains("metadata") && request.url.contains("limit=2") && request.url.contains("another=keep")
+    }
+    let absent=BuildPreparedRequest(PrepareListTypedChatCompletions(CommonTypedCompletionListParams {})?,config)?
+    assert absent.url.contains("metadata%5Bold%5D=x") && absent.url.contains("limit=2")
+    let messages=PrepareListTypedChatCompletionMessages("completion_id",std.json.decode<CommonTypedMessageListParams>(r#"{"after":"after","limit":0,"order":"asc"}"#)?)?
+    let messageRequest=BuildPreparedRequest(messages,PinnedCommonConfig())?
+    assert messageRequest.url=="https://example.test/v1/chat/completions/completion_id/messages?after=after&limit=0&order=asc"
+    assert (try BuildChatCompletionListQuery(ChatCompletionListRequest {limit:.Some(0)})) is .Err(SdkError.InvalidRequest)
+}

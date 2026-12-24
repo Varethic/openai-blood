@@ -1,0 +1,85 @@
+namespace openai
+
+priv fn NativeResponseCall<T:std.Json>(call:AdvancedCall,marker:str) -> NativeResponseRecord<T> needs {http.Client} fails {SdkError} {
+    let response=call.Raw()?
+    let body=try {response.text()?} catch {_=>fail SdkError.InvalidResponse}
+    DecodeNativeResponseRecord<T>(DecodeMarkedJson(body,marker)?)?
+}
+
+priv fn DecodeNativeStableResponse(raw:std.json.Value) -> NativeResponseRecord<ResponseTypedResponse> fails {SdkError} {
+    let record=DecodeNativeResponseRecord<ResponseTypedResponse>(raw)?
+    let model=std.json.decode<str>(std.json.encode(record.value.model)) ?? fail SdkError.InvalidResponse
+    if record.value.id.trim().is_empty() || model.trim().is_empty() {fail .InvalidResponse}
+    record
+}
+
+priv fn DecodeNativeBetaResponse(raw:std.json.Value) -> NativeResponseRecord<ResponseTypedBetaResponse> fails {SdkError} {
+    let record=DecodeNativeResponseRecord<ResponseTypedBetaResponse>(raw)?
+    if record.value.id.trim().is_empty() || record.value.model.trim().is_empty() {fail .InvalidResponse}
+    record
+}
+
+pub fn ResponseCreateParams.WithTypedInput(params:ResponseCreateParams,input:ResponseTypedResponseInput) -> ResponseCreateParams fails {SdkError} {
+    let result=params.clone()
+    result.input=.Some(EncodeTypedResponseValue(input)?)
+    result
+}
+
+pub fn BetaResponseCreateParams.WithTypedInput(params:BetaResponseCreateParams,input:ResponseTypedBetaResponseInput) -> BetaResponseCreateParams fails {SdkError} {
+    let result=params.clone()
+    result.request.input=.Some(EncodeTypedResponseValue(input)?)
+    result
+}
+
+pub fn CreateTypedResponse(config:SdkConfig,params:ResponseCreateParams) -> NativeResponseRecord<ResponseTypedResponse> needs {http.Client} fails {SdkError} {
+    DecodeNativeStableResponse(CreateResponseRaw(config,EncodeResponseCreateParams(params)?)?)?
+}
+pub fn RetrieveTypedResponse(config:SdkConfig,responseId:str,params:ResponseRetrieveParams) -> NativeResponseRecord<ResponseTypedResponse> needs {http.Client} fails {SdkError} {
+    DecodeNativeStableResponse(RetrieveResponseRaw(config,responseId,params)?)?
+}
+pub fn CancelTypedResponse(config:SdkConfig,responseId:str) -> NativeResponseRecord<ResponseTypedResponse> needs {http.Client} fails {SdkError} {
+    DecodeNativeStableResponse(CancelResponseRaw(config,responseId)?)?
+}
+pub fn CreateTypedBetaResponse(config:SdkConfig,params:BetaResponseCreateParams,betas:Vec<str>=[]) -> NativeResponseRecord<ResponseTypedBetaResponse> needs {http.Client} fails {SdkError} {
+    DecodeNativeBetaResponse(CreateBetaResponseWithParams(config,params,betas)?)?
+}
+pub fn RetrieveTypedBetaResponse(config:SdkConfig,responseId:str,params:ResponseRetrieveParams,betas:Vec<str>=[]) -> NativeResponseRecord<ResponseTypedBetaResponse> needs {http.Client} fails {SdkError} {
+    DecodeNativeBetaResponse(RetrieveBetaResponseWithFeatures(config,responseId,params,betas)?)?
+}
+pub fn CancelTypedBetaResponse(config:SdkConfig,responseId:str,betas:Vec<str>=[]) -> NativeResponseRecord<ResponseTypedBetaResponse> needs {http.Client} fails {SdkError} {
+    DecodeNativeBetaResponse(CancelBetaResponseWithFeatures(config,responseId,betas)?)?
+}
+pub fn CompactTypedResponse(config:SdkConfig,params:ResponseCompactParams) -> NativeResponseRecord<ResponseTypedCompactedResponse> needs {http.Client} fails {SdkError} {
+    let body=EncodeResponseCompactParams(params)?
+    let call=PrepareResponseOperation(config,.Compact {body},ResponsePreparedOptions{})?
+    let record=NativeResponseCall<ResponseTypedCompactedResponse>(call,"response.compaction")?
+    if record.value.id.trim().is_empty() {fail .InvalidResponse}
+    record
+}
+pub fn CompactTypedBetaResponse(config:SdkConfig,params:ResponseCompactParams,betas:Vec<str>=[]) -> NativeResponseRecord<ResponseTypedBetaCompactedResponse> needs {http.Client} fails {SdkError} {
+    let body=EncodeResponseCompactParams(params)?
+    let call=PrepareResponseOperation(config,.Compact {body},ResponsePreparedOptions {dialect:.Beta,betas:betas.clone()})?
+    let record=NativeResponseCall<ResponseTypedBetaCompactedResponse>(call,"response.compaction")?
+    if record.value.id.trim().is_empty() {fail .InvalidResponse}
+    record
+}
+pub fn ListTypedBetaResponseItems(config:SdkConfig,responseId:str,params:ResponseItemListParams,betas:Vec<str>=[]) -> NativeResponseRecord<ResponseTypedBetaResponseItemList> needs {http.Client} fails {SdkError} {
+    let call=PrepareResponseOperation(config,.ListInputItems {responseId:responseId.clone(),params:params.clone()},ResponsePreparedOptions {dialect:.Beta,betas:betas.clone()})?
+    NativeResponseCall<ResponseTypedBetaResponseItemList>(call,"list")?
+}
+pub fn ListTypedConversationItems(config:SdkConfig,conversationId:str,params:ResponseItemListParams) -> NativeResponseRecord<ResponseTypedConversationItemList> needs {http.Client} fails {SdkError} {
+    let call=PrepareConversationOperation(config,.ListItems {conversationId:conversationId.clone(),params:params.clone()})?
+    NativeResponseCall<ResponseTypedConversationItemList>(call,"list")?
+}
+pub fn CreateTypedConversationItems(config:SdkConfig,conversationId:str,items:Vec<ResponseTypedConversationInputItemParam>,include:Vec<str>=[]) -> NativeResponseRecord<ResponseTypedConversationItemList> needs {http.Client} fails {SdkError} {
+    let encoded:Vec<std.json.Value>=[]
+    for item in items {encoded.push(EncodeTypedResponseValue(item)?)}
+    if encoded.is_empty() {fail .InvalidRequest}
+    ValidateConversationItems(encoded)?
+    let body=std.json.encode(ConversationItemCreateParams {items:encoded})
+    let call=PrepareConversationOperation(config,.CreateItems {conversationId:conversationId.clone(),body,include:include.clone()})?
+    NativeResponseCall<ResponseTypedConversationItemList>(call,"list")?
+}
+pub fn RetrieveTypedConversationItem(config:SdkConfig,conversationId:str,itemId:str,include:Vec<str>=[]) -> NativeResponseRecord<ResponseTypedConversationItem> needs {http.Client} fails {SdkError} {
+    DecodeNativeResponseRecord<ResponseTypedConversationItem>(RetrieveConversationItem(config,conversationId,itemId,include)?)?
+}

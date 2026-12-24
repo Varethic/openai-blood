@@ -1,0 +1,115 @@
+namespace openai
+
+priv fn ClientUploadFixtureClient()->SdkClient fails {SdkError} {
+    NewSdkClient(SdkConfig {apiKey:"fixture",baseUrl:"https://media.example.test/v1",allowCustomHeaders:true,
+        defaultHeaders:[QueryParam {name:"x-test-option",value:"retained"}],defaultQuery:[QueryParam {name:"test-option",value:"retained"}]})?
+}
+priv layer ConfiguredUploadFixture(reported:u64,failPart:bool):http.Client needs {http.Client,http.ClientStubCtrl} {
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError} {
+        let status:u16=200
+        let body:str=""
+        if req.url.contains("/uploads?") {
+            body=std.json.encode(Upload {id:"upload-synthetic",byteCount:reported,createdAt:0,expiresAt:3600,filename:"example.bin",purpose:"assistants",objectType:"upload",status:"pending"})
+        } else if req.url.contains("/parts?") {
+            let count:u64=0
+            for request in http.ClientStubCtrl.requests() {if request.url.contains("/parts?") {count+=1}}
+            if failPart {status=500;body=r#"{"error":{"message":"synthetic part failure"}}"#}
+            else {body=std.json.encode(UploadPart {id:"part-${count+1}",createdAt:0,objectType:"upload.part",uploadId:"upload-synthetic"})}
+        } else if req.url.contains("/complete?") {
+            body=std.json.encode(Upload {id:"upload-synthetic",byteCount:reported,createdAt:0,expiresAt:3600,filename:"example.bin",purpose:"assistants",objectType:"upload",status:"completed"})
+        } else {fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"unexpected fixture route"}}}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status,headers:http.ClientHeaders.new(),body:std.bytes.of_str(body)}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max:u64)->http.ClientBodyChunk fails {http.ClientError} {http.Client.read_body(mut h,max)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError} {http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max:u64)->Vec<Result<http.ClientResponse,http.ClientError>> {http.Client.execute_all(reqs,max)}
+}
+priv fn ConfiguredUploadOptions(policy:ClientUploadMetadataPolicy=.ProviderDeclared)->ClientUploadOptions {
+    ClientUploadOptions {metadataPolicy:policy,transfer:ReaderUploadOptions {partSize:3,readSize:2,md5:.Some("synthetic-md5")}}
+}
+priv fn InspectConfiguredUploadWire(filename:str,declared:u64,payload:Vec<u8>)->bool needs {http.ClientStubCtrl} fails {SdkError} {
+    let requests=http.ClientStubCtrl.requests()
+    let count=if payload.is_empty() {0} else {1+(payload.len()-1)/3}
+    if requests.len()!=count+2 {return false}
+    for req in requests {
+        if req.method!=.Post || !req.url.ends_with("?test-option=retained") || req.headers.get("x-test-option")!=.Some("retained") {return false}
+    }
+    if !requests[0].url.contains("/v1/uploads?") {return false}
+    let .Json {data}=requests[0].body else {return false}
+    let request=DecodeMediaJson<UploadCreateRequest>(data)?
+    if request.byteCount!=declared || request.filename!=filename || request.mimeType!="application/octet-stream" || request.purpose!="assistants" {return false}
+    let ids:Vec<str>=[]
+    for i in 0..count {
+        let req=requests[i+1]
+        if !req.url.contains("/v1/uploads/upload-synthetic/parts?") {return false}
+        let .Bytes {data}=req.body else {return false}
+        if !MediaContainsBytes(data.view_of(),"name=\"data\"") {return false}
+        let start=for j in 0..data.len()-3 {if data[j]==13 && data[j+1]==10 && data[j+2]==13 && data[j+3]==10 {break j+4}} else {data.len()}
+        let want=payload.slice(i*3,std.num.min<u64>(i*3+3,payload.len()))
+        if start+want.len()+2>data.len() || data.slice(start,start+want.len())!=want || data[start+want.len()]!=13 || data[start+want.len()+1]!=10 {return false}
+        ids.push("part-${i+1}")
+    }
+    if !requests[requests.len()-1].url.contains("/v1/uploads/upload-synthetic/complete?") {return false}
+    let .Json {data:complete}=requests[requests.len()-1].body else {return false}
+    let submitted=DecodeMediaJson<UploadCompleteRequest>(complete)?
+    submitted.partIds==ids && submitted.md5==.Some("synthetic-md5") && http.ClientStubCtrl.open_body_count()==0
+}
+test "ConfiguredChunkedUploadPinnedMemoryEmptyAndPathOverrideMetadataCases" {
+    let client=ClientUploadFixtureClient()?
+    for kind in ["bytes","path","path-overrides","empty"] {
+        let file:Vec<u8>=if kind=="empty" {[]} else {[97,98,0,99,100,255,103,104]}
+        let declared=if kind=="path-overrides" {123u64} else {file.len()}
+        let name=if kind=="path" {"source.bin"} else if kind=="path-overrides" {"override.bin"} else {"example.bin"}
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),ConfiguredUploadFixture(8,false),std.sim.SimClockStore,std.sim.SimClock,std.sys.MemFs} {
+            let ticks:Vec<u64>=[]
+            let got=if kind.starts_with("path") {
+                std.sys.Fs.write("/source.bin",file)?
+                let options=ClientPathUploadOptions {filename:if kind=="path-overrides" {.Some(name.clone())} else {.None},declaredBytes:if kind=="path-overrides" {.Some(declared)} else {.None},upload:ConfiguredUploadOptions()}
+                UploadPathWithClient(client,"/source.bin","application/octet-stream","assistants",|tick:ReaderUploadTick|->bool {ticks.push(tick.confirmedBytes);true},options)?
+            } else {
+                let input=file.clone()
+                UploadBytesWithClient(client,move input,"application/octet-stream","assistants",.Some(name.clone()),.Some(declared),|tick:ReaderUploadTick|->bool {ticks.push(tick.confirmedBytes);true},ConfiguredUploadOptions())?
+            }
+            let .Completed {report}=got else {assert false;return}
+            assert report.completed.id=="upload-synthetic" && report.completed.status=="completed"
+            assert report.declaredBytes==declared && report.progress.confirmedBytes==file.len()
+            assert report.metadataMatchesSource==(file.len()==8 && declared==8)
+            assert InspectConfiguredUploadWire(name,declared,file)?
+            assert ticks[0]==0 && ticks[ticks.len()-1]==file.len()
+        }
+    }
+}
+test "ConfiguredChunkedUploadMemoryMetadataAndStrictMismatchFailBeforeAnyHttp" {
+    let client=ClientUploadFixtureClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,std.sys.MemFs} {
+        let data:Vec<u8>=[1,2,3]
+        let first=data.clone()
+        assert (try UploadBytesWithClient(client,move first,"application/octet-stream","assistants",.None,.Some(3),|_|true)) is .Err(.InvalidInput)
+        let second=data.clone()
+        assert (try UploadBytesWithClient(client,move second,"application/octet-stream","assistants",.Some("x.bin"),.None,|_|true)) is .Err(.InvalidInput)
+        let third=data.clone()
+        assert (try UploadBytesWithClient(client,move third,"application/octet-stream","assistants",.Some("x.bin"),.Some(4),|_|true)) is .Err(.InvalidInput)
+        std.sys.Fs.write("/source.bin",data)?
+        let mismatch=try {let _=UploadPathWithClient(client,"/source.bin","application/octet-stream","assistants",|_|true,ClientPathUploadOptions {declaredBytes:.Some(4)})?;false} catch {ReaderUploadError.InvalidInput=>true,other=>fail other}
+        assert mismatch && http.ClientStubCtrl.request_count()==0
+    }
+}
+test "ConfiguredChunkedUploadPartFailurePreservesProgressAndNeverSendsCompletionOrRetry" {
+    let client=ClientUploadFixtureClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),ConfiguredUploadFixture(9,true),std.sim.SimClockStore,std.sim.SimClock,std.sys.MemFs} {
+        std.sys.Fs.write("/source.bin",std.bytes.of_str("synthetic"))?
+        let failed=try {
+            let _=UploadPathWithClient(client,"/source.bin","application/octet-stream","assistants",|_|true,ClientPathUploadOptions {upload:ConfiguredUploadOptions(.Exact)})?
+            false
+        } catch {
+            ReaderUploadError.Interrupted {phase:.Part,progress,issue:.Api {error:.Status {error}}}=>progress.confirmedBytes==0 && progress.partIds.is_empty() && error.statusCode==500,
+            other=>fail other,
+        }
+        assert failed && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        assert http.ClientStubCtrl.requests()[1].url.contains("/parts?")
+        assert std.sys.Fs.read("/source.bin")?==std.bytes.of_str("synthetic")
+        std.sys.Fs.remove("/source.bin")?
+    }
+}
