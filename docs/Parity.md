@@ -13,7 +13,7 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.15.0)
+## Verified coverage (v0.15.1)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
@@ -21,7 +21,7 @@ before moving this pin.
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
 | Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,216 distinct direct mappings + 36 verified alternate representations; zero unreconciled. Complete indexed name reconciliation, not field-level equivalence. |
-| Test gates | 7,050/7,050 offline native SDK and 14/14 external consumer | No general live provider or audited native TLS/WebSocket test. |
+| Test gates | 7,054/7,054 offline native SDK and 14/14 external consumer | No general live provider or audited native TLS/WebSocket test. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable
@@ -742,7 +742,7 @@ The six pinned API indexes reference 1252 module-qualified type names across 40 
 | Webhook signature verification, timestamp tolerance, parsed event and raw body | Open; cryptographic implementation requires a trusted audited primitive and regression vectors. |
 | Request/response logging, redaction, omitted fields, debugging and SDK version reporting | Partially documented security practice; automatic safe diagnostics and full user-agent/version behavior open. |
 | Transport injection and test mocks | Blood HTTP service and in-memory Stub used by the current SDK; verified offline. |
-| Production trust and Windows | Blocked for native Blood TLS: pre-alpha, unaudited per [Blood 0.0.20 release](https://github.com/anomalyco/blood/releases/tag/v0.0.20). A one-off certificate-validating external adapter verified a Responses smoke, not the native TLS stack. Native Windows toolchain remains unverified. |
+| Production trust and Windows | Blocked for native Blood TLS: pre-alpha, unaudited per [Blood 0.0.21 release](https://github.com/anomalyco/blood/releases/tag/v0.0.21). A one-off certificate-validating external adapter verified a Responses smoke, not the native TLS stack. Portable Windows compiler and minimal VM/native smokes, full isolated SDK source check and two external native codec/mock tests verified; full Windows native regression suite unverified. |
 | Release/package distribution, stable compatibility and generated API drift | Experimental package; version pin and compatibility guide exist; source-aligned release tracking and all model/version migrations remain open. |
 
 ## Release acceptance

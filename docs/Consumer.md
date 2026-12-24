@@ -3,7 +3,7 @@
 Blood references public symbols through their namespaces, not file imports. The
 package name and exported namespace are both `openai`. The following
 was exercised using a separate consumer package in a local workspace with
-Blood 0.0.20 on Linux.
+Blood 0.0.21 on Linux.
 
 Start with the SDK checkout in a directory called `sdk` next to the
 consumer directory:
@@ -25,7 +25,7 @@ transitive capability requirements):
 ```blood
 Workspace {
     members: ["sdk", "consumer"]
-    toolchain: "0.0.20"
+    toolchain: "0.0.21"
     grants: [
         Grant { via: ["http", "schedule"], caps: [.Clock] },
         Grant { via: ["http", "tls"], caps: [.Fs] },

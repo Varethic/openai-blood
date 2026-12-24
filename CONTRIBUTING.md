@@ -6,22 +6,26 @@ purpose.
 
 ## Development setup
 
-Use Blood 0.0.20 with Clang 16 or newer on a supported platform. The baseline
-was verified using Linux x86-64 and Clang 19.1.7. Native Windows support remains
-experimental. Obtain the compiler from the
+Use Blood 0.0.21 with Clang 16 or newer on a supported platform. The baseline
+was verified using Linux x86-64 and Clang 19.1.7. Blood 0.0.21 now provides a Windows x86-64 compiler archive; this SDK has not
+yet established a complete native Windows gate. Obtain the compiler from the
 [official releases](https://github.com/anomalyco/blood/releases), verify its
 published checksum, and read the
-[pinned Blood skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md).
+[pinned Blood skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md).
 
 From the SDK root:
 
 ```sh
 blood pkg lock
-blood test --list
-blood test
 blood check
 blood lint
+python -B tools/TestNativeShards.py --repo . --blood /path/to/blood --report-dir /path/to/new/offline-reports --chunk 160
 ```
+
+The exact-name sharding gate checks every explicit SDK test declaration against
+compiler-native selections, rejects omitted or refused tests, and avoids relying
+on a memory-heavy unfiltered discovery. Replace the executable/report paths
+with suitable local paths.
 
 Dependency resolution can access public package sources. SDK tests themselves
 must use in-memory HTTP stubs and fixtures, not a live provider. Do not configure

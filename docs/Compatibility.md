@@ -1,6 +1,6 @@
 # Blood compatibility
 
-This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pins the matching first-party HTTP package and its transitive dependencies to Blood commit aca318dd3399d2e5fd63f1c4ac201eb34419c615. Both are version-control inputs, not caches. The root package manifest is intentionally free of root-only toolchain settings so the SDK can also be used as a workspace member.
+This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pins the matching first-party HTTP package and its transitive dependencies to Blood commit 37743b769c9addf5c6ed0357caede6d6e8979992. Both are version-control inputs, not caches. The root package manifest is intentionally free of root-only toolchain settings so the SDK can also be used as a workspace member.
 
 ## What's coupled
 
@@ -22,9 +22,9 @@ This SDK targets Blood 0.0.20. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.20 and Clang 19.1.7 on Linux x86-64: 4522/4522 native SDK tests (fresh exact-name discovery/execution shards), 10/10 independent consumer tests, and type checking passed. Lint exited 0 with 141 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The Windows source and manifest bytes were checked against the tested compiler run; there was no Windows-native compiler run. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 7,054/7,054 native SDK tests (all fresh, exact-name discovery/execution shards), 14/14 independent consumer tests, and type checking passed. Lint exited 0 with 155 SDK advice items and 28 fetched dependency advice items; no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
-[Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.20/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
+[Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
 ## Streaming and expanded AI resources
 
@@ -148,3 +148,17 @@ catalog hashes, direct/alternate canonical crosswalk and field/literal audits.
 All 7,050 native test declarations matched actual disjoint compiler choices;
 14 independent consumer tests validate public package usability. Complete
 indexed name reconciliation does not establish full behavioral parity.
+
+### v0.15.1 Blood 0.0.21 lockstep migration
+
+Review the exact [toolchain migration audit](Blood021Upgrade.md), official
+release notes and the [Windows portable compiler probe](Blood021WindowsProbe.md).
+The compiler and all four first-party dependencies now pin 0.0.21. All
+201 previously resolved signatures remain unchanged, including five
+implementation/definition hash changes. Three actual extra runtime
+references bring the refreshed zero-drift baseline to 204 symbols across
+28 review groups; four direct runtime tests and the complete offline SDK
+and public-consumer gates pass. The dependency lock SHA-256 is
+d714cc98afc9a8f564d93ba513e6a2f5039cf8b11949074715b9b223da5a6da0.
+Preserve the distinction between compiler/VM availability, actual native
+Windows verification, audited transport security and live service behavior.

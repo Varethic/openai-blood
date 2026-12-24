@@ -1,6 +1,6 @@
 # Explicit native schema composition
 
-Blood 0.0.20 does not provide Python/Pydantic-style automatic reflection from an
+Blood 0.0.21 does not provide Python/Pydantic-style automatic reflection from an
 arbitrary model type to JSON Schema. This package instead exposes a verified
 user-implementable native trait:
 

@@ -5,7 +5,7 @@
 openai-blood is an experimental, unreleased SDK. It has no supported
 production release or security SLA. Its upstream language, Blood, is pre-alpha.
 The upstream TLS and cryptographic components are unaudited; see the
-[Blood release warning](https://github.com/anomalyco/blood/releases/tag/v0.0.20).
+[Blood release warning](https://github.com/anomalyco/blood/releases/tag/v0.0.21).
 
 Do not use the SDK to process production secrets, sensitive workloads or
 production OpenAI API credentials until its transport security and live API

@@ -27,7 +27,7 @@ def Main():
         (root / "tests").mkdir()
         (root / "fixtures").mkdir()
         (root / "package.blood").write_text('Package { name: "openai", version: "0.0.0" }\n')
-        (root / "workspace.blood").write_text('Workspace { members: ["."], toolchain: "0.0.20" }\n')
+        (root / "workspace.blood").write_text('Workspace { members: ["."], toolchain: "0.0.21" }\n')
         for source, target in zip(variants, ["src/WireValidation.blood",
                 "fixtures/AdvancedWireSchemas.json", "fixtures/WireSchemaSamples.json",
                 "tests/WireValidationSourceFixture.blood"]):

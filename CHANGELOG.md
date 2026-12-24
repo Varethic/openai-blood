@@ -4,6 +4,18 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.15.1] - 2026-12-24
+
+### Changed
+- Upgrade the pinned Blood toolchain from 0.0.20 to 0.0.21 (Linux compiler #ecd70744, standard store #84dcf744) and all four first-party HTTP/transitive packages (http, schedule, tls, tls.io) to upstream release commit 37743b769c9addf5c6ed0357caede6d6e8979992. Verified the official release archive and all four local package contents. Exact lock SHA-256 d714cc98afc9a8f564d93ba513e6a2f5039cf8b11949074715b9b223da5a6da0; dependency capability grants unchanged. No new dependencies or production transport claims.
+- Review all 201 previously mapped compiler-resolved runtime definitions: 196 unchanged, five definition-only changes with identical signatures (Map.get, Bytes.push_bytes, Bytes.push_str, Shared.with_mutex, CancelSource.close), zero removed/unresolved/signature changes. Add three actual new runtime-symbol mappings and four direct regression tests; refreshed 204-symbol baseline has zero drift on pinned 0.0.21. Update official release notices and compatibility-facing documentation/tools.
+- Replace two direct simulated-clock sleeps flagged by the new compiler lint in one rate-budget fixture with equivalent explicit simulated-clock advancement. Preserve all existing deadline and bound assertions. Use actual native PoolTasks in the cancellation regression after the upgraded compiler refused a deterministic VM-fiber probe; no refused run is counted as a pass.
+
+### Verification
+- Blood 0.0.21 Linux native, Clang 19.1.7: 7,054/7,054 exact compiler-native SDK test choices (all fresh); zero failed, skipped or refused tests. Independent public consumer 14/14 fresh; full check/lint exit 0 (155 SDK advice +28 upstream dependency advice; zero errors/warnings). Four direct standard library drift tests included.
+- All 174 generated Common/Responses source/catalog/test files regenerate byte-exact; pinned crosswalk still 1,216 unique direct mappings +36 evidenced alternates = all 1,252 mapped names. Advanced 32,072 source-derived additional checks (3,649 named schemas) passed with the updated verifier. Data workflow and media/request generators, Common source metadata audit, and checker unit fixtures passed. Named method inventory remains 429/429 REST and 30/30 generated helpers.
+- The official checksummed experimental Windows x86-64 compiler launches, passes a minimal offline lock/typecheck and 1/1 VM-mode smoke. After explicit approval, an archive-local checksum-verified LLVM/Clang/lld 21.1.8 plus existing MSVC/Windows SDK passed native C link/run and a minimal native Blood test 1/1. An isolated SDK source checkout (599 unchanged source blobs plus two version edits from v0.15, exact 0.0.21 lock) then passed full typecheck and 2/2 native external Responses codec/HTTP-stub consumer tests. Full native Windows SDK regression suite, audited TLS/WSS and live providers remain unverified. No real credentials, live requests, global toolchain changes or registry release.
+
 ## [0.15.0] - 2026-12-24
 
 ### Added

@@ -13,13 +13,13 @@ priv layer BudgetSlowBody: http.Client needs {http.Client,std.sys.Clock} {
 test "RateLimitBudgetNestedDeadlineOnlyShortensAndSavedErrorLimitOnlyShrinks" {
     provide {std.sim.SimClockStore,std.sim.SimClock} {
         let parent=openai.NewRateLimitRetryBudget(1000,6000)?
-        std.sys.Clock.sleep(std.time.Duration {ns:200_000_000})
+        std.sim.ClockCtrl.advance(200_000_000)
         assert parent.RemainingMs()==800 && parent.SavedErrorLimit()==6000
         let late=parent.Child(2000,.Some(10000))?
         assert late.RemainingMs()==800 && late.SavedErrorLimit()==6000
         let child=parent.Child(350,.Some(100))?
         assert child.RemainingMs()==350 && child.SavedErrorLimit()==100
-        std.sys.Clock.sleep(std.time.Duration {ns:400_000_000})
+        std.sim.ClockCtrl.advance(400_000_000)
         assert child.RemainingMs()==0 && parent.RemainingMs()==400
         assert (try openai.NewRateLimitRetryBudget(86_400_001)) is .Err(openai.SdkError.InvalidRequest)
         assert (try openai.NewRateLimitRetryBudget(1,16_777_217)) is .Err(openai.SdkError.InvalidRequest)

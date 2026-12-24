@@ -78,7 +78,7 @@ The resource depends only on the following Blood-native facilities:
   Maintain the single base-URL convention: the configuration includes `/v1`
   and the Responses resource supplies the relative endpoint `/responses`.
 
-The pinned upstream [Blood skill](https://raw.githubusercontent.com/anomalyco/blood/v0.0.20/skills/blood/SKILL.md)
+The pinned upstream [Blood skill](https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/skills/blood/SKILL.md)
 is the syntax reference. Use the declared compiler version, inspect the
 compiler diagnostics, and run the test/check/lint gates before adding further
 API coverage. Do not add a second JSON or HTTP implementation.

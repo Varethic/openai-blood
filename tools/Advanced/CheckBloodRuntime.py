@@ -594,6 +594,21 @@ Groups.update({'Core pagination metadata, rate-budget accounting and structured 
                                                                                       'http.Client '
                                                                                       'http.Client.open')})
 
+
+# Explicit native upgrade regressions exercise stable operations whose bodies
+# changed in Blood 0.0.21, plus the direct simulated-clock control.
+Groups.update({"Blood 0.0.21 runtime upgrade regression fixtures": (
+    ["tests/BloodRuntimeUpgradeTests.blood", "tests/RateLimitBudgetTests.blood"],
+    "std.Map.new std.Map.insert std.Map.get std.NotFound "
+    "std.bytes.Bytes.new std.bytes.Bytes.push_bytes std.bytes.Bytes.push_str "
+    "std.bytes.Bytes.into_vec std.bytes.of_str std.Vec.push "
+    "std.sync.Shared std.sync.Mutex std.sync.Shared.new_mutex "
+    "std.sync.Shared.with_mutex std.sync.Shared.release_mutex "
+    "std.tasks.CancelSource.new std.tasks.CancelSource.close "
+    "std.tasks.CancelSource.token std.tasks.CancelSource.cancel "
+    "std.tasks.CancelToken.is_cancelled std.tasks.for_n_bounded std.tasks.Tasks "
+    "std.sim.ClockCtrl.advance")})
+
 def collect(compiler, sdk):
     symbols=sorted({n for _, (_, group) in Groups.items() for n in group.split()})
     res=subprocess.run([compiler, "--json", "show", "--sig", *symbols], cwd=sdk, capture_output=True, text=True)

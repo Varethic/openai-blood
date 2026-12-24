@@ -47,11 +47,12 @@ The SDK does not claim full parity with the Python SDK or production readiness.
 
 ## Development
 
-This repository uses Blood 0.0.20. Follow the upstream
+This repository uses Blood 0.0.21. Follow the upstream
 [installation guide](https://github.com/anomalyco/blood#get-started) for a
-supported machine and read the [Blood skill](https://raw.githubusercontent.com/anomalyco/blood/v0.0.20/skills/blood/SKILL.md).
-Native Windows support is experimental; use a supported development environment
-to run the toolchain if necessary.
+supported machine and read the [Blood skill](https://raw.githubusercontent.com/anomalyco/blood/v0.0.21/skills/blood/SKILL.md).
+The official Windows x86-64 compiler has verified minimal VM and native smokes;
+full native SDK execution on Windows remains unverified. See
+[the portable Windows probe](docs/Blood021WindowsProbe.md).
 
 From this repository's root:
 
@@ -72,14 +73,15 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification (v0.15.0): Blood 0.0.20 on Linux x86-64 with Clang 19.1.7 passed
-7,050/7,050 native offline SDK tests (all fresh, exact-name discovery/execution
-shards) and 14/14 independent external consumer tests. Check and lint exited 0; lint reports 154 SDK and 28 dependency advice
+Verification (v0.15.1): Blood 0.0.21 on Linux x86-64 with Clang 19.1.7 passed
+7,054/7,054 native offline SDK tests (all fresh, exact-name discovery/execution
+shards) and 14/14 independent external consumer tests. Check and lint exited 0; lint reports 155 SDK and 28 dependency advice
 items, no warnings/errors. Type-specific fixtures and committed-source coverage
 are not live service compatibility tests. A one-off Responses smoke used an
 external certificate-validating HTTPS test adapter; this is not a shipped
 transport and does not verify native Blood TLS or other live API operations.
-Native Windows execution remains unverified. See [Compatibility.md](docs/Compatibility.md).
+Windows x86-64: portable compiler VM/native probes 1/1 each, isolated SDK source check and 2/2 native external codec/HTTP-stub consumer tests passed. The complete Windows native regression suite remains unverified.
+See [Compatibility.md](docs/Compatibility.md) and the [0.0.21 migration audit](docs/Blood021Upgrade.md).
 
 New typed [response metadata and query options](docs/ClientMetadata.md),
 [shared model types](docs/CommonSharedTypes.md), [Responses environment models](docs/ResponseTypedEnvironment.md),
@@ -156,7 +158,7 @@ for their API reference implementation. This project is independently written in
 Blood; it is neither the official SDK nor endorsed by OpenAI. OpenAI's names
 and marks are used to identify the API, not to claim affiliation.
 
-See [NOTICE](NOTICE). Blood v0.0.20 and its dependencies retain their own terms:
+See [NOTICE](NOTICE). Blood v0.0.21 and its dependencies retain their own terms:
 the [Blood MIT license](docs/Licenses/Blood/LICENSE),
 [third-party notices](docs/Licenses/Blood/THIRD-PARTY-NOTICES.md), and
 [Unicode license](docs/Licenses/Blood/UNICODE-LICENSE.txt) are preserved from

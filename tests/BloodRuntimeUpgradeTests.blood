@@ -1,0 +1,50 @@
+namespace releasewatch
+
+priv enum ProbeError { Expected }
+priv fn MutateThenFail(mut value:u64) -> u64 fails {ProbeError} {value+=1; fail .Expected}
+
+test "ReleaseWatchMapGetPreservesPresentAndMissing" {
+    let m:Map<str,str>=Map.new()
+    m.insert("present","value")
+    assert m.get("present")?=="value"
+    assert (try m.get("absent")) is .Err(std.NotFound)
+    m.insert("present","changed")
+    assert m.get("present")?=="changed"
+}
+
+test "ReleaseWatchBytesPushBytesAndStringSplitBoundaries" {
+    let b=std.bytes.Bytes.new()
+    b.push_bytes([0,255,12])
+    b.push_str("ภาษาไทย")
+    b.push_bytes([])
+    b.push_str("")
+    b.push_bytes([10,0])
+    let expected:Vec<u8>=[0,255,12]
+    for byte in std.bytes.of_str("ภาษาไทย"){expected.push(byte)}
+    expected.push(10)
+    expected.push(0)
+    assert b.into_vec()==expected
+}
+
+test "ReleaseWatchSharedMutexFallibleClosureReleasesLock" {
+    let cell:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex<u64>(1)
+    defer std.sync.Shared.release_mutex<u64>(move cell)
+    let failed=try cell.with_mutex(MutateThenFail)
+    assert failed is .Err(ProbeError.Expected)
+    assert cell.with_mutex(|mut value:u64|->u64 {value+=1;value})==3
+}
+
+test "ReleaseWatchCancelSourceCloseAndStructuredTaskLifecycle" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live} {
+        for _ in 0..8 {
+            let source=std.tasks.CancelSource.new()
+            defer std.tasks.CancelSource.close(move source)
+            let token=source.token()
+            assert !token.is_cancelled()
+            source.cancel()
+            assert token.is_cancelled()
+            let rows=std.tasks.for_n_bounded<u64>(3,2,|i:u64| {i+1})
+            assert rows==[1,2,3]
+        }
+    }
+}
