@@ -19,18 +19,18 @@ names, matching type names or passing a different set of native tests.
 - [ ] Separately finish remaining 218 example/repository definition reviews; these do not count as SDK behavior.
 - [ ] Resolve separately identified source-only capabilities (90 total, 71 fully verified, 12 partial, 4 missing, 3 unverified).
 
-The v0.31 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,330/6,051 SDK-facing applicable or
-unknown definitions (71.558420% conservative whole-definition floor):
-6 strict equivalent, 4,324 explicit native alternate; 1,007 partial, 565 missing, 149 reviewed unverified, zero not reviewed.
+The v0.32 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,350/6,051 SDK-facing applicable or
+unknown definitions (71.888944% conservative whole-definition floor):
+6 strict equivalent, 4,344 explicit native alternate; 1,008 partial, 557 missing, 136 reviewed unverified, zero not reviewed.
 Every 6,078 SDK-facing source definition has been individually reviewed.
-Entire pinned repository: 4,330/6,395 (67.709148%), 6,204/6,422 reviewed;
+Entire pinned repository: 4,350/6,395 (68.021892%), 6,204/6,422 reviewed;
 27 individually justified Python-only N/A unchanged. All 3,793 generated
 definitions verified native alternate, examples (236) and repo workflows (108)
-separate. Review completion is not behavior parity; 1,721 eligible SDK-facing
+separate. Review completion is not behavior parity; 1,701 eligible SDK-facing
 definitions still lack complete evidence.
 
-**Release gate:** exact v0.31.0 9,329/9,329 fresh native SDK,128/128 independent public consumers,6/6 actual local transport;34 new focused,154 regressions; full check/lint;315 prior runtime fingerprints unchanged,319 in128 groups. No full native Windows or live/production interoperability claim.
+**Release gate:** exact v0.32.0 9,357/9,357 fresh native SDK,131/131 independent public consumers,6/6 actual local transport;28 new focused,97 regressions; full check/lint;319 prior runtime fingerprints unchanged,321 in131 groups. No full native Windows or live/production interoperability claim.
 
 ## Remaining ordered work
 
@@ -110,3 +110,5 @@ Goal completion requires every applicable source obligation and material
 assertion to have verified evidence (or a documented, individually
 justified language-specific boundary), plus explicit transport and OS
 compatibility limits. Do not convert absent evidence into completion.
+
+The v0.32 exact visible sparse/null snapshot, inert completed provider search/compaction history and typed progress verification closes 20 whole source definitions. Continue missing full context-budget, stream/eager runner history, tool updates and socket control/terminal interleavings. Do not enable external effects or claim live behavior.

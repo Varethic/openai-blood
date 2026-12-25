@@ -49,6 +49,7 @@ def Prepare(sdk: Path, workspace: Path) -> list[str]:
     shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV29.blood.in", consumer / "ExternalParityV29.blood")
     shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV30.blood.in", consumer / "ExternalParityV30.blood")
     shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV31.blood.in", consumer / "ExternalParityV31.blood")
+    shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV32.blood.in", consumer / "ExternalParityV32.blood")
     names = []
     for f in sorted(consumer.glob("*.blood")):
         source = f.read_text()

@@ -1,0 +1,58 @@
+namespace consumer
+
+test "ExternalV32VisibleSparseResponseSkipsNullItemRetainsRawAndCompletedSnapshot" {
+    let body="data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_test\"}}\n\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":1,\"output_index\":99,\"item\":null}\n\ndata: {\"type\":\"response.output_item.added\",\"sequence_number\":2,\"output_index\":99,\"item\":{\"id\":\"fc_test\",\"type\":\"function_call\",\"call_id\":\"call_test\",\"name\":\"lookup\",\"arguments\":\"\",\"status\":\"in_progress\"}}\n\ndata: {\"type\":\"response.function_call_arguments.delta\",\"sequence_number\":3,\"output_index\":99,\"item_id\":\"fc_test\",\"delta\":\"{}\"}\n\ndata: {\"type\":\"response.output_item.done\",\"sequence_number\":4,\"output_index\":99,\"item\":{\"id\":\"fc_test\",\"type\":\"function_call\",\"call_id\":\"call_test\",\"name\":\"lookup\",\"arguments\":\"{}\",\"status\":\"completed\"},\"future\":true}\n\ndata: {\"type\":\"response.completed\",\"sequence_number\":5,\"response\":{\"id\":\"resp_test\",\"output\":null}}\n\n"
+    let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+    let route=http.StubRoute.ok(.Post,.Target {target:"/v1/responses"},200,headers,std.bytes.of_str(body))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route).with_chunk_size(7)),std.tasks.Tasks=std.tasks.PoolTasks}{
+        let cfg=openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        let sequences:Vec<u64>=[];let args:Vec<str>=[];let rawFuture=false
+        let report=openai.CollectVisibleResponseSnapshot(cfg,r#"{"model":"test-model","input":"test","stream":true}"#,|event:openai.ResponseVisibleSnapshotEvent|->bool{
+            sequences.push(event.raw.sequenceNumber ?? 1000)
+            if event.snapshotText is .Some(text){args.push(text.clone())}
+            if event.raw.kind is .OutputItemDone{rawFuture=event.raw.payload.get_view("future").is_some()}
+            true
+        })?
+        assert report.end==.Completed && report.rawEvents==6 && report.visibleEvents==5 && sequences==[0u64,2,3,4,5] && args==["{}"] && rawFuture
+        let final=report.RequireCompleted()?;let output=final.get("output")?;assert output.len()==1
+        let item=output.at_view(0) ?? fail openai.SdkError.InvalidResponse
+        assert item.get("id")?.as_str()==.Some("fc_test") && item.get("arguments")?.as_str()==.Some("{}")
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn ExternalV32Close(move run:openai.ResponseFunctionRun){let _=run.Close()}
+test "ExternalV32ExplicitHostedReadReceiptReplayedBeforeSecondRequestWithoutExternalToolExecution"{
+    let raw=r#"{"object":"response","id":"first","status":"completed","output":[{"id":"fc_one","type":"function_call","call_id":"one","status":"completed","name":"record","arguments":"{\"text\":\"effect\"}"},{"id":"web","type":"web_search_call","status":"completed","action":{"type":"search","queries":[""],"sources":[{"type":"url","url":"https://fixture.invalid/","future":"keep"}]}}]}"#
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/responses"},200,raw)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+        let schema=std.json.Value.parse(r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#)?
+        let reg:Vec<openai.ResponseFunctionRegistration>=[openai.ResponseFunctionRegistration {name:"record",parameters:schema}]
+        let run=openai.NewResponseFunctionRun(r#"{"model":"fixture","input":"Do the task","tools":[{"type":"web_search"}]}"#,reg,"fixture",openai.ResponseFunctionRunLimits {maxSteps:2,providerHistory:true})?
+        defer ExternalV32Close(move run)
+        let cfg=openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        let effects:u64=0
+        assert run.Advance(cfg,|_c:openai.ResponseFunctionInvocation|->bool{true},|_c:openai.ResponseFunctionInvocation|->Option<str>{effects+=1;.Some("done")},|_cp:openai.ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Boundary
+        assert effects==1 && run.Checkpoint().returnedCallIds==["one"]
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Post,.Target {target:"/v1/responses"},200,r#"{"id":"final","object":"response","status":"completed","output":[{"type":"message","id":"message","status":"completed","role":"assistant","content":[{"type":"output_text","text":"Done","annotations":[]}]}]}"#)
+        assert run.Advance(cfg,|_c:openai.ResponseFunctionInvocation|->bool{false},|_c:openai.ResponseFunctionInvocation|->Option<str>{effects+=1;.None},|_cp:openai.ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Final
+        let req=http.ClientStubCtrl.requests()[1];let .Json {data}=req.body else{assert false;return}
+        let body=std.json.Value.parse(data)?;let items=body.get("input")?
+        assert items.len()==4
+        let item=items.at_view(2) ?? fail openai.SdkError.InvalidResponse
+        let action=item.get("action")?;let sources=action.get("sources")?;let source=sources.at_view(0) ?? fail openai.SdkError.InvalidResponse
+        assert item.get("id")?.as_str()==.Some("web") && source.get("future")?.as_str()==.Some("keep")
+        assert effects==1 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExternalV32CompactionProgressNativeTypedPayloadAndBetaAgentPreserveRaw"{
+    let raw=std.json.Value.parse(r#"{"type":"response.compaction.compacting","item_id":"cmp_test","output_index":0,"sequence_number":2,"agent":{"agent_name":"test-agent"}}"#)?
+    let event=openai.DecodeResponseSocketEvent(raw)?
+    let typed=openai.DecodeNativeResponseSocketEvent<openai.ResponseTypedBetaResponsesServerEvent>(event)?
+    let .BetaResponseCompactionWsCompacting(value)=typed.value else{assert false;return}
+    let agent=value.agent ?? fail openai.SdkError.InvalidResponse
+    assert value.itemId=="cmp_test" && value.sequenceNumber==2 && value.outputIndex==0 && agent.agentName=="test-agent"
+    assert typed.wire.event.payload.get("agent")?.get("agent_name")?.as_str()==.Some("test-agent")
+}

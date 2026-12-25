@@ -1,0 +1,129 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedCompactionIssue { Unexpected }
+priv fn CompactionPinnedEvent(raw:std.json.Value)->ResponseStreamEvent fails {SdkError}{
+    DecodeResponseStreamEvent(http.SseEvent {event:ResponseJsonText(raw,"type")?,data:std.json.encode(raw)})?
+}
+priv fn CompactionPinnedJson(text:str)->std.json.Value fails {SdkError}{DecodeApiJson(text)?}
+priv fn CompactionPinnedSequence(raw:std.json.Value,index:u64)->std.json.Value fails {SdkError}{
+    SnapshotSet(raw,"sequence_number",EncodeTypedResponseValue<u64>(index)?)?
+}
+priv fn CompactionPinnedFrame(index:u64)->std.json.Value fails {SdkError}{
+    CompactionPinnedSequence(CompactionPinnedJson(r#"{"type":"response.compaction.compacting","item_id":"cmp_test","output_index":0}"#)?,index)?
+}
+priv fn PinnedCompactionSse(count:u64)->bool needs {http.Client,http.ClientStubCtrl} fails {PinnedCompactionIssue}{
+    try{
+        let initial=CompactionPinnedJson(r#"{"type":"response.created","response":{"id":"resp_test","output":[]}}"#)?
+        let added=CompactionPinnedJson(r#"{"type":"response.output_item.added","output_index":0,"item":{"id":"cmp_test","type":"compaction","encrypted_content":""}}"#)?
+        let done=CompactionPinnedJson(r#"{"type":"response.output_item.done","output_index":0,"item":{"id":"cmp_test","type":"compaction","encrypted_content":"fake-encrypted-summary"}}"#)?
+        let complete=CompactionPinnedJson(r#"{"type":"response.completed","response":{"id":"resp_test","status":"completed"}}"#)?
+        let frames:Vec<std.json.Value>=[CompactionPinnedSequence(initial,0)?,CompactionPinnedSequence(added,1)?]
+        for index in 0..count{frames.push(CompactionPinnedFrame(index+2)?)}
+        frames.push(CompactionPinnedSequence(done,count+2)?)
+        frames.push(CompactionPinnedSequence(complete,count+3)?)
+        let text:str=""
+        for frame in frames{text.push("data: ");text.push(std.json.encode(frame));text.push("\n\n")}
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream") ?? ()
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post,.Target {target:"/v1/responses"},200,move headers,std.bytes.of_str(text)))
+        let seen:Vec<ResponseStreamEvent>=[]
+        let result=CollectCompatibleResponseSnapshot(SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"},r#"{"model":"test-model","input":"test","stream":true}"#,|event:ResponseStreamEvent,_snapshot:ResponseSnapshotState|->bool{seen.push(event.clone());true})?
+        assert result.result is .Completed && seen.len()==frames.len()
+        let progress:u64=0
+        for i in 0..frames.len(){
+            assert ResponseTypedWireEqual(seen[i].payload,frames[i])
+            if seen[i].wireType=="response.compaction.compacting"{
+                let native=DecodeNativeResponseEvent<ResponseTypedResponseStreamEvent>(seen[i])?
+                assert native.value is .ResponseCompactionCompactingEvent(event) && event.itemId=="cmp_test" && event.outputIndex==0 && event.sequenceNumber==i.to_i64()
+                progress+=1
+            }
+        }
+        assert progress==count
+        let output=SnapshotArray(SnapshotRequire(result.snapshot.GetCurrentResponse()?,"output")?)?
+        assert output.len()==1 && ResponseTypedWireEqual(output[0],SnapshotRequire(done,"item")?)
+        assert http.ClientStubCtrl.open_body_count()==0
+        true
+    }catch{_=>fail PinnedCompactionIssue.Unexpected}
+}
+test "Pinned compaction progress absent and repeated typed SSE events retained and completed item recovered direct and native tasks" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_chunk_size(7)),std.tasks.Tasks=std.tasks.PoolTasks}{
+        assert PinnedCompactionSse(0)? && PinnedCompactionSse(2)?
+        let result=std.tasks.for_n_bounded<Result<bool,PinnedCompactionIssue>>(2,1,|i:u64|try PinnedCompactionSse(i*2))
+        assert result.len()==2 && result[0] is .Ok(true) && result[1] is .Ok(true)
+        assert http.ClientStubCtrl.request_count()==4 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Pinned compaction progress remains visible without changing the accumulated response snapshot" {
+    let snapshot=NewResponseSnapshot()?
+    let created=CompactionPinnedJson(r#"{"type":"response.created","sequence_number":0,"response":{"id":"resp_test","output":[{"id":"cmp_test","type":"compaction","encrypted_content":""}]}}"#)?
+    ApplyCompatibleResponseSnapshotEvent(mut snapshot,CompactionPinnedEvent(created)?)?
+    let before=snapshot.GetCurrentResponse()?
+    for index in 1..3u64{
+        let raw=CompactionPinnedFrame(index)?
+        let event=CompactionPinnedEvent(raw)?
+        let native=DecodeNativeResponseEvent<ResponseTypedResponseStreamEvent>(event)?
+        assert native.value is .ResponseCompactionCompactingEvent(value) && value.itemId=="cmp_test" && value.outputIndex==0 && value.sequenceNumber==index.to_i64()
+        ApplyCompatibleResponseSnapshotEvent(mut snapshot,event)?
+        assert ResponseTypedWireEqual(snapshot.GetCurrentResponse()?,before)
+    }
+    assert snapshot.eventCount==3 && snapshot.lastSequence==.Some(2)
+}
+priv layer CompactionPinnedNativeSocket(beta:bool):TrustedSocketTransport{
+    let mint:SocketAdapterMint=SocketAdapterMint.New()
+    let reads:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn Open(plan:SocketAdapterUpgrade,options:SocketAdapterOptions)->SocketAdapterHandle fails {SocketAdapterError}{
+        assert plan.Url()=="wss://example.test/v1/responses" && plan.Headers().contains(("Authorization","Bearer fixture")) && options.maxReceiveBytes>0
+        SocketAdapterHandle.Mint(mint,0,1)
+    }
+    fn Send(mut handle:SocketAdapterHandle,_frame:http.WsMessage,_deadline:u64)->SocketWriteDisposition fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Parts(mint,handle)==.Some((0u32,1u32))
+        fail .InvalidFrame
+    }
+    fn Receive(mut handle:SocketAdapterHandle,deadline:u64)->SocketRead fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Parts(mint,handle)==.Some((0u32,1u32)) && deadline>0
+        let n=reads.with_mutex(|mut count:u64|->u64{count+=1;count})
+        if n==1{return .Message {data:.Binary(std.bytes.of_str(r#"{"type":"response.compaction.compacting","item_id":"cmp_test","output_index":0,"sequence_number":1}"#))}}
+        if n==2{return .Message {data:.Binary(std.bytes.of_str(if beta{r#"{"type":"response.compaction.compacting","item_id":"cmp_test","output_index":0,"sequence_number":2,"agent":{"agent_name":"test-agent"}}"#}else{r#"{"type":"response.compaction.compacting","item_id":"cmp_test","output_index":0,"sequence_number":2}"#}))}}
+        .EndOfStream
+    }
+    fn Close(move handle:SocketAdapterHandle,code:u16,reason:str,timeoutMs:u64) fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Unpack(mint,move handle)==.Some((0u32,1u32)) && code==1000 && reason.is_empty() && timeoutMs>0 && reads.with_mutex(|mut v:u64|v)==2
+    }
+    fn Abort(move handle:SocketAdapterHandle){let _=SocketAdapterHandle.Unpack(mint,move handle)}
+}
+priv fn PinnedCompactionSocket(beta:bool)->bool fails {PinnedCompactionIssue}{
+    try{
+        provide {CompactionPinnedNativeSocket(beta)}{
+            let socket=ConnectAdaptedSocket(SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"},.Responses,[])?
+            defer socket.Close() ?? ()
+            for n in 1..3u64{
+                let .Event {data}=socket.ReceiveEvent(1000)? else{fail PinnedCompactionIssue.Unexpected}
+                let expected=CompactionPinnedFrame(n)?
+                if beta && n==2{expected=SnapshotSet(expected,"agent",CompactionPinnedJson(r#"{"agent_name":"test-agent"}"#)?)?}
+                assert ResponseTypedWireEqual(data,expected)
+                let wire=DecodeResponseSocketEvent(data)?
+                if beta{
+                    let decoded=DecodeNativeResponseSocketEvent<ResponseTypedBetaResponsesServerEvent>(wire)?
+                    let .BetaResponseCompactionWsCompacting(event)=decoded.value else{fail PinnedCompactionIssue.Unexpected}
+                    assert event.itemId=="cmp_test" && event.outputIndex==0 && event.sequenceNumber==n.to_i64()
+                    assert ResponseTypedWireEqual(decoded.wire.event.payload,expected)
+                    if n==2{let agent=event.agent ?? fail PinnedCompactionIssue.Unexpected;assert agent.agentName=="test-agent"}
+                    else{assert event.agent.is_none()}
+                }else{
+                    let decoded=DecodeNativeResponseSocketEvent<ResponseTypedResponsesServerEvent>(wire)?
+                    assert decoded.value is .ResponseCompactionWsCompacting(event) && event.itemId=="cmp_test" && event.outputIndex==0 && event.sequenceNumber==n.to_i64()
+                    assert ResponseTypedWireEqual(decoded.wire.event.payload,expected)
+                }
+            }
+        }
+        true
+    }catch{_=>fail PinnedCompactionIssue.Unexpected}
+}
+test "Pinned compaction WebSocket binary receive stable beta exact agent data and typed events direct and native tasks"{
+    assert PinnedCompactionSocket(false)? && PinnedCompactionSocket(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,PinnedCompactionIssue>>(2,1,|i:u64|try PinnedCompactionSocket(i==1))
+        assert result.len()==2 && result[0] is .Ok(true) && result[1] is .Ok(true)
+    }
+}

@@ -1,0 +1,118 @@
+namespace openai
+
+// Validate and replay only already-delivered provider history. No external tool or URL is accessed.
+priv fn RunnerHostedWebType(kind:str)->bool{
+    kind=="web_search" || kind=="web_search_2025_08_26" || kind=="web_search_preview" || kind=="web_search_preview_2025_03_11"
+}
+priv fn RunnerHostedReadTool(kind:str)->bool{RunnerHostedWebType(kind) || kind=="file_search"}
+priv fn RunnerHostedReadKind(kind:str)->bool{kind=="web_search_call" || kind=="file_search_call" || kind=="reasoning" || kind=="compaction"}
+
+priv fn RunnerReadStringList(value:std.json.Value) fails {ResponseFunctionRunIssue}{
+    if !value.is_array(){fail .InvalidResponse}
+    for item in RunnerArray(value)?{if item.as_str().is_none(){fail .InvalidResponse}}
+}
+priv fn RunnerReadOptionalString(item:std.json.Value,key:str,allowNull:bool=false) fails {ResponseFunctionRunIssue}{
+    if SnapshotGet(item,key) is .Some(v) && !(allowNull && v.is_null()) && v.as_str().is_none(){fail .InvalidResponse}
+}
+priv fn RunnerReadToolRegistry(tools:Vec<std.json.Value>,limits:ResponseFunctionRunLimits) fails {ResponseFunctionRunIssue}{
+    let seen:Set<str>=Set.new()
+    for tool in tools{
+        let kind=RunnerText(tool,"type")?
+        if !RunnerHostedReadTool(kind){continue}
+        if !limits.providerHistory || !seen.insert_str_view(kind){fail .InvalidAdmission}
+        if RunnerHostedWebType(kind){
+            // Explicit type-only declaration. No unreviewed scope/filter options.
+            RunnerFields(tool,["type"])?
+        }else{
+            RunnerFields(tool,["type","vector_store_ids"])?
+            let ids=RunnerArray(SnapshotGet(tool,"vector_store_ids") ?? fail ResponseFunctionRunIssue.InvalidAdmission)?
+            if ids.is_empty() || ids.len()>256{fail .InvalidAdmission}
+            let names:Set<str>=Set.new()
+            for item in ids{
+                let id=item.as_str() ?? fail ResponseFunctionRunIssue.InvalidAdmission
+                if id.trim().is_empty() || id.len()>256 || !names.insert_str_view(id){fail .InvalidAdmission}
+            }
+        }
+    }
+}
+priv fn RunnerReadDeclarationMatches(tools:Vec<std.json.Value>,kind:str)->bool fails {ResponseFunctionRunIssue}{
+    for tool in tools{
+        let declared=RunnerText(tool,"type")?
+        if (kind=="web_search_call" && RunnerHostedWebType(declared)) || (kind=="file_search_call" && declared=="file_search"){return true}
+    }
+    false
+}
+priv fn RunnerReadNumber(value:std.json.Value)->bool{
+    // The complete bounded decoder rejects nonfinite JSON constants; ensure
+    // optional numeric values are actual numbers, and finite when represented as f64.
+    if value.as_i64().is_some(){return true}
+    if value.as_f64() is .Some(number){return std.f64.is_finite(number)}
+    false
+}
+priv fn RunnerReadScalar(value:std.json.Value)->bool{
+    value.as_str().is_some() || value.as_bool().is_some() || RunnerReadNumber(value)
+}
+priv fn RunnerWebAction(action:std.json.Value) fails {ResponseFunctionRunIssue}{
+    let kind=RunnerText(action,"type")?
+    if kind=="search"{
+        RunnerReadOptionalString(action,"query")?
+        if SnapshotGet(action,"queries") is .Some(queries){RunnerReadStringList(queries)?}
+        if SnapshotGet(action,"sources") is .Some(sources){
+            if !sources.is_array(){fail .InvalidResponse}
+            for source in RunnerArray(sources)?{if RunnerText(source,"type")?!="url"{fail .InvalidResponse};let _=RunnerText(source,"url")?}
+        }
+    }else if kind=="open_page"{RunnerReadOptionalString(action,"url",true)?}
+    else if kind=="find_in_page"{let _=RunnerText(action,"pattern")?;let _=RunnerText(action,"url")?}
+    else{fail .InvalidResponse}
+}
+priv fn RunnerFileResults(item:std.json.Value) fails {ResponseFunctionRunIssue}{
+    RunnerReadStringList(SnapshotGet(item,"queries") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    if SnapshotGet(item,"results") is .Some(results) && !results.is_null(){
+        if !results.is_array(){fail .InvalidResponse}
+        for result in RunnerArray(results)?{
+            if !result.is_object(){fail .InvalidResponse}
+            for key in ["file_id","filename","text"]{RunnerReadOptionalString(result,key)?}
+            if SnapshotGet(result,"score") is .Some(score) && !RunnerReadNumber(score){fail .InvalidResponse}
+            if SnapshotGet(result,"attributes") is .Some(attributes) && !attributes.is_null(){
+                let .Object {keys,values}=attributes else{fail .InvalidResponse}
+                for i in 0..keys.len(){if !RunnerReadScalar(values[i]){fail .InvalidResponse}}
+            }
+        }
+    }
+}
+priv fn RunnerReasoningParts(parts:std.json.Value,kind:str) fails {ResponseFunctionRunIssue}{
+    if !parts.is_array(){fail .InvalidResponse}
+    for part in RunnerArray(parts)?{if RunnerText(part,"type")?!=kind{fail .InvalidResponse};let _=RunnerText(part,"text")?}
+}
+priv fn RunnerCheckReadItem(item:std.json.Value,kind:str,tools:Vec<std.json.Value>,limits:ResponseFunctionRunLimits) fails {ResponseFunctionRunIssue}{
+    if !RunnerHostedReadKind(kind){fail .InvalidResponse}
+    if kind=="compaction"{
+        if !limits.compactionHints{fail .InvalidAdmission}
+        let _=RunnerText(item,"id")?
+        let _=RunnerText(item,"encrypted_content")?
+        return
+    }
+    if !limits.providerHistory{fail .InvalidAdmission}
+    let _=RunnerText(item,"id")?
+    if kind=="reasoning"{
+        RunnerReasoningParts(SnapshotGet(item,"summary") ?? fail ResponseFunctionRunIssue.InvalidResponse,"summary_text")?
+        if SnapshotGet(item,"content") is .Some(content){RunnerReasoningParts(content,"reasoning_text")?}
+        RunnerReadOptionalString(item,"encrypted_content",true)?
+        if SnapshotGet(item,"status") is .Some(status){
+            let text=status.as_str() ?? fail ResponseFunctionRunIssue.InvalidResponse
+            if !RunnerContains(["completed","incomplete","in_progress"],text){fail .InvalidResponse}
+        }
+        return
+    }
+    if !RunnerReadDeclarationMatches(tools,kind)? || RunnerText(item,"status")?!="completed" || !(SnapshotGet(item,"error") ?? .Null).is_null(){fail .InvalidResponse}
+    if kind=="web_search_call"{RunnerWebAction(SnapshotGet(item,"action") ?? fail ResponseFunctionRunIssue.InvalidResponse)?}
+    else{RunnerFileResults(item)?}
+}
+priv fn RunnerCheckCompactionReplay(items:Vec<std.json.Value>,request:std.json.Value,limits:ResponseFunctionRunLimits) fails {ResponseFunctionRunIssue}{
+    for item in items{
+        if RunnerOptionalText(item,"type")?!=.Some("compaction"){continue}
+        if !limits.compactionHints{fail .InvalidAdmission}
+        let hints=SnapshotGet(request,"context_management") ?? fail ResponseFunctionRunIssue.InvalidAdmission
+        if !hints.is_array() || hints.len()==0{fail .InvalidAdmission}
+    }
+}

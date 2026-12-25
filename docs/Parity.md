@@ -13,7 +13,7 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.31.0)
+## Verified coverage (v0.32.0)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
@@ -21,8 +21,8 @@ before moving this pin.
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
 | Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,216 distinct direct mappings + 36 verified alternate representations; zero unreconciled. Complete indexed name reconciliation, not field-level equivalence. |
-| Test gates | 9,329/9,329 offline native SDK and 128/128 external consumer; 6/6 synthetic local native TLS/WSS | Local trust-boundary test only; no general live provider or audited production security. |
-| Whole pinned behavioral test declarations | [6,422 exact definitions, 6,204 reviewed](BehaviorParity.md) | 6 equivalent +4,324 alternate out of 6,395 (67.709148% complete floor); 1,012 partial. [SDK-facing candidate stratum](BehaviorScopes.md): all 6,078 reviewed, 4,330/6,051 (71.558420% whole floor), 1,007 partial. Generated 3,793/3,793 alternate. See [durable goal](ParityGoal.md). This is not estimated SDK functionality. |
+| Test gates | 9,357/9,357 offline native SDK and 131/131 external consumer; 6/6 synthetic local native TLS/WSS | Local trust-boundary test only; no general live provider or audited production security. |
+| Whole pinned behavioral test declarations | [6,422 exact definitions, 6,204 reviewed](BehaviorParity.md) | 6 equivalent +4,344 alternate out of 6,395 (68.021892% complete floor); 1,013 partial. [SDK-facing candidate stratum](BehaviorScopes.md): all 6,078 reviewed, 4,350/6,051 (71.888944% whole floor), 1,008 partial. Generated 3,793/3,793 alternate. See [durable goal](ParityGoal.md). This is not estimated SDK functionality. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable

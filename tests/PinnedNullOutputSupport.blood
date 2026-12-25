@@ -1,0 +1,202 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PinnedVisibleCase {
+    pub frames:Vec<std.json.Value>
+    pub invalid:str
+    pub index:u64
+    pub count:u64
+    pub text:Vec<str>
+    pub args:Vec<str>
+    pub kinds:Vec<str>
+    pub ids:Vec<str>
+    pub outputText:str
+    pub outputArgs:str
+    pub lifecycle:Vec<Vec<str>>
+    pub end:str
+    pub mode:str
+}
+
+@derive(Copy)
+priv enum PinnedVisibleFixtureIssue { BadCase, InvalidWire, UnexpectedStream, BadProjection, BadFinal, BadRaw }
+
+priv fn DecodePinnedVisibleCases(text:str)->Vec<PinnedVisibleCase> fails {PinnedVisibleFixtureIssue}{
+    try {std.json.decode<Vec<PinnedVisibleCase>>(text)?}catch{_=>fail .BadCase}
+}
+
+priv fn PinnedVisibleFixtureKinds(value:std.json.Value)->Vec<str> fails {SdkError}{
+    let kinds:Vec<str>=[]
+    for item in SnapshotArray(SnapshotRequire(value,"output")?)?{kinds.push(ResponseJsonText(item,"type")?)}
+    kinds
+}
+
+priv fn PinnedVisibleFixtureRaw(case:PinnedVisibleCase) -> bool needs {http.Client} fails {PinnedVisibleFixtureIssue}{
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let call=try {PrepareResponseOperation(config,.CreateStream{body:r#"{"model":"","input":"test","stream":true}"#},ResponsePreparedOptions{})?}catch{_=>fail .BadRaw}
+    let observed:Vec<std.json.Value>=[]
+    let result=try {StreamPreparedResponses(call,|event:ResponseStreamEvent|->bool {observed.push(event.payload.clone());true})?}catch{_=>fail .BadRaw}
+    assert result is .Completed && observed.len()==2
+    assert std.json.encode(observed[0])==std.json.encode(case.frames[0]) && std.json.encode(observed[1])==std.json.encode(case.frames[1])
+    let first=SnapshotGet(observed[0],"response") ?? fail PinnedVisibleFixtureIssue.BadRaw
+    let last=SnapshotGet(observed[1],"response") ?? fail PinnedVisibleFixtureIssue.BadRaw
+    assert SnapshotGet(first,"output").is_none()
+    assert SnapshotGet(last,"output") is .Some(std.json.Value.Null)
+    true
+}
+
+priv fn PinnedVisibleFixtureCollect(config:SdkConfig,onEvent:|ResponseVisibleSnapshotEvent|->bool)->ResponseVisibleSnapshotReport needs {http.Client,std.tasks.Tasks} fails {ResponseVisibleStreamIssue}{
+    try {CollectVisibleResponseSnapshot(config,r#"{"model":"test-model","input":"test","stream":true}"#,onEvent)?} catch {
+        ResponseVisibleStreamIssue.IdentityChanged=>fail .IdentityChanged,
+        ResponseVisibleStreamIssue.MissingOutputItem {index}=>fail ResponseVisibleStreamIssue.MissingOutputItem {index},
+        ResponseVisibleStreamIssue.DuplicateOutputIndex {index}=>fail ResponseVisibleStreamIssue.DuplicateOutputIndex {index},
+        ResponseVisibleStreamIssue.UnfinishedOutput {index}=>fail ResponseVisibleStreamIssue.UnfinishedOutput {index},
+        _=>fail .InvalidWire,
+    }
+}
+priv fn PinnedVisibleFixtureCase(case:PinnedVisibleCase)->bool needs {http.Client,http.ClientStubCtrl,std.tasks.Tasks} fails {PinnedVisibleFixtureIssue}{
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let body:str=""
+    for frame in case.frames{body.push("data: ");body.push(std.json.encode(frame));body.push("\n\n")}
+    let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream") ?? ()
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post,.Target {target:"/v1/responses"},200,move headers,std.bytes.of_str(body)))
+    let before=http.ClientStubCtrl.request_count()
+    if case.mode=="raw"{
+        assert PinnedVisibleFixtureRaw(case)?
+    }else{
+        let received:Vec<ResponseVisibleSnapshotEvent>=[]
+        let capture=try PinnedVisibleFixtureCollect(config,|event:ResponseVisibleSnapshotEvent|->bool {received.push(event.clone());true})
+        assert received.len()==case.count
+        let rawIndex:u64=0
+        let text:Vec<str>=[];let args:Vec<str>=[];let lifecycle:Vec<Vec<str>>=[]
+        let added:Vec<str>=[]
+        let metadata:Vec<str>=[]
+        for event in received{
+            while rawIndex<case.frames.len(){
+                let candidate=case.frames[rawIndex]
+                let kind=SnapshotGet(candidate,"type") ?? fail PinnedVisibleFixtureIssue.BadCase
+                if kind.as_str()==.Some("response.output_item.added") && (SnapshotGet(candidate,"item") ?? .Null) is .Null {rawIndex+=1;continue}
+                break
+            }
+            assert rawIndex<case.frames.len() && event.raw.sequenceNumber==.Some(rawIndex)
+            assert std.json.encode(event.raw.payload)==std.json.encode(case.frames[rawIndex])
+            rawIndex+=1
+            if event.raw.kind is .TextDelta {
+                text.push((event.snapshotText ?? fail PinnedVisibleFixtureIssue.BadProjection).clone())
+                if case.text==[r#"{"answer":"#,r#"{"answer":4}"#] {
+                    let index=try {SnapshotIndex(event.raw.payload,"output_index")?}catch{_=>fail .BadProjection}
+                    assert index==case.index
+                }
+            }
+            if event.raw.kind is .FunctionArgumentsDelta{args.push((event.snapshotText ?? fail PinnedVisibleFixtureIssue.BadProjection).clone())}
+            if event.raw.kind is .OutputItemAdded{
+                let kind=try {ResponseJsonText(SnapshotRequire(event.projected,"item")?,"type")?}catch{_=>fail .BadProjection}
+                added.push(kind)
+            }
+            if VisibleLifecycle(event.raw.kind){
+                let kinds=try {PinnedVisibleFixtureKinds(SnapshotRequire(event.projected,"response")?)?}catch{_=>fail .BadProjection}
+                lifecycle.push(kinds)
+            }
+            if case.mode=="unknown" && (event.raw.kind is .OutputItemAdded || event.raw.kind is .OutputItemDone){
+                let origin=try {ResponseJsonText(SnapshotRequire(event.projected,"future_metadata")?,"source")?}catch{_=>fail .BadProjection}
+                metadata.push(origin)
+            }
+            if case.mode=="retain" && event.raw.kind is .OutputItemDone{
+                let item=SnapshotGet(event.projected,"item") ?? fail PinnedVisibleFixtureIssue.BadProjection
+                let original=SnapshotGet(item,"arguments") ?? fail PinnedVisibleFixtureIssue.BadProjection
+                assert original.as_str()==.Some(r#"{"value":"original"}"#)
+                let index=try {SnapshotIndex(event.projected,"output_index")?}catch{_=>fail .BadProjection}
+                assert index==99
+                let changed=try {SnapshotSet(item,"arguments",.Str {value:r#"{"value":"changed"}"#})?}catch {_=>fail .BadProjection}
+                let modified=SnapshotGet(changed,"arguments") ?? fail PinnedVisibleFixtureIssue.BadProjection
+                assert modified.as_str()==.Some(r#"{"value":"changed"}"#)
+            }
+        }
+        assert text==case.text || !case.invalid.is_empty()
+        assert args==case.args || !case.invalid.is_empty()
+        if case.lifecycle.len()>0{assert lifecycle==case.lifecycle}
+        if case.text==[r#"{"answer":"#,r#"{"answer":4}"#]{assert added==["message","function_call"]}
+        if case.mode=="unknown"{assert metadata==["added","done"]}
+        if case.invalid=="identity"{assert capture is .Err(ResponseVisibleStreamIssue.IdentityChanged)}
+        else if case.invalid=="missing"{assert capture is .Err(ResponseVisibleStreamIssue.MissingOutputItem {index}) && index==case.index}
+        else if case.invalid=="unfinished"{assert capture is .Err(ResponseVisibleStreamIssue.UnfinishedOutput {index}) && index==case.index}
+        else if case.invalid=="duplicate"{assert capture is .Err(ResponseVisibleStreamIssue.DuplicateOutputIndex {index}) && index==case.index}
+        else{
+            let .Ok(report)=move capture else{fail PinnedVisibleFixtureIssue.UnexpectedStream}
+            assert report.rawEvents==case.frames.len() && report.visibleEvents==case.count
+            if case.end=="completed"{assert report.end is .Completed}
+            else if case.end=="failed"{assert report.end is .Failed}
+            else if case.end=="incomplete"{assert report.end is .Incomplete}
+            else{fail .BadCase}
+            let final=try {report.snapshot.GetCurrentResponse()?}catch{_=>fail .BadFinal}
+            if case.end=="completed"{
+                let strict=try {report.RequireCompleted()?}catch{_=>fail .BadFinal}
+                assert std.json.encode(strict)==std.json.encode(final)
+            }else{assert (try report.RequireCompleted()) is .Err(ResponseVisibleStreamIssue.MissingCompleted)}
+            let parsed=try {DecodeCompatibleResponse(std.json.encode(final))?}catch{_=>fail .BadFinal}
+            let output=try {SnapshotArray(SnapshotRequire(parsed.projected,"output")?)?}catch{_=>fail .BadFinal}
+            let kinds:Vec<str>=[];let ids:Vec<str>=[];let arguments:str=""
+            for item in output{
+                let kind=try {ResponseJsonText(item,"type")?}catch{_=>fail .BadFinal}
+                kinds.push(kind.clone());ids.push(try {ResponseJsonText(item,"id")?}catch{_=>fail .BadFinal})
+                if kind=="function_call"{arguments.push(try {ResponseJsonText(item,"arguments")?}catch{_=>fail .BadFinal})}
+                if case.end!="completed"{let status=try {ResponseJsonText(item,"status")?}catch{_=>fail .BadFinal};assert status=="in_progress"}
+            }
+            let outputText=try {parsed.GetOutputText()?}catch{_=>fail .BadFinal}
+            assert kinds==case.kinds && ids==case.ids && arguments==case.outputArgs && outputText==case.outputText
+        }
+    }
+    assert http.ClientStubCtrl.request_count()==before+1 && http.ClientStubCtrl.open_body_count()==0
+    true
+}
+
+priv fn RunPinnedVisibleCases(cases:Vec<PinnedVisibleCase>) needs {http.Client,http.ClientStubCtrl,std.tasks.Tasks} fails {PinnedVisibleFixtureIssue}{
+        for case in cases{assert PinnedVisibleFixtureCase(case)?}
+        let results=std.tasks.for_n_bounded<Result<bool,PinnedVisibleFixtureIssue>>(cases.len(),1,|i:u64|try PinnedVisibleFixtureCase(cases[i]))
+        assert results.len()==cases.len()
+        for result in results{assert result is .Ok(true)}
+        assert http.ClientStubCtrl.request_count()==cases.len()*2 && http.ClientStubCtrl.open_body_count()==0
+}
+
+priv fn PinnedVisiblePolicyRoute(body:str,mediaType:str,status:u16=200) needs {http.ClientStubCtrl}{
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type",mediaType) ?? ()
+    http.ClientStubCtrl.clear_routes()
+    http.ClientStubCtrl.add_route(http.StubRoute.ok(.Post,.Target {target:"/v1/responses"},status,move headers,std.bytes.of_str(body)))
+}
+
+test "Visible snapshot rejects invalid limits and pre-cancel before dispatch; owns response and enforces media and frame caps"{
+    let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let request=r#"{"model":"test-model","input":"test","stream":true}"#
+    let created="data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_test\",\"output\":[]}}\n\n"
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+        PinnedVisiblePolicyRoute(created,"text/event-stream")
+        let callbacks:u64=0
+        let cancelled=std.tasks.CancelSource.new();defer std.tasks.CancelSource.close(move cancelled)
+        cancelled.cancel()
+        let stopped=try {let _=CollectVisibleResponseSnapshot(config,request,|_event:ResponseVisibleSnapshotEvent|->bool{callbacks+=1;true},ResponsePreparedOptions{},ResponseVisibleSnapshotOptions{},.Some(cancelled.token()))?;false}catch{PreparedFailure.Cancelled=>true,other=>fail other}
+        assert stopped && callbacks==0 && http.ClientStubCtrl.request_count()==0
+        let invalid=try {let _=CollectVisibleResponseSnapshot(config,request,|_event:ResponseVisibleSnapshotEvent|->bool{callbacks+=1;true},ResponsePreparedOptions{},ResponseVisibleSnapshotOptions {snapshot:ResponseSnapshotLimits {maxEvents:0}})?;false}catch{ResponseVisibleStreamIssue.InvalidSnapshot=>true,other=>fail other}
+        assert invalid && callbacks==0 && http.ClientStubCtrl.request_count()==0
+        let badCap=try {let _=CollectVisibleResponseSnapshot(config,request,|_event:ResponseVisibleSnapshotEvent|->bool{callbacks+=1;true},ResponsePreparedOptions{},ResponseVisibleSnapshotOptions {snapshot:ResponseSnapshotLimits {maxEventBytes:32}})?;false}catch{ResponseVisibleStreamIssue.InvalidSnapshot=>true,other=>fail other}
+        assert badCap && callbacks==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        PinnedVisiblePolicyRoute(created,"application/json")
+        let badMedia=try {let _=CollectVisibleResponseSnapshot(config,request,|_event:ResponseVisibleSnapshotEvent|->bool{callbacks+=1;true})?;false}catch{ResponseVisibleStreamIssue.InvalidMediaType=>true,other=>fail other}
+        assert badMedia && callbacks==0 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Visible snapshot preserves caller stop and clean sentinel without fabricating completion"{
+    let fixture=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+    let request=r#"{"model":"test-model","input":"test","stream":true}"#
+    let body="data: {\"type\":\"response.created\",\"sequence_number\":0,\"response\":{\"id\":\"resp_test\",\"output\":[]}}\n\ndata: [DONE]\n\n"
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_chunk_size(3)),std.tasks.Tasks=std.tasks.PoolTasks}{
+        PinnedVisiblePolicyRoute(body,"text/event-stream")
+        let stopped=CollectVisibleResponseSnapshot(fixture,request,|_event:ResponseVisibleSnapshotEvent|->bool{false})?
+        assert stopped.end is .CallerStopped && stopped.visibleEvents==1 && stopped.rawEvents==1
+        assert (try stopped.RequireCompleted()) is .Err(ResponseVisibleStreamIssue.MissingCompleted)
+        let complete=CollectVisibleResponseSnapshot(fixture,request,|_event:ResponseVisibleSnapshotEvent|->bool{true})?
+        assert complete.end is .EndOfStream && complete.visibleEvents==1 && complete.rawEvents==2
+        assert (try complete.RequireCompleted()) is .Err(ResponseVisibleStreamIssue.MissingCompleted)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

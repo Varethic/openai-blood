@@ -1,0 +1,167 @@
+namespace openai
+
+// Explicit loose managed projection. Existing strict collectors and raw transports retain their original contracts.
+@derive(Copy,std.Eq)
+pub enum ResponseVisibleStreamEnd {Completed,Failed,Incomplete,Error,EndOfStream,CallerStopped,Cancelled}
+
+@derive(Copy)
+pub enum ResponseVisibleStreamIssue {
+    OpenFailed {error:SdkError},InvalidMediaType,InvalidWire,InvalidSnapshot,IdentityChanged,
+    MissingOutputItem {index:u64},DuplicateOutputIndex {index:u64},UnfinishedOutput {index:u64},MissingCompleted,
+}
+
+pub struct ResponseVisibleSnapshotEvent {
+    pub raw:ResponseStreamEvent
+    pub projected:std.json.Value
+    pub snapshotText:Option<str>=.None
+}
+
+pub struct ResponseVisibleSnapshotReport {
+    pub snapshot:ResponseSnapshotState
+    pub end:ResponseVisibleStreamEnd
+    pub rawEvents:u64
+    pub visibleEvents:u64
+    pub transfer:MediaReadResult
+}
+
+pub struct ResponseVisibleSnapshotOptions {
+    pub snapshot:ResponseSnapshotLimits=ResponseSnapshotLimits{}
+    pub read:RawSdkSseReadOptions=RawSdkSseReadOptions{}
+}
+
+priv fn VisibleLifecycle(kind:ResponseEventKind)->bool{
+    kind is .Created || kind is .Queued || kind is .InProgress || kind is .Completed || kind is .Failed || kind is .Incomplete
+}
+priv fn VisibleContentEvent(event:ResponseStreamEvent)->bool{
+    event.kind is .TextDelta || event.kind is .TextDone || event.kind is .RefusalDelta || event.kind is .RefusalDone || event.kind is .FunctionArgumentsDelta || event.kind is .FunctionArgumentsDone || event.wireType=="response.content_part.added" || event.wireType=="response.content_part.done"
+}
+priv fn VisibleEmptyAdded(event:ResponseStreamEvent)->bool{
+    event.kind is .OutputItemAdded && (SnapshotGet(event.payload,"item") ?? .Null) is .Null
+}
+priv fn VisiblePreflight(state:ResponseSnapshotState,event:ResponseStreamEvent) fails {SdkError,ResponseVisibleStreamIssue}{
+    if VisibleLifecycle(event.kind) && state.responseId.is_some(){
+        let response=SnapshotRequire(event.payload,"response")?
+        if !response.is_object() || (SnapshotGet(response,"id") ?? .Null).as_str()!=state.responseId {fail ResponseVisibleStreamIssue.IdentityChanged}
+    }
+    if VisibleContentEvent(event){
+        let index=SnapshotIndex(event.payload,"output_index")?
+        if state.GetItem(index).is_none(){fail ResponseVisibleStreamIssue.MissingOutputItem {index}}
+    }
+    if event.kind is .OutputItemAdded && !VisibleEmptyAdded(event){
+        let index=SnapshotIndex(event.payload,"output_index")?
+        if state.GetItem(index).is_some(){fail ResponseVisibleStreamIssue.DuplicateOutputIndex {index}}
+    }
+    if event.kind is .Completed{
+        let response=SnapshotRequire(event.payload,"response")?
+        let final=SnapshotOutput(response)? ?? []
+        let finalItems:Map<str,std.json.Value>=Map.new()
+        if final.len()>state.limits.maxItems{fail ResponseVisibleStreamIssue.InvalidSnapshot}
+        for item in final{finalItems.insert(SnapshotIdentityKey(item)?,item.clone())}
+        for entry in state.GetItems(){
+            if entry.done{continue}
+            let item=finalItems.lookup(SnapshotIdentityKey(entry.raw)?) ?? fail ResponseVisibleStreamIssue.UnfinishedOutput {index:entry.outputIndex}
+            if !SnapshotCompatible(entry.raw,item)?{fail ResponseVisibleStreamIssue.UnfinishedOutput {index:entry.outputIndex}}
+        }
+    }
+}
+priv fn VisibleDeltaText(state:ResponseSnapshotState,event:ResponseStreamEvent)->Option<str> fails {SdkError}{
+    if event.kind is .FunctionArgumentsDelta {
+        let item=state.GetItem(SnapshotIndex(event.payload,"output_index")?) ?? fail SdkError.InvalidResponse
+        return .Some(ResponseJsonText(item.raw,"arguments")?)
+    }
+    if event.kind is .TextDelta || event.kind is .RefusalDelta {
+        let item=state.GetItem(SnapshotIndex(event.payload,"output_index")?) ?? fail SdkError.InvalidResponse
+        let index=SnapshotIndex(event.payload,"content_index")?;let parts=SnapshotArray(SnapshotRequire(item.raw,"content")?)?
+        if index>=parts.len(){fail .InvalidResponse}
+        return .Some(ResponseJsonText(parts[index],if event.kind is .TextDelta{"text"}else{"refusal"})?)
+    }
+    .None
+}
+priv fn VisibleProjection(state:ResponseSnapshotState,event:ResponseStreamEvent)->ResponseVisibleSnapshotEvent fails {SdkError}{
+    let projected=event.payload.clone()
+    if VisibleLifecycle(event.kind){
+        let response=if event.kind is .Completed || event.kind is .Failed || event.kind is .Incomplete {state.GetCurrentResponse()?}else{CompatibleResponseProjection(SnapshotRequire(event.payload,"response")?,true)?}
+        projected=SnapshotSet(projected,"response",response)?
+    }else if event.kind is .OutputItemAdded || event.kind is .OutputItemDone{
+        projected=SnapshotSet(projected,"item",CompatibleMessage(SnapshotRequire(event.payload,"item")?)?)?
+    }
+    ResponseVisibleSnapshotEvent {raw:event.clone(),projected,snapshotText:VisibleDeltaText(state,event)?}
+}
+
+// A compatible failure/incomplete snapshot may be followed by further data in the pinned stream. Keep one provisional terminal state,
+// but apply the same event as a nonterminal lifecycle observation to the working state so identities and sequence cannot change.
+priv fn VisibleApply(mut state:ResponseSnapshotState,event:ResponseStreamEvent,mut provisional:Option<ResponseSnapshotState>)->Option<ResponseVisibleSnapshotEvent> fails {ResponseVisibleStreamIssue}{
+    try{
+        VisiblePreflight(state,event)?
+        provisional=.None
+        if event.kind is .Failed || event.kind is .Incomplete{
+            let terminal=state.clone()
+            ApplyCompatibleResponseSnapshotEvent(mut terminal,event)?
+            let result=VisibleProjection(terminal,event)?
+            let observation=event.clone();observation.kind=.InProgress;observation.wireType="response.in_progress"
+            observation.payload=SnapshotSet(event.payload,"type",.Str {value:"response.in_progress"})?
+            ApplyCompatibleResponseSnapshotEvent(mut state,observation)?
+            provisional=.Some(terminal)
+            return .Some(result)
+        }
+        ApplyCompatibleResponseSnapshotEvent(mut state,event)?
+        if VisibleEmptyAdded(event){return .None}
+        .Some(VisibleProjection(state,event)?)
+    }catch{
+        ResponseVisibleStreamIssue.IdentityChanged=>fail .IdentityChanged,
+        ResponseVisibleStreamIssue.MissingOutputItem {index}=>fail ResponseVisibleStreamIssue.MissingOutputItem {index},
+        ResponseVisibleStreamIssue.DuplicateOutputIndex {index}=>fail ResponseVisibleStreamIssue.DuplicateOutputIndex {index},
+        ResponseVisibleStreamIssue.UnfinishedOutput {index}=>fail ResponseVisibleStreamIssue.UnfinishedOutput {index},
+        _=>fail .InvalidSnapshot,
+    }
+}
+
+pub fn VisitVisibleResponseSnapshot(move opened:http.OpenedResponse,onEvent:|ResponseVisibleSnapshotEvent|->bool,
+    options:ResponseVisibleSnapshotOptions=ResponseVisibleSnapshotOptions{},cancel:Option<std.tasks.CancelToken>=.None)->ResponseVisibleSnapshotReport
+    needs {http.Client,std.tasks.Tasks} fails {PreparedFailure,SdkSseError,ResponseVisibleStreamIssue}{
+    if !opened.is_ok(){
+        let _=VisitDetailedMediaChunks(move opened,|_chunk:http.ClientBodyChunk,_status:u16,_headers:http.ClientHeaders|->bool{false},options.read.read,||->bool{false})?
+        fail PreparedFailure.InvalidRequest
+    }
+    let media=std.text.ascii_lower_str(opened.header("Content-Type") ?? "").split(";")
+    if media.is_empty() || media[0].trim()!="text/event-stream"{
+        let (_,_,handle)=http.OpenedResponse.into_parts(move opened);http.Client.close_body_quiet(move handle);fail .InvalidMediaType
+    }
+    let state=try {NewResponseSnapshot(options.snapshot)?} catch {_=>{let (_,_,handle)=http.OpenedResponse.into_parts(move opened);http.Client.close_body_quiet(move handle);fail ResponseVisibleStreamIssue.InvalidSnapshot}}
+    let provisional:Option<ResponseSnapshotState>=.None;let issue:Option<ResponseVisibleStreamIssue>=.None;let stopped=false;let sentinel=false;let delivered:u64=0
+    let read=VisitRawSdkSseFrames(move opened,|frame:RawSdkSseFrame|->bool{
+        if frame.data.starts_with("[DONE]"){sentinel=true;return false}
+        if frame.data.len()>options.snapshot.maxEventBytes{issue=.Some(ResponseVisibleStreamIssue.InvalidSnapshot);return false}
+        let decoded=try DecodeResponseStreamEvent(http.SseEvent {event:(frame.event ?? "message").clone(),data:frame.data.clone()})
+        let .Ok(event)=decoded else{issue=.Some(ResponseVisibleStreamIssue.InvalidWire);return false}
+        let view=try VisibleApply(mut state,event,mut provisional)
+        match move view{
+            .Err(error)=>{issue=.Some(error);false},
+            .Ok(.None)=>true,
+            .Ok(.Some(value))=>{delivered+=1;if !onEvent(value){stopped=true;false}else{state.terminal.is_none()}},
+        }
+    },options.read,cancel)?
+    if issue is .Some(error){fail error}
+    let terminal:Option<ResponseStreamResult>=if state.terminal.is_some(){state.terminal}else if provisional is .Some(pending){pending.terminal}else{.None}
+    let final=if provisional is .Some(pending) && state.terminal.is_none(){pending.clone()}else{state.clone()}
+    let end:ResponseVisibleStreamEnd=if stopped{ResponseVisibleStreamEnd.CallerStopped}else if terminal==.Some(ResponseStreamResult.Completed){.Completed}else if terminal==.Some(ResponseStreamResult.Failed){.Failed}else if terminal==.Some(ResponseStreamResult.Incomplete){.Incomplete}else if terminal==.Some(ResponseStreamResult.Error){.Error}else if !sentinel && read.transfer.end==.Cancelled{.Cancelled}else{.EndOfStream}
+    ResponseVisibleSnapshotReport {snapshot:final,end,rawEvents:read.events,visibleEvents:delivered,transfer:read.transfer}
+}
+
+pub fn CollectVisibleResponseSnapshot(config:SdkConfig,body:str,onEvent:|ResponseVisibleSnapshotEvent|->bool,
+    options:ResponsePreparedOptions=ResponsePreparedOptions{},limits:ResponseVisibleSnapshotOptions=ResponseVisibleSnapshotOptions{},cancel:Option<std.tasks.CancelToken>=.None)->ResponseVisibleSnapshotReport
+    needs {http.Client,std.tasks.Tasks} fails {PreparedFailure,SdkSseError,ResponseVisibleStreamIssue}{
+    if std.tasks.scope_cancelled() || DetailedMediaCancelled(cancel){fail PreparedFailure.Cancelled}
+    let _=try {NewResponseSnapshot(limits.snapshot)?}catch{_=>fail ResponseVisibleStreamIssue.InvalidSnapshot}
+    if limits.read.maxEvents==0{fail SdkSseError.InvalidLimits}
+    let _=NewRawSdkSseDecoder(limits.read.limits)?
+    CheckDetailedMediaRead(limits.read.read)?
+    let call=try {PrepareResponseOperation(config,.CreateStream {body:body.clone()},options)?}catch{error=>fail ResponseVisibleStreamIssue.OpenFailed {error}}
+    let opened=try {call.Open()?}catch{error=>fail ResponseVisibleStreamIssue.OpenFailed {error}}
+    VisitVisibleResponseSnapshot(move opened,onEvent,limits,cancel)?
+}
+
+pub fn ResponseVisibleSnapshotReport.RequireCompleted(report:ResponseVisibleSnapshotReport)->std.json.Value fails {ResponseVisibleStreamIssue}{
+    if report.end!=.Completed{fail .MissingCompleted}
+    try {report.snapshot.GetCurrentResponse()?}catch{_=>fail ResponseVisibleStreamIssue.InvalidSnapshot}
+}

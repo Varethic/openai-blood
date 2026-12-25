@@ -1,0 +1,114 @@
+namespace openai
+
+@derive(std.Json)
+priv struct PinnedHostedReadCase {
+    pub request:std.json.Value
+    pub response:std.json.Value
+    pub item:std.json.Value
+    pub valid:bool
+    pub final:std.json.Value
+    pub restore:bool
+}
+
+priv fn PinnedRunnerReadContains(history:Vec<std.json.Value>,item:std.json.Value)->bool{
+    for value in history{if ResponseTypedWireEqual(value,item){return true}}
+    false
+}
+priv fn PinnedRunnerReadInput(request:std.json.Value)->Vec<std.json.Value> fails {ResponseFunctionRunIssue}{
+    RunnerArray(SnapshotGet(request,"input") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+}
+priv fn PinnedRunnerReadCase(case:PinnedHostedReadCase)->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue}{
+    http.ClientStubCtrl.clear_requests()
+    FunctionRunnerRoute(std.json.encode(case.response))
+    let limits=ResponseFunctionRunLimits {maxSteps:2,providerHistory:true,compactionHints:true}
+    let run=NewResponseFunctionRun(std.json.encode(case.request),FunctionRunnerTools(),"fixture",limits)?
+    defer FunctionRunnerCloseQuiet(move run)
+    let effects:Vec<str>=[];let checks:u64=0;let records:Vec<ResponseFunctionCheckpoint>=[]
+    let result=try run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool{checks+=1;FunctionRunnerValid(call)},|call:ResponseFunctionInvocation|->Option<str>{
+        effects.push((SnapshotGet(call.arguments,"text") ?? .Null).as_str() ?? "")
+        .Some("fixture")
+    },|checkpoint:ResponseFunctionCheckpoint|->bool{records.push(checkpoint.clone());true},||->bool{false})
+    assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    let first=FunctionRunnerBody(0)?
+    let requestedTools=RunnerArray(SnapshotGet(first,"tools") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    if SnapshotGet(case.request,"tools") is .Some(value){
+        for tool in RunnerArray(value)?{assert PinnedRunnerReadContains(requestedTools,tool)}
+    }
+    if SnapshotGet(case.request,"context_management") is .Some(value){assert ResponseTypedWireEqual(SnapshotGet(first,"context_management") ?? .Null,value)}
+    if !case.valid{
+        assert result is .Err(.InvalidAdmission) || result is .Err(.InvalidResponse)
+        assert effects.is_empty() && checks==0 && records.len()==1
+        let checkpoint=run.Checkpoint()
+        assert checkpoint.phase=="pending" && checkpoint.attemptedCallIds.is_empty() && checkpoint.returnedCallIds.is_empty()
+        return true
+    }
+    assert result is .Ok(.Boundary) && effects==["effect"] && checks==1 && records.len()==5
+    let saved=run.Checkpoint()
+    assert saved.phase=="boundary" && saved.attemptedCallIds==["one"] && saved.returnedCallIds==["one"]
+    assert PinnedRunnerReadContains(saved.history,case.item)
+    FunctionRunnerRoute(std.json.encode(case.final))
+    assert run.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool{checks+=1;false},|_call:ResponseFunctionInvocation|->Option<str>{effects.push("unexpected");.None},|checkpoint:ResponseFunctionCheckpoint|->bool{records.push(checkpoint.clone());true},||->bool{false})?==.Final
+    let second=FunctionRunnerBody(1)?
+    assert PinnedRunnerReadContains(PinnedRunnerReadInput(second)?,case.item)
+    if SnapshotGet(case.request,"context_management") is .Some(value){assert ResponseTypedWireEqual(SnapshotGet(second,"context_management") ?? .Null,value)}
+    assert effects==["effect"] && checks==1 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    if case.restore{
+        let resumed=ResumeResponseFunctionRun(std.json.encode(case.request),FunctionRunnerTools(),"fixture",saved,limits)?
+        defer FunctionRunnerCloseQuiet(move resumed)
+        FunctionRunnerRoute(std.json.encode(case.final))
+        assert resumed.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool{checks+=1;false},|_call:ResponseFunctionInvocation|->Option<str>{effects.push("unexpected");.None},|_checkpoint:ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Final
+        assert PinnedRunnerReadContains(PinnedRunnerReadInput(FunctionRunnerBody(2)?)?,case.item)
+        assert effects==["effect"] && checks==1 && http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+    true
+}
+priv fn RunPinnedHostedRead(raw:str) needs {http.Client,http.ClientStubCtrl,std.tasks.Tasks} fails {ResponseFunctionRunIssue}{
+    let cases=try {std.json.decode<Vec<PinnedHostedReadCase>>(raw)?}catch{_=>fail ResponseFunctionRunIssue.InvalidAdmission}
+    for case in cases{assert PinnedRunnerReadCase(case)?}
+        let results=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(cases.len(),1,|i:u64|try PinnedRunnerReadCase(cases[i]))
+        assert results.len()==cases.len()
+        for result in results{assert result is .Ok(true)}
+}
+priv fn PinnedRejectReadAdmission(raw:str,limits:ResponseFunctionRunLimits)->bool{
+    match move (try NewResponseFunctionRun(raw,FunctionRunnerTools(),"fixture",limits)){
+        .Ok(run)=>{let _=run.Close();false},
+        .Err(.InvalidAdmission)=>true,
+        .Err(.InvalidResponse)=>true,
+        .Err(_)=>false,
+    }
+}
+priv fn PinnedReasoningHistoryCase(invalid:Vec<std.json.Value>,valid:std.json.Value,final:std.json.Value)->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue}{
+    http.ClientStubCtrl.clear_requests()
+    let limits=ResponseFunctionRunLimits {maxSteps:1,providerHistory:true}
+    for request in invalid{assert PinnedRejectReadAdmission(std.json.encode(request),limits)}
+    assert http.ClientStubCtrl.request_count()==0
+    assert PinnedRejectReadAdmission(std.json.encode(valid),ResponseFunctionRunLimits {})
+    let run=NewResponseFunctionRun(std.json.encode(valid),FunctionRunnerTools(),"fixture",limits)?
+    defer FunctionRunnerCloseQuiet(move run)
+    let expected=PinnedRunnerReadInput(valid)?
+    assert run.Checkpoint().history.len()==2
+    FunctionRunnerRoute(std.json.encode(final))
+    assert run.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool{false},|_call:ResponseFunctionInvocation|->Option<str>{.None},|_checkpoint:ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Final
+    assert ResponseTypedWireEqual(RunnerEncode(PinnedRunnerReadInput(FunctionRunnerBody(0)?)?)?,RunnerEncode(expected)?)
+    assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    true
+}
+priv fn RunPinnedReasoningHistory(invalidText:str,validText:str,finalText:str) needs {http.Client,http.ClientStubCtrl,std.tasks.Tasks} fails {ResponseFunctionRunIssue}{
+    let invalid=RunnerArray(RunnerDecode(invalidText,65536)?)?
+    let valid=RunnerDecode(validText,65536)?;let final=RunnerDecode(finalText,65536)?
+    assert PinnedReasoningHistoryCase(invalid,valid,final)?
+        let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_i:u64|try PinnedReasoningHistoryCase(invalid,valid,final))
+        assert result.len()==1 && result[0] is .Ok(true)
+}
+test "Provider history runner opt in declaration guard never dispatches unsupported or unselected provider tools"{
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let limits=ResponseFunctionRunLimits {providerHistory:true}
+        assert PinnedRejectReadAdmission(r#"{"model":"","input":"fixture","tools":[{"type":"web_search"}]}"#,ResponseFunctionRunLimits {})
+        assert PinnedRejectReadAdmission(r#"{"model":"","input":"fixture","tools":[{"type":"file_search","vector_store_ids":[]}]}"#,limits)
+        assert PinnedRejectReadAdmission(r#"{"model":"","input":"fixture","tools":[{"type":"web_search","user_location":{}}]}"#,limits)
+        assert PinnedRejectReadAdmission(r#"{"model":"","input":"fixture","tools":[{"type":"web_search"}],"tool_choice":"none"}"#,limits)
+        assert PinnedRejectReadAdmission(r#"{"model":"","input":"fixture","tools":[{"type":"computer"}]}"#,limits)
+        assert PinnedRejectReadAdmission(r#"{"model":"","input":[{"role":"user","content":"fixture"},{"type":"compaction","id":"id","encrypted_content":"fixture"}]}"#,ResponseFunctionRunLimits {compactionHints:true})
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}

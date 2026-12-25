@@ -4,6 +4,18 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.32.0] - 2026-12-26
+
+### Added and fixed
+- [Visible response snapshots](docs/ResponseVisibleSnapshot.md) explicitly separate owned raw event wire, loose projected lifecycle and bounded sparse state. Null/missing item-added events stay invisible without erasing real items; exact missing/null/explicit output, provisional failure/incomplete, immutable response identity, sparse index collision, unfinished output validation, exact text/argument deltas, future metadata, caller stop, cancellation and handle closure verified. Existing strict collectors and raw transport remain unchanged.
+- [Explicit provider-completed read history](docs/ResponseRunnerHostedRead.md) validates and retains inert completed web/file search payloads, reasoning history and opaque compaction replay (explicit opt-ins), before any dependent local function or recorder continuation. Exact raw metadata, isolated declaration admission, one closed request on invalid sibling, and completed-boundary restoration without repeated pure callback. No hosted tool execution, browser, external file/URL read, context-budget/eager/streaming effect claim.
+- [Compaction progress](docs/PinnedCompactionProgress.md) exact zero/two SSE progress, untouched accumulated value, native stable/beta binary socket projection and beta agent metadata with an injected trusted adapter.
+- Reassessed 26 already reviewed exact SDK-facing source definitions: 20 newly wholly verified native alternatives and six still partial. No new definition, eligibility or N/A change. Every 6,078 SDK-facing definition remains individually reviewed; this is not implementation completion.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 Linux: **9,357/9,357 fresh SDK native**, **131/131 independent public consumers**, 28/28 exact new focused, 97/97 affected existing regressions, 6/6 actual synthetic localhost HTTPS/WSS. Zero failed/cache/skip/refused; full check/lint0 (192 advice only). Four exact locked dependencies, 321 symbols/131 groups (all319 prior exact); two new exact literal generators, 372 Advanced generated artifacts deterministic; audit7+6 and native shard accounting4. 429/429 REST names/427 pairs (+2 deprecated), 30 helpers/29 bindings, 1,216 direct+36 alternate=1,252 references. No full Windows native/live production TLS claim.
+- Whole-definition SDK-facing floor **4,350/6,051 = 71.888944%** (6 strict,4,344 alternate; 1,008 partial, 557 missing, 136 reviewed unverified, zero not reviewed; 27 justified N/A). All6,078 SDK-facing definitions individually reviewed. Entire 4,350/6,395 = 68.021892%, 6,204/6,422 reviewed; remaining218 separately scoped examples/repository. All3,793 generated definitions native alternate; 90 source-only obligations unchanged.
+
 ## [0.31.0] - 2026-12-26
 
 ### Added and fixed
