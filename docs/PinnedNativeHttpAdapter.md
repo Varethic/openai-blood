@@ -1,0 +1,3 @@
+# Pinned native HTTP transport adapter cases
+
+Three exact tests/test_httpx2_respx.py declarations cover sync/async raw POST echo and caller header, single request, request/response byte identity and native idle read timeout with maxRetries0. Three native tests use actual configured public client/injected native stub and structured native task. Additional pure structured model query fixture captures exact ordered bracket tags, literal `a+b & café %2F` and empty value. The latter gives partial evidence for the pinned aiohttp backend test: native alternate query behavior does not assert Python transport/class identity or downgrade to real plaintext. No external network or credentials.

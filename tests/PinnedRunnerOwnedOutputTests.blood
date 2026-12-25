@@ -1,0 +1,81 @@
+namespace openai
+
+priv fn PinnedRunnerOwnedTextParts()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue}{
+    http.ClientStubCtrl.clear_requests()
+    FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?,FunctionRunnerCall("two","second")?])?)
+    let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",ResponseFunctionRunLimits {maxSteps:2,structuredTextOutput:true})?
+    defer FunctionRunnerCloseQuiet(move run)
+    let buffer:Vec<str>=[""];let records:Vec<ResponseFunctionCheckpoint>=[]
+    let progress=run.AdvanceWithOutput(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool{FunctionRunnerValid(call)},|call:ResponseFunctionInvocation|->Option<ResponseFunctionRunnerOutput>{
+        buffer[0]=(SnapshotGet(call.arguments,"text") ?? .Null).as_str() ?? ""
+        .Some(ResponseFunctionRunnerOutput.TextParts {parts:buffer.clone()})
+    },|checkpoint:ResponseFunctionCheckpoint|->bool{records.push(checkpoint.clone());true},||->bool{false})?
+    assert progress==.Boundary && buffer==["second"] && records.len()==7
+    let firstReceipt=records[3].clone();let finalBoundary=records[6].clone()
+    let firstExpected=RunnerDecode(r#"{"type":"function_call_output","call_id":"one","output":[{"type":"input_text","text":"first"}]}"#,65536)?
+    let secondExpected=RunnerDecode(r#"{"type":"function_call_output","call_id":"two","output":[{"type":"input_text","text":"second"}]}"#,65536)?
+    assert firstReceipt.returnedOutputs.len()==1 && ResponseTypedWireEqual(firstReceipt.returnedOutputs[0],firstExpected)
+    assert ResponseTypedWireEqual(finalBoundary.history[3],firstExpected) && ResponseTypedWireEqual(finalBoundary.history[4],secondExpected)
+    buffer[0]="later mutation"
+    FunctionRunnerRoute(FunctionRunnerFinal())
+    assert run.AdvanceWithOutput(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool{FunctionRunnerValid(call)},|_call:ResponseFunctionInvocation|->Option<ResponseFunctionRunnerOutput>{.None},|checkpoint:ResponseFunctionCheckpoint|->bool{records.push(checkpoint.clone());true},||->bool{false})?==.Final
+    let second=FunctionRunnerBody(1)?;let items=RunnerArray(SnapshotGet(second,"input") ?? fail ResponseFunctionRunIssue.InvalidResponse)?
+    assert items.len()==5 && ResponseTypedWireEqual(items[3],firstExpected) && ResponseTypedWireEqual(items[4],secondExpected) && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    // Resume accepts exactly a persisted, validated completed text-parts boundary when explicitly opted in.
+    let resumed=ResumeResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",finalBoundary,ResponseFunctionRunLimits {maxSteps:2,structuredTextOutput:true})?
+    assert resumed.Checkpoint().history.len()==6
+    let _=resumed.Close()
+    true
+}
+priv fn PinnedRunnerOwnedInput(compact:bool)->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue}{
+    http.ClientStubCtrl.clear_requests()
+    FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","run")?])?)
+    let original=RunnerDecode(r#"{"role":"user","content":[{"type":"input_text","text":"admitted task"}]}"#,65536)?
+    let metadata=RunnerDecode(r#"{"ticket":"admitted"}"#,65536)?
+    let management=RunnerDecode(if compact{r#"[{"type":"compaction","compact_threshold":4096}]"#}else{"null"},65536)?
+    let params=RunnerDecode(FunctionRunnerParams(),65536)?;params=RunnerSet(params,"input",RunnerEncode<Vec<std.json.Value>>([original.clone()])?)?;params=RunnerSet(params,"metadata",metadata)?;params=RunnerSet(params,"context_management",management)?
+    let run=NewResponseFunctionRun(std.json.encode(params),FunctionRunnerTools(),"run",ResponseFunctionRunLimits {maxSteps:2,compactionHints:true})?
+    defer FunctionRunnerCloseQuiet(move run)
+    assert run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool{FunctionRunnerValid(call)},|_call:ResponseFunctionInvocation|->Option<str>{
+        original=RunnerDecode(r#"{"role":"user","content":[{"type":"input_text","text":"later task"}]}"#,65536) ?? .Null
+        metadata=RunnerDecode(r#"{"ticket":"later"}"#,65536) ?? .Null
+        management=RunnerDecode(r#"[{"type":"compaction","compact_threshold":8192}]"#,65536) ?? .Null
+        .Some("ok")
+    },|_checkpoint:ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Boundary
+    assert (SnapshotGet(original,"content") ?? .Null).at_view(0).is_some() && (SnapshotGet(metadata,"ticket") ?? .Null).as_str()==.Some("later") && management.len()==1
+    FunctionRunnerRoute(FunctionRunnerFinal())
+    assert run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool{FunctionRunnerValid(call)},|_call:ResponseFunctionInvocation|->Option<str>{.None},|_checkpoint:ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Final
+    let expectInput=RunnerDecode(r#"{"role":"user","content":[{"type":"input_text","text":"admitted task"}]}"#,65536)?
+    let expectMeta=RunnerDecode(r#"{"ticket":"admitted"}"#,65536)?;let expectManage=RunnerDecode(if compact{r#"[{"type":"compaction","compact_threshold":4096}]"#}else{"null"},65536)?
+    for index in 0..2{let body=FunctionRunnerBody(index)?;let items=RunnerArray(SnapshotGet(body,"input") ?? fail ResponseFunctionRunIssue.InvalidResponse)?;assert ResponseTypedWireEqual(items[0],expectInput) && ResponseTypedWireEqual(SnapshotGet(body,"metadata") ?? fail ResponseFunctionRunIssue.InvalidResponse,expectMeta) && ResponseTypedWireEqual(SnapshotGet(body,"context_management") ?? fail ResponseFunctionRunIssue.InvalidResponse,expectManage)}
+    assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    true
+}
+test "Pinned foreground runner owned structured text parts reused buffer retains each receipt and exact next request direct and native task" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks}{
+        assert PinnedRunnerOwnedTextParts()?
+        let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_i:u64|try PinnedRunnerOwnedTextParts());assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+test "Pinned foreground runner admitted nested input metadata and compaction hints retain original values after callback mutates caller buffer direct and task" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks}{
+        assert PinnedRunnerOwnedInput(false)? && PinnedRunnerOwnedInput(true)?
+        let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(2,1,|i:u64|try PinnedRunnerOwnedInput(i==1));assert result.len()==2 && result[0] is .Ok(true) && result[1] is .Ok(true)
+    }
+}
+priv fn PinnedRunnerRejectAdmission(raw:str,limits:ResponseFunctionRunLimits)->bool{
+    match move (try NewResponseFunctionRun(raw,FunctionRunnerTools(),"run",limits)){.Ok(run)=>{let _=run.Close();false},.Err(issue)=>issue==.InvalidAdmission}
+}
+test "Foreground runner output and compaction opt-ins refuse unsupported shapes and do not create effects or send subsequent mutation" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let invalid=r#"{"model":"fixture-model","input":"obs","context_management":[{"type":"unknown"}]}"#
+        assert PinnedRunnerRejectAdmission(invalid,ResponseFunctionRunLimits {compactionHints:true})
+        let valid=r#"{"model":"fixture-model","input":"obs","context_management":[{"type":"compaction","compact_threshold":4096}]}"#
+        assert PinnedRunnerRejectAdmission(valid,ResponseFunctionRunLimits {}) && http.ClientStubCtrl.request_count()==0
+        FunctionRunnerRoute(FunctionRunnerReply([FunctionRunnerCall("one","first")?])?)
+        let run=NewResponseFunctionRun(FunctionRunnerParams(),FunctionRunnerTools(),"run",ResponseFunctionRunLimits {maxSteps:2,structuredTextOutput:true,maxOutputBytes:8})?
+        defer FunctionRunnerCloseQuiet(move run)
+        let failed=try run.AdvanceWithOutput(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool{FunctionRunnerValid(call)},|_call:ResponseFunctionInvocation|->Option<ResponseFunctionRunnerOutput>{.Some(ResponseFunctionRunnerOutput.TextParts {parts:["oversized"]})},|_checkpoint:ResponseFunctionCheckpoint|->bool{true},||->bool{false})
+        assert failed is .Err(.Limit) && run.Checkpoint().attemptedCallIds==["one"] && run.Checkpoint().returnedCallIds.is_empty() && run.Checkpoint().phase=="pending" && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

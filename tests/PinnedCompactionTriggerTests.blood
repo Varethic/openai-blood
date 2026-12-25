@@ -1,0 +1,74 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedCompactionTriggerIssue {Unexpected}
+priv fn PinnedTrigger(fields:str,beta:bool)->str{
+    let bb=if beta{r#", "agent":{"agent_name":"assistant"}"#}else{""}
+    let id=if fields=="omitted"{""}else{" ,\"id\":$fields"}
+    "{\"type\":\"compaction_trigger\"$id$bb}"
+}
+priv fn PinnedTriggerResponseText(trigger:str)->str{"{\"id\":\"resp_compat\",\"object\":\"response\",\"instructions\":[$trigger],\"output\":[]}"}
+priv fn PinnedTriggerAssertReturn(raw:str,trigger:str,beta:bool,expected:Option<str>,present:bool) fails {PinnedCompactionTriggerIssue}{
+    try{
+        let compatible=DecodeCompatibleResponse(raw)?
+        let instructions=compatible.raw.get("instructions")?;let .Some(first)=instructions.at_view(0) else{fail PinnedCompactionTriggerIssue.Unexpected}
+        assert instructions.len()==1 && CommonPinnedValueEqual(first,std.json.Value.parse(trigger)?) && first.get_view("id").is_some()==present
+        if beta{
+            let item=std.json.decode<ResponseTypedBetaResponseInputItemCompactionTrigger>(std.json.encode(first))?
+            assert item.wireType==.CompactionTrigger && item.id==expected
+            let agent=item.agent ?? fail PinnedCompactionTriggerIssue.Unexpected
+            assert agent.agentName=="assistant"
+        }else{
+            let item=std.json.decode<ResponseTypedResponseInputItemCompactionTrigger>(std.json.encode(first))?
+            assert item.wireType==.CompactionTrigger && item.id==expected
+        }
+        assert compatible.raw.get("id")?.as_str()==.Some("resp_compat") && compatible.raw.get("output")?.len()==0
+    }catch{_=>fail PinnedCompactionTriggerIssue.Unexpected}
+}
+priv fn PinnedTriggerCase(fields:str,beta:bool,expected:Option<str>,get:bool,post:bool,postInstructions:bool)->bool fails {PinnedCompactionTriggerIssue}{
+    try{
+        let trigger=PinnedTrigger(fields,beta);let config=SdkConfig {apiKey:"synthetic-key",baseUrl:"https://example.invalid/v1"}
+        let suffix=if beta{"?beta=true"}else{""};let getPath="/v1/responses/resp_compat$suffix";let postPath="/v1/responses$suffix"
+        let returned=PinnedTriggerResponseText(trigger);let posted=if postInstructions{returned.clone()}else{r#"{"id":"resp_compat","object":"response","output":[]}"#}
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:getPath.clone()},200,returned)).with_route(http.StubRoute.text(.Post,.Target {target:postPath.clone()},200,posted)))}{
+            if get{
+                let raw=if beta{PrepareNativeBetaResponseRetrieve("resp_compat",ResponseTypedBetaResponseRetrieveParamsNonStreaming {})?.SendRaw(config)?}else{PrepareNativeResponseRetrieve("resp_compat",ResponseTypedResponseRetrieveParamsNonStreaming {})?.SendRaw(config)?}
+                PinnedTriggerAssertReturn(raw.text()?,trigger,beta,expected,fields!="omitted")?
+            }
+            if post{
+                let params="{\"model\":\"gpt-4o\",\"input\":[$trigger]}"
+                let reply=if beta{
+                    let p=std.json.decode<ResponseTypedBetaResponseCreateParamsNonStreaming>(params)?
+                    PrepareNativeBetaResponseCreate(p)?.SendRaw(config)?
+                }else{
+                    let p=std.json.decode<ResponseTypedResponseCreateParamsNonStreaming>(params)?
+                    PrepareNativeResponseCreate(p)?.SendRaw(config)?
+                }
+                assert reply.text()?==posted
+            }
+            let req=http.ClientStubCtrl.requests();assert req.len()==(if get{1}else{0})+(if post{1}else{0}) && http.ClientStubCtrl.open_body_count()==0
+            if get{assert req[0].method==.Get && req[0].url=="https://example.invalid$getPath" && req[0].body is .Empty && req[0].headers.get("Authorization")==.Some("Bearer synthetic-key")}
+            if post{
+                let idx=if get{1}else{0};assert req[idx].method==.Post && req[idx].url=="https://example.invalid$postPath" && req[idx].headers.get("Authorization")==.Some("Bearer synthetic-key")
+                let .Json {data}=req[idx].body else{fail PinnedCompactionTriggerIssue.Unexpected};let actual=std.json.Value.parse(data)?
+                assert actual.get("model")?.as_str()==.Some("gpt-4o") && CommonPinnedValueEqual(actual.get("input")?,std.json.Value.parse("[$trigger]")?)
+            }
+        }
+        true
+    }catch{_=>fail PinnedCompactionTriggerIssue.Unexpected}
+}
+priv fn PinnedTriggerCases(get:bool,post:bool,task:bool)->bool fails {PinnedCompactionTriggerIssue}{
+    let text=if get{"msg_transport_compat"}else{"msg_request_compat"}
+    let cases:Vec<(str,Option<str>)>=[("omitted",.None),("null",.None),(r#""""#,.Some("")),(std.json.encode(text),.Some(text))]
+    for beta in [false,true]{for (fields,expected) in cases{assert PinnedTriggerCase(fields,beta,expected,get,post,task)?}}
+    true
+}
+test "Pinned compaction trigger stable beta response retrieve absent null empty and nonempty ID preserve exact raw presence and typed agent" {
+    assert PinnedTriggerCases(true,false,false)?
+}
+test "Pinned compaction trigger stable beta typed create discriminator-only explicit null empty and nonempty ID preserve exact request input" {
+    assert PinnedTriggerCases(false,true,false)?
+}
+test "Pinned compaction trigger native task get then post all eight stable beta cases preserve query input and raw returned fields" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,PinnedCompactionTriggerIssue>>(1,1,|_i:u64|try PinnedTriggerCases(true,true,true));assert results.len()==1 && results[0] is .Ok(true)}
+}

@@ -1,0 +1,30 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedReferenceInputIssue {Unexpected}
+priv fn PinnedReferenceResponse()->str{r#"{"conversation":"none","input":[{"id":"item_existing","type":"item_reference"},{"type":"message","role":"user","content":[{"type":"input_text","text":"new input 東京"}]}],"instructions":"Use both inputs.","metadata":{"case":"reference-input"},"output_modalities":["text"]}"#}
+priv fn PinnedReferenceCase(builder:bool)->bool fails {PinnedReferenceInputIssue}{
+    try{
+        let raw=std.json.Value.parse(PinnedReferenceResponse())?;let expected=std.json.Value.parse("{\"type\":\"response.create\",\"event_id\":\"fake-reference-request\",\"response\":${PinnedReferenceResponse()}}")?
+        let config=SdkConfig {apiKey:"fake-reference-key",baseUrl:"https://example.test/v1"}
+        provide {SocketAdapterFixture(AdapterFixtureState {})}{
+            let event=if builder{
+                let typed=std.json.decode<AdvRealtimeRealtimeResponseCreateParamsWithReferencesParam>(PinnedReferenceResponse())?
+                let value=std.json.Value.parse(std.json.encode(typed))?;assert CommonPinnedValueEqual(value,raw)
+                BuildRealtimeResponseCreateEvent(RealtimeResponseCreateEventInput {eventId:.Some("fake-reference-request"),response:.Some(value)})?
+            }else{expected.clone()}
+            let conn=ConnectAdaptedSocket(config,.Realtime,[QueryParam {name:"model",value:"gpt-realtime"}])?
+            assert SocketAdapterFixtureCtrl.Urls()==["wss://example.test/v1/realtime?model=gpt-realtime"] && SocketAdapterFixtureCtrl.Headers().contains(("Authorization","Bearer fake-reference-key"))
+            let sent=try {conn.SendEvent(event,100000)?} catch {e=>{conn.Abort();fail e}}
+            assert CommonPinnedValueEqual(event,expected) && sent==.Written
+            conn.Close()?
+            let writes=SocketAdapterFixtureCtrl.Writes();assert writes.len()==1 && SocketAdapterFixtureCtrl.OpenCount()==1 && SocketAdapterFixtureCtrl.CloseCount()==1 && !SocketAdapterFixtureCtrl.Active()
+            let .Text(text)=writes[0] else{fail PinnedReferenceInputIssue.Unexpected};assert CommonPinnedValueEqual(std.json.Value.parse(text)?,expected)
+        }
+        true
+    }catch{_=>fail PinnedReferenceInputIssue.Unexpected}
+}
+test "Pinned Realtime mixed reference and Unicode new message exact typed builder or raw event actual trusted send direct and tasks" {
+    assert PinnedReferenceCase(false)? && PinnedReferenceCase(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let result=std.tasks.for_n_bounded<Result<bool,PinnedReferenceInputIssue>>(2,2,|i:u64|try PinnedReferenceCase(i==1));assert result.len()==2 && result[0] is .Ok(true) && result[1] is .Ok(true)}
+}

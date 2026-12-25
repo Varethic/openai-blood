@@ -91,7 +91,7 @@ Adds four independent v0.27 public fixtures for checked Agent nullable replay,
 explicit budget observation, safe metadata trace, and done-only verified
 foreground Decisions. Adds eight independent v0.28 consumer fixtures for
 explicit Agent output/partial observation/tool, workload issuer origin,
-explicit WSS redirect, Assistant observer, runner preflight and decimal timeout metadata. Adds eight independent v0.29 public fixtures for pure URI templates, usage query, token continuation, file processing, nullable Agent session projection, shared delta merge, actual trusted provider socket and explicit registered Agent creation. Adds six independent v0.30 public fixtures for rich progress, per-Agent message text, Decision checked wire, typed Chat and Responses routing, and Conversation cursor. All 122 executed freshly with
+explicit WSS redirect, Assistant observer, runner preflight and decimal timeout metadata. Adds eight independent v0.29 public fixtures for pure URI templates, usage query, token continuation, file processing, nullable Agent session projection, shared delta merge, actual trusted provider socket and explicit registered Agent creation. Adds six independent v0.30 public fixtures for rich progress, per-Agent message text, Decision checked wire, typed Chat and Responses routing, and Conversation cursor. Adds six independent v0.31 public fixtures for terminal escaped Safety percent, vault display redaction, owned projected SSE, synthetic PCM, explicit encoded offer headers and typed runner text parts. All 128 executed freshly with
 Blood 0.0.21 native Linux, in sixteen-choice exact disjoint shards.
 
 ```sh

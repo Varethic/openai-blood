@@ -1,0 +1,3 @@
+# Pinned Realtime call offer retries
+
+Two exact source declarations in tests/lib/test_realtime_calls.py with eight offer modes direct/native tasks. Explicit encoded header planner filters a valid caller Content-Type because raw SDP/multipart encoder owns it; all other header validation unchanged. Actual HTTP500 retry-after-ms=1 then201, exact SDP/Unicode/multipart including null/omitted session and typed nesting, unchanged body/idempotency key and response text/location. Explicit opt-in non-idempotent retry with caller idempotency key; no implicit POST replay. Native test and independent consumer passed. These source declarations remain partial: Python generated-method identity and implicit retry differ deliberately. No live call creation or credential use.

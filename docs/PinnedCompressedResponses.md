@@ -1,0 +1,3 @@
+# Pinned compressed response failure closure
+
+Pinned tests/test_httpx2_decompression.py feeds exact corrupt gzip/deflate bytes and checks closure before context cleanup in both lanes. Actual locked native http.Client.Decompress layer over synthetic stub, public typed Responses prepared owned open and detailed visitor; true decoding failure, original HTTP200 typed invalid response, zero deliveries, underlying handle already closed before provider scope exits, one request/no replay. A positive gzip/deflate fixture checks decoded bytes, bounds, metadata and closure. Both direct/native task fixtures passed. Explicit native decoder and typed error replace Python automatic backend/class identity; no emulated decoder failure or production-live claim.

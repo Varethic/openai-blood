@@ -15,22 +15,22 @@ names, matching type names or passing a different set of native tests.
 - [x] All 3,793 generated resource definitions reviewed and case-mapped.
 - [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
-- [ ] Review every unreviewed declaration individually; no invented N/A.
+- [x] Every SDK-facing definition individually reviewed (6,078/6,078, including 27 individually justified N/A). No behavior credit for unverified reviews.
+- [ ] Separately finish remaining 218 example/repository definition reviews; these do not count as SDK behavior.
 - [ ] Resolve separately identified source-only capabilities (90 total, 71 fully verified, 12 partial, 4 missing, 3 unverified).
 
-The v0.30 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,301/6,051 SDK-facing applicable or
-unknown definitions (71.079160% conservative whole-definition floor):
-6 strict equivalent, 4,295 explicit native alternate; 966 partial, 556 missing, 130 reviewed unverified, 98 not reviewed.
-Entire pinned repository: 4,301/6,395 (67.255668%), 6,106/6,422 reviewed;
-27 individually justified Python-only N/A, unchanged v0.29 eligibility.
-All 3,793 generated definitions remain verified native alternate; example (236)
-and repository workflow (108) separate. Full applicable Goal remains open.
+The v0.31 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,330/6,051 SDK-facing applicable or
+unknown definitions (71.558420% conservative whole-definition floor):
+6 strict equivalent, 4,324 explicit native alternate; 1,007 partial, 565 missing, 149 reviewed unverified, zero not reviewed.
+Every 6,078 SDK-facing source definition has been individually reviewed.
+Entire pinned repository: 4,330/6,395 (67.709148%), 6,204/6,422 reviewed;
+27 individually justified Python-only N/A unchanged. All 3,793 generated
+definitions verified native alternate, examples (236) and repo workflows (108)
+separate. Review completion is not behavior parity; 1,721 eligible SDK-facing
+definitions still lack complete evidence.
 
-**Release gate:** exact v0.30.0 9,295/9,295 fresh native SDK,122/122 independent
-public consumers,6/6 actual synthetic local transport,37 focused and 201
-regressions, full check/lint; 314 prior runtime fingerprints unchanged,315 in 119
-source groups. No full native Windows or production/live interoperability claim.
+**Release gate:** exact v0.31.0 9,329/9,329 fresh native SDK,128/128 independent public consumers,6/6 actual local transport;34 new focused,154 regressions; full check/lint;315 prior runtime fingerprints unchanged,319 in128 groups. No full native Windows or live/production interoperability claim.
 
 ## Remaining ordered work
 
@@ -40,7 +40,7 @@ source groups. No full native Windows or production/live interoperability claim.
    typed legacy APIs. This does not close any unreviewed SDK behaviors.
 2. [ ] Portable core cross-cutting client cases, exact header/query/auth,
    retry observer and error/cancellation snapshots, native task/linear
-   body closure, and configuration. Review unreviewed files, including
+   body closure, and configuration. All SDK-facing definitions individually reviewed;
    X509 boundaries/security/regressions are source-reviewed; matching
    authority and caller text decoding are now tested. Remaining exact
    cache/copy/scope/retry/transport cases need actual evidence. Do not
@@ -55,6 +55,8 @@ source groups. No full native Windows or production/live interoperability claim.
    Bounded foreground lane routing and explicit split-phase terminal send
    seal now tested. Rich bounded accumulation with source-specific reasoning/code/shell/identity variants is now tested; full reader/recovery/overflow isolation, steer/buffer controls, stream and eager lanes remain open.
    Explicit hosted-clock foreground receipts/restore tested (stream/eager open);
+   opt-in owned text-part output/compaction hints and exact legacy/events
+   stream projection with completed-result and transport-failure tests now verified;
    Responses queues, compaction/history, stateless Responses, and Beta
    Agents native lifecycle. Exact Agent budget/private SSE and checked nullable
    wire replay/default environment tested; 54 tool/file definitions reviewed,

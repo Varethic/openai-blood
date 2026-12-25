@@ -1,0 +1,11 @@
+namespace openai
+
+/// The Realtime offer encoder owns its raw SDP or multipart Content-Type; caller headers cannot contradict the chosen encoding.
+pub fn PrepareRealtimeCallsCreateEncodedHeaders(config:SdkConfig,sdp:str,session:Option<std.json.Value>,overrides:Vec<EncodedMultipartField>,headers:Vec<QueryParam>,limits:EncodedMultipartLimits=EncodedMultipartLimits{})->AdvancedCall fails {SdkError}{
+    let retained:Vec<QueryParam>=[]
+    for header in headers{
+        if !http.is_valid_header(header.name,header.value){fail .InvalidRequest}
+        if std.text.ascii_lower_str(header.name)!="content-type"{retained.push(header.clone())}
+    }
+    PrepareRealtimeCallsCreateWithOverrides(config,sdp,session,overrides,limits)?.WithHeaders(retained)
+}

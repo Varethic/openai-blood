@@ -4,7 +4,7 @@ This is a bounded, reproducible audit, not an estimate of all possible SDK behav
 The reference is [openai-python at 3e432ed070623e8b2ea7e131d06b297ca0d36b73](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73),
 with an exact official source archive SHA-256 of
 `8835c08e1bc2499fbe74a81007f5397e16e669eecaf14c44a65d225e0cea8949`.
-Initial audit baseline: v0.16.0 (`727772013499f33b15fc2df909af7a979874c511`). Latest tested increment builds on published v0.29.0 (`98f5a9d38b957b5b6eaca9239d13879c13a0280a`).
+Initial audit baseline: v0.16.0 (`727772013499f33b15fc2df909af7a979874c511`). Latest tested increment builds on published v0.30.0 (`c63eacfab0eebf9e259db8e443783409ed1a25bd`).
 
 ## A denominator distinct from declarations
 
@@ -162,12 +162,30 @@ Reviewed 6,106/6,422 (95.08% review). Overall six equivalent +4,295 explicit alt
 
 All 971 partial rows reference named related native fixtures. Machine ledger tracks 90 separately reviewed source cases (1 equivalent, 70 alternate, 12 partial, 4 missing, 3 unverified), excluded from the definition denominator; 255 byte-fingerprinted fixture files. See the [durable Goal checklist](ParityGoal.md).
 
+## Accepted-source audit snapshot for v0.31.0
+
+Reviewed all 98 previously unreviewed SDK-facing definitions: 29 new whole native-alternate, 41 partial, 9 missing and 19 reviewed unverified. No eligibility or N/A change. All 6,078 SDK-facing definitions now individually reviewed; this is review completion, not behavior completion. Exact Safety, credential, compressed transport, compact-trigger IDs, Agent environment/history, native raw stream and collection, Realtime/Sideband, PCM, typed constructor and foreground owned runner fixtures provide the new whole evidence. Three explicitly limited backend/replay cases and the custom Python subclass/options constructor remain partial. The 65 conservative source reviews do not infer missing functionality from class names or assign new whole credit. All 218 not-reviewed remaining definitions are examples or repository workflow, separately scoped.
+
+Reviewed 6,204/6,422 (96.61% review); 6,078/6,078 SDK-facing individually reviewed. Overall **4,330/6,395 = 67.709148%** (6 equivalent +4,324 alternate), strict 0.093823%. [SDK-facing](BehaviorScopes.md): **4,330/6,051 = 71.558420%**, strict 0.099157%; 1,007 partial, 565 missing, 149 reviewed unverified, zero not reviewed. Optimistic non-missing ceiling 90.662700%, not an estimated capability percentage.
+
+| Scope | Total | Equivalent | Alternate | Partial | Missing | Unverified | N/A | Not reviewed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Generated SDK resources | 3,793 | 0 | 3,793 | 0 | 0 | 0 | 0 | 0 |
+| Specialized SDK library candidates | 1,351 | 0 | 292 | 478 | 475 | 98 | 8 | 0 |
+| Cross-cutting SDK candidates | 934 | 6 | 239 | 529 | 90 | 51 | 19 | 0 |
+| SDK-facing candidate subtotal | 6,078 | 6 | 4,324 | 1,007 | 565 | 149 | 27 | 0 |
+| Example-app tests (separate scope) | 236 | 0 | 0 | 5 | 101 | 20 | 0 | 110 |
+| Python repository workflow (separate scope) | 108 | 0 | 0 | 0 | 0 | 0 | 0 | 108 |
+| All test definitions | 6,422 | 6 | 4,324 | 1,012 | 666 | 169 | 27 | 218 |
+
+All 1,012 partial definitions reference real named related native fixtures. Machine ledger tracks 90 separate source-only cases, unchanged (1 equivalent, 70 alternate,12 partial,4 missing,3 unverified), excluded from the definition denominator; 271 byte-fingerprinted fixture files. Review completion does not mean 100% SDK behavior. Follow [durable Goal](ParityGoal.md).
+
 ## Other measured dimensions
 
 At v0.16.0 the independent declaration audits identify 429/429 named HTTP methods
 (427 distinct verb/path pairs), 30/30 named helpers, and 1,252/1,252 indexed public
-type references (1,216 direct and 36 evidenced alternate). The v0.30.0 joint native Blood 0.0.21 gate passed
-9,295/9,295 fresh offline SDK fixtures and 122/122 independent native consumers. These are separate denominators; do not combine, average,
+type references (1,216 direct and 36 evidenced alternate). The v0.31.0 joint native Blood 0.0.21 gate passed
+9,329/9,329 fresh offline SDK fixtures and 128/128 independent native consumers. These are separate denominators; do not combine, average,
 or equate them to behavior parity. Source-derived field names, discriminant,
 required/nullable/default and nested schema audits, request construction, raw
 response and streaming lifecycles, transport and retry behavior, authentication

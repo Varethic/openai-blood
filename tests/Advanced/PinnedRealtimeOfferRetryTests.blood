@@ -1,0 +1,68 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedOfferRetryIssue {Unexpected}
+priv layer PinnedOfferRetrySequence(move replies:Vec<http.StubReply>):http.Client needs {http.Client,http.ClientStubCtrl}{
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let i=http.ClientStubCtrl.request_count()
+        if i>=replies.len() || http.ClientStubCtrl.open_body_count()!=0{fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"unexpected synthetic offer request"}}}
+        http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.set_default_reply(.Some(replies[i].clone()));http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn PinnedOfferText()->str{"v=0\r\ns=Unicode π\r\n"}
+priv fn PinnedOfferAnswer()->str{"v=0\r\ns=answer\r\n"}
+priv fn PinnedOfferSettings()->str{r#"{"type":"realtime","model":"test-model","future":{"flags":[false,null]}}"#}
+priv fn PinnedOfferLiveSettings()->str{r#"{"type":"realtime","model":"gpt-realtime-2.1","audio":{"input":{"transcription":{"model":"gpt-live-transcribe","languages":["en"]},"turn_detection":null}}}"#}
+priv fn PinnedOfferField(name:str,value:std.json.Value)->EncodedMultipartField{EncodedMultipartField {name:name.clone(),value:.Value {value:value.clone()}}}
+priv fn PinnedOfferCase(mode:str)->bool needs {std.sys.Clock} fails {PinnedOfferRetryIssue}{
+    try{
+        let cfg=SdkConfig {apiKey:"synthetic-test-key",baseUrl:"https://example.test/v1",allowCustomHeaders:true}
+        let settings=std.json.Value.parse(PinnedOfferSettings())?;let live=std.json.Value.parse(PinnedOfferLiveSettings())?;let supplied:Option<std.json.Value>=.None;let overrides:Vec<EncodedMultipartField>=[]
+        let sdp=if mode=="sdp-override"{"superseded"}else{PinnedOfferText()}
+        if mode=="multipart"{supplied=.Some(std.json.Value.parse(r#"{"type":"realtime","model":"overridden"}"#)?);overrides.push(PinnedOfferField("session",settings))}
+        else if mode=="live-transcription"{supplied=.Some(live.clone())}
+        else if mode=="null"{supplied=.Some(.Null)}
+        else if mode=="extra-only"{overrides.push(PinnedOfferField("session",settings))}
+        else if mode=="extra-null"{overrides.push(PinnedOfferField("session",.Null))}
+        else if mode=="omit-override"{supplied=.Some(settings.clone());overrides.push(EncodedMultipartField {name:"session",value:.Omitted})}
+        else if mode=="sdp-override"{overrides.push(PinnedOfferField("sdp",.Str {value:PinnedOfferText()}));overrides.push(PinnedOfferField("session",settings))}
+        else{assert mode=="omitted"}
+        let headers=http.ClientHeaders.new();headers.set("retry-after-ms","1")?
+        let success=http.ClientHeaders.new();success.set("Content-Type","application/sdp")?;success.set("Location","/v1/realtime/calls/test-call")?
+        let replies:Vec<http.StubReply>=[.Ok {status:500,headers:move headers,body:std.bytes.of_str(r#"{"error":{"message":"synthetic retry"}}"#)},.Ok {status:201,headers:move success,body:std.bytes.of_str(PinnedOfferAnswer())}]
+        let call=PrepareRealtimeCallsCreateEncodedHeaders(cfg,sdp,supplied,overrides,[QueryParam {name:"content-type",value:"application/json"},QueryParam {name:"Idempotency-Key",value:"synthetic-offer-retry"}])?
+        let client=NewSdkClient(cfg)?.WithOptions(SdkClientOptions {retryPolicy:.Some(OpenAIRetryPolicy {maxRetries:1,jitter:false,retryNonIdempotent:true})})?
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),PinnedOfferRetrySequence(move replies)}{
+            let reply=client.SendRaw(call.Prepared<std.json.Value>())?
+            assert reply.status==201 && reply.headers.get("Location")==.Some("/v1/realtime/calls/test-call") && reply.text()?==PinnedOfferAnswer()
+            let req=http.ClientStubCtrl.requests();assert req.len()==2 && http.ClientStubCtrl.open_body_count()==0
+            let media=req[0].headers.get("Content-Type") ?? fail PinnedOfferRetryIssue.Unexpected
+            let expected=if mode=="live-transcription"{live.clone()}else if mode=="null" || mode=="extra-null"{std.json.Value.Null}else{settings.clone()}
+            for r in req{
+                assert r.method==.Post && r.url=="https://example.test/v1/realtime/calls" && r.headers.get("Accept")==.Some("application/sdp") && r.headers.get("Authorization")==.Some("Bearer synthetic-test-key") && r.headers.get("Content-Type")==.Some(media.clone()) && r.headers.get("Idempotency-Key")==.Some("synthetic-offer-retry")
+                if mode=="omitted" || mode=="omit-override"{
+                    let .Text {data}=r.body else{fail PinnedOfferRetryIssue.Unexpected};assert media=="application/sdp" && data==PinnedOfferText()
+                }else{
+                    let parts=PinnedMultipartParts(EncodedMultipartBody {body:r.body.clone(),contentType:media.clone()})?
+                    assert parts.len()==2 && !parts[0].contains("filename=") && !parts[1].contains("filename=")
+                    assert PinnedMultipartText(parts[0],"sdp","application/sdp")?==PinnedOfferText()
+                    let actual=std.json.Value.parse(PinnedMultipartText(parts[1],"session","application/json")?)?
+                    assert CommonPinnedValueEqual(actual,expected)
+                }
+            }
+            let before=req[0].body;let after=req[1].body
+            if before is .Text {data:a}{assert after is .Text {data:b} && b==a}else{let .Bytes {data:a}=before else{fail PinnedOfferRetryIssue.Unexpected};assert after is .Bytes {data:b} && b==a}
+        }
+        true
+    }catch{_=>fail PinnedOfferRetryIssue.Unexpected}
+}
+priv fn PinnedAllOfferCases()->bool needs {std.sys.Clock} fails {PinnedOfferRetryIssue}{
+    for mode in ["multipart","live-transcription","omitted","null","extra-only","extra-null","omit-override","sdp-override"]{assert PinnedOfferCase(mode)?}
+    true
+}
+test "Pinned Realtime actual eight raw and multipart offer modes exact two dispatch retry with explicit native authority direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert PinnedAllOfferCases()?;let results=std.tasks.for_n_bounded<Result<bool,PinnedOfferRetryIssue>>(1,1,|_i:u64|try PinnedAllOfferCases());assert results.len()==1 && results[0] is .Ok(true)}
+}

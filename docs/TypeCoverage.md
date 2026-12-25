@@ -1,7 +1,7 @@
 # Pinned public type binding audit
 
-Audit snapshot: `v0.30.0`. The direct/alternate index is unchanged from
-`v0.29.0` at commit `98f5a9d38b957b5b6eaca9239d13879c13a0280a`. Upstream is the
+Audit snapshot: `v0.31.0`. The direct/alternate index is unchanged from
+`v0.30.0` at commit `c63eacfab0eebf9e259db8e443783409ed1a25bd`. Upstream is the
 [exact openai-python pin](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73).
 
 This audit measures **identifiable source-qualified declared types and alternate

@@ -1,0 +1,47 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedHttpAdapterIssue {Unexpected}
+priv fn PinnedHttpAdapterEcho(asyncLane:bool)->bool needs {std.sys.Clock} fails {PinnedHttpAdapterIssue}{
+    try{
+        let label=if asyncLane{"async"}else{"sync"};let payload="$label body";let cfg=SdkConfig {apiKey:"test",baseUrl:"https://example.test/v1",allowCustomHeaders:true}
+        let route=http.StubRoute.ok(.Post,.Target {target:"/v1/upload"},200,http.ClientHeaders.new(),std.bytes.of_str(payload))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let client=NewSdkClient(cfg)?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+            let op=PreparedRequest<std.json.Value> {method:.Post,path:"/upload",headers:[QueryParam {name:"x-test",value:label.clone()}],body:.Bytes {data:std.bytes.of_str(payload)}}
+            let response=client.SendRaw(op)?;assert response.status==200 && response.body==std.bytes.of_str(payload)
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && requests[0].method==.Post && requests[0].url=="https://example.test/v1/upload" && requests[0].headers.get("x-test")==.Some(label.clone())
+            assert requests[0].body is .Bytes {data} && data==response.body && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedHttpAdapterIssue.Unexpected}
+}
+priv fn PinnedHttpAdapterQuery()->bool needs {std.sys.Clock} fails {PinnedHttpAdapterIssue}{
+    try{
+        let cfg=SdkConfig {apiKey:"test",baseUrl:"https://example.test/v1"}
+        let path="/v1/models?tag%5B%5D=first&tag%5B%5D=second&literal=a%2Bb%20%26%20caf%C3%A9%20%252F&empty="
+        let route=http.StubRoute.text(.Get,.Target {target:path.clone()},200,r#"{"object":"list","data":[]}"#)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let client=NewSdkClient(cfg)?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+            let query=std.json.Value.parse(r#"{"tag":["first","second"],"literal":"a+b & café %2F","empty":""}"#)?
+            let op=PrepareListModels().WithStructuredQuery(query)?
+            let raw=client.SendRaw(op)?;assert raw.status==200 && raw.json<std.json.Value>()?.get("object")?.as_str()==.Some("list")
+            let req=http.ClientStubCtrl.requests();assert req.len()==1 && req[0].method==.Get && req[0].url=="https://example.test$path" && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedHttpAdapterIssue.Unexpected}
+}
+test "Pinned raw arbitrary path binary echo retains exact sync and actual native task payload and custom header with one request" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert PinnedHttpAdapterEcho(false)?;let result=std.tasks.for_n_bounded<Result<bool,PinnedHttpAdapterIssue>>(1,1,|_i:u64|try PinnedHttpAdapterEcho(true));assert result.len()==1 && result[0] is .Ok(true)}
+}
+test "Pinned injected native read timeout on models list retains exact idle phase and never retries when disabled" {
+    let cfg=SdkConfig {apiKey:"test",baseUrl:"https://example.test/v1"}
+    let route=http.StubRoute.err(.Get,.Target {target:"/v1/models"},.Timeout {phase:.Idle})
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sys.Clock.Live}{
+        let client=NewSdkClient(cfg)?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+        assert (try client.Send(PrepareListModels())) is .Err(PreparedFailure.Timeout {phase:.Idle}) && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Pinned native structured model query repeated bracket tags literal UTF8 plus ampersand encoded percent and empty value through actual mock default transport" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert PinnedHttpAdapterQuery()?;let result=std.tasks.for_n_bounded<Result<bool,PinnedHttpAdapterIssue>>(1,1,|_i:u64|try PinnedHttpAdapterQuery());assert result.len()==1 && result[0] is .Ok(true)}
+}

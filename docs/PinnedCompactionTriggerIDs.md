@@ -1,0 +1,3 @@
+# Pinned Responses compaction trigger IDs
+
+Three exact tests/test_compaction_trigger_ids.py declarations, eight stable/beta × omitted/null/empty/nonempty variants each. Actual native typed request plans retrieve/create, exact request JSON and beta query, raw retained instructions membership, local stable/beta CompactionTrigger and agent name, direct or structured native task GET-then-POST. Source mock intentionally minimal: explicit compatibility raw and typed per-item projection avoid fabricating required Response fields. Three native fixtures and integrated gate passed; no actual compaction/provider action.

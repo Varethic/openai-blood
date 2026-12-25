@@ -1,0 +1,30 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedSvgFixtureIssue {Unexpected}
+priv fn PinnedSvgCase(rawSvg:str,high:bool)->bool fails {PinnedSvgFixtureIssue}{
+    try{
+        let source="{\"tools\":[{\"type\":\"image_generation\",\"svg\":$rawSvg}]}"
+        let config=SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}
+        let route=http.StubRoute.text(.Get,.Target {target:"/v1/responses/resp_fixture"},200,source)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let plan=PrepareNativeResponseRetrieve("resp_fixture",ResponseTypedResponseRetrieveParamsNonStreaming {})?
+            let response=plan.SendRaw(config)?;assert response.text()?==source
+            let value=response.json<std.json.Value>()?;let tools=value.get("tools")?;assert tools.len()==1
+            let .Some(raw)=tools.at_view(0) else{fail PinnedSvgFixtureIssue.Unexpected}
+            let typed=std.json.decode<ResponseTypedTool>(std.json.encode(raw))?;let .ImageGeneration(image)=typed else{fail PinnedSvgFixtureIssue.Unexpected}
+            let svg=image.svg ?? fail PinnedSvgFixtureIssue.Unexpected
+            if high{assert svg.reasoning is .Some(reasoning) && reasoning.effort==.Some(.High)}else{assert svg.reasoning.is_none()}
+            assert CommonPinnedValueEqual(raw.get("svg")?,std.json.Value.parse(rawSvg)?)
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && requests[0].method==.Get && requests[0].url=="https://example.test/v1/responses/resp_fixture" && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedSvgFixtureIssue.Unexpected}
+}
+test "Pinned returned SVG image generation reasoning explicit effort null and omitted through actual Response retrieve and typed tool projection" {
+    assert PinnedSvgCase(r#"{"reasoning":{"effort":"high"}}"#,true)? && PinnedSvgCase(r#"{"reasoning":null}"#,false)? && PinnedSvgCase("{}",false)?
+}
+test "Pinned Chat completion tool parameter native explicit function constructor encodes exactly discriminator and named function" {
+    let function=CommonTypedChatCompletionFunctionToolParam {function:CommonTypedFunctionDefinitionABEA7131 {name:"test"},wireType:.Function}
+    assert CommonPinnedValueEqual(std.json.Value.parse(std.json.encode(function))?,std.json.Value.parse(r#"{"function":{"name":"test"},"type":"function"}"#)?)
+}

@@ -1,0 +1,3 @@
+# Pinned PCM sample capture and WAV encoding
+
+Pinned tests/lib/test_microphone.py mocked capture exercises five sample data types, stereo interleaved shape, one accepted/one rejected callback, original array access and exact 24kHz WAV bytes. Native explicit caller-owned chunk supplier/recording decision returns original typed samples and frame count; no device, microphone, playback, file, music or provider request. WAV in-memory MediaFile encodes signed8 offset, float32 clip/scale/truncate to signed16, signed16/32 little endian and unsigned8. Bounds and malformed/nonfinite guards remain stricter than device/NumPy behavior. Two actual native fixtures and independent consumer passed, synthetic direct/task; no real sounddevice/NumPy identity/device permission claim.

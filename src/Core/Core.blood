@@ -50,7 +50,9 @@ priv fn ValidateRelativePath(path: str) fails { SdkError } {
             if offset + 1 >= path.len() { fail .InvalidRequest }
             byte = HexValue(path.byte(offset))? * 16 + HexValue(path.byte(offset + 1))?
             offset += 2
-            if byte < 32 || byte == 127 || byte == 92 || byte == 37 { fail .InvalidRequest }
+            // A terminal literal percent cannot start a nested percent-encoded octet.
+            // All nonterminal decoded percent bytes remain refused, including double-encoded traversal.
+            if byte < 32 || byte == 127 || byte == 92 || (byte == 37 && offset != path.len()) { fail .InvalidRequest }
         }
         decoded.push_byte(byte)
     }

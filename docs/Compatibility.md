@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,295/9,295 native SDK tests (all fresh, exact-name discovery/execution shards), 122/122 independent consumer tests, and type checking passed. Lint exited 0 with 192 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,329/9,329 native SDK tests (all fresh, exact-name discovery/execution shards), 128/128 independent consumer tests, and type checking passed. Lint exited 0 with 192 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -334,3 +334,7 @@ Linux exact 9,258 fresh SDK +116 independent public native, 38 exact focused and
 ### v0.30.0 Rich Responses progress, typed routing and exact Agent/usage wire
 
 Linux exact 9,295 fresh SDK +122 independent public native, 37 exact focused and 201 regressions; full check/lint and synthetic localhost HTTPS/WSS 6/6. All 314 prior runtime fingerprints unchanged; 315 symbols/119 scope groups. The offline public and loopback harnesses verify the existing frozen lock and materialized package trees without attempting a Git resolution. Historical Windows verification remains separate; no native-live production transport or provider claims.
+
+### v0.31.0 Exact remaining SDK-facing source review and focused native behavior
+
+Linux 9,329 fresh SDK and128 independent public natives,34 new focused,154 affected existing regressions; check/lint plus6 actual synthetic localhost HTTPS/WSS. All315 prior runtime fingerprints unchanged,319 symbols/128 groups. Locked native compression, explicit stream projection, owned runner and pure synthetic PCM verified; no real device/live/production security claim. All 6,078 SDK-facing definitions reviewed, incomplete behavior remains.

@@ -1,0 +1,42 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedSidebandIssue {Unexpected}
+priv fn PinnedSidebandCase()->bool fails {PinnedSidebandIssue}{
+    try{
+        let source=PinnedSidebandFrames();let messages:Vec<SocketRead>=[]
+        for raw in source{messages.push(.Message {data:http.WsMessage.Text(raw.clone())})}
+        let config=SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1"}
+        provide {SocketAdapterFixture(AdapterFixtureState {messages:move messages})}{
+            let conn=ConnectAdaptedSocket(config,.LiveSideband {sessionId:"live_test"},[])?
+            assert SocketAdapterFixtureCtrl.Urls()==["wss://example.test/v1/live/sessions/live_test/attach"] && SocketAdapterFixtureCtrl.Headers().contains(("Authorization","Bearer synthetic"))
+            try {for i in 0..11{
+                let .Event {data}=conn.ReceiveEvent(100000)? else{fail PinnedSidebandIssue.Unexpected}
+                assert CommonPinnedValueEqual(data,std.json.Value.parse(source[i])?)
+                if i==9{
+                    // The pinned close frame lacks required reason, session and usage. Preserve the exact raw event instead of inventing a full typed result.
+                    assert SocketEventType(data)?=="session.closed" && data.get("event_id")?.as_str()==.Some("closed")
+                    assert (try DecodeSidebandSocketEvent(data)) is .Err(SdkError.InvalidResponse)
+                    continue
+                }
+                let kind=DecodeSidebandSocketEvent(data)?
+                if i==0{assert kind is .SessionInputAudioAppend {value} && value.audio=="AAE="}
+                else if i==1{assert kind is .TransportDtmfReceived {value} && value.event=="5"}
+                else if i==2{assert kind is .TransportDtmfSend {value} && value.clientEventId==.Some("command1")}
+                else if i==3{assert kind is .TransportRinging {value} && value.sessionId=="live_test"}
+                else if i==4{assert kind is .TransportAnswered {value} && value.sessionId=="live_test"}
+                else if i==5{assert kind is .TransportFailed {value} && value.error.message=="synthetic failure" && value.error.code=="provider_invite_failed" && value.error.param.is_none()}
+                else if i==6 || i==7{assert kind is .TransportDtmfSend {value} && value.clientEventId.is_none();if i==6{assert data.get_view("client_event_id") is .Some(.Null)}else{assert data.get_view("client_event_id").is_none()}}
+                else if i==8{assert kind is .SessionOutputAudioDelta {value} && value.delta=="AAE=" && value.startMs==.Some(10) && value.endMs==.Some(20)}
+                else{assert kind is .Unknown {value} && value.get("marker")?.as_i64()==.Some(42)}
+            }}catch{_=>{conn.Abort();fail PinnedSidebandIssue.Unexpected}}
+            conn.Close()?
+            assert SocketAdapterFixtureCtrl.OpenCount()==1 && SocketAdapterFixtureCtrl.CloseCount()==1 && SocketAdapterFixtureCtrl.AbortCount()==0 && !SocketAdapterFixtureCtrl.Active() && SocketAdapterFixtureCtrl.Writes().is_empty()
+        }
+        true
+    }catch{_=>fail PinnedSidebandIssue.Unexpected}
+}
+test "Pinned Live sideband exact eleven raw and typed event frames including null omitted client event ID audio timing and unknown marker direct and native task" {
+    assert PinnedSidebandCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,PinnedSidebandIssue>>(1,1,|_i:u64|try PinnedSidebandCase());assert results.len()==1 && results[0] is .Ok(true)}
+}

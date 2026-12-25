@@ -30,6 +30,10 @@
       "signature": "pub shareable service Client fn open(req: ClientRequest) -> OpenedResponse fails { ClientError } fn read_body(mut handle: BodyHandle, max_bytes: u64) -> ClientBodyChunk fails { ClientError } fn close_body(move handle: BodyHandle) fails { ClientError } fn execute_all(reqs: [ClientRequest], max_in_flight: u64) -> std.Vec<std.Result<ClientResponse, ClientError>>",
       "definitionHash": "f11f30cfa0a76bb9c3d5d1f94a67bdfe316864e95ab631f5b6c6df7c709616d9"
     },
+    "http.Client.Decompress": {
+      "signature": "pub layer http.Client.Decompress(max_bytes: u64): Client needs { Client }",
+      "definitionHash": "13f39a0d3396f203ccd5841f6d498aa565885f8ff3efcf6d095d4731ca2ce4a4"
+    },
     "http.Client.Reactor": {
       "signature": "pub layer http.Client.Reactor(config: ClientReactorConfig): Client, ClientReactorCtrl needs { std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Random, std.sys.TlsRoots, http.HostLookup, std.tasks.Tasks }",
       "definitionHash": "ed325d5a74c8e3c72f6cabb94e14f98b66d31d8803ab04193dbd931406ab9718"
@@ -622,6 +626,14 @@
       "signature": "pub fn std.bytes.validate_utf8(bytes: [u8]) fails { std.Malformed }",
       "definitionHash": "df0e4508e7487f0934a87786b58c1723ffbfcffaf12771790b4bae9c1025e3c2"
     },
+    "std.compress.deflate.deflate_zlib": {
+      "signature": "pub fn deflate_zlib(input: [u8]) -> Vec<u8>",
+      "definitionHash": "7a8878031d0bd6d6649ca60981c868f3af66fb1568666fdbb0d8dfb2ad3ccf43"
+    },
+    "std.compress.gzip.compress": {
+      "signature": "pub fn compress(input: [u8]) -> Vec<u8>",
+      "definitionHash": "7a8878031d0bd6d6649ca60981c868f3af66fb1568666fdbb0d8dfb2ad3ccf43"
+    },
     "std.crypto.HmacSha256.finish": {
       "signature": "pub fn HmacSha256.finish(mut m: HmacSha256) -> [u8; 32] requires !m.inner.is_wiped() && !m.outer.is_wiped()",
       "definitionHash": "8166cf351dda73c3367cbe7d613ca078a6bcec4b841e71d4c48c6d9c75f719b2"
@@ -705,6 +717,10 @@
     "std.json.Value.as_f64": {
       "signature": "pub fn Value.as_f64(v: Value) -> Option<f64>",
       "definitionHash": "42760277bfa64fa39a5c4f4374a3353df3e4f9eec5df5ebcf48415670d730601"
+    },
+    "std.json.Value.as_i64": {
+      "signature": "pub fn Value.as_i64(v: Value) -> Option<i64>",
+      "definitionHash": "2a3818bd3d28dd34f1fcbd02c09e13271d0791149c8c2bb8946d6b187840d30c"
     },
     "std.json.Value.as_str": {
       "signature": "pub fn Value.as_str(v: Value) -> Option<str>",
@@ -4824,6 +4840,164 @@
         "http.ClientStubCtrl.request_count",
         "http.ClientStubCtrl.open_body_count",
         "http.StubRoute.text",
+        "std.tasks.for_n_bounded",
+        "std.tasks.PoolTasks"
+      ]
+    },
+    "Terminal literal escaped percent and nested path refusal": {
+      "files": [
+        "src/Core/Core.blood",
+        "tests/Advanced/PinnedSafetyCaseTests.blood",
+        "tests/CoreTests.blood",
+        "tools/Fixtures/ExternalParityV31.blood.in"
+      ],
+      "symbols": [
+        "std.bytes.Bytes.new",
+        "std.bytes.Bytes.push_byte",
+        "std.bytes.Bytes.to_str",
+        "http.Client",
+        "http.ClientStubCtrl.request_count",
+        "http.ClientStubCtrl.open_body_count"
+      ]
+    },
+    "Vault credential redacted display and exact wire": {
+      "files": [
+        "src/Resources/Advanced/VaultCredentialRedaction.blood",
+        "tests/Advanced/PinnedEnvironmentCredentialsTests.blood",
+        "tests/Advanced/PinnedCredentialWireFixture.blood",
+        "tools/Fixtures/ExternalParityV31.blood.in"
+      ],
+      "symbols": [
+        "std.Show",
+        "std.json.Value.parse",
+        "std.json.decode",
+        "std.json.encode",
+        "http.Client",
+        "http.ClientStubCtrl.requests",
+        "std.sync.Shared.new_mutex",
+        "std.sync.Shared.with_mutex",
+        "std.tasks.PoolTasks",
+        "std.tasks.for_n_bounded"
+      ]
+    },
+    "Owned raw stream legacy event projection and result preservation": {
+      "files": [
+        "src/Resources/SdkStreamProjection.blood",
+        "tests/PinnedStreamModesTests.blood",
+        "tools/Fixtures/ExternalParityV31.blood.in"
+      ],
+      "symbols": [
+        "std.json.Value.is_null",
+        "std.json.Value.as_bool",
+        "std.json.Value.is_array",
+        "std.json.Value.is_object",
+        "std.json.Value.as_f64",
+        "std.json.Value.get_view",
+        "std.json.ObjectBuilder.finish",
+        "std.json.object",
+        "http.Client.read_body",
+        "http.Client.close_body_quiet",
+        "http.ClientStubCtrl.request_count",
+        "http.ClientStubCtrl.open_body_count",
+        "std.tasks.Tasks",
+        "std.tasks.PoolTasks",
+        "std.tasks.for_n_bounded"
+      ]
+    },
+    "Foreground runner owned typed text outputs and admitted compaction hints": {
+      "files": [
+        "src/Resources/ResponseFunctionRunner.blood",
+        "tests/PinnedRunnerOwnedOutputTests.blood",
+        "tools/Fixtures/ExternalParityV31.blood.in"
+      ],
+      "symbols": [
+        "std.buf.new",
+        "std.buf.push",
+        "std.json.object",
+        "std.json.ObjectBuilder.finish",
+        "std.json.Value.as_i64",
+        "std.json.encode",
+        "std.json.decode",
+        "http.Client",
+        "http.ClientStubCtrl.requests"
+      ]
+    },
+    "Explicit caller-owned native PCM and WAV synthesis": {
+      "files": [
+        "src/Resources/PcmCapture.blood",
+        "tests/PinnedPcmCaptureTests.blood",
+        "tools/Fixtures/ExternalParityV31.blood.in"
+      ],
+      "symbols": [
+        "std.mem.replace",
+        "std.bytes.of_str",
+        "std.f64.is_finite",
+        "std.tasks.for_n_bounded",
+        "std.tasks.PoolTasks"
+      ]
+    },
+    "Locked native gzip and deflate decoding and owned failure close": {
+      "files": [
+        "tests/PinnedCompressedResponseTests.blood"
+      ],
+      "symbols": [
+        "http.Client.Decompress",
+        "std.compress.gzip.compress",
+        "std.compress.deflate.deflate_zlib",
+        "http.Client.read_body",
+        "http.Client.close_body_quiet",
+        "http.ClientHeaders.set",
+        "http.ClientStubCtrl.open_body_count"
+      ]
+    },
+    "Realtime encoded offer content type ownership and explicit retry": {
+      "files": [
+        "src/Resources/Advanced/RealtimeEncodedHeaders.blood",
+        "tests/Advanced/PinnedRealtimeOfferRetryTests.blood",
+        "tools/Fixtures/ExternalParityV31.blood.in"
+      ],
+      "symbols": [
+        "http.is_valid_header",
+        "std.text.ascii_lower_str",
+        "http.Client",
+        "http.ClientHeaders.set",
+        "http.ClientStubCtrl.requests",
+        "std.sys.Clock",
+        "std.tasks.PoolTasks"
+      ]
+    },
+    "Pinned compaction triggers SVG tools and structured query wire": {
+      "files": [
+        "tests/PinnedCompactionTriggerTests.blood",
+        "tests/PinnedSvgAndToolConstructorTests.blood",
+        "tests/PinnedNativeHttpAdapterCases.blood"
+      ],
+      "symbols": [
+        "std.json.Value.parse",
+        "std.json.Value.get",
+        "std.json.decode",
+        "std.json.encode",
+        "http.Client",
+        "http.ClientStubCtrl.request_count",
+        "http.ClientStubCtrl.open_body_count",
+        "std.tasks.PoolTasks",
+        "std.tasks.for_n_bounded"
+      ]
+    },
+    "Exact Agent environment and sideband event transport": {
+      "files": [
+        "tests/Advanced/PinnedEnvironmentEventsTests.blood",
+        "tests/Advanced/PinnedAgentStoreToolTests.blood",
+        "tests/Advanced/PinnedSidebandEventTests.blood",
+        "tests/Advanced/PinnedRealtimeReferenceInputsTests.blood"
+      ],
+      "symbols": [
+        "std.json.Value.parse",
+        "std.json.Value.get_view",
+        "std.json.decode",
+        "std.json.encode",
+        "http.WsMessage",
+        "http.ClientStubCtrl.open_body_count",
         "std.tasks.for_n_bounded",
         "std.tasks.PoolTasks"
       ]

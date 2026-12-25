@@ -1,0 +1,74 @@
+namespace consumer
+
+test "ExternalV31SafetyTerminalEscapedPercentAndNestedRefusal" {
+    let config=openai.SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}
+    let raw=r#"{"id":"case/with ?#%","object":"safety.case","created_at":123,"entity_identifier":"synthetic-entity","reason":null,"notice":{"type":"future-notice","future_notice_field":"retained"}}"#
+    let path="/v1/safety/cases/case%2Fwith%20%3F%23%25"
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:path.clone()},200,raw.clone())))}{
+        assert openai.PrepareSafetyCasesRetrieve(config,"case/with ?#%")?.Raw()?.text()?==raw
+        assert (try openai.PrepareSafetyCasesRetrieve(config,"%2e%2e")) is .Err(openai.SdkError.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.requests()[0].url=="https://example.test$path"
+    }
+}
+
+test "ExternalV31VaultCredentialDisplayRedactsRawFutureFields" {
+    let wire=r#"{"id":"credential_fake","vault_id":"vault_fake","object":"vault.credential","name":"Synthetic","metadata":{},"created_at":1,"updated_at":1,"auth":{"type":"future_auth","secret_value":"fake-only-credential"}}"#
+    let resource=std.json.decode<openai.BetaAgentsVaultsCredentialsCreateResult>(wire)?
+    assert "$resource"=="BetaAgentsVaultsCredentialsCreateResult([redacted])" && "${resource.auth}"=="AdvBetaAgentsVaultsCredentialAuth([redacted])"
+    assert std.json.Value.parse(std.json.encode(resource))?.get("auth")?.get("secret_value")?.as_str()==.Some("fake-only-credential")
+}
+
+test "ExternalV31OwnedProjectedStreamDeliversDomainEventThenSentinelAndCloses" {
+    let config=openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+    let wire="event: error\ndata: {\"type\":\"error\",\"error\":{\"message\":\"synthetic\"}}\n\ndata: [DONE]\n\n"
+    let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+    let route=http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,std.bytes.of_str(wire))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+        let opened=openai.PrepareBetaAgentsSessionsEventsStream(config,"session_test",[])?.Open()?
+        let messages:Vec<std.json.Value>=[]
+        let report=openai.VisitSdkProjectedStream(move opened,|event:openai.SdkProjectedStreamEvent|->bool{messages.push(event.value.clone());true},openai.SdkStreamProjectionOptions {mode:.Events,synthesizeEventAndData:true})?
+        assert report.finish==.Sentinel && report.delivered==1 && messages.len()==1
+        assert messages[0].get("event")?.as_str()==.Some("error") && messages[0].get("data")?.get("error")?.get("message")?.as_str()==.Some("synthetic")
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExternalV31CallerOwnedPcmSampleAndWavNoDevice" {
+    let decisions:u64=0;let supplied:u64=0
+    let recorded=openai.CaptureNativePcm(.Signed16,||->Option<openai.NativePcmSamples>{supplied+=1;.Some(openai.NativePcmSamples.Signed16 {values:[-32768,32767]})},||->bool{decisions+=1;decisions==1},openai.PcmCaptureOptions {channels:2,maxChunks:4})?
+    assert supplied==2 && decisions==2 && recorded.FrameCount()?==1 && recorded.samples is .Signed16 {values} && values==[-32768i16,32767i16]
+    let file=recorded.Wav()?;assert file.filename=="audio.wav" && file.contentType=="audio/wav" && file.data.len()==48 && file.data[44]==0 && file.data[45]==128 && file.data[46]==255 && file.data[47]==127
+}
+
+test "ExternalV31RealtimeEncoderOwnsContentTypeWithoutDiscardingCallerIdempotencyKey" {
+    let config=openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1",allowCustomHeaders:true}
+    let call=openai.PrepareRealtimeCallsCreateEncodedHeaders(config,"v=0\r\ns=synthetic\r\n",.None,[],[openai.QueryParam {name:"content-type",value:"application/json"},openai.QueryParam {name:"Idempotency-Key",value:"fixture-idempotency"}])?
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/realtime/calls"},201,"v=0\r\ns=answer\r\n")
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+        assert call.Raw()?.status==201
+        let req=http.ClientStubCtrl.requests()[0];assert req.headers.get("Content-Type")==.Some("application/sdp") && req.headers.get("Idempotency-Key")==.Some("fixture-idempotency") && req.body is .Text {data} && data=="v=0\r\ns=synthetic\r\n"
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn ExternalV31Close(move run:openai.ResponseFunctionRun){let _=run.Close()}
+test "ExternalV31RunnerOwnsTypedTextPartsBeforeNextRequest" {
+    let body=r#"{"object":"response","id":"fixture","status":"completed","output":[{"id":"fc_one","type":"function_call","call_id":"one","status":"completed","name":"record","arguments":"{\"text\":\"first\"}"}]}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/responses"},200,body))
+    provide {http.Client.Stub(stub)}{
+        let schema=std.json.Value.parse(r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#)?
+        let run=openai.NewResponseFunctionRun(r#"{"model":"fixture","input":"Do the task","context_management":[{"type":"compaction","compact_threshold":4096}]}"#,[openai.ResponseFunctionRegistration {name:"record",parameters:schema}],"fixture-run",openai.ResponseFunctionRunLimits {maxSteps:2,structuredTextOutput:true,compactionHints:true})?
+        defer ExternalV31Close(move run)
+        let buffer:Vec<str>=["first"]
+        let cfg=openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        assert run.AdvanceWithOutput(cfg,|_c:openai.ResponseFunctionInvocation|->bool{true},|_c:openai.ResponseFunctionInvocation|->Option<openai.ResponseFunctionRunnerOutput>{.Some(openai.ResponseFunctionRunnerOutput.TextParts {parts:buffer.clone()})},|_cp:openai.ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Boundary
+        buffer[0]="changed"
+        http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.on(.Post,.Target {target:"/v1/responses"},200,r#"{"object":"response","id":"final","status":"completed","output":[{"type":"message","id":"final_message","role":"assistant","status":"completed","content":[{"type":"output_text","text":"done","annotations":[]}]}]}"#)
+        assert run.AdvanceWithOutput(cfg,|_c:openai.ResponseFunctionInvocation|->bool{true},|_c:openai.ResponseFunctionInvocation|->Option<openai.ResponseFunctionRunnerOutput>{.None},|_cp:openai.ResponseFunctionCheckpoint|->bool{true},||->bool{false})?==.Final
+        let request=http.ClientStubCtrl.requests()[1];let .Json {data}=request.body else{assert false;return}
+        let actual=std.json.Value.parse(data)?;let items=actual.get("input")?;assert items.len()==3
+        let .Some(output)=items.at_view(2) else{assert false;return};let parts=output.get("output")?;let .Some(part)=parts.at_view(0) else{assert false;return}
+        assert output.get("call_id")?.as_str()==.Some("one") && part.get("text")?.as_str()==.Some("first") && actual.get("context_management")?.len()==1
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

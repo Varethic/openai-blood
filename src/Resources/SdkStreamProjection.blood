@@ -1,0 +1,59 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+pub enum SdkStreamDeliveryMode {Legacy,Events}
+@derive(Copy)
+pub struct SdkStreamProjectionOptions {
+    pub mode:SdkStreamDeliveryMode=.Legacy
+    pub synthesizeEventAndData:bool=false
+    pub read:RawSdkSseReadOptions=RawSdkSseReadOptions {}
+}
+pub struct SdkProjectedStreamEvent {
+    pub frame:RawSdkSseFrame
+    pub raw:std.json.Value
+    pub value:std.json.Value
+}
+pub enum SdkStreamProjectionError {InvalidJson,Domain {message:str,body:std.json.Value}}
+impl std.Show for SdkStreamProjectionError {fn show(_error:Self,mut out:str){out.push("SdkStreamProjectionError([redacted])")}}
+@derive(Copy,std.Eq)
+pub enum SdkProjectedStreamFinish {Sentinel,EndOfStream,CallerStopped}
+pub struct SdkProjectedStreamReport {pub finish:SdkProjectedStreamFinish,pub delivered:u64,pub transfer:MediaReadResult}
+// Only the exact legacy mapping truthiness determines whether a domain error is raised. Other typed/event modes retain raw data.
+priv fn SdkJsonTruthy(value:std.json.Value)->bool{
+    if value.is_null(){return false}
+    if value.as_bool() is .Some(flag){return flag}
+    if value.as_str() is .Some(text){return !text.is_empty()}
+    if value.is_array() || value.is_object(){return value.len()>0}
+    if value.as_f64() is .Some(number){return number!=0.0}
+    true
+}
+pub fn ProjectSdkStreamFrame(frame:RawSdkSseFrame,options:SdkStreamProjectionOptions=SdkStreamProjectionOptions{})->Option<SdkProjectedStreamEvent> fails {SdkStreamProjectionError}{
+    if frame.data.starts_with("[DONE]"){return .None}
+    let raw=try {frame.Json()?} catch {_=>fail SdkStreamProjectionError.InvalidJson}
+    let legacyThread=options.mode==.Legacy && (frame.event ?? "").starts_with("thread.")
+    if options.mode==.Legacy && !legacyThread && raw.is_object(){
+        if raw.get_view("error") is .Some(error) && SdkJsonTruthy(error){
+            let message=if error.is_object(){let candidate=error.get_view("message");if candidate is .Some(v){v.as_str() ?? ""}else{""}}else{""}
+            fail SdkStreamProjectionError.Domain {message:if message.is_empty(){"An error occurred during streaming"}else{message},body:error.to_owned()}
+        }
+    }
+    let value=if options.synthesizeEventAndData || legacyThread{
+        let object=std.json.object();object.push("data",raw);object.push("event",if frame.event is .Some(name){.Str {value:name.clone()}}else{.Null});std.json.ObjectBuilder.finish(move object)
+    }else{raw.clone()}
+    .Some(SdkProjectedStreamEvent {frame:frame.clone(),raw:move raw,value:move value})
+}
+// Own the read handle for each call. The pinned mode is additive; checked media and Agent typed streams keep their current default behavior.
+pub fn VisitSdkProjectedStream(move opened:http.OpenedResponse,onEvent:|SdkProjectedStreamEvent|->bool,options:SdkStreamProjectionOptions=SdkStreamProjectionOptions{},cancel:Option<std.tasks.CancelToken>=.None)->SdkProjectedStreamReport needs {http.Client,std.tasks.Tasks} fails {PreparedFailure,SdkSseError,SdkStreamProjectionError}{
+    let failure:Option<SdkStreamProjectionError>=.None;let sentinel=false;let stopped=false;let count:u64=0
+    let result=VisitRawSdkSseFrames(move opened,|frame:RawSdkSseFrame|->bool{
+        let projected=try ProjectSdkStreamFrame(frame,options)
+        match projected {
+            .Err(error)=>{failure=.Some(error);false},
+            .Ok(.None)=>{sentinel=true;false},
+            .Ok(.Some(event))=>{count+=1;if !onEvent(event){stopped=true;false}else{true}},
+        }
+    },options.read,cancel)?
+    if failure is .Some(error){fail error}
+    let finish=if sentinel{SdkProjectedStreamFinish.Sentinel}else if stopped || result.transfer.end==.Cancelled{SdkProjectedStreamFinish.CallerStopped}else{SdkProjectedStreamFinish.EndOfStream}
+    SdkProjectedStreamReport {finish,delivered:count,transfer:move result.transfer}
+}

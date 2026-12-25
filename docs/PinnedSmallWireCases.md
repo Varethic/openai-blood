@@ -1,0 +1,3 @@
+# Small pinned wire and typed constructor cases
+
+Three native fixtures check pinned returned SVG image generation reasoning value/null/omitted via actual prepared Responses retrieve (minimal raw retained), native Chat function-tool struct constructor exact function/discriminator, and Realtime mixed reference/new Unicode message with instructions/metadata/text modality from typed event builder or raw event via trusted mock send, direct/tasks. All passed; native types/owned adapter rather than Python runtime class and actual live socket. No image generation, audio, external tool or provider interaction.

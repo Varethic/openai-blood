@@ -1,0 +1,84 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedSafetyFixtureIssue {Unexpected}
+priv fn PinnedSafetyBody(kind:str,reason:str)->str{
+    "{\"id\":\"case/with ?#%\",\"object\":\"safety.case\",\"created_at\":123,\"entity_identifier\":\"synthetic-entity\",\"reason\":$reason,\"notice\":{\"type\":\"$kind\",\"future_notice_field\":\"retained\"},\"future_case_field\":{\"retained\":true}}"
+}
+priv fn PinnedSafetyProject(kind:str,reason:str,expected:Option<str>,strict:bool)->bool fails {PinnedSafetyFixtureIssue}{
+    try{
+        let cfg=SdkConfig {apiKey:"test-project-key",baseUrl:"https://example.com/v1",allowCustomHeaders:true}
+        let admin=AdminConfig {adminApiKey:"test-admin-key",baseUrl:"https://example.com/v1"};let separate=PrepareOrgProjectsRetrieve(admin,"unrelated")?
+        assert separate.Prepared<std.json.Value>().path=="/organization/projects/unrelated"
+        let body=PinnedSafetyBody(kind,reason)
+        let path=if strict{"/v1/safety/cases/case%2Fwith%20%3F%23%25?trace=contract"}else{"/v1/safety/cases/case%2Fwith%20%3F%23%25"}
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:path.clone()},200,body)))}{
+            let start=PrepareSafetyCasesRetrieve(cfg,"case/with ?#%")?
+            let (value,original)=if strict{
+                let plan=start.WithHeaders([QueryParam {name:"X-Case-Trace",value:"caller-owned"}]).WithQuery([QueryParam {name:"trace",value:"contract"}])
+                let catalog=PinnedSafetyWireCatalog()?
+                let checked=plan.DecodeOperationChecked(catalog,"SafetyCasesRetrieve")?
+                assert checked.Original()==body
+                (checked.Project<SafetyCasesRetrieveResult>()?,checked.Value())
+            }else{
+                let raw=start.Raw()?;let text=raw.text()?;assert text==body
+                (std.json.decode<SafetyCasesRetrieveResult>(text)?,std.json.Value.parse(text)?)
+            }
+            assert value.id=="case/with ?#%" && value.objectValue=="safety.case" && value.createdAt==123 && value.entityIdentifier=="synthetic-entity" && value.notice.typeValue==kind && value.reason==expected
+            assert CommonPinnedValueEqual(original,std.json.Value.parse(body)?)
+            let req=http.ClientStubCtrl.requests();assert req.len()==1 && req[0].method==.Get && req[0].url=="https://example.com$path" && req[0].body is .Empty
+            assert req[0].headers.get("Authorization")==.Some("Bearer test-project-key") && http.ClientStubCtrl.open_body_count()==0
+            assert req[0].headers.get("X-Case-Trace")==if strict{.Some("caller-owned")}else{.None}
+        }
+        true
+    }catch{_=>fail PinnedSafetyFixtureIssue.Unexpected}
+}
+priv fn PinnedSafetyCases()->bool fails {PinnedSafetyFixtureIssue}{
+    for kind in ["warning","deactivation"]{
+        assert PinnedSafetyProject(kind,"null",.None,true)?
+        assert PinnedSafetyProject(kind,r#""synthetic reason""#,.Some("synthetic reason"),true)?
+    }
+    true
+}
+priv fn PinnedSafetyMissingProject()->bool fails {PinnedSafetyFixtureIssue}{
+    try{
+        let admin=AdminConfig {adminApiKey:"test-admin-key",baseUrl:"https://example.com/v1"}
+        let adminPlan=PrepareOrgProjectsRetrieve(admin,"unrelated")?
+        assert adminPlan.Prepared<std.json.Value>().path=="/organization/projects/unrelated"
+        provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+            let cfg=SdkConfig {apiKey:"",baseUrl:"https://example.com/v1"}
+            let plan=PrepareSafetyCasesRetrieve(cfg,"case/with ?#%")?
+            assert (try plan.Raw()) is .Err(SdkError.InvalidConfig)
+            assert (try NewSdkClient(cfg)) is .Err(SdkError.InvalidConfig)
+            assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedSafetyFixtureIssue.Unexpected}
+}
+test "Pinned Safety case four strict notice and reason variants retain all raw fields escaped path caller metadata and project credential direct and task" {
+    assert PinnedSafetyCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let values=std.tasks.for_n_bounded<Result<bool,PinnedSafetyFixtureIssue>>(1,1,|_i:u64|try PinnedSafetyCases());assert values.len()==1 && values[0] is .Ok(true)}
+}
+test "Pinned Safety case default future notice preserves original response with ordinary project credential" {
+    assert PinnedSafetyProject("future-notice","null",.None,false)?
+}
+test "Pinned Safety case no project bearer fails before dispatch despite separately configured admin plan direct and task" {
+    assert PinnedSafetyMissingProject()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let values=std.tasks.for_n_bounded<Result<bool,PinnedSafetyFixtureIssue>>(1,1,|_i:u64|try PinnedSafetyMissingProject());assert values.len()==1 && values[0] is .Ok(true)}
+}
+
+
+test "Pinned terminal escaped percent preserves Safety path while nested percent escape traversal and malformed escapes fail before dispatch" {
+    let cfg=SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}
+    assert EncodePathSegment("case%")?=="case%25"
+    assert BuildGetRequest(cfg,"/safety/cases/case%25")?.url=="https://example.test/v1/safety/cases/case%25"
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        for path in ["/safety/cases/%252e%252e","/safety/cases/%25%32%65","/safety/cases/%2500","/safety/cases/%252f","/safety/cases/%255c","/safety/cases/%25/next","/safety/cases/%25suffix","/safety/cases/%","/safety/cases/%2","/safety/cases/%GG","/safety/cases/a%2F..%2Fb","/%2Fother.test"]{
+            assert (try RequestRaw(cfg,.Get,path,[],.Empty,.None)) is .Err(SdkError.InvalidRequest)
+        }
+        for id in ["%2e%2e","%2f","%00","case%more","../case","a%2F..%2Fb"]{
+            assert (try PrepareSafetyCasesRetrieve(cfg,id)) is .Err(SdkError.InvalidRequest)
+        }
+        assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

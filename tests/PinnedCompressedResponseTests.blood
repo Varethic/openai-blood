@@ -1,0 +1,41 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedCompressedFixtureIssue {Unexpected}
+priv fn PinnedCompressedCase(encoding:str,corrupt:bool)->bool fails {PinnedCompressedFixtureIssue}{
+    try{
+        let config=SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}
+        let raw=r#"{"id":"resp_test","object":"response","output":[]}"#
+        let wire=if corrupt{std.bytes.of_str("not a compressed stream")}else if encoding=="gzip"{std.compress.gzip.compress(std.bytes.of_str(raw))}else{std.compress.deflate.deflate_zlib(std.bytes.of_str(raw))}
+        let headers=http.ClientHeaders.new();headers.set("Content-Encoding",encoding)?;headers.set("Content-Type","application/json")?;headers.set("x-request-id","req_mock_compressed")?
+        let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/responses"},200,move headers,wire))
+        provide {http.Client.Stub(move stub),http.Client.Decompress(65536),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            let params=std.json.decode<ResponseTypedResponseCreateParamsNonStreaming>(r#"{"model":"gpt-4o-mini","input":"Hello"}"#)?
+            let opened=PrepareNativeResponseCreate(params)?.OpenDetailed(config)?
+            let received:Vec<u8>=[]
+            let result=try VisitDetailedMediaBytes(move opened,|chunk:Vec<u8>|->bool{for byte in chunk{received.push(byte)};true},MediaReadOptions {chunkSize:7,maxBytes:65536})
+            if corrupt{
+                assert result is .Err(PreparedFailure.InvalidResponse {statusCode:200,..}) && received.is_empty()
+                // Before the provider scope exits, the underlying handle must already have closed.
+                assert http.ClientStubCtrl.open_body_count()==0
+            }else{
+                let .Ok(report)=result else{fail PinnedCompressedFixtureIssue.Unexpected}
+                assert report.status==200 && report.end==.Complete && report.bytesRead==raw.len() && std.text.from_utf8_slice(received.view_of())?==raw
+                assert report.headers.get("Content-Encoding").is_none() && report.headers.get("x-request-id")==.Some("req_mock_compressed")
+            }
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && requests[0].method==.Post && requests[0].url=="https://example.test/v1/responses" && http.ClientStubCtrl.open_body_count()==0
+            let accepted=requests[0].headers.get("Accept-Encoding") ?? fail PinnedCompressedFixtureIssue.Unexpected;assert accepted.contains(encoding)
+            let .Json {data}=requests[0].body else{fail PinnedCompressedFixtureIssue.Unexpected};let body=std.json.Value.parse(data)?;assert body.get("model")?.as_str()==.Some("gpt-4o-mini") && body.get("input")?.as_str()==.Some("Hello")
+        }
+        true
+    }catch{_=>fail PinnedCompressedFixtureIssue.Unexpected}
+}
+priv fn PinnedCompressedCases(corrupt:bool)->bool fails {PinnedCompressedFixtureIssue}{assert PinnedCompressedCase("gzip",corrupt)? && PinnedCompressedCase("deflate",corrupt)?;true}
+test "Pinned invalid gzip and deflate actual native content decoder fails and closes underlying Response body before provider scope exits direct and task without replay" {
+    assert PinnedCompressedCases(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,PinnedCompressedFixtureIssue>>(1,1,|_i:u64|try PinnedCompressedCases(true));assert results.len()==1 && results[0] is .Ok(true)}
+}
+test "Pinned native gzip and deflate positive bounded decoded raw body metadata and closure remain intact direct and task" {
+    assert PinnedCompressedCases(false)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,PinnedCompressedFixtureIssue>>(1,1,|_i:u64|try PinnedCompressedCases(false));assert results.len()==1 && results[0] is .Ok(true)}
+}

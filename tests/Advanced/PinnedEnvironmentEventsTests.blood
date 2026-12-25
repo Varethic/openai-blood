@@ -1,0 +1,65 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedEnvironmentEventIssue {Unexpected}
+priv fn PinnedEnvEventReceive(frames:Vec<str>,strict:bool)->Vec<std.json.Value> fails {PinnedEnvironmentEventIssue}{
+    try{
+        let payload="";for frame in frames{payload.push("data: $frame\n\n")}
+        let config=SdkConfig {apiKey:"synthetic",baseUrl:"https://sdk-test.example/v1"}
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let route=http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_synthetic/events"},200,move headers,std.bytes.of_str(payload))
+        let values:Vec<std.json.Value>=[]
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let plan=PrepareBetaAgentsSessionsEventsStream(config,"session_synthetic",[])?
+            assert ReadAdvancedStream(plan.Open()?,|e:AdvancedStreamEvent|->bool{values.push(e.data.clone());true})? is .EndOfStream
+            assert values.len()==frames.len() && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+            let request=http.ClientStubCtrl.requests()[0];assert request.method==.Get && request.url=="https://sdk-test.example/v1/agents/sessions/session_synthetic/events" && request.headers.get("Authorization")==.Some("Bearer synthetic") && request.headers.get("OpenAI-Beta")==.Some("agents=v1")
+        }
+        let registry=PinnedEnvironmentEventRegistry()?
+        for i in 0..values.len(){
+            let raw=values[i];assert CommonPinnedValueEqual(raw,std.json.Value.parse(frames[i])?)
+            if strict{
+                let tag=raw.get("type")?.as_str() ?? fail PinnedEnvironmentEventIssue.Unexpected
+                let root=if tag=="agent.session.environment.reset"{"AdvBetaAgentSessionEnvironmentResetEvent"}else if tag=="agent.session.environment.suspended"{"AdvBetaAgentSessionEnvironmentSuspendedEvent"}else{"AdvBetaAgentSessionEnvironmentExpiredEvent"}
+                let checked=registry.Decode(root,std.json.encode(raw))?;assert CommonPinnedValueEqual(checked.Value(),raw)
+            }
+        }
+        values
+    }catch{_=>fail PinnedEnvironmentEventIssue.Unexpected}
+}
+priv fn PinnedEnvironmentResetCases()->bool fails {PinnedEnvironmentEventIssue}{
+    try{
+        for strict in [false,true]{
+            let cases:Vec<(str,Option<str>,i64)>=[("null",.None,0),(r#""turn_synthetic""#,.Some("turn_synthetic"),7)]
+            for (turn,expected,count) in cases{
+                let wire="{\"type\":\"agent.session.environment.reset\",\"event_id\":\"event_synthetic\",\"session_id\":\"session_synthetic\",\"environment_id\":\"environment_synthetic\",\"turn_id\":$turn,\"reset_count\":$count}"
+                let raw=PinnedEnvEventReceive([wire],strict)?;assert raw.len()==1 && raw[0].get_view("turn_id").is_some()
+                let event=AdvBetaAgentSessionEvent {value:raw[0].clone()};let .AgentSessionEnvironmentReset {value}=event.Kind()? else{fail PinnedEnvironmentEventIssue.Unexpected}
+                assert value.typeValue=="agent.session.environment.reset" && value.eventId=="event_synthetic" && value.sessionId=="session_synthetic" && value.environmentId=="environment_synthetic" && value.turnId==expected && value.resetCount==count
+            }
+        }
+        true
+    }catch{_=>fail PinnedEnvironmentEventIssue.Unexpected}
+}
+priv fn PinnedEnvironmentLifecycleCases()->bool fails {PinnedEnvironmentEventIssue}{
+    try{
+        let frames:Vec<str>=[];for status in ["suspended","expired"]{frames.push("{\"type\":\"agent.session.environment.$status\",\"event_id\":\"event_$status\",\"session_id\":\"session_synthetic\",\"turn_id\":null,\"environment\":{\"id\":\"environment_synthetic\",\"type\":\"openai_hosted\",\"status\":\"$status\",\"error\":null}}")}
+        for strict in [false,true]{
+            let raw=PinnedEnvEventReceive(frames,strict)?
+            let first=AdvBetaAgentSessionEvent {value:raw[0].clone()};let second=AdvBetaAgentSessionEvent {value:raw[1].clone()}
+            let .AgentSessionEnvironmentSuspended {value:a}=first.Kind()? else{fail PinnedEnvironmentEventIssue.Unexpected};let .AgentSessionEnvironmentExpired {value:b}=second.Kind()? else{fail PinnedEnvironmentEventIssue.Unexpected}
+            assert a.typeValue=="agent.session.environment.suspended" && a.eventId=="event_suspended" && a.sessionId=="session_synthetic" && a.turnId.is_none() && a.environment.id=="environment_synthetic" && a.environment.typeValue=="openai_hosted" && a.environment.status=="suspended" && a.environment.error.is_none()
+            assert b.typeValue=="agent.session.environment.expired" && b.eventId=="event_expired" && b.sessionId=="session_synthetic" && b.turnId.is_none() && b.environment.id=="environment_synthetic" && b.environment.typeValue=="openai_hosted" && b.environment.status=="expired" && b.environment.error.is_none()
+            for row in raw{assert row.get_view("turn_id") is .Some(.Null) && row.get("environment")?.get_view("error") is .Some(.Null)}
+        }
+        true
+    }catch{_=>fail PinnedEnvironmentEventIssue.Unexpected}
+}
+test "Pinned Agent environment reset SSE both counts null and present turn strict and ordinary raw projection direct and native task" {
+    assert PinnedEnvironmentResetCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let result=std.tasks.for_n_bounded<Result<bool,PinnedEnvironmentEventIssue>>(1,1,|_i:u64|try PinnedEnvironmentResetCases());assert result.len()==1 && result[0] is .Ok(true)}
+}
+test "Pinned Agent environment suspended and expired SSE exact typed state null error and turn strict ordinary direct and task" {
+    assert PinnedEnvironmentLifecycleCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let result=std.tasks.for_n_bounded<Result<bool,PinnedEnvironmentEventIssue>>(1,1,|_i:u64|try PinnedEnvironmentLifecycleCases());assert result.len()==1 && result[0] is .Ok(true)}
+}

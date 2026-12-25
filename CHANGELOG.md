@@ -4,6 +4,19 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.31.0] - 2026-12-26
+
+### Added and fixed
+- [Safety case retrieval](docs/PinnedSafetyCases.md) permits an encoded literal percent only at the final path boundary, without permitting nested/nonterminal percent escapes or traversal. Exact case ID, strict/raw unknown fields, ordinary credential and no admin fallback verified. [Credential wire and redacted display](docs/PinnedEnvironmentCredentials.md) cover exact create/rotate/static/MCP synthetic auth variants, actual typed/raw metadata, safe trace and redacted request/response Show; explicit caller JSON unchanged.
+- [Compaction trigger IDs](docs/PinnedCompactionTriggerIDs.md) preserve omitted/null/empty/value membership across stable/beta create and retrieve; [Agent environment events and history session tools](docs/PinnedEnvironmentEvents.md) preserve exact reset/suspended/expired and memory/history alias source cases. [Live sideband](docs/PinnedLiveSideband.md) preserves all eleven typed/raw frames, including intentionally minimal close and future fields. [Small wire cases](docs/PinnedSmallWireCases.md) verify SVG reasoning, native typed tool constructor and mixed Realtime references.
+- [Owned stream projection](docs/PinnedStreamProjection.md) offers explicit legacy domain-error vs events delivery, optional synthesized event/data and raw originals; completed Agent result survives later domain error, HTTP/JSON/read failures stay distinct and close. Existing strict typed readers unchanged. [Realtime offer](docs/PinnedRealtimeOfferRetry.md) keeps encoder-owned Content-Type and explicit opt-in idempotent mutation retry, preserving exact bodies. [Native HTTP adapter](docs/PinnedNativeHttpAdapter.md) and real locked [compressed response decoding](docs/PinnedCompressedResponses.md) test literal wire, timeout, gzip/deflate failure closure and no replay.
+- [Foreground owned runner output](docs/PinnedRunnerOwnedOutputs.md) permits opt-in bounded text-part outputs and exact compaction hints with durable receipt/restore validation; original string-only callbacks remain. [Caller-owned synthetic PCM](docs/PinnedPcmCapture.md) preserves exact interleaved five sample formats and 24kHz WAV output in memory without accessing audio devices or files. No hosted tool, browser, real credentials, local device or live provider actions.
+- Reviewed all 98 previously unreviewed SDK-facing definitions: 29 new whole native-alternate, 41 partial, 9 missing and 19 reviewed unverified. No eligibility or N/A change. All 6,078 SDK-facing definitions now individually reviewed; this is review completion, not behavior completion.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 native Linux: **9,329/9,329 fresh SDK**, **128/128 independent public consumers**, 34/34 new exact focused, 154/154 affected existing regressions, 6/6 synthetic localhost HTTPS/WSS. Zero failed/cache/skip/refused; full check/lint0 (192 advice only). Four exact locked dependencies, 319 runtime symbols/128 source groups (all315 prior exact); four new exact source generators, 372 Advanced generated files deterministic, audit7+6 and native runner4. 429/429 REST names/427 distinct pairs (+2 deprecated extra bindings), 30 helpers/29 mapped bindings, 1,216 direct+36 alternate=1,252 references. No full native Windows/live production TLS claim.
+- Whole-definition SDK-facing floor **4,330/6,051 = 71.558420%** (6 strict,4,324 alternate; 1,007 partial, 565 missing, 149 reviewed unverified, zero not reviewed; 27 justified N/A). All 6,078 SDK-facing definitions reviewed, not all behavior implemented. Entire 4,330/6,395 = 67.709148%, 6,204/6,422 reviewed; remaining218 separate example/repository cases; all3,793 generated definitions verified alternate. 90 separate source-only obligations unchanged.
+
 ## [0.30.0] - 2026-12-25
 
 ### Added and fixed

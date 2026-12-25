@@ -1,0 +1,50 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedStoreToolIssue {Unexpected}
+priv fn PinnedAgentToolProjection(agent:std.json.Value,mode:str,persisted:bool)->bool fails {PinnedStoreToolIssue}{
+    try{
+        let tools=agent.get("tools")?;assert tools.len()==2
+        let .Some(memory)=tools.at_view(0) else{fail PinnedStoreToolIssue.Unexpected};let .Some(history)=tools.at_view(1) else{fail PinnedStoreToolIssue.Unexpected}
+        let mem:Option<str>=if mode=="value"{.Some("mem_test")}else{.None};let hist:Option<str>=if mode=="value"{.Some("hist_test")}else{.None};let instructions:Option<str>=if mode=="value"{.Some("Remember preferences")}else{.None}
+        if persisted{
+            let .Memory {value:m}=AdvBetaPersistedAgentTool {value:memory.to_owned()}.Kind()? else{fail PinnedStoreToolIssue.Unexpected}
+            let .History {value:h}=AdvBetaPersistedAgentTool {value:history.to_owned()}.Kind()? else{fail PinnedStoreToolIssue.Unexpected}
+            assert m.typeValue=="memory" && m.storeId==mem && m.memoryStoreId==mem && m.instructions==instructions && h.typeValue=="history" && h.storeId==hist
+        }else{
+            let .Memory {value:m}=AdvBetaAgentTool {value:memory.to_owned()}.Kind()? else{fail PinnedStoreToolIssue.Unexpected}
+            let .History {value:h}=AdvBetaAgentTool {value:history.to_owned()}.Kind()? else{fail PinnedStoreToolIssue.Unexpected}
+            assert m.typeValue=="memory" && m.storeId==mem && m.memoryStoreId==mem && m.instructions==instructions && h.typeValue=="history" && h.storeId==hist
+        }
+        assert memory.get_view("memory_store_id").is_some()==(mode!="omitted_alias")
+        if mode=="null"{assert memory.get_view("store_id") is .Some(.Null) && memory.get_view("memory_store_id") is .Some(.Null) && history.get_view("store_id") is .Some(.Null)}
+        true
+    }catch{_=>fail PinnedStoreToolIssue.Unexpected}
+}
+priv fn PinnedStoreToolCase(mode:str)->bool fails {PinnedStoreToolIssue}{
+    try{
+        let mem=if mode=="value"{r#""mem_test""#}else{"null"};let hist=if mode=="value"{r#""hist_test""#}else{"null"};let instructions=if mode=="value"{r#""Remember preferences""#}else{"null"};let alias=if mode=="omitted_alias"{""}else{",\"memory_store_id\":$mem"}
+        let agent="{\"tools\":[{\"type\":\"memory\",\"store_id\":$mem,\"instructions\":$instructions$alias},{\"type\":\"history\",\"store_id\":$hist}]}"
+        let path="/v1/agents/history_stores/hist_test/sessions";let first=r#"{"object":"page","data":[],"next":"resume","has_more":true}"#;let last="{\"object\":\"page\",\"data\":[{\"agent\":$agent}],\"next\":null,\"has_more\":false}"
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/agent_test"},200,agent)).with_route(http.StubRoute.text(.Get,.Target {target:path.clone()},200,first)).with_route(http.StubRoute.text(.Get,.Target {target:"$path?page=resume"},200,last))
+        let cfg=SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}
+        provide {http.Client.Stub(move routes)}{
+            let saved=PrepareBetaAgentsRetrieve(cfg,"agent_test")?.Decode<std.json.Value>()?;assert PinnedAgentToolProjection(saved,mode,true)?
+            let page=PrepareBetaAgentsHistoryStoresSessionsList(cfg,"hist_test",[])?.Decode<AdvancedPage<std.json.Value>>()?
+            assert page.data.is_empty() && page.hasMore==.Some(true)
+            let next=AdvancedNextQuery(page,.PageToken,[])? ?? fail PinnedStoreToolIssue.Unexpected
+            let second=PrepareBetaAgentsHistoryStoresSessionsList(cfg,"hist_test",next)?.Decode<AdvancedPage<std.json.Value>>()?
+            assert second.data.len()==1 && second.hasMore==.Some(false) && AdvancedNextQuery(second,.PageToken,next)?.is_none()
+            let sessionAgent=second.data[0].get("agent")?;assert PinnedAgentToolProjection(sessionAgent,mode,false)? && CommonPinnedValueEqual(saved,sessionAgent)
+            let req=http.ClientStubCtrl.requests();assert req.len()==3 && http.ClientStubCtrl.open_body_count()==0
+            assert req[0].url=="https://example.test/v1/agents/agent_test" && req[1].url=="https://example.test$path" && req[2].url=="https://example.test$path?page=resume"
+            for item in req{assert item.method==.Get && item.headers.get("Authorization")==.Some("Bearer test-key") && item.headers.get("OpenAI-Beta")==.Some("agents=v1")}
+        }
+        true
+    }catch{_=>fail PinnedStoreToolIssue.Unexpected}
+}
+priv fn PinnedStoreToolAll()->bool fails {PinnedStoreToolIssue}{for mode in ["value","null","omitted_alias"]{assert PinnedStoreToolCase(mode)?};true}
+test "Pinned Agent saved and history session memory/history tool value null omitted legacy alias with exact token continuation direct and task" {
+    assert PinnedStoreToolAll()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let result=std.tasks.for_n_bounded<Result<bool,PinnedStoreToolIssue>>(1,1,|_i:u64|try PinnedStoreToolAll());assert result.len()==1 && result[0] is .Ok(true)}
+}

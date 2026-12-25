@@ -1,0 +1,139 @@
+namespace openai
+
+priv fn PinnedModeError()->str{r#"{"type":"error","event_id":"event_error","session_id":"session_test","error":{"type":"server_error","code":"server_error","message":"Synthetic session error."}}"#}
+priv fn PinnedModeIdle(id:str="1")->str{"{\"type\":\"agent.session.idle\",\"event_id\":\"$id\",\"session\":${PinnedAgentBudgetSession()}}"}
+priv fn PinnedModeCase(events:bool,named:bool,synthesize:bool,name:Option<str>,follow:bool,legacyDefault:bool=false)->bool fails {AgentBudgetFixtureError}{
+    try{
+        let source=[PinnedModeError(),PinnedModeIdle()];let frames:Vec<str>=[];let tags=["error","agent.session.idle"]
+        for i in 0..2{let tag=name ?? tags[i];let raw=source[i];frames.push(if named{"event: $tag\ndata: $raw\n\n"}else{"data: $raw\n\n"})}
+        let reads=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move reads)
+        let closes=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move closes)
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers.clone(),[])).with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,[]))
+        provide {http.Client.Stub(move routes),AgentBudgetOneFrameBody(frames,reads.share(),closes.share()),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            let config=AgentBudgetConfig()
+            let opened=if follow{PrepareBetaAgentsSessionsEventsStream(config,"session_test",[])?.Open()?}else{
+                let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+                PrepareBetaAgentsSessionsCreate(config,request)?.WithHeaders([QueryParam {name:"Accept",value:"text/event-stream"}]).Open()?
+            }
+            let raw:Vec<std.json.Value>=[];let values:Vec<std.json.Value>=[]
+            let options=if legacyDefault{SdkStreamProjectionOptions{}}else{SdkStreamProjectionOptions {mode:if events{.Events}else{.Legacy},synthesizeEventAndData:synthesize}}
+            let outcome:Result<SdkProjectedStreamReport,SdkStreamProjectionError>=try {
+                .Ok(VisitSdkProjectedStream(move opened,|item:SdkProjectedStreamEvent|->bool{raw.push(item.raw.clone());values.push(item.value.clone());true},options)?)
+            }catch{
+                SdkStreamProjectionError.Domain {message,body}=>.Err(SdkStreamProjectionError.Domain {message,body}),
+                SdkStreamProjectionError.InvalidJson=>.Err(SdkStreamProjectionError.InvalidJson),
+                _=>fail AgentBudgetFixtureError.Unexpected,
+            }
+            if events{
+                let .Ok(report)=outcome else{fail AgentBudgetFixtureError.Unexpected}
+                assert report.finish==.EndOfStream && report.delivered==2 && report.transfer.status==200 && reads.with_mutex(|n|n)==2
+                assert raw.len()==2 && values.len()==2
+                for i in 0..2{
+                    assert CommonPinnedValueEqual(raw[i],std.json.Value.parse(source[i])?)
+                    if synthesize{let expectedTag=name.clone() ?? tags[i].clone();assert CommonPinnedValueEqual(values[i].get("data")?,raw[i]) && values[i].get("event")?.as_str()==.Some(expectedTag)}
+                    else{assert CommonPinnedValueEqual(values[i],raw[i])}
+                }
+                let .Error {value:error}=AdvBetaAgentSessionEvent {value:raw[0].clone()}.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+                let .AgentSessionIdle {value:idle}=AdvBetaAgentSessionEvent {value:raw[1].clone()}.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+                assert error.error.message=="Synthetic session error." && idle.session.status=="idle"
+            }else{
+                let .Err(SdkStreamProjectionError.Domain {message,body})=outcome else{fail AgentBudgetFixtureError.Unexpected}
+                assert message=="Synthetic session error." && CommonPinnedValueEqual(body,std.json.Value.parse(source[0])?.get("error")?) && raw.is_empty() && values.is_empty() && reads.with_mutex(|n|n)==1
+            }
+            assert closes.with_mutex(|n|n)==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+            let request=http.ClientStubCtrl.requests()[0];assert request.method==(if follow{http.Method.Get}else{http.Method.Post}) && request.url==(if follow{"https://example.test/v1/agents/sessions/session_test/events"}else{"https://example.test/v1/agents/sessions"}) && request.headers.get("Authorization")==.Some("Bearer fixture") && request.headers.get("Accept")==.Some("text/event-stream") && request.headers.get("OpenAI-Beta")==.Some("agents=v1")
+        }
+        true
+    }catch{_=>fail AgentBudgetFixtureError.Unexpected}
+}
+priv fn PinnedModeDelivery()->bool fails {AgentBudgetFixtureError}{
+    assert SdkStreamProjectionOptions{}.mode==.Legacy && !SdkStreamProjectionOptions{}.synthesizeEventAndData
+    for named in [false,true]{assert PinnedModeCase(false,named,false,.None,false,true)? && PinnedModeCase(false,named,false,.None,false)? && PinnedModeCase(true,named,false,.None,false)?}
+    true
+}
+priv fn PinnedModeSynthesis()->bool fails {AgentBudgetFixtureError}{
+    let names:Vec<Option<str>>=[.None,.Some("thread.custom")]
+    for name in names{for synthesize in [false,true]{assert PinnedModeCase(true,true,synthesize,name,false)?}}
+    true
+}
+test "Pinned legacy domain error stops before idle while events preserves typed error and idle named or unnamed direct and tasks" {
+    assert PinnedModeDelivery()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(1,1,|_i:u64|try PinnedModeDelivery());assert r.len()==1 && r[0] is .Ok(true)}
+}
+test "Pinned structured event mode explicit synthesis preserves named type or custom thread label and exact raw payload direct and tasks" {
+    assert PinnedModeSynthesis()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(1,1,|_i:u64|try PinnedModeSynthesis());assert r.len()==1 && r[0] is .Ok(true)}
+}
+test "Pinned Agent creation and follow owned raw event mode closes after exact domain error and idle direct and tasks" {
+    assert PinnedModeCase(true,true,false,.None,false)? && PinnedModeCase(true,true,false,.None,true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(2,2,|i:u64|try PinnedModeCase(true,true,false,.None,i==1));assert r.len()==2 && r[0] is .Ok(true) && r[1] is .Ok(true)}
+}
+
+priv fn PinnedModeTurn(kind:str,status:str,id:str)->str{"{\"event_id\":\"$id\",\"type\":\"agent.session.turn.$kind\",\"session_id\":\"session_test\",\"turn_id\":\"turn_root\",\"turn\":{\"id\":\"turn_root\",\"object\":\"agent.session.turn\",\"agent_id\":\"agent_test\",\"session_id\":\"session_test\",\"created_at\":1,\"status\":\"$status\",\"subagent_id\":null}}"}
+priv fn PinnedModeCompletedResult()->bool fails {AgentBudgetFixtureError}{
+    try{
+        let source=[PinnedModeTurn("created","in_progress","0"),r#"{"event_id":"1","type":"agent.session.turn.item.done","session_id":"session_test","turn_id":"turn_root","output_index":0,"item":{"id":"message_a","turn_id":"turn_root","type":"message","role":"assistant","phase":"final_answer","status":"completed","content":[{"type":"output_text","text":"answer","annotations":[]}]}}"#,PinnedModeTurn("completed","completed","2"),PinnedModeError(),PinnedModeIdle("4")]
+        let frames:Vec<str>=[];for raw in source{frames.push("data: $raw\n\n")}
+        let reads=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move reads)
+        let closes=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move closes)
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let route=http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers,[])
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),AgentBudgetOneFrameBody(frames,reads.share(),closes.share()),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+            let collector=AgentResultCollector.New("session_test")?;let seen:Vec<std.json.Value>=[];let rejected=false
+            let opened=PrepareBetaAgentsSessionsCreate(AgentBudgetConfig(),request)?.WithHeaders([QueryParam {name:"Accept",value:"text/event-stream"}]).Open()?
+            let report=VisitSdkProjectedStream(move opened,|item:SdkProjectedStreamEvent|->bool{seen.push(item.raw.clone());let accepted=try collector.Accept(item.raw);if accepted is .Err(_){rejected=true;false}else{true}},SdkStreamProjectionOptions {mode:.Events})?
+            assert !rejected && report.delivered==5 && report.finish==.EndOfStream && seen.len()==5
+            for i in 0..5{assert CommonPinnedValueEqual(seen[i],std.json.Value.parse(source[i])?)}
+            let final=collector.Finish()?;assert collector.IsDone() && final.turn.status=="completed" && final.turn.id=="turn_root" && final.OutputText()?=="answer"
+            assert reads.with_mutex(|n|n)==5 && closes.with_mutex(|n|n)==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail AgentBudgetFixtureError.Unexpected}
+}
+test "Pinned events completed Agent turn result survives later domain error and reads through idle direct and native task" {
+    assert PinnedModeCompletedResult()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let result=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(1,1,|_i:u64|try PinnedModeCompletedResult());assert result.len()==1 && result[0] is .Ok(true)}
+}
+priv layer PinnedModeNetworkFault(move closes:std.sync.Shared<std.sync.Mutex<u64>>):http.Client needs {http.Client}{
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{http.Client.open(req)?}
+    fn read_body(mut _handle:http.BodyHandle,_max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{fail http.ClientError.Request {method:.Post,url:"https://example.test/v1/agents/sessions",kind:.Transport {detail:"synthetic interrupted stream"}}}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?;closes.with_mutex(|mut n:u64|{n+=1})}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn PinnedModeFailures()->bool needs {std.sys.Clock,std.tasks.Tasks} fails {AgentBudgetFixtureError}{
+    try{
+        let cfg=AgentBudgetConfig();let client=NewSdkClient(cfg)?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+        let error=r#"{"error":{"message":"Rejected input","type":"invalid_request_error"}}"#
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/session_test"},400,error)))}{
+            let op=PreparedRequest<std.json.Value> {method:.Post,path:"/agents/sessions/session_test",body:.Json {data:r#"{"events":[{"type":"agent.session.input.message","content":[]}]}"#}}
+            match move (try client.Open(op)){
+                .Ok(opened)=>{http.OpenedResponse.close(move opened)?;fail AgentBudgetFixtureError.Unexpected},
+                .Err(PreparedFailure.Status {error:status})=>{assert status.statusCode==400 && status.body is .Json {value} && CommonPinnedValueEqual(value,std.json.Value.parse(error)?)},
+                .Err(_)=>fail AgentBudgetFixtureError.Unexpected,
+            }
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let body=http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers.clone(),std.bytes.of_str("data: invalid-json\n\n"))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(body))}{
+            let op=PreparedRequest<std.json.Value> {method:.Post,path:"/agents/sessions"};let opened=client.Open(op)?
+            let delivered:u64=0
+            assert try{let _=VisitSdkProjectedStream(move opened,|_e:SdkProjectedStreamEvent|->bool{delivered+=1;true},SdkStreamProjectionOptions {mode:.Events})?;false}catch{SdkStreamProjectionError.InvalidJson=>true,_=>fail AgentBudgetFixtureError.Unexpected}
+            assert delivered==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        let closes=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move closes)
+        let route=http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers,[])
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),PinnedModeNetworkFault(closes.share())}{
+            let op=PreparedRequest<std.json.Value> {method:.Post,path:"/agents/sessions"};let opened=client.Open(op)?
+            let delivered:u64=0
+            assert try{let _=VisitSdkProjectedStream(move opened,|_e:SdkProjectedStreamEvent|->bool{delivered+=1;true},SdkStreamProjectionOptions {mode:.Events})?;false}catch{PreparedFailure.Connection=>true,_=>fail AgentBudgetFixtureError.Unexpected}
+            assert delivered==0 && closes.with_mutex(|n|n)==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail AgentBudgetFixtureError.Unexpected}
+}
+test "Pinned events delivery keeps HTTP status invalid JSON and actual native read transport failures distinct and closes direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert PinnedModeFailures()?;let result=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(1,1,|_i:u64|try PinnedModeFailures());assert result.len()==1 && result[0] is .Ok(true)}
+}

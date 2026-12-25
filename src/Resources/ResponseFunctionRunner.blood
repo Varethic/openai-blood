@@ -9,6 +9,9 @@ pub struct ResponseFunctionRunLimits {
     pub maxOutputBytes:u64=65536
     // Explicit opt-in; only completed hosted clock receipts, never local clock execution.
     pub hostedClock:bool=false
+    // Explicit opt-ins retain the default strict historical runner contract.
+    pub structuredTextOutput:bool=false
+    pub compactionHints:bool=false
 }
 
 @derive(Copy,std.Eq)
@@ -27,6 +30,9 @@ pub struct ResponseFunctionRegistration {
     // The historical default remains direct-only; a caller explicitly opts into other policies.
     pub callerPolicy:ResponseFunctionCallerPolicy=.DirectOnly
 }
+
+/// Caller-owned pure native output; no local file, image, shell or external effect is performed.
+pub enum ResponseFunctionRunnerOutput {Text {value:str},TextParts {parts:Vec<str>}}
 
 pub struct ResponseFunctionInvocation {
     pub callId:str
@@ -155,7 +161,7 @@ priv fn RunnerOptionalBool(value:std.json.Value,key:str) -> Option<bool> fails {
 
 priv fn RunnerOwned(key:str) -> bool {
     key=="stream" || key=="store" || key=="background" || key=="conversation" ||
-    key=="previous_response_id" || key=="tools" || key=="input" || key=="include" || key=="tool_choice"
+    key=="previous_response_id" || key=="tools" || key=="input" || key=="include" || key=="tool_choice" || key=="context_management"
 }
 
 @derive(std.Json)
@@ -359,6 +365,14 @@ priv fn RunnerNativeItemId(item:std.json.Value,mut ids:Set<str>) fails {Response
     }
 }
 
+priv fn RunnerCheckFunctionOutput(output:std.json.Value,limits:ResponseFunctionRunLimits) fails {ResponseFunctionRunIssue}{
+    if output.as_str() is .Some(text){if text.len()>limits.maxOutputBytes{fail .Limit};return}
+    if !limits.structuredTextOutput || !output.is_array(){fail .InvalidAdmission}
+    let parts=RunnerArray(output)?;if parts.len()>limits.maxItems{fail .Limit}
+    RunnerBound(output,limits.maxOutputBytes)?
+    for part in parts {RunnerFields(part,["type","text"])?;if RunnerText(part,"type")?!="input_text"{fail .InvalidAdmission};let _=RunnerText(part,"text")?}
+}
+
 priv fn RunnerHistoryCalls(history:Vec<std.json.Value>,tools:Vec<std.json.Value>,limits:ResponseFunctionRunLimits) -> Vec<str> fails {ResponseFunctionRunIssue} {
     if history.len()>limits.maxItems {fail .Limit}
     RunnerBound(RunnerEncode(history)?,limits.maxBytes)?
@@ -385,8 +399,8 @@ priv fn RunnerHistoryCalls(history:Vec<std.json.Value>,tools:Vec<std.json.Value>
             for field in ["id","name","namespace"] {let _=RunnerOptionalText(item,field)?}
             if RunnerOptionalText(item,"status")? is .Some(status) && status!="completed" && status!="in_progress" && status!="incomplete" {fail .InvalidCheckpoint}
             let _=RunnerCaller(item)?
-            let output=RunnerText(item,"output")?
-            if output.len()>limits.maxOutputBytes {fail .Limit}
+            let output=SnapshotGet(item,"output") ?? fail ResponseFunctionRunIssue.InvalidCheckpoint
+            RunnerCheckFunctionOutput(output,limits)?
             returned.push(id)
         } else if RunnerHostedTimingKind(kind) {continue}
         else {fail .InvalidAdmission}
@@ -409,6 +423,18 @@ priv fn RunnerBoundary(checkpoint:ResponseFunctionCheckpoint,limits:ResponseFunc
     RunnerBound(RunnerEncode(checkpoint)?,limits.maxBytes)?
 }
 
+priv fn RunnerCheckCompactionHints(request:std.json.Value,limits:ResponseFunctionRunLimits) fails {ResponseFunctionRunIssue}{
+    let .Some(value)=SnapshotGet(request,"context_management") else{return}
+    if !limits.compactionHints{fail .InvalidAdmission}
+    if value.is_null(){return}
+    let items=RunnerArray(value)?;if items.len()>limits.maxItems{fail .Limit}
+    for item in items{
+        RunnerFields(item,["type","compact_threshold"])?
+        if RunnerText(item,"type")?!="compaction"{fail .InvalidAdmission}
+        if SnapshotGet(item,"compact_threshold") is .Some(raw) && !raw.is_null(){let threshold=raw.as_i64() ?? fail ResponseFunctionRunIssue.InvalidAdmission;if threshold<=0{fail .InvalidAdmission}}
+    }
+}
+
 priv fn RunnerAdmit(requestBody:str,registrations:Vec<ResponseFunctionRegistration>,runId:str,limits:ResponseFunctionRunLimits) -> (std.json.Value,ResponseFunctionCheckpoint,Vec<str>) fails {ResponseFunctionRunIssue} {
     RunnerCheckLimits(limits)?
     RunnerId(runId)?
@@ -419,6 +445,7 @@ priv fn RunnerAdmit(requestBody:str,registrations:Vec<ResponseFunctionRegistrati
         if SnapshotGet(request,key) is .Some(value) && !(value is .Null) {fail .InvalidAdmission}
     }
     let _=RunnerOptionalBool(request,"store")?
+    RunnerCheckCompactionHints(request,limits)?
     let clockDeclared=false
     if SnapshotGet(request,"tools") is .Some(value) && !(value is .Null) {
         let supplied=RunnerArray(value)?
@@ -444,7 +471,7 @@ priv fn RunnerAdmit(requestBody:str,registrations:Vec<ResponseFunctionRegistrati
     let allowed:Vec<str>=["model","input","instructions","temperature","top_p","max_output_tokens","max_tool_calls",
         "metadata","parallel_tool_calls","store","stream","background","conversation","previous_response_id",
         "tool_choice","tools","include","reasoning","text","service_tier","truncation","user","safety_identifier",
-        "prompt_cache_key","prompt_cache_retention"]
+        "prompt_cache_key","prompt_cache_retention","context_management"]
     for i in 0..keys.len() {if !RunnerContains(allowed,keys[i]) {fail .InvalidAdmission}}
     let tools=RunnerToolRegistry(registrations,limits)?
     if clockDeclared{tools.push(RunnerDecode(r#"{"type":"clock"}"#,limits.maxBytes)?)}
@@ -501,7 +528,21 @@ priv struct RunnerFunctionOutputWire {
     pub wireType:str="function_call_output"
     @std.Json(rename:"call_id")
     pub callId:str
-    pub output:str
+    pub output:std.json.Value
+}
+
+priv fn RunnerOutputValue(output:ResponseFunctionRunnerOutput,limits:ResponseFunctionRunLimits)->std.json.Value fails {ResponseFunctionRunIssue}{
+    let value=match output{
+        .Text {value}=>std.json.Value.Str {value:value.clone()},
+        .TextParts {parts}=>{
+            if !limits.structuredTextOutput{fail .HandlerFailed};if parts.len()>limits.maxItems{fail .Limit}
+            let items=std.buf.new<std.json.Value>()
+            for text in parts {let part=std.json.object();part.push("type",.Str {value:"input_text"});part.push("text",.Str {value:text.clone()});let entry=std.json.ObjectBuilder.finish(move part);std.buf.push(mut items,move entry)}
+            std.json.Value.List {items:move items}
+        },
+    }
+    RunnerCheckFunctionOutput(value,limits)?
+    value
 }
 
 priv fn RunnerReplayItem(value:std.json.Value) -> std.json.Value fails {ResponseFunctionRunIssue} {
@@ -570,7 +611,7 @@ priv fn RunnerBatch(run:ResponseFunctionRun,response:std.json.Value,validate:|Re
 }
 
 priv fn RunnerAdvance(mut run:ResponseFunctionRun,config:SdkConfig,validate:|ResponseFunctionInvocation|->bool,
-    execute:|ResponseFunctionInvocation|->Option<str>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool) -> ResponseFunctionRunProgress
+    execute:|ResponseFunctionInvocation|->Option<ResponseFunctionRunnerOutput>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool) -> ResponseFunctionRunProgress
     needs {http.Client} fails {ResponseFunctionRunIssue} {
     if run.stopped || run.checkpoint.phase!="boundary" {fail .Sealed}
     // A fixed caller default key cannot safely identify multiple distinct turns.
@@ -613,8 +654,8 @@ priv fn RunnerAdvance(mut run:ResponseFunctionRun,config:SdkConfig,validate:|Res
         run.checkpoint.attemptedCallIds.push(call.callId.clone())
         RunnerSave(mut run,save)?
         if stopped() {fail .Cancelled}
-        let output=execute(call) ?? fail ResponseFunctionRunIssue.HandlerFailed
-        if output.len()>run.limits.maxOutputBytes {fail .Limit}
+        let returned=execute(call) ?? fail ResponseFunctionRunIssue.HandlerFailed
+        let output=RunnerOutputValue(returned,run.limits)?
         let item=RunnerEncode(RunnerFunctionOutputWire {callId:call.callId.clone(),output})?
         run.checkpoint.returnedOutputs.push(item)
         run.checkpoint.returnedCallIds.push(call.callId.clone())
@@ -635,6 +676,15 @@ priv fn RunnerAdvance(mut run:ResponseFunctionRun,config:SdkConfig,validate:|Res
 pub fn ResponseFunctionRun.Advance(mut run:ResponseFunctionRun,config:SdkConfig,validate:|ResponseFunctionInvocation|->bool,
     execute:|ResponseFunctionInvocation|->Option<str>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool) -> ResponseFunctionRunProgress
     needs {http.Client} fails {ResponseFunctionRunIssue} {
+    run.AdvanceWithOutput(config,validate,|call:ResponseFunctionInvocation|->Option<ResponseFunctionRunnerOutput>{
+        if execute(call) is .Some(text){.Some(ResponseFunctionRunnerOutput.Text {value:text})}else{.None}
+    },save,stopped)?
+}
+
+/// Explicit typed text-part output; the original string-only Advance/Run remain compatible.
+pub fn ResponseFunctionRun.AdvanceWithOutput(mut run:ResponseFunctionRun,config:SdkConfig,validate:|ResponseFunctionInvocation|->bool,
+    execute:|ResponseFunctionInvocation|->Option<ResponseFunctionRunnerOutput>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool)->ResponseFunctionRunProgress
+    needs {http.Client} fails {ResponseFunctionRunIssue}{
     try {RunnerAdvance(mut run,config,validate,execute,save,stopped)?} catch {issue=>{run.stopped=true;fail issue}}
 }
 
@@ -644,4 +694,10 @@ pub fn ResponseFunctionRun.Run(mut run:ResponseFunctionRun,config:SdkConfig,vali
     loop {
         if run.Advance(config,validate,execute,save,stopped)? is .Final {return run.Checkpoint()}
     }
+}
+
+pub fn ResponseFunctionRun.RunWithOutput(mut run:ResponseFunctionRun,config:SdkConfig,validate:|ResponseFunctionInvocation|->bool,
+    execute:|ResponseFunctionInvocation|->Option<ResponseFunctionRunnerOutput>,save:|ResponseFunctionCheckpoint|->bool,stopped:||->bool)->ResponseFunctionCheckpoint
+    needs {http.Client} fails {ResponseFunctionRunIssue}{
+    loop{if run.AdvanceWithOutput(config,validate,execute,save,stopped)? is .Final{return run.Checkpoint()}}
 }

@@ -1,0 +1,3 @@
+# Pinned Live sideband event transport
+
+Deterministic extraction of all eleven literal tests/lib/live/test_sideband_events.py frames. Actual trusted mock adapter, exact session attach URL and bearer, all received raw JSON, typed audio/DTMF/ringing/answered/failed, null vs omitted client_event_id, timing, future marker and exact minimal closed event. Source close frame lacks model-required reason/session/usage; strict native full decoder correctly refuses it while raw tag and ID remain exact, rather than inventing fields. One native direct/task fixture passed, one upgrade/close and no outgoing action. No real audio playback, DTMF or provider connection.
