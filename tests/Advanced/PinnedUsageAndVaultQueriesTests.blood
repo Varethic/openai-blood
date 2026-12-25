@@ -1,0 +1,73 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedUsageQueryIssue {Unexpected}
+priv fn PinnedCostsFilterCases()->bool fails {PinnedUsageQueryIssue}{
+    try{
+        let admin=AdminConfig {adminApiKey:"test-admin-key"}
+        let first="/v1/organization/costs?start_time=0"
+        let paths=[first.clone(),"$first&model_families=a","$first&model_families%5B%5D=a&model_families%5B%5D=b"]
+        let routes=http.ClientStubConfig.empty()
+        for i in 0..paths.len(){routes=routes.with_route(http.StubRoute.text(.Get,.Target {target:paths[i].clone()},200,r#"{"object":"page","data":[],"has_more":false}"#))}
+        provide {http.Client.Stub(move routes)}{
+            let empty=OrgUsageCostsQuery {startTime:0,modelFamilies:.Some(std.json.Value.parse("[]")?)}
+            let error=try empty.ToQueryChecked()
+            assert error is .Err(.EmptyModelFamilies) && (try empty.ToQuery()) is .Err(.InvalidRequest) && http.ClientStubCtrl.request_count()==0
+            let .Err(reason)=error else{fail PinnedUsageQueryIssue.Unexpected}
+            assert "$reason"=="model_families must contain at least 1 item(s)"
+            let options:Vec<Option<std.json.Value>>=[.None,.Some(.Str {value:"a"}),.Some(std.json.Value.parse(r#"["a","b"]"#)?)]
+            for option in options{let q=OrgUsageCostsQuery {startTime:0,modelFamilies:option.clone()};let response=OrgUsageCosts(admin,q.ToQuery()?)?;assert response.data.is_empty() && !response.hasMore}
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==3 && http.ClientStubCtrl.open_body_count()==0
+            for i in 0..3u64{let path=paths[i];assert requests[i].url=="https://api.openai.com$path" && requests[i].method==.Get && requests[i].headers.get("Authorization")==.Some("Bearer test-admin-key")}
+        }
+        true
+    }catch{_=>fail PinnedUsageQueryIssue.Unexpected}
+}
+test "Pinned costs model family filter rejects empty iterable before dispatch and emits omitted scalar repeated bracket values direct and task" {
+    assert PinnedCostsFilterCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedUsageQueryIssue>>(1,1,|_i:u64|try PinnedCostsFilterCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn PinnedCostsDimensionsCase()->bool fails {PinnedUsageQueryIssue}{
+    try{
+        let admin=AdminConfig {adminApiKey:"fake-admin-key",baseUrl:"https://example.test"}
+        let wire=r#"{"object":"page","data":[{"object":"bucket","start_time":0,"end_time":60,"results":[{"object":"organization.costs.result","model":"distinct-billed-model","model_family":"example-family","token_type":"input_cache_write_30m"},{"object":"organization.costs.result","model":null,"model_family":null,"token_type":null},{"object":"organization.costs.result"}]}],"has_more":false,"next_page":null}"#
+        let route=http.StubRoute.text(.Get,.Target {target:"/organization/costs?start_time=0"},200,wire)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let costs=OrgUsageCosts(admin,OrgUsageCostsQuery {startTime:0}.ToQuery()?)?
+            assert costs.data.len()==1 && costs.data[0].results.len()==3
+            for i in 0..3u64{
+                let row=costs.data[0].results[i];let .OrganizationCostsResult {value}=row.Kind()? else{fail PinnedUsageQueryIssue.Unexpected}
+                if i==0{assert value.apiModelFamily==.Some("example-family") && value.model==.Some("distinct-billed-model") && value.tokenType==.Some("input_cache_write_30m")}
+                else{
+                    assert value.apiModelFamily.is_none() && value.model.is_none() && value.tokenType.is_none()
+                    for name in ["model_family","model","token_type"]{if i==1{assert row.value.get_view(name) is .Some(.Null)}else{assert row.value.get_view(name).is_none()}}
+                }
+            }
+            let req=http.ClientStubCtrl.requests();assert req.len()==1 && req[0].url=="https://example.test/organization/costs?start_time=0" && req[0].method==.Get && req[0].headers.get("Authorization")==.Some("Bearer fake-admin-key") && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedUsageQueryIssue.Unexpected}
+}
+test "Pinned organization costs dimensions typed discriminator alias and original raw omission versus explicit null" {
+    assert PinnedCostsDimensionsCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedUsageQueryIssue>>(1,1,|_i:u64|try PinnedCostsDimensionsCase());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn PinnedVaultMetadataCase(credentials:bool)->bool fails {PinnedUsageQueryIssue}{
+    try{
+        let config=SdkConfig {apiKey:"test-key",baseUrl:"https://example.com/v1"}
+        let path=if credentials{"/v1/vaults/vault_test/credentials"}else{"/v1/vaults"}
+        let query="$path?metadata%5Bstate%5D="
+        let route=http.StubRoute.text(.Get,.Target {target:query.clone()},200,r#"{"data":[],"has_more":false,"object":"list"}"#)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let metadata=Map<str,str>.new();metadata.insert("state","")
+            if credentials{let page=BetaAgentsVaultsCredentialsList(config,"vault_test",BetaAgentsVaultsCredentialsListQuery {metadata:.Some(metadata)}.ToQuery()?)?;assert page.data.is_empty() && page.hasMore==.Some(false)}
+            else{let page=BetaAgentsVaultsList(config,BetaAgentsVaultsListQuery {metadata:.Some(metadata)}.ToQuery()?)?;assert page.data.is_empty() && page.hasMore==.Some(false)}
+            let req=http.ClientStubCtrl.requests();assert req.len()==1 && req[0].url=="https://example.com$query" && req[0].method==.Get && req[0].headers.get("Authorization")==.Some("Bearer test-key") && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedUsageQueryIssue.Unexpected}
+}
+test "Pinned vault and credential list empty string metadata filter remains present in actual bracket query direct and task" {
+    assert PinnedVaultMetadataCase(false)? && PinnedVaultMetadataCase(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedUsageQueryIssue>>(2,2,|i:u64|try PinnedVaultMetadataCase(i==1));assert r.len()==2;for case in r{assert case is .Ok(true)}}
+}

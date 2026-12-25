@@ -1,0 +1,180 @@
+namespace openai
+
+@derive(Copy)
+priv enum AgentStateFixtureIssue {Unexpected}
+priv fn AgentStateConfig()->SdkConfig{SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}}
+priv fn AgentStateExactRequest(req:http.ClientRequest,method:http.Method,path:str,body:Option<str>=.None)->bool fails {AgentStateFixtureIssue}{
+    try{
+        assert req.method==method && req.url=="https://example.test/v1$path" && req.headers.get("Authorization")==.Some("Bearer test-key") && req.headers.get("OpenAI-Beta")==.Some("agents=v1")
+        if body is .Some(expected){let .Json {data}=req.body else{fail AgentStateFixtureIssue.Unexpected};assert CommonPinnedValueEqual(std.json.Value.parse(data)?,std.json.Value.parse(expected)?)}else{assert req.body is .Empty}
+        true
+    }catch{_=>fail AgentStateFixtureIssue.Unexpected}
+}
+priv fn AgentStateUpdateCases()->bool fails {AgentStateFixtureIssue}{
+    try{
+        let registry=PinnedAgentSessionStateRegistry()?
+        for body in PinnedAgentSessionStateUpdateCases(){
+            let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/session_test"},200,"{}"))
+            provide {http.Client.Stub(move routes)}{
+                let raw=PrepareBetaAgentsSessionsUpdateWire(AgentStateConfig(),"session_test",body,registry)?.Raw()?
+                assert raw.status==200 && raw.text()?=="{}" && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+                assert AgentStateExactRequest(http.ClientStubCtrl.requests()[0],.Post,"/agents/sessions/session_test",.Some(body.clone()))?
+            }
+        }
+        provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+            assert (try PrepareBetaAgentsSessionsUpdateWire(AgentStateConfig(),"session_test",r#"{"metadata":null,"metadata":{}}"#,registry)) is .Err(.Wire {..})
+            assert (try PrepareBetaAgentsSessionsUpdateWire(AgentStateConfig(),"session_test",r#"{"future_field":null}"#,registry)) is .Err(.Wire {..})
+            assert http.ClientStubCtrl.request_count()==0
+        }
+        true
+    }catch{_=>fail AgentStateFixtureIssue.Unexpected}
+}
+test "Pinned Agent session update all fifteen exact nullable field bodies direct and native task" {
+    assert AgentStateUpdateCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,AgentStateFixtureIssue>>(1,1,|_i:u64|try AgentStateUpdateCases());assert results.len()==1 && results[0] is .Ok(true)}
+}
+priv fn AgentStateCopyCase()->bool fails {AgentStateFixtureIssue}{
+    try{
+        let registry=PinnedAgentSessionStateRegistry()?
+        let source=PinnedAgentSessionStateCopySource()
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/source"},200,source)).with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/destination"},200,"{}"))
+        provide {http.Client.Stub(move routes)}{
+            let raw=PrepareBetaAgentsSessionsRetrieve(AgentStateConfig(),"source")?.Raw()?
+            let value=std.json.Value.parse(raw.text()?)?
+            let selected=ProjectAgentSessionUpdateFields(value)?
+            assert selected.get_view("metadata").is_some() && selected.get_view("access_programs").is_none()
+            let update=PrepareBetaAgentsSessionsUpdateWire(AgentStateConfig(),"destination",selected.encode(),registry)?.Raw()?
+            assert update.status==200 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+            let requests=http.ClientStubCtrl.requests()
+            assert AgentStateExactRequest(requests[0],.Get,"/agents/sessions/source")? && AgentStateExactRequest(requests[1],.Post,"/agents/sessions/destination",.Some(source.clone()))?
+        }
+        let input=std.json.Value.parse(r#"{"id":"source","metadata":null,"access_programs":null,"unrelated":true}"#)?
+        let expected=std.json.Value.parse(r#"{"metadata":null,"access_programs":null}"#)?
+        assert CommonPinnedValueEqual(ProjectAgentSessionUpdateFields(input)?,expected)
+        true
+    }catch{_=>fail AgentStateFixtureIssue.Unexpected}
+}
+test "Pinned Agent session copy raw metadata omitted program stays absent while explicit null is preserved" {
+    assert AgentStateCopyCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,AgentStateFixtureIssue>>(1,1,|_i:u64|try AgentStateCopyCase());assert results.len()==1 && results[0] is .Ok(true)}
+}
+priv fn AgentStateExpiryCases()->bool fails {AgentStateFixtureIssue}{
+    try{
+        let registry=PinnedAgentSessionStateRegistry()?
+        for (mode,body,snapshot) in PinnedAgentSessionStateExpiryCases(){
+            let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions"},200,snapshot))
+            provide {http.Client.Stub(move routes)}{
+                let response=PrepareBetaAgentsSessionsCreateWire(AgentStateConfig(),body,registry)?.Raw()?
+                let raw=std.json.Value.parse(response.text()?)?
+                let typed=std.json.decode<BetaAgentsSessionsCreateResult>(raw.encode())?
+                assert typed.id=="session_test" && raw.get_view("expires_after").is_some()==(mode!="omitted")
+                if mode=="value"{let .Some(value)=typed.expiresAfter else{fail AgentStateFixtureIssue.Unexpected};assert value.anchor=="last_active_at" && value.minutes==7201}
+                else{assert typed.expiresAfter.is_none();if mode=="null"{assert raw.get_view("expires_after") is .Some(.Null)}}
+                assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0 && AgentStateExactRequest(http.ClientStubCtrl.requests()[0],.Post,"/agents/sessions",.Some(body.clone()))?
+            }
+        }
+        true
+    }catch{_=>fail AgentStateFixtureIssue.Unexpected}
+}
+test "Pinned Agent session creation expiration omitted null and value raw typed policy direct and native task" {
+    assert AgentStateExpiryCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,AgentStateFixtureIssue>>(1,1,|_i:u64|try AgentStateExpiryCases());assert results.len()==1 && results[0] is .Ok(true)}
+}
+priv fn AgentStateAccessCases()->bool fails {AgentStateFixtureIssue}{
+    try{
+        for (wire,expected) in PinnedAgentSessionStateAccessCases(){
+            let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/session_test"},200,wire))
+            provide {http.Client.Stub(move routes)}{
+                let response=PrepareBetaAgentsSessionsRetrieve(AgentStateConfig(),"session_test")?.Raw()?
+                let raw=std.json.Value.parse(response.text()?)?
+                let access=ProjectAgentSessionAccessPrograms(raw)?
+                assert access.cyber==expected && access.raw.is_some()==raw.get_view("access_programs").is_some()
+                if access.raw is .Some(program){assert CommonPinnedValueEqual(program,raw.get("access_programs")?)}
+                assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0 && AgentStateExactRequest(http.ClientStubCtrl.requests()[0],.Get,"/agents/sessions/session_test")?
+                assert CommonPinnedValueEqual(raw,std.json.Value.parse(wire)?)
+            }
+        }
+        true
+    }catch{_=>fail AgentStateFixtureIssue.Unexpected}
+}
+test "Pinned Agent session access programs all five source raw response states retain absent null future and extra fields" {
+    assert AgentStateAccessCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,AgentStateFixtureIssue>>(1,1,|_i:u64|try AgentStateAccessCases());assert results.len()==1 && results[0] is .Ok(true)}
+}
+
+priv fn AgentStateExpiredStream(rawLane:bool,foreign:bool)->bool fails {AgentStateFixtureIssue}{
+    try{
+        let cases=PinnedAgentSessionStateExpiryCases()
+        let (_,_,snapshot)=cases[if rawLane{2u64}else{0u64}]
+        let session=std.json.Value.parse(snapshot)?
+        let value:std.json.Value=if foreign{
+            let copy=std.json.decode<Map<str,std.json.Value>>(session.encode())?;copy.insert("id",.Str {value:"session_other"});std.json.Value.parse(std.json.encode(copy))?
+        }else{session}
+        let event=std.json.object();event.push("type",.Str {value:"agent.session.expired"});event.push("event_id",.Str {value:if rawLane{"event_test"}else{"0"}});event.push("session",value)
+        let frame=std.json.ObjectBuilder.finish(move event);let encoded=frame.encode();let wire="data: $encoded\n\n"
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,std.bytes.of_str(wire))).with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/session_test"},200,r#"{"id":"session_test","status":"idle"}"#)).with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/session_test/events"},200,"{}"))
+        provide {http.Client.Stub(move routes)}{
+            if rawLane{
+                let opened=BetaAgentsSessionsEventsStream(AgentStateConfig(),"session_test",[])?
+                let reader=AdvancedEventReader.Open(move opened)?
+                defer reader.Close()
+                let .Some(raw)=reader.Next()? else{fail AgentStateFixtureIssue.Unexpected}
+                let typed=AdvBetaAgentSessionEvent {value:raw.data.clone()}
+                let .AgentSessionExpired {value:expired}=typed.Kind()? else{fail AgentStateFixtureIssue.Unexpected}
+                assert expired.typeValue=="agent.session.expired" && expired.eventId=="event_test" && expired.session.id=="session_test" && expired.session.expiresAfter is .Some(policy) && policy.minutes==7201
+                assert reader.Next()?.is_none() && http.ClientStubCtrl.request_count()==1
+            }else{
+                let delivered:Vec<std.json.Value>=[]
+                let summary=try BetaAgentsSessionsStream(AgentStateConfig(),"session_test",.Text {text:"Hello"},"expiry-fixture",|event:std.json.Value|->bool{delivered.push(event.clone());true})
+                assert delivered.len()==1 && CommonPinnedValueEqual(delivered[0],frame)
+                if foreign{assert summary is .Err(.UnexpectedEnd)}else{assert summary is .Ok(result) && result.outcome==.Expired && result.delivered==1}
+                assert http.ClientStubCtrl.request_count()==3
+            }
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail AgentStateFixtureIssue.Unexpected}
+}
+test "Pinned Agent raw expired event typed policy followed by EOF and managed expiration versus foreign early EOF direct and task" {
+    assert AgentStateExpiredStream(true,false)? && AgentStateExpiredStream(false,false)? && AgentStateExpiredStream(false,true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentStateFixtureIssue>>(3,2,|i:u64|try AgentStateExpiredStream(i==0,i==2));assert r.len()==3;for case in r{assert case is .Ok(true)}}
+}
+
+@derive(std.Json)
+priv struct PinnedAgentLooseSessionFields {
+    @std.Json(rename:"required_actions") pub requiredActions:Vec<AdvBetaAgentSessionRequiredAction>
+    @std.Json(rename:"prompt_cache_options",omit_empty) pub promptCacheOptions:Option<AdvBetaAgentSessionPromptCacheOptions>=.None
+}
+@derive(std.Json)
+priv struct PinnedAgentLooseTurnFields {
+    @std.Json(rename:"prompt_cache_options",omit_empty) pub promptCacheOptions:Option<AdvBetaAgentSessionPromptCacheOptions>=.None
+}
+priv fn AgentStateResponseFields()->bool fails {AgentStateFixtureIssue}{
+    try{
+        let config=SdkConfig {apiKey:"fake-test-key",baseUrl:"https://example.test"}
+        let root="/agents/sessions/session_test"
+        for (mode,session,turn) in PinnedAgentSessionStateResponseCases(){
+            let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:root.clone()},200,session)).with_route(http.StubRoute.text(.Get,.Target {target:"$root/turns/turn_test"},200,turn))
+            provide {http.Client.Stub(move routes)}{
+                let a=PrepareBetaAgentsSessionsRetrieve(config,"session_test")?.Decode<PinnedAgentLooseSessionFields>()?
+                let b=PrepareBetaAgentsSessionsTurnsRetrieve(config,"session_test","turn_test")?.Decode<PinnedAgentLooseTurnFields>()?
+                assert a.requiredActions.len()==1
+                let .McpApprovalRequest {value}=a.requiredActions[0].Kind()? else{fail AgentStateFixtureIssue.Unexpected}
+                assert value.requestId=="request_test" && value.turnId=="turn_test" && value.request.serverLabel=="synthetic-server"
+                if mode=="value"{
+                    assert value.request.name==.Some("synthetic-tool") && value.request.arguments.get("query")?.as_str()==.Some("synthetic-query")
+                    assert a.promptCacheOptions is .Some(p) && p.ttl=="12h" && b.promptCacheOptions is .Some(other) && other.ttl=="30m"
+                }else{
+                    assert value.request.name.is_none() && value.request.arguments is .Null && a.promptCacheOptions.is_none() && b.promptCacheOptions.is_none()
+                }
+                let req=http.ClientStubCtrl.requests();assert req.len()==2 && req[0].url=="https://example.test$root" && req[1].url=="https://example.test$root/turns/turn_test" && http.ClientStubCtrl.open_body_count()==0
+            }
+        }
+        true
+    }catch{_=>fail AgentStateFixtureIssue.Unexpected}
+}
+test "Pinned Agent loose session and turn nullable prompt cache and MCP approval metadata three exact source states without approval" {
+    assert AgentStateResponseFields()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentStateFixtureIssue>>(1,1,|_i:u64|try AgentStateResponseFields());assert r.len()==1 && r[0] is .Ok(true)}
+}

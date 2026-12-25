@@ -1,0 +1,263 @@
+namespace openai
+
+// Explicit opt-in foreground function dispatch. The SDK does not discover
+// functions or execute provider/hosted tools; the caller supplies one typed
+// codec, validator, handler and invocation scope. A delivered item is never
+// dispatched until the caller explicitly resumes through ResolvePending.
+pub struct AgentRegisteredFunctionOptions {
+    pub managed:AgentManagedOptions=AgentManagedOptions{}
+    pub maxCalls:u64=1024
+    pub maxAttempts:u64=4
+    pub retryKnownPendingRace:bool=true
+}
+pub enum AgentRegisteredFunctionError {
+    InvalidAdmission,PendingResolution,NoPendingCall,LimitExceeded,Cancelled,UnresolvedSubmission,
+    Managed {error:AgentManagedError},Invocation {error:AgentExplicitInvokeError},Result {error:AgentResultError},
+}
+impl std.Show for AgentRegisteredFunctionError {
+    fn show(_error:Self,mut out:str){out.push("Agent registered function operation failed ([redacted])")}
+}
+pub enum AgentRegisteredDelivery {Accepted,AlreadyAccepted,Uncertain {error:PreparedFailure},Rejected {error:PreparedFailure},NotSentCancelled}
+pub struct AgentRegisteredReceipt {
+    pub invocation:AgentExplicitInvocationReceipt
+    pub delivery:AgentRegisteredDelivery
+    pub idempotencyKey:str
+    pub attempts:u64
+}
+impl std.Show for AgentRegisteredReceipt {
+    fn show(_value:Self,mut out:str){out.push("Agent registered receipt ([redacted])")}
+}
+priv struct AgentRegisteredPost {
+    pub call:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall
+    pub invocation:AgentExplicitInvocationReceipt
+    pub key:str
+    pub attempts:u64=0
+    pub delivery:AgentRegisteredDelivery=.NotSentCancelled
+}
+pub linear struct AgentRegisteredFunctionStream {
+    priv stream:AgentManagedStream
+    priv tool:AgentFunctionTool
+    priv options:AgentRegisteredFunctionOptions
+    priv ledger:AgentExplicitInvocationLedger
+    priv pending:Vec<AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall>=[]
+    priv posts:Map<str,AgentRegisteredPost>=Map.new()
+}
+priv fn RegisteredAgentSettings(options:AgentRegisteredFunctionOptions) fails {AgentRegisteredFunctionError} {
+    if options.maxCalls==0 || options.maxCalls>8192 || options.maxAttempts==0 || options.maxAttempts>4 {fail .InvalidAdmission}
+}
+priv fn RegisteredAgentCancelled(cancel:Option<std.tasks.CancelToken>)->bool needs {std.tasks.Tasks}{
+    if std.tasks.scope_cancelled(){return true}
+    if cancel is .Some(token){return token.is_cancelled()}
+    false
+}
+pub fn AgentRegisteredFunctionStream.Start(config:SdkConfig,sessionId:str,input:AgentTurnInput,inputKey:str,tool:AgentFunctionTool,
+    options:AgentRegisteredFunctionOptions=AgentRegisteredFunctionOptions{}) -> AgentRegisteredFunctionStream needs {http.Client} fails {AgentRegisteredFunctionError}{
+    RegisteredAgentSettings(options)?
+    let ledger=try {AgentExplicitInvocationLedger.New(options.maxCalls)?} catch{error=>fail AgentRegisteredFunctionError.Invocation {error}}
+    let stream=try {AgentManagedStream.Start(config,sessionId,input,inputKey,options.managed)?} catch{error=>fail AgentRegisteredFunctionError.Managed {error}}
+    AgentRegisteredFunctionStream {stream:move stream,tool:tool.clone(),options:options.clone(),ledger:move ledger}
+}
+// The pinned creation stream may begin with turn.created rather than
+// session.created. Admit exact nested identity, never authorize a function
+// call before an observed root. A lone initial item can be surfaced and closed.
+priv fn OpenRegisteredAgentCreation(config:SdkConfig,request:BetaAgentsSessionsCreateRequest,inputKey:str,options:AgentManagedOptions)->AgentManagedStream needs {http.Client} fails {AgentManagedError}{
+    AgentManagedSettings(config,options)?;AgentManagedKey(inputKey)?
+    if request.stream!=.Some(true){fail .InvalidInput}
+    let opened=try{
+        let plan=PrepareBetaAgentsSessionsCreate(config,request)?
+        plan.WithHeaders(options.headers).WithHeaders([QueryParam {name:"Accept",value:"text/event-stream"},QueryParam {name:"Idempotency-Key",value:inputKey.clone()}]).Open()?
+    }catch{error=>fail AgentManagedError.Request {error}}
+    let reader=try {AdvancedEventReader.Open(move opened,options.reader)?} catch{error=>fail AgentManagedError.Reader {error}}
+    let first=try {reader.Next()?} catch{error=>{reader.Close();fail AgentManagedError.Reader {error}}}
+    let .Some(frame)=first else{reader.Close();fail .PrematureEnd}
+    let raw=frame.data
+    let budget:u64=100000
+    if (try WireTree(raw,0,64,"",mut budget)) is .Err(_){reader.Close();fail .InvalidFrame}
+    let kind=try {AgentManagedString(raw,"type")?} catch{error=>{reader.Close();fail error}}
+    if kind!="agent.session.created" && kind!="agent.session.turn.created" && kind!="agent.session.turn.item.added"{reader.Close();fail .InvalidFrame}
+    let identity=try {AgentBudgetSessionId(raw,kind)?} catch{error=>{reader.Close();fail error}}
+    let .Some(sessionId)=identity else{reader.Close();fail .InvalidFrame}
+    let matches=try {AgentFrameForSession(raw,kind,sessionId)?} catch{error=>{reader.Close();fail error}}
+    let id=try {AgentManagedString(raw,"event_id")?} catch{error=>{reader.Close();fail error}}
+    if !matches || id.is_empty() || id.len()>1024{reader.Close();fail .InvalidFrame}
+    let collector=try {AgentResultCollector.New(sessionId,options.maxMessages,options.maxOutputBytes)?} catch{error=>{reader.Close();fail AgentManagedError.Collector {error}}}
+    try{collector.Accept(raw)?}catch{error=>{reader.Close();fail AgentManagedError.Collector {error}}}
+    if kind=="agent.session.turn.created" && collector.turn.is_none(){reader.Close();fail .InvalidFrame}
+    let seen:Map<str,[u8;32]>=Map.new();seen.insert(id.clone(),std.crypto.sha256(std.bytes.of_str(raw.encode())))
+    AgentManagedStream {reader:move reader,config:config.clone(),sessionId:sessionId.clone(),options:options.clone(),collector:move collector,firstEvent:.Some(AdvBetaAgentSessionEvent {value:raw.clone()}),creationMayHaveNoTurn:!AgentCreationHasInput(request),seen:move seen,lastEventId:.Some(id.clone()),inputKey:.Some(inputKey.clone())}
+}
+pub fn AgentRegisteredFunctionStream.Create(config:SdkConfig,request:BetaAgentsSessionsCreateRequest,inputKey:str,tool:AgentFunctionTool,
+    options:AgentRegisteredFunctionOptions=AgentRegisteredFunctionOptions{}) -> AgentRegisteredFunctionStream needs {http.Client} fails {AgentRegisteredFunctionError}{
+    RegisteredAgentSettings(options)?
+    if request.stream!=.Some(true){fail .InvalidAdmission}
+    let ledger=try {AgentExplicitInvocationLedger.New(options.maxCalls)?} catch{error=>fail AgentRegisteredFunctionError.Invocation {error}}
+    let stream=try {OpenRegisteredAgentCreation(config,request,inputKey,options.managed)?} catch{error=>fail AgentRegisteredFunctionError.Managed {error}}
+    AgentRegisteredFunctionStream {stream:move stream,tool:tool.clone(),options:options.clone(),ledger:move ledger}
+}
+pub fn AgentRegisteredFunctionStream.Close(move driver:AgentRegisteredFunctionStream) needs {http.Client}{
+    let AgentRegisteredFunctionStream {stream,..}=move driver
+    stream.Close()
+}
+pub fn AgentRegisteredFunctionStream.PendingCount(driver:AgentRegisteredFunctionStream)->u64 {driver.pending.len()}
+pub fn AgentRegisteredFunctionStream.InvocationCount(driver:AgentRegisteredFunctionStream)->u64 {driver.ledger.Count()}
+pub fn AgentRegisteredFunctionStream.Snapshot(driver:AgentRegisteredFunctionStream)->AgentManagedSnapshot fails {AgentRegisteredFunctionError}{
+    let snapshot=try {driver.stream.Snapshot()?} catch{error=>fail AgentRegisteredFunctionError.Managed {error}}
+    let remaining:Vec<AdvBetaAgentSessionRequiredAction>=[]
+    for action in snapshot.pendingActions{
+        let kind=try {action.Kind()?} catch{_=>fail AgentRegisteredFunctionError.InvalidAdmission}
+        if kind is .FunctionCall {value}{
+            let key=RegisteredAgentIdentity(value)
+            if driver.posts.lookup(key) is .Some(post) && post.delivery is .Accepted{continue}
+        }
+        remaining.push(action.clone())
+    }
+    snapshot.pendingActions=move remaining
+    snapshot
+}
+pub fn AgentRegisteredFunctionStream.FinalResult(driver:AgentRegisteredFunctionStream)->AgentCollectedResult fails {AgentRegisteredFunctionError}{
+    if !driver.pending.is_empty(){fail .PendingResolution}
+    try {driver.stream.FinalResult()?} catch{error=>fail AgentRegisteredFunctionError.Result {error}}
+}
+priv fn RegisteredAgentQueue(mut driver:AgentRegisteredFunctionStream,call:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall) fails {AgentRegisteredFunctionError}{
+    let .Some(root)=driver.stream.collector.turn else{return}
+    if root.status!="in_progress" || call.turnId!=root.id || call.name!=driver.tool.definition.name{return}
+    if call.typeValue!="function_call" || call.callId.is_empty() || call.callId.len()>1024{fail .InvalidAdmission}
+    if driver.pending.len()>=driver.options.maxCalls{fail .LimitExceeded}
+    driver.pending.push(call.clone())
+}
+pub fn AgentRegisteredFunctionStream.Next(mut driver:AgentRegisteredFunctionStream,cancel:Option<std.tasks.CancelToken>=.None)
+    ->Option<AdvBetaAgentSessionEvent> needs {http.Client,std.tasks.Tasks} fails {AgentRegisteredFunctionError}{
+    if RegisteredAgentCancelled(cancel){fail .Cancelled}
+    if !driver.pending.is_empty(){fail .PendingResolution}
+    let event=try {driver.stream.Next()?} catch{error=>fail AgentRegisteredFunctionError.Managed {error}}
+    let .Some(frame)=event else{return .None}
+    let budget:u64=100000
+    if (try WireTree(frame.value,0,64,"",mut budget)) is .Err(_){fail .InvalidAdmission}
+    let kind=try {AgentManagedString(frame.value,"type")?} catch{error=>fail AgentRegisteredFunctionError.Managed {error}}
+    if kind=="agent.session.turn.item.added"{
+        let item=frame.value.get("item") ?? fail AgentRegisteredFunctionError.InvalidAdmission
+        if item.get_view("type") is .Some(.Str {value:"function_call"}){
+            let call=std.json.decode<AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall>(item.encode()) ?? fail AgentRegisteredFunctionError.InvalidAdmission
+            let turn=try {AgentManagedString(frame.value,"turn_id")?} catch{error=>fail AgentRegisteredFunctionError.Managed {error}}
+            if call.turnId!=turn{fail .InvalidAdmission}
+            RegisteredAgentQueue(mut driver,call)?
+        }
+    }else if kind=="agent.session.requires_action"{
+        let actions=driver.stream.collector.requiredActions.clone()
+        for action in actions{
+            let decoded=try {action.Kind()?} catch{_=>fail AgentRegisteredFunctionError.InvalidAdmission}
+            if decoded is .FunctionCall {value}{RegisteredAgentQueue(mut driver,value)?}
+        }
+    }
+    .Some(frame.clone())
+}
+priv fn RegisteredAgentIdentity(call:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall)->str{
+    AgentCallKey(call.turnId,call.callId)
+}
+priv fn RegisteredAgentPostKey(driver:AgentRegisteredFunctionStream,call:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall)->str fails {AgentRegisteredFunctionError}{
+    let input=driver.stream.inputKey ?? fail AgentRegisteredFunctionError.InvalidAdmission
+    let parts:Vec<str>=[input.clone(),driver.stream.sessionId.clone(),call.turnId.clone(),call.callId.clone()]
+    let digest=std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(std.json.encode(parts))))
+    let key="agent-tool-$digest"
+    if key==input{fail .InvalidAdmission}
+    key
+}
+priv fn RegisteredAgentAdvancePending(mut driver:AgentRegisteredFunctionStream) fails {AgentRegisteredFunctionError}{
+    driver.pending.reverse();let _=driver.pending.pop() ?? fail AgentRegisteredFunctionError.NoPendingCall;driver.pending.reverse()
+}
+priv fn RegisteredAgentKnownPending(error:PreparedFailure,callId:str)->bool{
+    if error is .Status {error:status}{
+        return status.statusCode==400 && status.code==.Some("invalid_request_error") && status.message==.Some("Unknown pending tool call: $callId")
+    }
+    false
+}
+// Pinned creation can report the same arguments first as JSON text and
+// later as an object. Compare only validated bounded argument values; never
+// reinterpret malformed raw inputs or admit changed logical calls.
+priv fn RegisteredAgentEquivalent(tool:AgentFunctionTool,first:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall,next:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall)->bool{
+    if first.callId!=next.callId || first.turnId!=next.turnId || first.name!=next.name || first.typeValue!=next.typeValue{return false}
+    if std.json.encode(first)==std.json.encode(next){return true}
+    let original=try AgentToolArgumentDom(tool,first.name,first.callId,first.turnId,first.typeValue,first.arguments)
+    let observed=try AgentToolArgumentDom(tool,next.name,next.callId,next.turnId,next.typeValue,next.arguments)
+    if original is .Ok(a) && observed is .Ok(b){return ResponseTypedWireEqual(a,b)}
+    false
+}
+priv fn RegisteredAgentReceipt(post:AgentRegisteredPost,already:bool)->AgentRegisteredReceipt{
+    let delivery=if already{AgentRegisteredDelivery.AlreadyAccepted}else{post.delivery.clone()}
+    AgentRegisteredReceipt {invocation:post.invocation.clone(),delivery,idempotencyKey:post.key.clone(),attempts:post.attempts}
+}
+priv fn RegisteredAgentSend(mut driver:AgentRegisteredFunctionStream,key:str,mut post:AgentRegisteredPost,cancel:Option<std.tasks.CancelToken>)
+    ->AgentRegisteredReceipt needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {AgentRegisteredFunctionError}{
+    let .Some(submission)=post.invocation.submission else{fail .UnresolvedSubmission}
+    let event=try {EncodeAgentFunctionSubmission(submission)?} catch{error=>fail AgentRegisteredFunctionError.Managed {error}}
+    let body=BetaAgentsSessionsEventsCreateRequest {events:[event]}
+    if std.json.encode(body).len()>driver.options.managed.maxSubmissionBytes{fail .LimitExceeded}
+    let plan=try{
+        PrepareBetaAgentsSessionsEventsCreate(driver.stream.config,driver.stream.sessionId,body)?.WithHeaders(driver.stream.options.headers).WithHeaders([QueryParam {name:"Idempotency-Key",value:post.key.clone()}])
+    }catch{error=>fail AgentRegisteredFunctionError.Managed {error:AgentManagedError.Request {error}}}
+    let op=plan.Prepared<std.json.Value>()
+    loop{
+        if RegisteredAgentCancelled(cancel){
+            if post.attempts==0{post.delivery=.NotSentCancelled};driver.posts.insert(key.clone(),post.clone())
+            return RegisteredAgentReceipt(post,false)
+        }
+        if post.attempts>=driver.options.maxAttempts{fail .LimitExceeded}
+        post.attempts+=1
+        // Reserve the identical logical request before every actual dispatch.
+        driver.posts.insert(key.clone(),post.clone())
+        let response=try op.SendRawDetailed(driver.stream.config)
+        if response is .Ok(_){
+            post.delivery=.Accepted;driver.posts.insert(key.clone(),post.clone())
+            RegisteredAgentAdvancePending(mut driver)?
+            return RegisteredAgentReceipt(post,false)
+        }
+        let .Err(error)=response else{fail .UnresolvedSubmission}
+        if error is .Connection || error is .Timeout {..} || error is .Cancelled{post.delivery=.Uncertain {error:error.clone()}}
+        else{post.delivery=.Rejected {error:error.clone()}}
+        driver.posts.insert(key.clone(),post.clone())
+        if !driver.options.retryKnownPendingRace || !RegisteredAgentKnownPending(error,submission.callId) || post.attempts>=driver.options.maxAttempts{
+            return RegisteredAgentReceipt(post,false)
+        }
+        let delays=[100u64,300u64,600u64]
+        if RegisteredAgentCancelled(cancel){return RegisteredAgentReceipt(post,false)}
+        std.sys.Clock.sleep(std.time.nanos(delays[post.attempts-1]*1_000_000))
+    }
+}
+/// Call only for an observed pending item from this driver. The explicit
+/// typed handler is invoked once, and all POSTs share the immutable receipt
+/// and unique input/session/turn/call-derived idempotency key. An ambiguous
+/// transport result is retained and never replayed automatically.
+pub fn AgentRegisteredFunctionStream.ResolvePending<T:std.Json>(mut driver:AgentRegisteredFunctionStream,validate:|T,std.json.Value|->bool,
+    handler:|T|->Option<std.json.Value>,cancel:Option<std.tasks.CancelToken>=.None)->AgentRegisteredReceipt
+    needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {AgentRegisteredFunctionError}{
+    if RegisteredAgentCancelled(cancel){fail .Cancelled}
+    if driver.pending.is_empty(){fail .NoPendingCall}
+    let call=driver.pending[0].clone()
+    let key=RegisteredAgentIdentity(call)
+    let binding=driver.tool.clone()
+    if driver.posts.lookup(key) is .Some(old){
+        if !RegisteredAgentEquivalent(binding,old.call,call){fail .Invocation {error:.ConflictingCall}}
+        if old.delivery is .Accepted {
+            RegisteredAgentAdvancePending(mut driver)?
+            let report=RegisteredAgentReceipt(old,true);report.invocation.duplicate=true;return report
+        }
+        // Keep ownership of the unresolved receipt. A caller must explicitly
+        // authorize an identical same-key delivery retry instead of re-running handler.
+        return RegisteredAgentReceipt(old,false)
+    }
+    let invoke=try {AgentExplicitInvocationLedger.InvokeOnce<T>(mut driver.ledger,binding,call,validate,handler)?} catch{error=>fail AgentRegisteredFunctionError.Invocation {error}}
+    let post=AgentRegisteredPost {call:call.clone(),invocation:invoke.clone(),key:RegisteredAgentPostKey(driver,call)?}
+    driver.posts.insert(key.clone(),post.clone())
+    RegisteredAgentSend(mut driver,key,mut post,cancel)?
+}
+/// Explicit caller-controlled retry of an already reserved submission; no
+/// callback or changed request. Never automatically retry lost delivery.
+pub fn AgentRegisteredFunctionStream.RetryPending(mut driver:AgentRegisteredFunctionStream,cancel:Option<std.tasks.CancelToken>=.None)->AgentRegisteredReceipt
+    needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {AgentRegisteredFunctionError}{
+    if driver.pending.is_empty(){fail .NoPendingCall}
+    let key=RegisteredAgentIdentity(driver.pending[0])
+    let post=driver.posts.lookup(key) ?? fail AgentRegisteredFunctionError.UnresolvedSubmission
+    if post.delivery is .Accepted{fail .UnresolvedSubmission}
+    if post.delivery is .Rejected {error} && !RegisteredAgentKnownPending(error,post.invocation.callId){fail .UnresolvedSubmission}
+    RegisteredAgentSend(mut driver,key,mut post,cancel)?
+}

@@ -1,0 +1,43 @@
+namespace openai
+
+/// Check the pinned session update graph while preserving the exact wire null
+/// membership that generic Blood 0.0.21 nested-option decoding cannot roundtrip.
+/// The input is caller-owned JSON; no tool, permission, or other remote action
+/// is triggered by preparation. Dispatch remains an explicit ordinary call.
+pub fn PrepareBetaAgentsSessionsUpdateWire(config:SdkConfig,sessionId:str,wire:str,registry:AdvancedWireRegistry,
+    options:AdvancedWireOptions=AdvancedWireOptions {rejectUnknownFields:true})->AdvancedCall fails {AgentWireReplayError}{
+    let checked=try{registry.Decode("BetaAgentsSessionsUpdate.request",wire,options)?}catch{error=>fail AgentWireReplayError.Wire {error}}
+    let typed=try{checked.Project<BetaAgentsSessionsUpdateRequest>()?}catch{error=>fail AgentWireReplayError.Wire {error}}
+    let call=try{PrepareBetaAgentsSessionsUpdate(config,sessionId,typed)?}catch{error=>fail AgentWireReplayError.Request {error}}
+    call.payload=.Json {data:wire.clone()}
+    call
+}
+
+/// Project only the two caller-selected source session fields. Absent stays
+/// absent and explicit null stays null; no default schema field is inserted.
+pub fn ProjectAgentSessionUpdateFields(session:std.json.Value)->std.json.Value fails {SdkError}{
+    let .Object {..}=session else{fail SdkError.InvalidResponse}
+    let out=std.json.object()
+    for key in ["metadata","access_programs"]{
+        if session.get_view(key) is .Some(field){out.push(key,field.to_owned())}
+    }
+    std.json.ObjectBuilder.finish(move out)
+}
+
+/// Explicit raw response projection; never guesses the server's default
+/// selection or turns an unknown returned program into an outgoing capability.
+pub struct AgentSessionAccessProgramProjection{
+    pub raw:Option<std.json.Value>
+    pub cyber:Option<str>
+}
+pub fn ProjectAgentSessionAccessPrograms(session:std.json.Value)->AgentSessionAccessProgramProjection fails {SdkError}{
+    let .Object {..}=session else{fail .InvalidResponse}
+    let raw:Option<std.json.Value>=if session.get_view("access_programs") is .Some(field){.Some(field.to_owned())}else{.None}
+    let cyber:Option<str>=.None
+    if raw is .Some(value){
+        if value.get_view("cyber") is .Some(field){
+            if field is .Str {value:text}{cyber=.Some(text.clone())}
+        }
+    }
+    AgentSessionAccessProgramProjection {raw:move raw,cyber:move cyber}
+}

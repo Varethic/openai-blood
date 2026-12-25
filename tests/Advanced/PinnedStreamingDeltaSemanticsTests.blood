@@ -1,0 +1,44 @@
+namespace openai
+
+test "Pinned delta duplicate initial tool fragments all three initial list states then later indexed append" {
+    let first = std.json.Value.parse(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"list_files"}},{"index":0,"function":{"arguments":"{\"path\""}}]}"#)?
+    let later = std.json.Value.parse(r#"{"tool_calls":[{"index":0,"function":{"arguments":": \".\"}"}}]}"#)?
+    let expected = std.json.Value.parse(r#"{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"list_files","arguments":"{\"path\": \".\"}"}}]}"#)?
+    for raw in ["{}",r#"{"tool_calls":null}"#,r#"{"tool_calls":[]}"#] {
+        let initial = std.json.Value.parse(raw)?
+        let accumulated = MergeAssistantDelta(initial,first)?
+        assert MergeAssistantDelta(accumulated,later)? == expected
+        assert initial == std.json.Value.parse(raw)?
+    }
+}
+
+test "Pinned delta exact ten value nested map and indexed snapshot accumulation cases" {
+    let rows = [
+        ("{}",r#"{"value":[1,"a"]}"#,r#"{"value":[1,"a"]}"#),
+        (r#"{"value":null}"#,r#"{"value":[1,"a"]}"#,r#"{"value":[1,"a"]}"#),
+        (r#"{"value":[]}"#,r#"{"value":[1,"a"]}"#,r#"{"value":[1,"a"]}"#),
+        (r#"{"value":[1]}"#,r#"{"value":[2,"a"]}"#,r#"{"value":[1,2,"a"]}"#),
+        (r#"{"value":[]}"#,r#"{"value":[{"text":"a"}]}"#,r#"{"value":[{"text":"a"}]}"#),
+        ("{}",r#"{"value":[{"text":"a"}]}"#,r#"{"value":[{"text":"a"}]}"#),
+        (r#"{"value":[1]}"#,r#"{"value":[]}"#,r#"{"value":[1]}"#),
+        (r#"{"value":[{"text":"a"}]}"#,r#"{"value":[{"index":0,"text":"b"}]}"#,r#"{"value":[{"index":0,"text":"ab"}]}"#),
+        (r#"{"index":1,"type":"text","text":{"value":"a"},"count":2}"#,r#"{"index":1,"type":"text","text":{"value":"b"},"count":3}"#,r#"{"index":1,"type":"text","text":{"value":"ab"},"count":5}"#),
+        (r#"{"function":{"name":"list_","arguments":"{"}}"#,r#"{"function":{"name":"files","arguments":"}"}}"#,r#"{"function":{"name":"list_files","arguments":"{}"}}"#)
+    ]
+    for (initial,delta,expected) in rows {
+        let first=std.json.Value.parse(initial)?
+        let fragment=std.json.Value.parse(delta)?
+        assert ResponseTypedWireEqual(MergeAssistantDelta(first,fragment)?,std.json.Value.parse(expected)?)
+        assert first==std.json.Value.parse(initial)?
+        assert fragment==std.json.Value.parse(delta)?
+    }
+}
+
+test "Pinned delta invalid indexed nonobject missing and noninteger entry refuses without mutating input" {
+    let initial=std.json.Value.parse(r#"{"content":[{"index":0,"text":"a"}]}"#)?
+    for raw in [r#"{"content":["invalid"]}"#,r#"{"content":[{"function":{"arguments":"invalid"}}]}"#,r#"{"content":[{"index":"0"}]}"#] {
+        let fragment=std.json.Value.parse(raw)?
+        assert try { let _=MergeAssistantDelta(initial,fragment)?; false } catch { AssistantDeltaError.InvalidIndex=>true,other=>fail other }
+        assert initial==std.json.Value.parse(r#"{"content":[{"index":0,"text":"a"}]}"#)?
+    }
+}

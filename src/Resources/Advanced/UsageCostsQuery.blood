@@ -1,0 +1,18 @@
+namespace openai
+
+/// Retain the exact pinned preflight distinction for an empty billing-family
+/// iterable without changing the ordinary ToQuery return type.
+@derive(Copy)
+pub enum UsageCostsQueryFailure {EmptyModelFamilies,InvalidQuery}
+impl std.Show for UsageCostsQueryFailure {
+    fn show(error:Self,mut out:str){
+        match error{
+            .EmptyModelFamilies=>out.push("model_families must contain at least 1 item(s)"),
+            .InvalidQuery=>out.push("Invalid costs query ([redacted])"),
+        }
+    }
+}
+pub fn OrgUsageCostsQuery.ToQueryChecked(value:OrgUsageCostsQuery)->Vec<QueryParam> fails {UsageCostsQueryFailure}{
+    if value.modelFamilies is .Some(.List {items}) && items.len()==0{fail .EmptyModelFamilies}
+    try{EncodeAdvancedQuery(std.json.encode(value))?}catch{_=>fail UsageCostsQueryFailure.InvalidQuery}
+}

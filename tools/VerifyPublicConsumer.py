@@ -46,6 +46,7 @@ def Prepare(sdk: Path, workspace: Path) -> list[str]:
     shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV26.blood.in", consumer / "ExternalParityV26.blood")
     shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV27.blood.in", consumer / "ExternalParityV27.blood")
     shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV28.blood.in", consumer / "ExternalParityV28.blood")
+    shutil.copyfile(sdk / "tools/Fixtures/ExternalParityV29.blood.in", consumer / "ExternalParityV29.blood")
     names = []
     for f in sorted(consumer.glob("*.blood")):
         source = f.read_text()
@@ -62,7 +63,7 @@ def Run(workspace: Path, sdk: Path, blood: str, names: list[str], report: Path, 
     report.mkdir(parents=True,exist_ok=False)
     (report/"Inventory.json").write_text(json.dumps(names,indent=2)+"\n")
     lock=H(sdk/"package.lock")
-    for label,args in [("Fetch",["pkg","fetch","--offline"]),("Check",["check"])]:
+    for label,args in [("Fetch",["--frozen","pkg","fetch","--offline"]),("Check",["check"])]:
         r=subprocess.run([blood,*args],cwd=workspace,capture_output=True,text=True,encoding="utf-8")
         (report/(label+".log")).write_text(r.stdout+r.stderr)
         if r.returncode:raise RuntimeError(label+" failed")

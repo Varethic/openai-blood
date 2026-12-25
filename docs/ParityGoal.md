@@ -16,21 +16,21 @@ names, matching type names or passing a different set of native tests.
 - [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
 - [ ] Review every unreviewed declaration individually; no invented N/A.
-- [ ] Resolve separately identified source-only capabilities (84 total, 66 fully verified, 11 partial, 4 missing, 3 unverified).
+- [ ] Resolve separately identified source-only capabilities (89 total, 70 fully verified, 12 partial, 4 missing, 3 unverified).
 
-The v0.28 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,228/6,051 SDK-facing applicable or
-unknown definitions (69.872748% conservative whole-definition floor):
-6 strict equivalent, 4,222 explicit native alternate; 917 partial, 502 missing, 154 reviewed unverified, 250 not reviewed.
-Entire pinned repository: 4,228/6,395 (66.114152%), 5,954/6,422 reviewed;
-27 individually justified Python-only N/A, unchanged v0.27 eligibility.
-All3,793 generated definitions remain verified native alternate; example (236)
+The v0.29 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,262/6,051 SDK-facing applicable or
+unknown definitions (70.434639% conservative whole-definition floor):
+6 strict equivalent, 4,256 explicit native alternate; 931 partial, 504 missing, 154 reviewed unverified, 200 not reviewed.
+Entire pinned repository: 4,262/6,395 (66.645817%), 6,004/6,422 reviewed;
+27 individually justified Python-only N/A, unchanged v0.28 eligibility.
+All 3,793 generated definitions remain verified native alternate; example (236)
 and repository workflow (108) separate. Full applicable Goal remains open.
 
-**Release gate:** exact v0.28.0 9,220/9,220 fresh native SDK,108/108 independent
-public consumers,6/6 actual synthetic local transport,50 exact focused, full
-check/lint; 306 prior runtime fingerprints unchanged,309 in 104 source groups.
-No full native Windows or production/live interoperability claim.
+**Release gate:** exact v0.29.0 9,258/9,258 fresh native SDK,116/116 independent
+public consumers,6/6 actual synthetic local transport,38 focused and99
+regressions, full check/lint; 309 prior runtime fingerprints unchanged,314 in 112
+source groups. No full native Windows or production/live interoperability claim.
 
 ## Remaining ordered work
 
@@ -47,7 +47,7 @@ No full native Windows or production/live interoperability claim.
    weaken origin/credential restrictions for language parity. Configured Chat
    accepted-body typed read faults/no replay and explicit platform metadata now tested.
    Explicit metadata-only safe HTTP/retry trace and request-ID opt-in tested;
-   streamed-input, arbitrary HTTP method, WebSocket/debug queue and Python global
+   actual seven trusted WSS/HTTP request-local credential isolation, bounded pure URI templates and empty token-page policy now tested. Streamed-input, arbitrary HTTP method, WebSocket/debug queue and Python global
    logger/filter cases remain explicitly partial/missing.
 3. [ ] Portable library lifecycle: Responses tool runner (strict admission,
    bounded explicit handler/receipt state, no shell or external automatic
@@ -59,7 +59,7 @@ No full native Windows or production/live interoperability claim.
    Responses queues, compaction/history, stateless Responses, and Beta
    Agents native lifecycle. Exact Agent budget/private SSE and checked nullable
    wire replay/default environment tested; 54 tool/file definitions reviewed,
-   still require complete evidence. Explicit Agent typed raw output, source schema oracle, partial read observation and single-owner invocation ledger now tested. Automatic stream tool submission and late pull/collection still missing. Complete foreground Responses structural preflight before sibling effects is tested. Bounded foreground Decisions with explicit
+   still require complete evidence. Explicit Agent typed raw output, source schema oracle, partial read observation and single-owner invocation ledger now tested. Explicit registered Agent caller-owned result stream and same logical call receipt now tested, including equivalent encoded/object args and changed input refused. Automatic stream tool submission and late pull/collection still missing. Complete foreground Responses structural preflight before sibling effects is tested. Bounded foreground Decisions with explicit
    caller-owned pure/synthetic callbacks, raw validation and receipt diagnostics
    tested; reusable concurrent admission/close and remaining cancellation lanes open. Hosted or external tool effects require
    separate explicit caller authority; reproduce the observable contracts

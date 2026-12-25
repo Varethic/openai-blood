@@ -163,10 +163,18 @@ def Main() -> None:
                 (work / "tests").mkdir()
                 for name in ("package.blood", "package.lock", "workspace.blood"):
                     shutil.copy2(sdk / name, work / name)
+                # Reuse only the already materialized locked package trees;
+                # the frozen offline fetch verifies all four exact digests.
+                packages = sdk / ".blood/pkgs"
+                if not packages.is_dir() or packages.is_symlink():
+                    raise ValueError("Fetch verified locked SDK dependencies first")
+                shutil.copytree(packages, work / ".blood/pkgs", symlinks=False)
                 fixture = (sdk / "tools/Fixtures/LoopbackTransport.blood.in").read_text()
                 fixture = fixture.replace("__CERT__", json.dumps((folder / "ca.pem").read_text())).replace("__PORT__", str(server.server_address[1]))
                 (work / "tests/LoopbackTransport.blood").write_text(fixture)
-                subprocess.run([args.blood, "pkg", "fetch", "--offline"], cwd=work, check=True, timeout=60)
+                subprocess.run([args.blood, "--frozen", "pkg", "fetch", "--offline"], cwd=work, check=True, timeout=60)
+                if (work / "package.lock").read_bytes() != (sdk / "package.lock").read_bytes():
+                    raise ValueError("Loopback frozen lock changed")
                 subprocess.run([args.blood, "check"], cwd=work, check=True, timeout=180)
                 report = subprocess.run([args.blood, "--json", "test", "--engine", "native", "-k", "LoopbackNative"],
                                         cwd=work, capture_output=True, text=True, timeout=240)

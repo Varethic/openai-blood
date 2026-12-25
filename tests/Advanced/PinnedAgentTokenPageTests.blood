@@ -1,0 +1,166 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedAgentPageIssue {Unexpected}
+priv fn AgentStoreConfig()->SdkConfig{SdkConfig {baseUrl:"https://example.test/v1",apiKey:"test-key"}}
+priv fn AgentPageRequest(req:http.ClientRequest,url:str,auth:str,beta:bool)->bool{
+    req.method==.Get && req.url==url && req.headers.get("Authorization")==.Some(auth.clone()) &&
+    req.headers.get("OpenAI-Beta")== (if beta{.Some("agents=v1")}else{.None}) && req.body is .Empty
+}
+priv fn AgentStorePages(kind:bool)->bool fails {PinnedAgentPageIssue}{
+    try{
+        let path=if kind{"/agents/history_stores"}else{"/agents/memory_stores"}
+        let first=r#"{"object":"page","data":[],"next":"resume","has_more":true}"#
+        let last=r#"{"object":"page","data":[{"id":"named","created_at":1,"name":"Research","metadata":{"team":"science"}},{"id":"unnamed","created_at":2,"name":null,"metadata":null}],"next":null,"has_more":false}"#
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1$path"},200,first)).with_route(http.StubRoute.text(.Get,.Target {target:"/v1$path?page=resume"},200,last))
+        let config=AgentStoreConfig()
+        provide {http.Client.Stub(move routes)}{
+            if kind{
+                let page=BetaAgentsHistoryStoresList(config,[])?
+                assert page.data.is_empty() && page.hasMore==.Some(true)
+                let .Some(second)=BetaAgentsHistoryStoresListNext(config,[],page)? else{fail PinnedAgentPageIssue.Unexpected}
+                assert second.data.len()==2 && second.data[0].name==.Some("Research") && second.data[0].metadata is .Some(meta) && meta.lookup("team")==.Some("science")
+                assert second.data[1].name.is_none() && second.data[1].metadata.is_none() && BetaAgentsHistoryStoresListNext(config,[QueryParam {name:"page",value:"resume"}],second)?.is_none()
+            }else{
+                let page=BetaAgentsMemoryStoresList(config,[])?
+                assert page.data.is_empty() && page.hasMore==.Some(true)
+                let .Some(second)=BetaAgentsMemoryStoresListNext(config,[],page)? else{fail PinnedAgentPageIssue.Unexpected}
+                assert second.data.len()==2 && second.data[0].name==.Some("Research") && second.data[0].metadata is .Some(meta) && meta.lookup("team")==.Some("science")
+                assert second.data[1].name.is_none() && second.data[1].metadata.is_none() && BetaAgentsMemoryStoresListNext(config,[QueryParam {name:"page",value:"resume"}],second)?.is_none()
+            }
+            let req=http.ClientStubCtrl.requests();assert req.len()==2 && AgentPageRequest(req[0],"https://example.test/v1$path","Bearer test-key",true) && AgentPageRequest(req[1],"https://example.test/v1$path?page=resume","Bearer test-key",true)
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedAgentPageIssue.Unexpected}
+}
+test "Pinned Agent history and memory store opaque token pages continue past explicit empty first page direct and task" {
+    assert AgentStorePages(false)? && AgentStorePages(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentPageIssue>>(2,2,|i:u64|try AgentStorePages(i==1));assert r.len()==2;for case in r{assert case is .Ok(true)}}
+}
+priv fn AgentNotesPages()->bool fails {PinnedAgentPageIssue}{
+    try{
+        let path="/agents/memory_stores/mem_test/notes"
+        let first=r#"{"object":"list","data":[{"id":"a","path":"a","revision":1,"created_at":1,"updated_at":1},{"id":"b","path":"b","revision":1,"created_at":1,"updated_at":1}],"first_id":"a","last_id":"b","has_more":true}"#
+        let last=r#"{"object":"list","data":[],"first_id":null,"last_id":null,"has_more":false}"#
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1$path"},200,first)).with_route(http.StubRoute.text(.Get,.Target {target:"/v1$path?after=b"},200,last))
+        let config=AgentStoreConfig()
+        provide {http.Client.Stub(move routes)}{
+            let page=BetaAgentsMemoryStoresNotesList(config,"mem_test",[])?
+            assert page.data.len()==2 && page.data[0].id=="a" && page.data[1].id=="b"
+            let .Some(second)=BetaAgentsMemoryStoresNotesListNext(config,"mem_test",[],page)? else{fail PinnedAgentPageIssue.Unexpected}
+            assert second.data.is_empty() && BetaAgentsMemoryStoresNotesListNext(config,"mem_test",[QueryParam {name:"after",value:"b"}],second)?.is_none()
+            let req=http.ClientStubCtrl.requests();assert req.len()==2 && AgentPageRequest(req[0],"https://example.test/v1$path","Bearer test-key",true) && AgentPageRequest(req[1],"https://example.test/v1$path?after=b","Bearer test-key",true) && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedAgentPageIssue.Unexpected}
+}
+test "Pinned Agent memory notes next page uses last item id and terminates empty direct and task" {
+    assert AgentNotesPages()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentPageIssue>>(1,1,|_i:u64|try AgentNotesPages());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn AgentEnvironmentTokenPages()->bool fails {PinnedAgentPageIssue}{
+    try{
+        let path="/v1/agents/environments/env_test/files"
+        let first="$path?path=%2Fworkspace%2Ftest&order=asc&limit=1"
+        let next="$first&page=synthetic%3Atoken%2F%2B%3D"
+        let firstWire=r#"{"object":"page","data":[{"object":"agent.environment.file","environment_id":"env_test","path":"/workspace/test/0.txt","size_bytes":1}],"next":"synthetic:token/+=","has_more":true}"#
+        let nextWire=r#"{"object":"page","data":[{"object":"agent.environment.file","environment_id":"env_test","path":"/workspace/test/1.txt","size_bytes":1}],"next":null,"has_more":false}"#
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:first.clone()},200,firstWire)).with_route(http.StubRoute.text(.Get,.Target {target:next.clone()},200,nextWire))
+        let config=SdkConfig {baseUrl:"https://sdk-test.example/v1",apiKey:"synthetic",allowCustomHeaders:true}
+        let q:Vec<QueryParam>=[QueryParam {name:"path",value:"/workspace/test"},QueryParam {name:"order",value:"asc"},QueryParam {name:"limit",value:"1"}]
+        let advanced=PrepareBetaAgentsEnvironmentsFilesList(config,"env_test",q)?.WithHeaders([QueryParam {name:"x-pagination-test",value:"preserved"}])
+        let op=advanced.Prepared<AdvancedPage<BetaAgentsEnvironmentsFilesListResult>>()
+        let cursor=NewSdkPageCursor(config,op,.Token)?
+        let client=NewSdkClient(config)?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+        provide {http.Client.Stub(move routes),std.sim.SimClockStore,std.sim.SimClock}{
+            let .Some(a)=cursor.NextWithClient(client)? else{fail PinnedAgentPageIssue.Unexpected}
+            let .Some(b)=cursor.NextWithClient(client)? else{fail PinnedAgentPageIssue.Unexpected}
+            assert a.value.data.len()==1 && b.value.data.len()==1 && a.value.data[0].path=="/workspace/test/0.txt" && b.value.data[0].path=="/workspace/test/1.txt"
+            assert a.nextInfo is .Some(.Params {values}) && values.len()==1 && values[0].value=="synthetic:token/+=" && b.stopReason==.Done && cursor.NextWithClient(client)?.is_none()
+            let req=http.ClientStubCtrl.requests()
+            assert req.len()==2 && AgentPageRequest(req[0],"https://sdk-test.example$first","Bearer synthetic",true) && AgentPageRequest(req[1],"https://sdk-test.example$next","Bearer synthetic",true)
+            for one in req{assert one.headers.get("x-pagination-test")==.Some("preserved")}
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedAgentPageIssue.Unexpected}
+}
+test "Pinned Agent environment files preserves opaque page token path query custom and beta headers through configured cursor direct and task" {
+    assert AgentEnvironmentTokenPages()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentPageIssue>>(1,1,|_i:u64|try AgentEnvironmentTokenPages());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn AgentRootTurnPages(future:bool)->bool fails {PinnedAgentPageIssue}{
+    try{
+        let path="/agents/sessions/session_test/turns/turn_test/items"
+        let url="/v1$path?order=asc&limit=1"
+        let next="$url&after=response%3Acursor%2F%2Bfirst"
+        let typeValue=if future{"future_item_type"}else{"message"}
+        let first="{\"object\":\"list\",\"data\":[{\"id\":null,\"type\":\"$typeValue\",\"turn_id\":\"turn_test\",\"role\":\"user\",\"status\":\"completed\",\"content\":[]}],\"last_id\":\"response:cursor/+first\",\"has_more\":true}"
+        let last=r#"{"object":"list","data":[{"id":"terminal_item","type":"message","turn_id":"turn_test","role":"user","status":"completed","content":[]}],"last_id":"valid_but_terminal_cursor","has_more":false}"#
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:url.clone()},200,first)).with_route(http.StubRoute.text(.Get,.Target {target:next.clone()},200,last))
+        let config=SdkConfig {baseUrl:"https://sdk-test.example/v1",apiKey:"synthetic"};let q:Vec<QueryParam>=[QueryParam {name:"order",value:"asc"},QueryParam {name:"limit",value:"1"}]
+        provide {http.Client.Stub(move routes)}{
+            let page=BetaAgentsSessionsTurnsItemsList(config,"session_test","turn_test",q)?
+            assert page.data.len()==1 && page.data[0].get_view("id") is .Some(.Null) && page.data[0].get("type")?.as_str()==.Some(typeValue.clone())
+            let .Some(second)=BetaAgentsSessionsTurnsItemsListNext(config,"session_test","turn_test",q,page)? else{fail PinnedAgentPageIssue.Unexpected}
+            assert second.data.len()==1 && second.data[0].get("id")?.as_str()==.Some("terminal_item")
+            assert BetaAgentsSessionsTurnsItemsListNext(config,"session_test","turn_test",q,second)?.is_none()
+            let req=http.ClientStubCtrl.requests();assert req.len()==2 && AgentPageRequest(req[0],"https://sdk-test.example$url","Bearer synthetic",true) && AgentPageRequest(req[1],"https://sdk-test.example$next","Bearer synthetic",true) && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedAgentPageIssue.Unexpected}
+}
+test "Pinned Agent root turn paging follows response last_id even null id or future kind stops at explicit terminal direct and task" {
+    assert AgentRootTurnPages(false)? && AgentRootTurnPages(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentPageIssue>>(2,2,|i:u64|try AgentRootTurnPages(i==1));assert r.len()==2;for case in r{assert case is .Ok(true)}}
+}
+@derive(std.Json)
+priv struct PinnedHealthRuleId {pub id:str}
+priv fn AgentHealthTokenPages(project:bool)->bool fails {PinnedAgentPageIssue}{
+    try{
+        let admin=AdminConfig {adminApiKey:"test"};let config=admin.AsSdkConfig()
+        let path=if project{"/organization/projects/proj_owner/health/alert_rules"}else{"/organization/health/alert_rules"}
+        let url="/v1$path?enabled=true"
+        let urls=[url.clone(),"$url&page=cursor%2F%2B","$url&page=empty","$url&page=last"]
+        let wires=[r#"{"data":[],"has_more":true,"next":"cursor/+"}"#,r#"{"data":[{"id":"first"}],"has_more":true,"next":"empty"}"#,r#"{"data":[],"has_more":true,"next":"last"}"#,r#"{"data":[{"id":"second"}],"has_more":false,"next":null}"#]
+        let routes=http.ClientStubConfig.empty()
+        for i in 0..4u64{routes=routes.with_route(http.StubRoute.text(.Get,.Target {target:urls[i].clone()},200,wires[i].clone()))}
+        let q:Vec<QueryParam>=[QueryParam {name:"enabled",value:"true"}]
+        let prepared=if project{PrepareOrgProjectsHealthAlertRulesList(admin,"proj_owner",q)?}else{PrepareOrgHealthAlertRulesList(admin,q)?}
+        // Exact pinned source only returns id. Explicit loose record projection
+        // preserves source data instead of fabricating other canonical DTO fields.
+        let cursor=NewSdkPageCursor(config,prepared.Prepared<AdvancedPage<PinnedHealthRuleId>>(),.Token)?
+        provide {http.Client.Stub(move routes)}{
+            let ids:Vec<str>=[]
+            for i in 0..4u64{
+                let .Some(page)=cursor.Next(config)? else{fail PinnedAgentPageIssue.Unexpected}
+                if i%2==0{assert page.value.data.is_empty()}else{assert page.value.data.len()==1;ids.push(page.value.data[0].id.clone())}
+                if i==3{assert page.stopReason==.Done}else{assert page.stopReason==.More}
+            }
+            assert ids==["first","second"] && cursor.Next(config)?.is_none()
+            let req=http.ClientStubCtrl.requests();assert req.len()==4 && http.ClientStubCtrl.open_body_count()==0
+            for i in 0..4u64{let target=urls[i];assert AgentPageRequest(req[i],"https://api.openai.com$target","Bearer test",false)}
+        }
+        true
+    }catch{_=>fail PinnedAgentPageIssue.Unexpected}
+}
+test "Pinned health alert organization and project opaque token continuation across two empty intermediate pages direct and task" {
+    assert AgentHealthTokenPages(false)? && AgentHealthTokenPages(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentPageIssue>>(2,2,|i:u64|try AgentHealthTokenPages(i==1));assert r.len()==2;for case in r{assert case is .Ok(true)}}
+}
+test "Advanced legacy continuation matches pinned core empty page policy in every protocol and explicit has_more state" {
+    for flag in [Option<bool>.None,.Some(false),.Some(true)]{
+        let data:Vec<std.json.Value>=[]
+        let page=AdvancedPage<std.json.Value> {data,hasMore:flag,nextToken:.Some("token"),lastId:.Some("cursor")}
+        let raw=std.json.Value.parse(std.json.encode(page))?
+        for mode in [AdvancedPageMode.ItemId,.LastId,.Next,.PageToken]{
+            let protocol:SdkPageProtocol=match mode{.ItemId=>SdkPageProtocol.Cursor,.LastId=>.ConversationCursor,.Next=>.NextCursor,.PageToken=>.Token}
+            let legacy=AdvancedNextQuery(page,mode,[])?
+            let current=NextSdkPageInfo(raw,protocol)?
+            let should=flag==.Some(true) && mode is .PageToken
+            assert legacy.is_some()==should && current.is_some()==should
+            if should{assert legacy is .Some(query) && query.len()==1 && query[0].name=="page" && query[0].value=="token"}
+        }
+    }
+}

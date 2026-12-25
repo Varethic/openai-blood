@@ -13,7 +13,7 @@ types. The [README](https://github.com/openai/openai-python/blob/3e432ed070623e8
 and referenced source provide the behavioral contract. Review upstream changes
 before moving this pin.
 
-## Verified coverage (v0.28.0)
+## Verified coverage (v0.29.0)
 
 | Denominator | Declaration coverage | Limits |
 | --- | --- | --- |
@@ -21,8 +21,8 @@ before moving this pin.
 | Pinned generated SDK helpers | 30/30 names, 29 binding symbols | Explicit bounded Blood helpers; not Python manager/context/async semantics. |
 | Canonical advanced model mappings | 3,641 definitions, 171 discriminator groups, 1,051 original cases; newer 327 typed union groups, 1,308 arms | Counts include nested definitions, not equivalent to all public indexed types. |
 | Pinned public type references | 1,252 indexed references | [Type audit](TypeCoverage.md): 1,216 distinct direct mappings + 36 verified alternate representations; zero unreconciled. Complete indexed name reconciliation, not field-level equivalence. |
-| Test gates | 9,220/9,220 offline native SDK and 108/108 external consumer; 6/6 synthetic local native TLS/WSS | Local trust-boundary test only; no general live provider or audited production security. |
-| Whole pinned behavioral test declarations | [6,422 exact definitions, 5,954 reviewed](BehaviorParity.md) | 6 equivalent +4,222 alternate out of 6,395 applicable/unknown (66.114152% complete floor); 922 partial. [SDK-facing candidate stratum](BehaviorScopes.md): 4,228/6,051 (69.872748% verified floor), 917 partial. Generated resource definitions: 3,793/3,793; zero partial. Follow the [durable goal](ParityGoal.md). These are not estimated SDK parity rates. |
+| Test gates | 9,258/9,258 offline native SDK and 116/116 external consumer; 6/6 synthetic local native TLS/WSS | Local trust-boundary test only; no general live provider or audited production security. |
+| Whole pinned behavioral test declarations | [6,422 exact definitions, 6,004 reviewed](BehaviorParity.md) | 6 equivalent +4,256 alternate out of 6,395 applicable/unknown (66.645817% complete floor); 936 partial. [SDK-facing candidate stratum](BehaviorScopes.md): 4,262/6,051 (70.434639% verified floor), 931 partial. Generated resource definitions: 3,793/3,793; zero partial. Follow the [durable goal](ParityGoal.md). These are not estimated SDK parity rates. |
 
 The deterministic [operation inventory](OperationCoverage.json) and
 [helper inventory](HelperCoverage.json) are checked against exact immutable

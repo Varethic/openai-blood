@@ -1,0 +1,75 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedFileProcessingIssue {Unexpected}
+priv fn PinnedFileProcessingClient()->SdkClient fails {SdkError}{
+    NewSdkClient(SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"})?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+}
+priv fn PinnedFileProcessingTerminals()->bool fails {PinnedFileProcessingIssue}{
+    try{
+        let client=PinnedFileProcessingClient()?
+        for state in ["processed","error","deleted"]{
+            let route=http.StubRoute.text(.Get,.Target {target:"/v1/files/file-synthetic"},200,PollManagedFileBody("file-synthetic",state))
+            provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+                let report=WaitForFileProcessingWithClient(client,"file-synthetic")?
+                assert report.stop is .Terminal && report.checks==1 && report.last is .Some(last) && last.value.typed.id=="file-synthetic" && last.value.typed.status==state
+                assert http.ClientStubCtrl.request_count()==1 && std.sim.ClockCtrl.peek_ns()==0 && std.sim.ClockCtrl.sleeps()==0 && http.ClientStubCtrl.open_body_count()==0
+                assert http.ClientStubCtrl.requests()[0].url=="https://example.test/v1/files/file-synthetic"
+            }
+        }
+        true
+    }catch{_=>fail PinnedFileProcessingIssue.Unexpected}
+}
+test "Pinned file processing processed error deleted terminal retrieval returns without sleep direct and native task" {
+    assert PinnedFileProcessingTerminals()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedFileProcessingIssue>>(1,1,|_i:u64|try PinnedFileProcessingTerminals());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn PinnedFileProcessingTwoGets()->bool fails {PinnedFileProcessingIssue}{
+    try{
+        let client=PinnedFileProcessingClient()?
+        let responses:Vec<(u16,str)>=[(200,PollManagedFileBody("file-synthetic","uploaded")),(200,PollManagedFileBody("file-synthetic","processed"))]
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),PollManagedFixture(responses),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            let report=WaitForFileProcessingWithClient(client,"file-synthetic",MediaManagedPollOptions {intervalMs:.Some(250)})?
+            assert report.stop is .Terminal && report.checks==2 && report.last is .Some(last) && last.value.typed.status=="processed"
+            assert std.sim.ClockCtrl.peek_ns()==250_000_000 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+            for req in http.ClientStubCtrl.requests(){assert req.url=="https://example.test/v1/files/file-synthetic" && req.method==.Get}
+        }
+        true
+    }catch{_=>fail PinnedFileProcessingIssue.Unexpected}
+}
+test "Pinned file processing uploaded then processed two actual retrieves and 250ms total cooperative wait direct and native task" {
+    assert PinnedFileProcessingTwoGets()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedFileProcessingIssue>>(1,1,|_i:u64|try PinnedFileProcessingTwoGets());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn PinnedFileProcessingFailures()->bool needs {std.sys.Clock} fails {PinnedFileProcessingIssue}{
+    try{
+        let client=PinnedFileProcessingClient()?
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,400,r#"{"error":{"message":"synthetic retrieval failure"}}"#))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            let report=WaitForFileProcessingWithClient(client,"file-synthetic")?
+            assert report.stop is .Failure(.Status {error}) && error.statusCode==400 && error.message==.Some("synthetic retrieval failure") && report.last.is_none() && report.checks==1
+            assert std.sim.ClockCtrl.peek_ns()==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        let source=std.tasks.CancelSource.new()
+        defer std.tasks.CancelSource.close(move source)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,PollManagedFileBody("file-synthetic","uploaded")))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic,PollCancelDuringSleep(source.share())}{
+            let report=WaitForFileProcessingWithClient(client,"file-synthetic",MediaManagedPollOptions {},.Some(source.token()))?
+            assert report.stop is .Cancelled && report.checks==1 && report.last is .Some(last) && last.value.typed.status=="uploaded"
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedFileProcessingIssue.Unexpected}
+}
+test "Pinned file processing retrieval failure and cooperative wait cancellation retain distinct typed outcomes no second request" {
+    provide {std.sys.Clock=std.sys.Clock.Live}{
+        assert PinnedFileProcessingFailures()?
+        provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedFileProcessingIssue>>(1,1,|_i:u64|try PinnedFileProcessingFailures());assert r.len()==1 && r[0] is .Ok(true)}
+    }
+}
+test "Explicit bounded file processing deadline prevents a 5 second interval from overrunning a 1 second budget" {
+    let client=PinnedFileProcessingClient()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,PollManagedFileBody("file-synthetic","uploaded")))),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+        let report=WaitForFileProcessingWithClient(client,"file-synthetic",MediaManagedPollOptions {maxWaitMs:1000,intervalMs:.Some(5000)})?
+        assert report.stop is .TimedOut && report.checks==1 && report.last is .Some(last) && last.value.typed.status=="uploaded"
+        assert std.sim.ClockCtrl.peek_ns()==1_000_000_000 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

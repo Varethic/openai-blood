@@ -1,0 +1,28 @@
+namespace openai
+
+test "Pinned pure path template all 32 exact component encoding and scalar interpolation cases" {
+    let cases=PinnedPathTemplateRenderCases();assert cases.len()==32
+    for (template,values,expected) in cases{
+        let input=std.json.decode<Map<str,std.json.Value>>(values)?
+        assert RenderSdkPathTemplate(template,input)?==expected
+    }
+}
+test "Pinned pure path template missing org_id typed diagnostic names the missing placeholder" {
+    let failure=try RenderSdkPathTemplate("/v1/{org_id}",Map.new())
+    assert failure is .Err(.MissingPlaceholder {parameter:"org_id"})
+    let .Err(error)=failure else{assert false;return}
+    assert "$error".contains("org_id")
+}
+test "Pinned pure path template dot-segment rejection all 14 assembled path cases preserves safe request boundary" {
+    let cases=PinnedPathTemplateDotCases();assert cases.len()==14
+    for (template,values) in cases{
+        let input=std.json.decode<Map<str,std.json.Value>>(values)?
+        let failure=try RenderSdkPathTemplate(template,input)
+        assert failure is .Err(.DotSegment)
+        let .Err(error)=failure else{assert false;return}
+        assert "$error".contains("dot-segment")
+    }
+    let input=std.json.decode<Map<str,std.json.Value>>(r#"{"v":"../danger"}"#)?
+    assert RenderSdkPathTemplate("/v1/{v}",input)?=="/v1/..%2Fdanger"
+    assert (try EncodePathSegment("../danger")) is .Err(.InvalidRequest)
+}

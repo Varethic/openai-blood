@@ -1,0 +1,182 @@
+namespace openai
+
+@derive(Copy)
+priv enum ProviderSocketFixtureIssue {Unexpected}
+priv shareable service ProviderSocketFixtureCtrl {fn Count()->u64;fn Invalidations()->u64}
+priv layer ProviderSocketTestAuthority(move tokens:Vec<str>,origin:str):SdkCredentialProvider,ProviderSocketFixtureCtrl{
+    let resolves:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    let invalidations:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn resolve(requestOrigin:str,scope:SdkCredentialScope)->SdkProvidedCredential fails {SdkError}{
+        if requestOrigin!=origin || scope!=.Bearer{fail .InvalidConfig}
+        let i=resolves.with_mutex(|mut count:u64|->u64{let index=count;count+=1;index})
+        if i>=tokens.len(){fail .InvalidConfig}
+        SdkProvidedCredential {value:tokens[i].clone(),generation:.Some("fixture-$i")}
+    }
+    fn invalidate(_origin:str,_scope:SdkCredentialScope,_generation:Option<str>){invalidations.with_mutex(|mut i:u64|{i+=1})}
+    fn Count()->u64{resolves.with_mutex(|n|n)}
+    fn Invalidations()->u64{invalidations.with_mutex(|n|n)}
+}
+priv fn ProviderSocketEndpointList()->Vec<SocketEndpoint>{
+    [.Realtime,.BetaRealtime,.Responses,.Translations,.Live,.LiveSideband {sessionId:"session_test"},.LiveFork {sessionId:"session_test"}]
+}
+priv fn ProviderSocketClient()->SdkProviderClient fails {SdkError}{
+    NewSdkProviderClient(SdkClientOptions {baseUrl:.Some("https://sdk-test.example/v1"),allowCustomHeaders:.Some(true),maxRetries:.Some(0)})?
+}
+priv fn ProviderSocketAuthorization(headers:Vec<(str,str)>,expected:str)->bool{
+    let count:u64=0
+    for (name,value) in headers{if std.text.ascii_lower_str(name)=="authorization"{assert value==expected;count+=1}}
+    count==1
+}
+priv fn ProviderSocketIsolatedPlans()->bool fails {ProviderSocketFixtureIssue}{
+    try{
+        let client=ProviderSocketClient()?
+        let paths=["/realtime","/realtime","/responses","/realtime/translations","/live/sessions","/live/sessions/session_test/attach","/live/sessions/session_test/fork"]
+        let endpoints=ProviderSocketEndpointList()
+        for i in 0..endpoints.len(){
+            provide {ProviderSocketTestAuthority(["fake-key-A","fake-key-B"],"https://sdk-test.example"),SocketAdapterFixture(AdapterFixtureState {})}{
+                let first=client.PrepareAdaptedSocket(endpoints[i],[],[QueryParam {name:"X-Test-Caller",value:"A"}])?
+                let second=client.PrepareAdaptedSocket(endpoints[i],[],[QueryParam {name:"X-Test-Caller",value:"B"}])?
+                let suffix=paths[i];let expected="wss://sdk-test.example/v1$suffix"
+                assert first.Url()==expected && second.Url()==expected && ProviderSocketAuthorization(first.Headers(),"Bearer fake-key-A") && ProviderSocketAuthorization(second.Headers(),"Bearer fake-key-B")
+                let b=OpenSocketAdapterUpgrade(second)?;assert ProviderSocketAuthorization(SocketAdapterFixtureCtrl.Headers(),"Bearer fake-key-B");b.Close()?
+                let a=OpenSocketAdapterUpgrade(first)?;assert ProviderSocketAuthorization(SocketAdapterFixtureCtrl.Headers(),"Bearer fake-key-A");a.Close()?
+                assert ProviderSocketFixtureCtrl.Count()==2 && ProviderSocketFixtureCtrl.Invalidations()==0 && SocketAdapterFixtureCtrl.OpenCount()==2 && SocketAdapterFixtureCtrl.CloseCount()==2
+            }
+        }
+        true
+    }catch{_=>fail ProviderSocketFixtureIssue.Unexpected}
+}
+test "Pinned provider credential snapshots isolated through all seven actual trusted WebSocket upgrades and reversed dispatch direct and tasks" {
+    assert ProviderSocketIsolatedPlans()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ProviderSocketFixtureIssue>>(1,1,|_i:u64|try ProviderSocketIsolatedPlans());assert r.len()==1 && r[0] is .Ok(true)}
+}
+@derive(Copy)
+priv struct ProviderSocketBarrier {pub prepared:bool=false,pub finished:bool=false}
+priv fn ProviderSocketWait(state:std.sync.Shared<std.sync.Mutex<ProviderSocketBarrier>>,prepared:bool)->bool needs {std.sys.Clock}{
+    for _ in 0..2000u64{
+        if state.with_mutex(|mut s:ProviderSocketBarrier|->bool{if prepared{s.prepared}else{s.finished}}){return true}
+        std.sys.Clock.sleep(std.time.Duration {ns:1_000_000})
+    }
+    false
+}
+priv fn ProviderSocketRaceOne(client:SdkProviderClient,state:std.sync.Shared<std.sync.Mutex<ProviderSocketBarrier>>,endpoint:SocketEndpoint,i:u64)
+    ->bool needs {std.sys.Clock,SdkCredentialProvider,TrustedSocketTransport,SocketAdapterFixtureCtrl} fails {ProviderSocketFixtureIssue}{
+    try{
+        if i==1{assert ProviderSocketWait(state,true)}
+        let label=if i==0{"A"}else{"B"}
+        let plan=client.PrepareAdaptedSocket(endpoint,[],[QueryParam {name:"X-Test-Caller",value:label.clone()}])?
+        if i==0{
+            state.with_mutex(|mut s:ProviderSocketBarrier|{s.prepared=true})
+            assert ProviderSocketWait(state,false)
+        }
+        let socket=OpenSocketAdapterUpgrade(plan)?
+        let headers=SocketAdapterFixtureCtrl.Headers()
+        assert ProviderSocketAuthorization(headers,if i==0{"Bearer fake-key-A"}else{"Bearer fake-key-B"})
+        assert headers.contains(("X-Test-Caller",label))
+        let event=try {socket.ReceiveEvent(1000)?} catch{error=>{socket.Abort();fail error}}
+        assert event is .Event {data} && data.get_view("type") is .Some(.Str {value:"response.future"})
+        socket.Close()?
+        if i==1{state.with_mutex(|mut s:ProviderSocketBarrier|{s.finished=true})}
+        true
+    }catch{_=>fail ProviderSocketFixtureIssue.Unexpected}
+}
+test "Explicit native concurrent provider socket snapshots A prepared before B dispatches B finishes before A own bearer" {
+    let client=ProviderSocketClient()?
+    for endpoint in ProviderSocketEndpointList(){
+        let state=std.sync.Shared.new_mutex(ProviderSocketBarrier {})
+        defer std.sync.Shared.release_mutex(move state)
+        let message=SocketRead.Message {data:.Text(r#"{"type":"response.future"}"#)}
+        provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock=std.sys.Clock.Live,ProviderSocketTestAuthority(["fake-key-A","fake-key-B"],"https://sdk-test.example"),SocketAdapterFixture(AdapterFixtureState {messages:[message.clone(),message.clone()]})}{
+            let r=std.tasks.for_n_bounded<Result<bool,ProviderSocketFixtureIssue>>(2,2,|i:u64|try ProviderSocketRaceOne(client,state,endpoint,i))
+            assert r.len()==2 && r[0] is .Ok(true) && r[1] is .Ok(true)
+            assert ProviderSocketFixtureCtrl.Count()==2 && ProviderSocketFixtureCtrl.Invalidations()==0 && SocketAdapterFixtureCtrl.OpenCount()==2 && SocketAdapterFixtureCtrl.CloseCount()==2
+        }
+    }
+}
+test "Provider socket empty bearer fails closed without borrowing next resolution and protected preflight never resolves" {
+    let client=ProviderSocketClient()?
+    provide {ProviderSocketTestAuthority(["","fake-key-B"],"https://sdk-test.example"),SocketAdapterFixture(AdapterFixtureState {})}{
+        assert try { let _=client.PrepareAdaptedSocket(.LiveSideband {sessionId:""})?;false } catch {SdkError.InvalidRequest=>true,other=>fail other}
+        assert try {let _=client.PrepareAdaptedSocket(.Responses,[],[QueryParam {name:"Authorization",value:"Bearer override"}])?;false} catch {SdkError.InvalidRequest=>true,SdkError.InvalidConfig=>true,SocketAdapterError.InvalidUpgrade=>true,other=>fail other}
+        assert ProviderSocketFixtureCtrl.Count()==0
+        assert try {let _=client.PrepareAdaptedSocket(.Responses)?;false} catch {SdkError.InvalidConfig=>true,other=>fail other}
+        assert SocketAdapterFixtureCtrl.OpenCount()==0 && ProviderSocketFixtureCtrl.Count()==1
+        let second=client.ConnectAdaptedSocket(.Responses)?
+        assert ProviderSocketAuthorization(SocketAdapterFixtureCtrl.Headers(),"Bearer fake-key-B")
+        second.Close()?
+        assert ProviderSocketFixtureCtrl.Count()==2 && SocketAdapterFixtureCtrl.OpenCount()==1 && SocketAdapterFixtureCtrl.CloseCount()==1
+    }
+}
+priv fn ProviderBetaSessionCases()->bool fails {ProviderSocketFixtureIssue}{
+    try{
+        let client=NewSdkProviderClient(SdkClientOptions {maxRetries:.Some(0)})?
+        let config=SdkConfig {apiKey:"synthetic-planning-only"}
+        let ops=[PrepareBetaRealtimeSessionsCreate(config,BetaRealtimeSessionsCreateRequest {})?.Prepared<std.json.Value>(),PrepareBetaRealtimeTranscriptionSessionsCreate(config,BetaRealtimeTranscriptionSessionsCreateRequest {})?.Prepared<std.json.Value>()]
+        for op in ops{
+            provide {http.Client.Stub(http.ClientStubConfig.empty()),StaticSdkCredentialProvider(SdkCredentialSet {admin:.Some("fake-admin")},"https://api.openai.com"),std.sim.SimClockStore,std.sim.SimClock}{
+                let result=try client.SendRaw(op)
+                assert result is .Err(_) && http.ClientStubCtrl.request_count()==0
+            }
+            provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Any,200,"{}"))),StaticSdkCredentialProvider(SdkCredentialSet {bearer:.Some("fake-project-key"),admin:.Some("fake-admin")},"https://api.openai.com"),std.sim.SimClockStore,std.sim.SimClock}{
+                let response=client.SendRaw(op)?
+                let requests=http.ClientStubCtrl.requests()
+                assert response.status==200 && response.text()?=="{}" && requests.len()==1 && requests[0].headers.get("Authorization")==.Some("Bearer fake-project-key") && http.ClientStubCtrl.open_body_count()==0
+            }
+        }
+        true
+    }catch{_=>fail ProviderSocketFixtureIssue.Unexpected}
+}
+test "Pinned beta Realtime both session creation routes ordinary project bearer never admin fallback direct and task" {
+    assert ProviderBetaSessionCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ProviderSocketFixtureIssue>>(1,1,|_i:u64|try ProviderBetaSessionCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+
+// Pause A at actual HTTP dispatch, after request-scoped credential resolution.
+// B must complete its own request before A sends; no shared bearer mutation.
+priv layer ProviderHttpPause(move state:std.sync.Shared<std.sync.Mutex<ProviderSocketBarrier>>):http.Client needs {http.Client,std.sys.Clock}{
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let caller=req.headers.get("X-Test-Caller")
+        if caller==.Some("A"){
+            assert req.headers.get("Authorization")==.Some("Bearer fake-key-A")
+            state.with_mutex(|mut s:ProviderSocketBarrier|{s.prepared=true})
+            if !ProviderSocketWait(state,false){fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"synthetic barrier timed out"}}}
+        }else{
+            assert caller==.Some("B") && req.headers.get("Authorization")==.Some("Bearer fake-key-B")
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn ProviderHttpRaceOne(client:SdkProviderClient,state:std.sync.Shared<std.sync.Mutex<ProviderSocketBarrier>>,index:u64)->bool
+    needs {std.sys.Clock,SdkCredentialProvider,http.Client} fails {ProviderSocketFixtureIssue}{
+    try{
+        if index==1{assert ProviderSocketWait(state,true)}
+        let name=if index==0{"A"}else{"B"}
+        let response=client.SendRaw(PrepareListModels(),.Bearer,SdkCallOptions {request:RequestOptions {headers:[QueryParam {name:"X-Test-Caller",value:name}]}})?
+        assert response.status==200 && std.json.Value.parse(response.text()?)?.get_view("object") is .Some(.Str {value:"list"})
+        if index==1{state.with_mutex(|mut s:ProviderSocketBarrier|{s.finished=true})}
+        true
+    }catch{_=>fail ProviderSocketFixtureIssue.Unexpected}
+}
+test "Pinned provider actual HTTP A paused after resolving B completes first keeps both bearer and empty A never borrows B" {
+    let client=ProviderSocketClient()?
+    let state=std.sync.Shared.new_mutex(ProviderSocketBarrier {})
+    defer std.sync.Shared.release_mutex(move state)
+    let route=http.StubRoute.text(.Get,.Target {target:"/v1/models"},200,r#"{"object":"list","data":[],"has_more":false}"#)
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock=std.sys.Clock.Live,ProviderSocketTestAuthority(["fake-key-A","fake-key-B"],"https://sdk-test.example"),http.Client.Stub(http.ClientStubConfig.empty().with_route(route.clone())),ProviderHttpPause(state.share())}{
+        let r=std.tasks.for_n_bounded<Result<bool,ProviderSocketFixtureIssue>>(2,2,|i:u64|try ProviderHttpRaceOne(client,state,i))
+        assert r.len()==2 && r[0] is .Ok(true) && r[1] is .Ok(true)
+        let requests=http.ClientStubCtrl.requests()
+        assert ProviderSocketFixtureCtrl.Count()==2 && ProviderSocketFixtureCtrl.Invalidations()==0 && requests.len()==2
+        assert requests[0].headers.get("X-Test-Caller")==.Some("B") && requests[0].headers.get("Authorization")==.Some("Bearer fake-key-B")
+        assert requests[1].headers.get("X-Test-Caller")==.Some("A") && requests[1].headers.get("Authorization")==.Some("Bearer fake-key-A") && http.ClientStubCtrl.open_body_count()==0
+    }
+    provide {std.sys.Clock=std.sys.Clock.Live,ProviderSocketTestAuthority(["","fake-key-B"],"https://sdk-test.example"),http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+        let refused=try client.SendRaw(PrepareListModels())
+        assert refused is .Err(.InvalidConfig) && http.ClientStubCtrl.request_count()==0 && ProviderSocketFixtureCtrl.Count()==1
+        assert client.SendRaw(PrepareListModels())?.status==200
+        assert http.ClientStubCtrl.request_count()==1 && ProviderSocketFixtureCtrl.Count()==2 && http.ClientStubCtrl.requests()[0].headers.get("Authorization")==.Some("Bearer fake-key-B") && http.ClientStubCtrl.open_body_count()==0
+    }
+}

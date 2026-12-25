@@ -1,0 +1,95 @@
+namespace openai
+
+/// Pure URI-template rendering utility. Unlike SDK request plans, this may
+/// return a relative path, query, fragment or empty string. It does not grant
+/// request authority, weaken ValidateRelativePath, or perform any network I/O.
+pub enum SdkPathTemplateError {
+    MissingPlaceholder {parameter:str},InvalidScalar {parameter:str},DotSegment,LimitExceeded,InvalidText
+}
+impl std.Show for SdkPathTemplateError {
+    fn show(error:Self,mut out:str){
+        match error{
+            .MissingPlaceholder {parameter}=>out.push("a value for placeholder $parameter was not provided"),
+            .InvalidScalar {parameter}=>out.push("invalid scalar path placeholder: $parameter"),
+            .DotSegment=>out.push("Constructed path contains a forbidden dot-segment"),
+            .LimitExceeded=>out.push("Path template exceeded explicit size limit"),
+            .InvalidText=>out.push("Path template text is invalid"),
+        }
+    }
+}
+@derive(Copy)
+priv enum SdkPathTemplateComponent {Path,Query,Fragment}
+priv fn PathTemplateWord(b:u8)->bool{(b>=65 && b<=90) || (b>=97 && b<=122) || (b>=48 && b<=57) || b==95}
+priv fn PathTemplateSafe(b:u8,part:SdkPathTemplateComponent)->bool{
+    if PathTemplateWord(b) || b==45 || b==46 || b==126{return true}
+    let extra=match part{.Path=>"!$&'()*+,;=:@",.Query=>"!$'()*+,;:@/?",.Fragment=>"!$&'()*+,;=:@/?"}
+    for i in 0..extra.len(){if extra.byte(i)==b{return true}}
+    false
+}
+priv fn PathTemplatePush(mut out:std.bytes.Bytes,b:u8) fails {SdkPathTemplateError}{
+    if out.len()>=1_048_576{fail .LimitExceeded}
+    out.push_byte(b)
+}
+priv fn PathTemplateQuote(mut out:std.bytes.Bytes,value:str,part:SdkPathTemplateComponent) fails {SdkPathTemplateError}{
+    if value.len()>65536{fail .LimitExceeded}
+    let digits="0123456789ABCDEF"
+    for i in 0..value.len(){
+        let b=value.byte(i)
+        if PathTemplateSafe(b,part){PathTemplatePush(mut out,b)?}
+        else{
+            PathTemplatePush(mut out,37)?
+            PathTemplatePush(mut out,digits.byte((b/16).to_u64()))?
+            PathTemplatePush(mut out,digits.byte((b%16).to_u64()))?
+        }
+    }
+}
+priv fn PathTemplateScalar(value:std.json.Value,key:str)->str fails {SdkPathTemplateError}{
+    match value{
+        .Str {value:text}=>text.clone(),
+        .Null=>"null",
+        .Bool {value:flag}=>if flag{"true"}else{"false"},
+        .Number {..}=>value.encode(),
+        _=>fail .InvalidScalar {parameter:key.clone()},
+    }
+}
+priv fn PathTemplateInterpolate(template:str,values:Map<str,std.json.Value>,part:SdkPathTemplateComponent)->str fails {SdkPathTemplateError}{
+    let out=std.bytes.Bytes.new()
+    let cursor:u64=0
+    while cursor<template.len(){
+        if template.byte(cursor)==123{
+            let begin=cursor+1;let end=begin
+            while end<template.len() && PathTemplateWord(template.byte(end)){end+=1}
+            if end>begin && end<template.len() && template.byte(end)==125{
+                if end-begin>256{fail .LimitExceeded}
+                let key=template[begin..end].clone()
+                let value=values.lookup(key) ?? fail SdkPathTemplateError.MissingPlaceholder {parameter:key.clone()}
+                let raw=PathTemplateScalar(value,key)?
+                PathTemplateQuote(mut out,raw,part)?
+                cursor=end+1
+                continue
+            }
+        }
+        PathTemplatePush(mut out,template.byte(cursor))?
+        cursor+=1
+    }
+    try {out.to_str()?}catch{_=>fail SdkPathTemplateError.InvalidText}
+}
+priv fn PathTemplateDot(segment:str)->bool{
+    let lower=std.text.ascii_lower_str(segment)
+    lower=="." || lower==".." || lower=="%2e" || lower==".%2e" || lower=="%2e." || lower=="%2e%2e"
+}
+pub fn RenderSdkPathTemplate(template:str,values:Map<str,std.json.Value>)->str fails {SdkPathTemplateError}{
+    if template.len()>65536 || values.len()>4096{fail .LimitExceeded}
+    for i in 0..template.len(){if template.byte(i)<32 || template.byte(i)==127{fail .InvalidText}}
+    let hash:Option<u64>=try template.find("#")
+    let fragment:Option<str>=if hash is .Some(i){.Some(template[i+1..template.len()].clone())}else{.None}
+    let rest=if hash is .Some(i){template[..i].clone()}else{template.clone()}
+    let question:Option<u64>=try rest.find("?")
+    let query:Option<str>=if question is .Some(i){.Some(rest[i+1..rest.len()].clone())}else{.None}
+    let path=if question is .Some(i){rest[..i].clone()}else{rest}
+    let rendered=PathTemplateInterpolate(path,values,.Path)?
+    for segment in rendered.split("/"){if PathTemplateDot(segment){fail .DotSegment}}
+    if query is .Some(raw){let part=PathTemplateInterpolate(raw,values,.Query)?;if rendered.len()+part.len()+1>1_048_576{fail .LimitExceeded};rendered.push("?");rendered.push(part)}
+    if fragment is .Some(raw){let part=PathTemplateInterpolate(raw,values,.Fragment)?;if rendered.len()+part.len()+1>1_048_576{fail .LimitExceeded};rendered.push("#");rendered.push(part)}
+    rendered
+}

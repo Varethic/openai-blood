@@ -189,7 +189,12 @@ for spec,g,src,op,params,resp in ops:
         q='query';args+=['query: Vec<QueryParam>'];testargs+=['[]']
     if qkeys:
         qname=fn+'Query'
-        schemas[bg].append(struct(qname,fields_for(qkeys))+'\n\npub fn '+qname+'.ToQuery(value: '+qname+') -> Vec<QueryParam> fails { SdkError } {\n    EncodeAdvancedQuery(std.json.encode(value))?\n}')
+        query_encode='    EncodeAdvancedQuery(std.json.encode(value))?'
+        if qname=='OrgUsageCostsQuery':
+            # The exact pinned Python operation refuses an empty model_families iterable.
+            assert 'model_families must contain at least 1 item(s)' in text
+            query_encode='    try {value.ToQueryChecked()?} catch {_=>fail SdkError.InvalidRequest}'
+        schemas[bg].append(struct(qname,fields_for(qkeys))+'\n\npub fn '+qname+'.ToQuery(value: '+qname+') -> Vec<QueryParam> fails { SdkError } {\n'+query_encode+'\n}')
     if not multipart:
         if body: wirebody='.Some(std.json.encode(request))'
         elif bodyval: wirebody='.Some("{}")'

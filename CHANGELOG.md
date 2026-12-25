@@ -4,6 +4,21 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.29.0] - 2026-12-25
+
+### Added and fixed
+- [Agent session checked update wire and state projection](docs/AgentSessionWire.md): fifteen exact nullable and omitted update bodies, three expiration states, five raw access-program variants and minimal nullable prompt-cache/approval metadata. No capability activation or tool execution.
+- [Explicit registered Agent foreground function stream](docs/AgentRegisteredFunctionStream.md): observed-root-bound caller-controlled resolution, bounded immutable receipt, safe duplicate JSON text/object argument equivalence, changed same-ID arguments refused before callback or result dispatch. Only exact known-pending 400 permits bounded identical-key retries; uncertain delivery has no automatic replay. No automatic external tools.
+- [Exact token and cursor progress](docs/AdvancedTokenPageBehavior.md): only explicit token continuation may advance an empty page, matching core cursor behavior. Verified actual environment, memory/history, root turn and health pages. [Cost-family and vault query fidelity](docs/UsageCostsQuery.md) preserves empty metadata string, rejects explicitly empty model-family arrays before dispatch, and retains raw nullable billing dimensions.
+- [File processing](docs/PinnedFileProcessing.md), [shared streaming delta variants](docs/PinnedStreamingDeltaSemantics.md), and [pure bounded URI path templates](docs/PathTemplate.md) reproduce pinned portable cases while retaining stricter native deadlines and path/origin safeguards.
+- [Request-owned provider socket credential](docs/ProviderSocket.md): actual all-seven trusted WebSocket upgrade interleavings with received future frame, source-matched HTTP A/B isolation, explicit empty credentials/protected headers fail closed. No implicit credential reuse or native-live WSS claim.
+- Reviewed 50 previously unreviewed pinned definitions and reassessed four earlier partial rows; 34 new complete native-alternate definitions among 54 reviewed or updated cases. No N/A or eligibility change. Source-specific Python overload reflection, mutable authentication hooks, automatic Agent callbacks and arbitrary/live tool execution remain incomplete or intentionally stricter.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 native Linux: **9,258/9,258 fresh SDK** tests, **116/116 independent public consumers**, 38/38 exact focused, 99/99 fresh regressions, 6/6 synthetic localhost HTTPS/WSS. Zero cache/failure/refusal/skip; full check/lint0 (192 advice: 191 prior plus one compiler-required fixture service-wiring advisory).
+- Four exact locked dependencies, 314 runtime symbols/112 source groups, all309 prior hashes and signatures unchanged and zero runtime drift. Three exact source fixture generators, 372 generated Advanced files deterministic, source audit7+6 and runner4. Verified 429 REST names/427 distinct pairs (+2 deprecated extra bindings), 30 helpers/29 bindings, 1,216 direct+36 alternate=1,252 type names. No full native Windows/live/production TLS assurance.
+- SDK-facing whole-definition evidence floor **4,262/6,051 = 70.434639%** (6 strict,4,256 native alternate; 931 partial, 504 missing, 154 reviewed unverified, 200 not reviewed). Overall 4,262/6,395 = 66.645817%; 6,004/6,422 reviewed; all3,793 generated definitions complete native alternate. 89 separate source-only obligations outside definition denominator.
+
 ## [0.28.0] - 2026-12-25
 
 ### Added

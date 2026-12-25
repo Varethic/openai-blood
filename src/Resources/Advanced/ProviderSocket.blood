@@ -1,0 +1,31 @@
+namespace openai
+
+/// A caller-owned credential provider may supply one request-local bearer to
+/// any of the seven standard trusted WebSocket routes. Validate URL, endpoint,
+/// protected headers and same-origin scope before resolving the credential.
+/// Never retain it in the provider client, consult administrator credentials,
+/// or implicitly follow a cross-origin redirect.
+pub fn SdkProviderClient.PrepareAdaptedSocket(client:SdkProviderClient,endpoint:SocketEndpoint,query:Vec<QueryParam>=[],
+    headers:Vec<QueryParam>=[])->SocketAdapterUpgrade needs {SdkCredentialProvider} fails {SdkError,SocketAdapterError}{
+    let config=client.client.configuration.clone()
+    if config.apiKey!=ProviderRoutingPlaceholder || CanonicalSdkOrigin(config.baseUrl)?!=client.origin{fail SdkError.InvalidConfig}
+    let preflight=BuildSocketHandshakeWithHeaders(config,endpoint,query,headers)?
+    if !preflight.url.starts_with("wss://"){fail SdkError.InvalidConfig}
+    let suffix=preflight.url[6..preflight.url.len()]
+    if CanonicalSdkOrigin("https://$suffix")?!=client.origin || preflight.authorization!="Bearer $ProviderRoutingPlaceholder"{fail SdkError.InvalidConfig}
+    let _=BuildSocketAdapterUpgrade(preflight.url,preflight.headers)?
+    let credential=SdkCredentialProvider.resolve(client.origin,.Bearer)?
+    if credential.value.is_empty(){fail SdkError.InvalidConfig}
+    // This is an owned per-call copy, not a shared API key on the client.
+    config.apiKey=credential.value.clone()
+    let handshake=BuildSocketHandshakeWithHeaders(config,endpoint,query,headers)?
+    if handshake.url!=preflight.url{fail SdkError.InvalidConfig}
+    BuildSocketAdapterUpgrade(handshake.url,handshake.headers)?
+}
+pub fn SdkProviderClient.ConnectAdaptedSocket(client:SdkProviderClient,endpoint:SocketEndpoint,query:Vec<QueryParam>=[],
+    headers:Vec<QueryParam>=[],options:SocketAdapterOptions=SocketAdapterOptions{})
+    ->AdaptedSocket needs {SdkCredentialProvider,TrustedSocketTransport} fails {SdkError,SocketAdapterError}{
+    CheckSocketAdapterOptions(options)?
+    let upgrade=client.PrepareAdaptedSocket(endpoint,query,headers)?
+    OpenSocketAdapterUpgrade(upgrade,options)?
+}

@@ -1,0 +1,312 @@
+namespace openai
+
+@derive(Copy)
+priv enum RegisteredAgentFixtureIssue {Unexpected}
+@derive(std.Json)
+priv struct RegisteredAgentArgs {pub query:str}
+@derive(std.Json)
+priv struct RegisteredAgentAnswer {pub answer:str}
+impl OpenAIJsonSchema for RegisteredAgentAnswer {
+    fn Schema()->std.json.Value fails {SdkError}{OpenAIJsonObject([OpenAIJsonFieldOf<str>("answer")?])?}
+}
+priv fn RegisteredAgentFrames(label:str)->str fails {RegisteredAgentFixtureIssue}{
+    for (name,wire) in PinnedAgentRegisteredFrames(){if name==label{return wire.clone()}}
+    fail .Unexpected
+}
+priv fn RegisteredAgentTool(name:str="search")->AgentFunctionTool fails {RegisteredAgentFixtureIssue}{
+    try{AgentFunctionTool.New(name,"synthetic caller-owned handler",std.json.Value.parse(r#"{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"#)?)?}
+    catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+priv fn RegisteredAgentConfig()->SdkConfig{SdkConfig {baseUrl:"https://sdk-test.example/v1",apiKey:"synthetic",allowCustomHeaders:true}}
+priv fn RegisteredAgentRoutes(wire:str,creation:bool)->http.ClientStubConfig fails {RegisteredAgentFixtureIssue}{
+    try{
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        if creation{return http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers,std.bytes.of_str(wire)))}
+        http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/session_test"},200,r#"{"id":"session_test","status":"idle"}"#)).with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,std.bytes.of_str(wire)))
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+priv fn RegisteredAgentToolEvent(req:http.ClientRequest)->Option<std.json.Value>{
+    if req.method!=.Post || !req.url.ends_with("/events"){return .None}
+    let .Json {data}=req.body else{return .None}
+    let raw:Option<std.json.Value>=try std.json.Value.parse(data)
+    let .Some(value)=raw else{return .None}
+    let events:Option<std.json.Value>=try value.get("events")
+    let .Some(items)=events else{return .None}
+    let .Some(event)=items.at_view(0) else{return .None}
+    if event.get_view("type") is .Some(.Str {value:"agent.session.input.tool_result"}){return .Some(event.to_owned())}
+    .None
+}
+priv fn RegisteredAgentToolRequests()->Vec<http.ClientRequest> needs {http.ClientStubCtrl}{
+    let result:Vec<http.ClientRequest>=[]
+    for req in http.ClientStubCtrl.requests(){if RegisteredAgentToolEvent(req).is_some(){result.push(req.clone())}}
+    result
+}
+priv layer RegisteredAgentFixture(pendingFailures:u64,reject:bool):http.Client needs {http.Client,http.ClientStubCtrl}{
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        if req.method==.Post && req.url.ends_with("/events"){
+            let event=RegisteredAgentToolEvent(req)
+            let status:u16=204;let body=""
+            if event is .Some(value){
+                let count=RegisteredAgentToolRequests().len()
+                let callId=value.get_view("call_id") ?? fail http.ClientError.Request {method:.Post,url:req.url.clone(),kind:.Transport {detail:"missing fixture call id"}}
+                let .Str {value:id}=callId else{fail http.ClientError.Request {method:.Post,url:req.url.clone(),kind:.Transport {detail:"invalid fixture call id"}}}
+                if reject || count<pendingFailures{
+                    status=400;let msg=if reject{"Rejected tool output"}else{"Unknown pending tool call: $id"}
+                    let detail=std.json.object();detail.push("code",.Str {value:"invalid_request_error"});detail.push("message",.Str {value:msg.clone()})
+                    let outer=std.json.object();outer.push("error",std.json.ObjectBuilder.finish(move detail));body=std.json.ObjectBuilder.finish(move outer).encode()
+                }
+            }
+            http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.set_default_reply(.Some(.Ok {status,headers:http.ClientHeaders.new(),body:std.bytes.of_str(body)}))
+        }
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn RegisteredAgentDrain(mut driver:AgentRegisteredFunctionStream,output:std.json.Value,mut calls:u64)->u64
+    needs {http.Client,std.sys.Clock,std.tasks.Tasks} fails {RegisteredAgentFixtureIssue}{
+    try{
+        let delivered:u64=0
+        loop{
+            while driver.PendingCount()>0{
+                let result=driver.ResolvePending<RegisteredAgentArgs>(|a:RegisteredAgentArgs,_raw:std.json.Value|->bool{a.query=="test"},|_a:RegisteredAgentArgs|->Option<std.json.Value>{calls+=1;.Some(output.clone())})?
+                assert result.delivery is .Accepted || result.delivery is .AlreadyAccepted
+            }
+            let event=driver.Next()?
+            if event.is_none(){return delivered}
+            delivered+=1
+        }
+        delivered
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+priv fn RegisteredAgentDupCases()->bool fails {RegisteredAgentFixtureIssue}{
+    try{
+        for (wire,output) in PinnedAgentRegisteredDuplicates(){
+            let target=std.json.Value.parse(output)?;let count:u64=0
+            let routes=RegisteredAgentRoutes(wire,false)?;let tool=RegisteredAgentTool()?
+            provide {http.Client.Stub(move routes),RegisteredAgentFixture(0,false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+                {
+                    let driver=AgentRegisteredFunctionStream.Start(RegisteredAgentConfig(),"session_test",.Text {text:"Hello"},"input-only",tool)?
+                    defer driver.Close()
+                    let delivered=RegisteredAgentDrain(mut driver,target,mut count)?
+                    assert delivered==5 && count==1 && driver.InvocationCount()==1
+                    let _=driver.FinalResult()?
+                    let requests=RegisteredAgentToolRequests();assert requests.len()==1
+                    let event=RegisteredAgentToolEvent(requests[0]) ?? fail RegisteredAgentFixtureIssue.Unexpected
+                    assert event.get("call_id")?.as_str()==.Some("call_test") && event.get("turn_id")?.as_str()==.Some("turn_root") && event.get("success")?.as_bool()==.Some(true)
+                    let submitted=event.get("output")?
+                    if target is .Object {..}{let plain=submitted.as_str() ?? fail RegisteredAgentFixtureIssue.Unexpected;assert CommonPinnedValueEqual(std.json.Value.parse(plain)?,target)}
+                    else{assert CommonPinnedValueEqual(submitted,target)}
+                    assert requests[0].headers.get("Idempotency-Key").is_some() && requests[0].headers.get("Idempotency-Key")!=.Some("input-only")
+                    assert http.ClientStubCtrl.request_count()==4
+                }
+                assert http.ClientStubCtrl.open_body_count()==0
+            }
+        }
+        true
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+test "Pinned registered Agent follow exact eight object encoded argument and result cases dispatch once after repeated events" {
+    assert RegisteredAgentDupCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,RegisteredAgentFixtureIssue>>(1,1,|_i:u64|try RegisteredAgentDupCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn RegisteredAgentCreateCase()->bool fails {RegisteredAgentFixtureIssue}{
+    try{
+        let wire=RegisteredAgentFrames("creation-dispatch")?;let count:u64=0
+        let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+        let typed=WithStrictAgentOutputType<RegisteredAgentAnswer>(request)?
+        let routes=RegisteredAgentRoutes(wire,true)?
+        provide {http.Client.Stub(move routes),RegisteredAgentFixture(0,false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            {
+                let driver=AgentRegisteredFunctionStream.Create(RegisteredAgentConfig(),typed,"creation-key",RegisteredAgentTool()?)?
+                defer driver.Close()
+                let delivered=RegisteredAgentDrain(mut driver,.Str {value:"found"},mut count)?
+                assert delivered>=7 && count==2 && driver.InvocationCount()==2
+                let parsed=driver.FinalResult()?.Parse<RegisteredAgentAnswer>()?;assert parsed.answer=="found"
+                let requests=RegisteredAgentToolRequests();assert requests.len()==2
+                let first=RegisteredAgentToolEvent(requests[0]) ?? fail RegisteredAgentFixtureIssue.Unexpected
+                let second=RegisteredAgentToolEvent(requests[1]) ?? fail RegisteredAgentFixtureIssue.Unexpected
+                assert first.get("call_id")?.as_str()==.Some("call_test") && second.get("call_id")?.as_str()==.Some("second")
+                assert requests[0].headers.get("Idempotency-Key")!=requests[1].headers.get("Idempotency-Key")
+                let all=http.ClientStubCtrl.requests();assert all.len()==3 && all[0].method==.Post && all[0].headers.get("Idempotency-Key")==.Some("creation-key")
+                let .Json {data}=all[0].body else{fail RegisteredAgentFixtureIssue.Unexpected}
+                assert std.json.Value.parse(data)?.get_view("tool_handlers").is_none()
+                for request in requests{assert request.url=="https://sdk-test.example/v1/agents/sessions/session_test/events" && request.headers.get("Idempotency-Key")!=.Some("creation-key")}
+            }
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+test "Pinned registered Agent streaming creation root first dispatches two unique caller functions and retains typed final answer" {
+    assert RegisteredAgentCreateCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,RegisteredAgentFixtureIssue>>(1,1,|_i:u64|try RegisteredAgentCreateCase());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn RegisteredAgentRetryCase(reject:bool)->bool fails {RegisteredAgentFixtureIssue}{
+    try{
+        let wire=RegisteredAgentFrames("follow-retry")?;let routes=RegisteredAgentRoutes(wire,false)?
+        let options=AgentRegisteredFunctionOptions {managed:AgentManagedOptions {headers:[QueryParam {name:"x-test",value:"preserved"}]}}
+        let handlers:u64=0
+        provide {http.Client.Stub(move routes),RegisteredAgentFixture(3,reject),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            {
+                let driver=AgentRegisteredFunctionStream.Start(RegisteredAgentConfig(),"session_test",.Text {text:"Hello"},"input-only",RegisteredAgentTool()?,options)?
+                defer driver.Close()
+                assert driver.Next()?.is_some()
+                assert driver.Next()?.is_some() && driver.PendingCount()==1 && handlers==0
+                let receipt=driver.ResolvePending<RegisteredAgentArgs>(|_a:RegisteredAgentArgs,_raw:std.json.Value|->bool{true},|_a:RegisteredAgentArgs|->Option<std.json.Value>{handlers+=1;.Some(.Str {value:"result"})})?
+                assert handlers==1
+                let requests=RegisteredAgentToolRequests();let total=if reject{1u64}else{4u64}
+                assert requests.len()==total && receipt.attempts==total
+                if reject{
+                    assert receipt.delivery is .Rejected {error:.Status {error}} && error.statusCode==400 && driver.PendingCount()==1 && std.sim.ClockCtrl.peek_ns()==0
+                    let repeated=driver.ResolvePending<RegisteredAgentArgs>(|_a:RegisteredAgentArgs,_raw:std.json.Value|->bool{true},|_a:RegisteredAgentArgs|->Option<std.json.Value>{handlers+=1;.None})?
+                    assert repeated.attempts==1 && handlers==1 && RegisteredAgentToolRequests().len()==1
+                }else{
+                    assert receipt.delivery is .Accepted && driver.PendingCount()==0 && std.sim.ClockCtrl.peek_ns()==1_000_000_000 && std.sim.ClockCtrl.sleeps()==3
+                    assert RegisteredAgentDrain(mut driver,.Null,mut handlers)?==2 && handlers==1
+                    let _=driver.FinalResult()?
+                }
+                for request in requests{
+                    assert request.headers.get("Idempotency-Key")==.Some(receipt.idempotencyKey.clone()) && receipt.idempotencyKey!="input-only" && request.headers.get("x-test")==.Some("preserved")
+                    let .Json {data}=request.body else{fail RegisteredAgentFixtureIssue.Unexpected}
+                    let .Json {data:first}=requests[0].body else{fail RegisteredAgentFixtureIssue.Unexpected}
+                    assert data==first
+                }
+            }
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+test "Pinned registered Agent exact pending registration race retries identical payload keys and delays stops on unrelated 400" {
+    assert RegisteredAgentRetryCase(false)? && RegisteredAgentRetryCase(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,RegisteredAgentFixtureIssue>>(2,2,|i:u64|try RegisteredAgentRetryCase(i==1));assert r.len()==2;for case in r{assert case is .Ok(true)}}
+}
+priv fn RegisteredAgentCloseAndRefuse()->bool fails {RegisteredAgentFixtureIssue}{
+    try{
+        let wire=RegisteredAgentFrames("creation-close")?
+        let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+        provide {http.Client.Stub(RegisteredAgentRoutes(wire,true)?),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            {
+                let driver=AgentRegisteredFunctionStream.Create(RegisteredAgentConfig(),request,"creation-close",RegisteredAgentTool()?)?
+                defer driver.Close()
+                assert driver.Next()?.is_some() && driver.PendingCount()==0 && driver.InvocationCount()==0
+            }
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            assert try{let driver=AgentRegisteredFunctionStream.Create(RegisteredAgentConfig(),BetaAgentsSessionsCreateRequest {},"no-stream",RegisteredAgentTool()?)?;driver.Close();false}
+              catch{AgentRegisteredFunctionError.InvalidAdmission=>true,other=>fail other}
+            assert http.ClientStubCtrl.request_count()==0
+        }
+        true
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+test "Pinned registered Agent close before resuming rootless first event never dispatches and nonstreaming admission rejected" {
+    assert RegisteredAgentCloseAndRefuse()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,RegisteredAgentFixtureIssue>>(1,1,|_i:u64|try RegisteredAgentCloseAndRefuse());assert r.len()==1 && r[0] is .Ok(true)}
+}
+
+priv fn RegisteredAgentCreateRetry()->bool fails {RegisteredAgentFixtureIssue}{
+    try{
+        let wire=RegisteredAgentFrames("creation-retry")?;let count:u64=0
+        let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+        let options=AgentRegisteredFunctionOptions {managed:AgentManagedOptions {headers:[QueryParam {name:"x-test",value:"preserved"}]}}
+        provide {http.Client.Stub(RegisteredAgentRoutes(wire,true)?),RegisteredAgentFixture(1,false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            {
+                let driver=AgentRegisteredFunctionStream.Create(RegisteredAgentConfig(),request,"creation-key",RegisteredAgentTool()?,options)?
+                defer driver.Close()
+                let _=RegisteredAgentDrain(mut driver,.Str {value:"found"},mut count)?
+                assert count==1 && driver.InvocationCount()==1 && std.sim.ClockCtrl.peek_ns()==100_000_000 && std.sim.ClockCtrl.sleeps()==1
+                let _=driver.FinalResult()?
+                let req=http.ClientStubCtrl.requests();assert req.len()==3 && req[0].headers.get("Idempotency-Key")==.Some("creation-key")
+                assert req[1].headers.get("Idempotency-Key").is_some() && req[1].headers.get("Idempotency-Key")==req[2].headers.get("Idempotency-Key") && req[1].headers.get("Idempotency-Key")!=.Some("creation-key")
+                for r in req{assert r.headers.get("x-test")==.Some("preserved")}
+                let .Json {data:first}=req[1].body else{fail RegisteredAgentFixtureIssue.Unexpected}
+                let .Json {data:second}=req[2].body else{fail RegisteredAgentFixtureIssue.Unexpected}
+                assert first==second
+            }
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+test "Pinned registered Agent creation known pending race retries once with distinct same tool key and custom header preservation" {
+    assert RegisteredAgentCreateRetry()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,RegisteredAgentFixtureIssue>>(1,1,|_i:u64|try RegisteredAgentCreateRetry());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn RegisteredAgentHandlerError()->bool fails {RegisteredAgentFixtureIssue}{
+    try{
+        let wire=RegisteredAgentFrames("follow-handler-error")?;let count:u64=0
+        provide {http.Client.Stub(RegisteredAgentRoutes(wire,false)?),RegisteredAgentFixture(0,false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            {
+                let driver=AgentRegisteredFunctionStream.Start(RegisteredAgentConfig(),"session_test",.Text {text:"Hello"},"input-only",RegisteredAgentTool()?)?
+                defer driver.Close()
+                assert driver.Next()?.is_some() && driver.Next()?.is_some() && driver.PendingCount()==1
+                let receipt=driver.ResolvePending<RegisteredAgentArgs>(|_a:RegisteredAgentArgs,_raw:std.json.Value|->bool{true},|_a:RegisteredAgentArgs|->Option<std.json.Value>{count+=1;.None})?
+                assert receipt.invocation.state==.HandlerFailed && receipt.delivery is .Accepted && count==1
+                let posts=RegisteredAgentToolRequests();assert posts.len()==1
+                let event=RegisteredAgentToolEvent(posts[0]) ?? fail RegisteredAgentFixtureIssue.Unexpected
+                assert event.get("success")?.as_bool()==.Some(false) && event.get("error")?.as_str()==.Some("Tool handler failed.") && event.get_view("output").is_none() && !event.encode().contains("synthetic-sensitive-value")
+                let _=RegisteredAgentDrain(mut driver,.Null,mut count)?
+                assert count==1
+            }
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+test "Pinned registered Agent handler failure posts only generic failed tool receipt no private detail" {
+    assert RegisteredAgentHandlerError()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,RegisteredAgentFixtureIssue>>(1,1,|_i:u64|try RegisteredAgentHandlerError());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn RegisteredAgentUnmatchedOrGetter(matched:bool)->bool fails {RegisteredAgentFixtureIssue}{
+    try{
+        let wire=RegisteredAgentFrames(if matched{"getter-dispatch"}else{"follow-no-handler"})?;let count:u64=0
+        provide {http.Client.Stub(RegisteredAgentRoutes(wire,false)?),RegisteredAgentFixture(0,false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            {
+                let driver=AgentRegisteredFunctionStream.Start(RegisteredAgentConfig(),"session_test",.Text {text:"Hello"},"input-only",RegisteredAgentTool(if matched{"search"}else{"different_registered_function"})?)?
+                defer driver.Close()
+                let _=RegisteredAgentDrain(mut driver,.Str {value:"found"},mut count)?
+                assert count==(if matched{1u64}else{0u64}) && RegisteredAgentToolRequests().len()==count
+                let result=driver.FinalResult()?
+                if matched{assert result.OutputText()?=="answer"}
+            }
+            assert http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail RegisteredAgentFixtureIssue.Unexpected}
+}
+test "Pinned registered Agent explicit getter drain once and unmatched name never submits a function result" {
+    assert RegisteredAgentUnmatchedOrGetter(true)? && RegisteredAgentUnmatchedOrGetter(false)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,RegisteredAgentFixtureIssue>>(2,2,|i:u64|try RegisteredAgentUnmatchedOrGetter(i==1));assert r.len()==2;for case in r{assert case is .Ok(true)}}
+}
+
+// A text/object-equivalent repeated observation is safe, but a changed
+// argument under the same logical call ID must never be silently retried.
+test "Registered Agent repeated equivalent representation then conflicting object arguments refuses without another handler or POST" {
+    let original=RegisteredAgentFrames("creation-dispatch")?
+    let changed=original.replace(r#""arguments":{"query":"test"}"#,r#""arguments":{"query":"different"}"#)
+    assert original!=changed
+    let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+    let count:u64=0
+    let routes=RegisteredAgentRoutes(changed,true)?
+    provide {http.Client.Stub(move routes),RegisteredAgentFixture(0,false),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+        {
+            let driver=AgentRegisteredFunctionStream.Create(RegisteredAgentConfig(),request,"conflict-key",RegisteredAgentTool()?)?
+            defer driver.Close()
+            assert driver.Next()?.is_some() && driver.Next()?.is_some() && driver.PendingCount()==1
+            let first=driver.ResolvePending<RegisteredAgentArgs>(|a:RegisteredAgentArgs,_:std.json.Value|->bool{a.query=="test"},|_:RegisteredAgentArgs|->Option<std.json.Value>{count+=1;.Some(.Str {value:"found"})})?
+            assert first.delivery is .Accepted && count==1
+            assert driver.Next()?.is_some() && driver.PendingCount()==1
+            let duplicate=driver.ResolvePending<RegisteredAgentArgs>(|_:RegisteredAgentArgs,_:std.json.Value|->bool{true},|_:RegisteredAgentArgs|->Option<std.json.Value>{count+=1;.Some(.Str {value:"must not execute"})})?
+            assert duplicate.delivery is .AlreadyAccepted && duplicate.invocation.duplicate && count==1
+            assert driver.Next()?.is_some() && driver.PendingCount()==1
+            let conflict=try driver.ResolvePending<RegisteredAgentArgs>(|_:RegisteredAgentArgs,_:std.json.Value|->bool{true},|_:RegisteredAgentArgs|->Option<std.json.Value>{count+=1;.Some(.Str {value:"must not execute"})})
+            assert conflict is .Err(.Invocation {error:.ConflictingCall}) && count==1 && driver.InvocationCount()==1 && RegisteredAgentToolRequests().len()==1
+            assert http.ClientStubCtrl.request_count()==2
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
