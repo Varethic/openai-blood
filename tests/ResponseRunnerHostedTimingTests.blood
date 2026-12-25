@@ -1,0 +1,166 @@
+namespace openai
+
+priv fn HostedTimingLimits()->ResponseFunctionRunLimits{ResponseFunctionRunLimits {maxSteps:3,hostedClock:true}}
+priv fn HostedTimingParams(text:str="Initial observation",declared:bool=true)->str fails {ResponseFunctionRunIssue}{
+    let raw=RunnerDecode(r#"{"model":"fixture-model","input":"observation","reasoning":{"experimental":{"persistent":{"deadline":"24h"}}}}"#,65536)?
+    let body=RunnerSet(raw,"input",.Str {value:text.clone()})?
+    if declared{body=RunnerSet(body,"tools",RunnerDecode(r#"[{"type":"clock"}]"#,65536)?)?}
+    std.json.encode(body)
+}
+priv fn HostedTimingFixture()->Vec<std.json.Value> fails {ResponseFunctionRunIssue}{
+    RunnerArray(RunnerDecode(r#"[{"type":"reasoning_deadline","id":"rd_1","deadline":"2026-12-10T12:34:56.123456789Z","reason":"activated"},{"type":"current_time_reminder","id":"ctr_1","current_time":"2026-12-09T12:34:56.123456789Z"},{"type":"clock_call","id":"cc_1","call_id":"clock_1"},{"type":"clock_call_output","id":"cco_1","call_id":"clock_1","output":"2026-12-09T12:34:56.123456789Z"}]"#,65536)?)?
+}
+priv fn HostedTimingPair()->Vec<std.json.Value> fails {ResponseFunctionRunIssue}{let items=HostedTimingFixture()?;[items[2].clone(),items[3].clone()]}
+priv fn HostedTimingBodyInput(items:Vec<std.json.Value>)->str fails {ResponseFunctionRunIssue}{std.json.encode(RunnerSet(RunnerDecode(HostedTimingParams()?,65536)?,"input",RunnerEncode(items)?)?)}
+priv fn HostedTimingReplay(leap:bool,localFirst:bool=false)->bool fails {ResponseFunctionRunIssue}{
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let limits=HostedTimingLimits()
+        let timing:Vec<std.json.Value>=if leap{[RunnerSet(HostedTimingFixture()?[1],"current_time",.Str {value:"2028-02-29T23:59:59.123456789+00:00"})?]}else if localFirst{HostedTimingPair()?}else{HostedTimingFixture()?}
+        let items:Vec<std.json.Value>=[]
+        if localFirst{items.push(FunctionRunnerCall("call_local","once")?)}
+        for item in timing{items.push(item.clone())}
+        if !localFirst{items.push(FunctionRunnerCall("call_local","once")?)}
+        FunctionRunnerRoute(FunctionRunnerReply(items,"resp_1")?)
+        let effects:Vec<str>=[]
+        let records:Vec<ResponseFunctionCheckpoint>=[]
+        let run=NewResponseFunctionRun(HostedTimingParams()?,FunctionRunnerTools(),"clock-run",limits)?
+        defer FunctionRunnerCloseQuiet(move run)
+        let progress=run.Advance(FunctionRunnerConfig(),|call:ResponseFunctionInvocation|->bool {FunctionRunnerValid(call)},|call:ResponseFunctionInvocation|->Option<str>{effects.push(RunnerText(call.arguments,"text") ?? "unexpected");.Some("done")},|cp:ResponseFunctionCheckpoint|->bool{records.push(cp.clone());true},||->bool{false})?
+        assert progress==.Boundary && effects==["once"]
+        let boundary=records[records.len()-1].clone()
+        assert boundary.returnedCallIds==["call_local"] && boundary.attemptedCallIds==["call_local"] && boundary.phase=="boundary"
+        let first=FunctionRunnerBody(0)?
+        assert CommonPinnedValueEqual(SnapshotGet(first,"reasoning") ?? .Null,RunnerDecode(r#"{"experimental":{"persistent":{"deadline":"24h"}}}"#,65536)?)
+        let tools=RunnerArray(SnapshotGet(first,"tools") ?? .Null)?;assert tools.len()==2 && RunnerText(tools[1],"type")?=="clock"
+        FunctionRunnerRoute(FunctionRunnerFinal())
+        let final=run.Run(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool{FunctionRunnerValid(c)},|_c:ResponseFunctionInvocation|->Option<str>{effects.push("unexpected");.None},|cp:ResponseFunctionCheckpoint|->bool{records.push(cp.clone());true},||->bool{false})?
+        assert final.phase=="final" && final.finalResponse is .Some(response) && RunnerText(response,"id")?=="resp_final"
+        let second=RunnerArray(SnapshotGet(FunctionRunnerBody(1)?,"input") ?? .Null)?
+        let offset=if localFirst{2u64}else{1u64}
+        for i in 0..timing.len(){assert CommonPinnedValueEqual(second[i+offset],timing[i])}
+        let restarted=ResumeResponseFunctionRun(HostedTimingParams("Continue")?,FunctionRunnerTools(),"clock-run",boundary,limits)?
+        defer FunctionRunnerCloseQuiet(move restarted)
+        FunctionRunnerRoute(FunctionRunnerFinal())
+        let resumed=restarted.Run(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool{FunctionRunnerValid(c)},|_c:ResponseFunctionInvocation|->Option<str>{effects.push("unexpected");.None},|_cp:ResponseFunctionCheckpoint|->bool{true},||->bool{false})?
+        assert resumed.phase=="final" && effects==["once"]
+        let third=RunnerArray(SnapshotGet(FunctionRunnerBody(2)?,"input") ?? .Null)?
+        assert third.len()==second.len()+1
+        for i in 0..second.len(){assert CommonPinnedValueEqual(second[i],third[i])}
+        assert RunnerText(third[third.len()-1],"content")?=="Continue" && http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+    }
+    true
+}
+test "Pinned hosted clock exact timing reasoning ordered replay boundary resume and leap UTC nanoseconds direct and task" {
+    assert HostedTimingReplay(false)? && HostedTimingReplay(true)? && HostedTimingReplay(false,true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(3,2,|i:u64|try HostedTimingReplay(i==1,i==2))
+        assert result.len()==3
+        for r in result{assert r is .Ok(true)}
+    }
+}
+priv fn HostedTimingRejectBatch(items:Vec<std.json.Value>,prior:Vec<std.json.Value>=[],declared:bool=true)->bool fails {ResponseFunctionRunIssue}{
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let body=if prior.is_empty(){HostedTimingParams("Initial observation",declared)?}else{HostedTimingBodyInput(prior)?}
+        FunctionRunnerRoute(FunctionRunnerReply(items,"resp_invalid")?)
+        let run=NewResponseFunctionRun(body,FunctionRunnerTools(),"clock-invalid",HostedTimingLimits())?
+        defer FunctionRunnerCloseQuiet(move run)
+        let effects:u64=0
+        let result=try run.Advance(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool{FunctionRunnerValid(c)},|_c:ResponseFunctionInvocation|->Option<str>{effects+=1;.Some("unexpected")},|_cp:ResponseFunctionCheckpoint|->bool{true},||->bool{false})
+        assert result is .Err(_) && effects==0 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0 && run.Checkpoint().attemptedCallIds.is_empty()
+    }
+    true
+}
+priv fn HostedTimingBadMatrix()->bool fails {ResponseFunctionRunIssue}{
+    let t=HostedTimingFixture()?
+    let bad:Vec<std.json.Value>=[RunnerSet(t[0],"reason",.Str {value:"other"})?,RunnerSet(t[0],"deadline",.Str {value:"24h"})?,RunnerSet(t[1],"current_time",.Null)?,RunnerSet(t[2],"call_id",.Str {value:""})?,RunnerSet(t[3],"output",.Str {value:"later"})?,RunnerSet(t[3],"output",.Str {value:"laterZ"})?,RunnerSet(t[3],"output",.Str {value:"+00:00"})?,RunnerSet(t[1],"current_time",.Str {value:"2026-02-29T12:34:56Z"})?,RunnerSet(t[0],"deadline",.Str {value:"2026-12-10T24:00:00+00:00"})?]
+    for item in bad{assert HostedTimingRejectBatch([FunctionRunnerCall("call_local","no")?,item.clone()])?}
+    true
+}
+test "Pinned hosted clock nine malformed current deadline result and empty call values stop sibling effects direct and task" {
+    assert HostedTimingBadMatrix()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_i:u64|try HostedTimingBadMatrix());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn HostedTimingMismatchMatrix()->bool fails {ResponseFunctionRunIssue}{
+    let t=HostedTimingFixture()?
+    let call=t[2];let output=t[3]
+    let matrix:Vec<Vec<std.json.Value>>=[
+        [call.clone(),RunnerSet(output,"call_id",.Str {value:"clock_2"})?],
+        [output.clone(),call.clone()],
+        [call.clone(),output.clone(),RunnerSet(output,"id",.Str {value:"cco_2"})?],
+        [call.clone(),RunnerSet(call,"id",.Str {value:"cc_2"})?,output.clone()],
+        [RunnerSet(call,"call_id",.Str {value:"call_local"})?,RunnerSet(output,"call_id",.Str {value:"call_local"})?],
+        [call.clone()],
+    ]
+    for pair in matrix{
+        let batch:Vec<std.json.Value>=[FunctionRunnerCall("call_local","no")?]
+        for item in pair{batch.push(item.clone())}
+        assert HostedTimingRejectBatch(batch)?
+    }
+    assert HostedTimingRejectBatch(HostedTimingPair()?,[],false)?
+    assert HostedTimingRejectBatch([t[0].clone(),t[1].clone()])?
+    true
+}
+test "Pinned hosted clock six unmatched and duplicate pair cases undeclared clock and timing-only no answer" {
+    assert HostedTimingMismatchMatrix()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_i:u64|try HostedTimingMismatchMatrix());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn HostedTimingPriorCollisions()->bool fails {ResponseFunctionRunIssue}{
+    let t=HostedTimingFixture()?
+    let local:Vec<std.json.Value>=[FunctionRunnerCall("clock_1","done")?,RunnerDecode(r#"{"type":"function_call_output","call_id":"clock_1","output":"done"}"#,65536)?]
+    let a=HostedTimingPair()?
+    assert HostedTimingRejectBatch([FunctionRunnerCall("call_second","no")?,RunnerSet(t[2],"id",.Str {value:"cc_2"})?,RunnerSet(t[3],"id",.Str {value:"cco_2"})?],a)?
+    assert HostedTimingRejectBatch([FunctionRunnerCall("call_second","no")?,t[2].clone(),t[3].clone()],local)?
+    assert HostedTimingRejectBatch([FunctionRunnerCall("call_second","no")?,FunctionRunnerCall("clock_1","no")?],HostedTimingPair()?)?
+    let both=HostedTimingPair()?;for item in local{both.push(item.clone())}
+    let rejected=try{let run=NewResponseFunctionRun(HostedTimingBodyInput(both)?,FunctionRunnerTools(),"collision",HostedTimingLimits())?;FunctionRunnerCloseQuiet(move run);false}catch{ResponseFunctionRunIssue.DuplicateCall=>true,other=>fail other}
+    assert rejected
+    true
+}
+test "Pinned hosted clock prior clock clock function clock and clock function IDs never share reservations" {
+    assert HostedTimingPriorCollisions()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_i:u64|try HostedTimingPriorCollisions());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn HostedTimingFinal(cases:u64)->bool fails {ResponseFunctionRunIssue}{
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let t=HostedTimingFixture()?
+        let items:Vec<std.json.Value>=if cases==0{[t[2].clone(),RunnerSet(RunnerSet(t[2],"id",.Str {value:"cc_2"})?,"call_id",.Str {value:"clock_2"})?,RunnerSet(RunnerSet(t[3],"id",.Str {value:"cco_2"})?,"call_id",.Str {value:"clock_2"})?,t[3].clone()]}else if cases==1{HostedTimingPair()?}else{let all=t.clone();all.push(RunnerDecode(r#"{"id":"msg","type":"message","role":"assistant","status":"completed","content":[]}"#,65536)?);all}
+        FunctionRunnerRoute(FunctionRunnerReply(items,"resp_done")?)
+        let run=NewResponseFunctionRun(HostedTimingParams()?,FunctionRunnerTools(),"clock-final",HostedTimingLimits())?
+        defer FunctionRunnerCloseQuiet(move run)
+        let effects:u64=0
+        let result=run.Run(FunctionRunnerConfig(),|c:ResponseFunctionInvocation|->bool{FunctionRunnerValid(c)},|_c:ResponseFunctionInvocation|->Option<str>{effects+=1;.Some("unexpected")},|_cp:ResponseFunctionCheckpoint|->bool{true},||->bool{false})?
+        let .Some(response)=result.finalResponse else{return false}
+        let seen=RunnerArray(SnapshotGet(response,"output") ?? .Null)?
+        assert effects==0 && result.phase=="final" && result.attemptedCallIds.is_empty() && RunnerText(response,"id")?=="resp_done" && seen.len()==items.len()
+        for i in 0..seen.len(){assert CommonPinnedValueEqual(seen[i],items[i])}
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    true
+}
+test "Pinned hosted clock out of order complete result only and final assistant message do not run a local clock" {
+    for i in 0..3u64{assert HostedTimingFinal(i)?}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let result=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(3,2,|i:u64|try HostedTimingFinal(i));assert result.len()==3;for r in result{assert r is .Ok(true)}}
+}
+priv fn HostedTimingRestoreMatrix()->bool fails {ResponseFunctionRunIssue}{
+    for valid in ["2026-12-09T12:34:56.123456789Z","2028-02-29T23:59:59.123456789+00:00","2000-02-29t00:00:00Z","0001-01-01T00:00:00Z"]{assert RunnerClockTimestamp(valid)}
+    for invalid in ["2026-02-29T12:34:56Z","1900-02-29T12:34:56Z","2026-12-10T24:00:00+00:00","2026-04-31T00:00:00Z","2026-01-01T00:00:00.Z","2026-01-01T00:00:60Z","2026-01-01T00:00:00+01:00","2026-01-01T00:00:00z","0000-01-01T00:00:00Z","24hZ"]{assert !RunnerClockTimestamp(invalid)}
+    assert FunctionRunnerRejected(HostedTimingParams()?,FunctionRunnerTools())
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let t=HostedTimingFixture()?
+        let limits=HostedTimingLimits()
+        let run=NewResponseFunctionRun(HostedTimingParams()?,FunctionRunnerTools(),"clock-restored",limits)?
+        let saved=run.Close();saved.revision=1
+        let invalid=saved.clone();invalid.history=[RunnerSet(t[0],"deadline",.Str {value:"24hZ"})?]
+        let mismatched=saved.clone();mismatched.history=[t[2].clone(),RunnerSet(t[3],"call_id",.Str {value:"clock_2"})?]
+        for cp in [invalid,mismatched]{
+            let bad=try{let restored=ResumeResponseFunctionRun(HostedTimingParams("Continue")?,FunctionRunnerTools(),"clock-restored",cp,limits)?;FunctionRunnerCloseQuiet(move restored);false}catch{ResponseFunctionRunIssue.InvalidResponse=>true,other=>fail other}
+            assert bad
+        }
+        assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+    true
+}
+test "Hosted timing explicit opt in only lexical UTC date precision and invalid restored values fail before request" {
+    assert HostedTimingRestoreMatrix()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_i:u64|try HostedTimingRestoreMatrix());assert r.len()==1 && r[0] is .Ok(true)}
+}

@@ -17,6 +17,7 @@ pub struct SdkClientOptions {
     pub maxRetries: Option<u64> = .None
     pub includeClientHeaders: Option<bool> = .None
     pub allowCustomHeaders: Option<bool> = .None
+    pub platformMetadata: ClientSetting<SdkPlatformMetadata> = .Inherit
 }
 
 pub struct SdkCallOptions {
@@ -31,6 +32,7 @@ pub struct SdkClient {
     pub configuration: SdkConfig
     pub retryPolicy: OpenAIRetryPolicy = OpenAIRetryPolicy {maxElapsedMs:1_800_000}
     pub includeClientHeaders: bool = true
+    pub platformMetadata: Option<SdkPlatformMetadata> = .None
 }
 
 impl std.Show for SdkClient {
@@ -146,6 +148,11 @@ pub fn SdkClient.WithOptions(client: SdkClient, options: SdkClientOptions) -> Sd
     next.configuration = move settings
     next.retryPolicy = ClientPolicyOverrides(client.retryPolicy,options.retryPolicy,options.maxRetries)?
     if options.includeClientHeaders is .Some(value) { next.includeClientHeaders = value }
+    match options.platformMetadata {
+        .Inherit=>(),
+        .Clear=>next.platformMetadata=.None,
+        .Set(metadata)=>next.platformMetadata=.Some(metadata.clone()),
+    }
     ValidateSdkClient(next)?
     next
 }
@@ -187,6 +194,12 @@ priv fn ConfigureClientCall<T>(client: SdkClient, op: PreparedRequest<T>) -> (Sd
     AddClientHeader(mut config,op,"X-Stainless-Lang","blood")
     AddClientHeader(mut config,op,"X-Stainless-Package-Version",SdkVersion)
     AddClientHeader(mut config,op,"X-Stainless-Async","false")
+    if client.platformMetadata is .Some(metadata){
+        AddClientHeader(mut config,op,"X-Stainless-OS",metadata.Os())
+        AddClientHeader(mut config,op,"X-Stainless-Arch",metadata.Arch())
+        AddClientHeader(mut config,op,"X-Stainless-Runtime","blood")
+        AddClientHeader(mut config,op,"X-Stainless-Runtime-Version",metadata.RuntimeVersion())
+    }
     AddClientHeader(mut config,op,"X-Stainless-Retry-Count","0")
     let timeout = op.timeout ?? config.timeout ?? PythonDefaultTimeout()
     if timeout.idle_ms > 0 { AddClientHeader(mut config,op,"X-Stainless-Read-Timeout",TimeoutSeconds(timeout.idle_ms)) }

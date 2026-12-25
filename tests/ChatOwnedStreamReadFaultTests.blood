@@ -1,0 +1,82 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+priv enum PinnedChatFault {ReadTimeout,RemoteProtocol,Decode,Tls,EndOfStream}
+priv fn ChatFaultResponse()->str{"data: {\"id\":\"synthetic\",\"object\":\"chat.completion.chunk\",\"created\":0,\"model\":\"synthetic\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"},\"finish_reason\":null}]}\n\n"}
+priv layer PinnedChatReadFault(fault:PinnedChatFault,delivered:bool):http.Client needs {http.Client}{
+    let reads:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{http.Client.open(req)?}
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{
+        let prior=reads.with_mutex(|mut count:u64|->u64{let previous=count;count+=1;previous})
+        if delivered && prior==0{
+            let chunk=http.Client.read_body(mut handle,max_bytes)?
+            assert chunk.data==std.bytes.of_str(ChatFaultResponse())
+            return http.ClientBodyChunk {data:chunk.data.clone(),done:false}
+        }
+        let url="https://example.test/v1/chat/completions"
+        let kind:http.RequestError=match fault{
+            .ReadTimeout=>.Timeout {phase:.Idle},
+            .RemoteProtocol=>.Transport {detail:"synthetic stream failure"},
+            .Tls=>.Tls {kind:.Protocol,detail:"synthetic stream failure"},
+            .EndOfStream=>.BodyRead {detail:"synthetic stream failure"},
+            .Decode=>fail http.ClientError.Response {method:.Post,url,status:200,headers:http.ClientHeaders.new(),body:[],kind:.Decode {detail:"synthetic stream failure"}},
+        }
+        fail http.ClientError.Request {method:.Post,url,kind}
+    }
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+@derive(Copy)
+priv enum ChatFaultFixtureFailure {Unexpected}
+priv fn PinnedChatFaultMatrix()->bool needs {std.sys.Clock} fails {ChatFaultFixtureFailure}{
+    try{
+        for fault in [PinnedChatFault.ReadTimeout,.RemoteProtocol,.Decode,.Tls,.EndOfStream]{
+            for delivered in [false,true]{
+                let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+                let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/chat/completions"},200,headers,std.bytes.of_str(ChatFaultResponse())))
+                provide {http.Client.Stub(move stub),PinnedChatReadFault(fault,delivered)}{
+                    let client=NewSdkClient(SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1"})?.WithOptions(SdkClientOptions {maxRetries:.Some(2)})?
+                    assert client.retryPolicy.maxRetries==2
+                    let body=r#"{"model":"synthetic","messages":[],"stream":true}"#
+                    let params=std.json.decode<CommonTypedCompletionCreateParamsStreaming>(body)?
+                    let received:Vec<str>=[]
+                    let valid=true
+                    let report=VisitConfiguredOwnedChatStream(client,PrepareTypedChatStream(params),|event:TypedChatPullChunk|->bool{
+                        valid=valid && event.chunk.choices.len()==1 && event.chunk.id=="synthetic"
+                        if event.chunk.choices.len()==1{let text=event.chunk.choices[0].delta.content ?? "";received.push(text.clone())}
+                        true
+                    })?
+                    assert valid && received==(if delivered{["hello"]}else{[]}) && report.delivered==(if delivered{1u64}else{0u64}) && report.status==200
+                    if fault==.ReadTimeout{assert report.end is .Failed {error:.Reader {error:.Timeout {phase:.Idle}}}}
+                    else{assert report.end is .Failed {error:.Reader {error:.Transport}}}
+                    let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+                    let .Json {data}=requests[0].body else{fail ChatFaultFixtureFailure.Unexpected}
+                    assert report.request.Body()==data && CommonPinnedValueEqual(std.json.Value.parse(data)?,std.json.Value.parse(body)?)
+                    assert report.request.Header("Authorization").is_none() && report.request.Header("authorization").is_none() && requests[0].headers.get("Authorization")==.Some("Bearer synthetic")
+                    assert !"$report".contains("synthetic stream failure") && !"$report".contains("Bearer synthetic") && !"${report.request}".contains("Bearer synthetic")
+                }
+            }
+        }
+        true
+    }catch{_=>fail ChatFaultFixtureFailure.Unexpected}
+}
+test "Pinned Chat request errors read timeout protocol decode TLS and EOF before after exact first event with no replay direct and native task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{
+        assert PinnedChatFaultMatrix()?
+        let results=std.tasks.for_n_bounded<Result<bool,ChatFaultFixtureFailure>>(1,1,|_i:u64|try PinnedChatFaultMatrix())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+test "Owned configured Chat stream caller stop and exact DONE close body without a second request" {
+    for stop in [false,true]{
+        let header=http.ClientHeaders.new();header.set("Content-Type","text/event-stream")?
+        let route=http.StubRoute.ok(.Post,.Target {target:"/v1/chat/completions"},200,header,std.bytes.of_str("${ChatFaultResponse()}data: [DONE]\n\n"))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sys.Clock.Live}{
+            let client=NewSdkClient(SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1"})?
+            let params=std.json.decode<CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"synthetic","messages":[],"stream":true}"#)?
+            let report=VisitConfiguredOwnedChatStream(client,PrepareTypedChatStream(params),|_event:TypedChatPullChunk|->bool{!stop})?
+            assert report.delivered==1 && (if stop{report.end is .Stopped}else{report.end is .Done})
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+}

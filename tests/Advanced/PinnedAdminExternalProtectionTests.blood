@@ -1,0 +1,220 @@
+namespace openai
+
+@derive(Copy)
+priv enum AdminProtectionFixtureFailure {Unexpected}
+priv fn AdminProtectionConfig(storage:bool)->AdminConfig{
+    AdminConfig {baseUrl:"https://example.com/v1",adminApiKey:if storage{"test-admin-key"}else{"admin-test"}}
+}
+priv fn AdminProtectionAssertRequest(request:http.ClientRequest,method:http.Method,path:str,storage:bool,body:Option<str>=.None)->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        assert request.method==method && PinnedAdvancedPositiveTarget("https://example.com/v1$path",request.url)
+        assert request.headers.get("Authorization")==.Some(if storage{"Bearer test-admin-key"}else{"Bearer admin-test"})
+        if body is .Some(expected){
+            let .Json {data}=request.body else{fail AdminProtectionFixtureFailure.Unexpected}
+            assert CommonPinnedValueEqual(std.json.Value.parse(expected)?,std.json.Value.parse(data)?)
+        }else{assert request.body is .Empty}
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+priv fn AdminProtectionStorageCreate()->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        let ops=AdminProtectionOperations()?;let schemas=AdminProtectionModels()?
+        for (tag,body,response) in AdminProtectionStorageCases(){
+            let route=http.StubRoute.text(.Post,.Target {target:"/v1/organization/external_storage"},200,response)
+            provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+                let call=PrepareOrgExternalStorageCreate(AdminProtectionConfig(true),std.json.decode<OrgExternalStorageCreateRequest>(body)?)?
+                let validated=call.CheckJsonBody(ops,"OrgExternalStorageCreate.request")?
+                assert CommonPinnedValueEqual(validated.Value(),std.json.Value.parse(body)?)
+                let checked=call.DecodeChecked(ops,"OrgExternalStorageCreate.response")?
+                let typed=checked.Project<OrgExternalStorageCreateResult>()?
+                assert typed.id=="extstorage_test" && typed.projectId=="proj_test" && typed.objectValue=="organization.external_storage" && typed.status=="validated"
+                assert CommonPinnedValueEqual(checked.Value(),std.json.Value.parse(response)?) && checked.Value().get("future_configuration_field")?.get("retained")?.as_bool()==.Some(true)
+                let projected=ProjectExternalStorageProvider(typed.provider.value,schemas)?
+                assert projected.Wire().get("future_provider_field")?.get("retained")?.as_bool()==.Some(true)
+                match tag{
+                    "aws"=>assert projected.Provider() is .Aws {value} && value.bucket=="test-bucket" && value.regionValue=="us-east-1",
+                    "azure"=>assert projected.Provider() is .Azure {value} && value.container=="test-container" && value.regionValue=="eastus",
+                    "gcp"=>assert projected.Provider() is .Gcp {value} && value.audience=="test-audience" && value.bucket=="test-bucket",
+                    "oci"=>assert projected.Provider() is .Oci {value} && value.bucket=="test-oci-bucket" && value.regionValue=="us-ashburn-1" && value.tenancyOcid=="ocid1.tenancy.synthetic",
+                    _=>assert false,
+                }
+                let req=http.ClientStubCtrl.requests();assert req.len()==1 && http.ClientStubCtrl.open_body_count()==0
+                assert AdminProtectionAssertRequest(req[0],.Post,"/organization/external_storage",true,.Some(body.clone()))?
+            }
+        }
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+test "Pinned admin external storage exact four provider discriminants strict raw future fields and admin bearer direct and native task" {
+    assert AdminProtectionStorageCreate()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AdminProtectionFixtureFailure>>(1,1,|_i:u64|try AdminProtectionStorageCreate())
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+priv fn AdminProtectionStoragePages()->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        let query:Vec<QueryParam>=[QueryParam {name:"project_id",value:"proj_test"},QueryParam {name:"order",value:"desc"},QueryParam {name:"limit",value:"1"}]
+        let first="/organization/external_storage?project_id=proj_test&order=desc&limit=1"
+        let next="$first&after=extstorage_first"
+        let cfg=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Url {url:"https://example.com/v1$first"},200,AdminProtectionStoragePageOne())).with_route(http.StubRoute.text(.Get,.Url {url:"https://example.com/v1$next"},200,AdminProtectionStoragePageTwo()))
+        provide {http.Client.Stub(move cfg)}{
+            let admin=AdminProtectionConfig(true)
+            let page=OrgExternalStorageList(admin,query)?;assert page.data.len()==1 && page.data[0].id=="extstorage_first" && http.ClientStubCtrl.request_count()==1
+            let .Some(second)=OrgExternalStorageListNext(admin,query,page)? else{fail AdminProtectionFixtureFailure.Unexpected}
+            assert second.data.len()==1 && second.data[0].id=="extstorage_last" && OrgExternalStorageListNext(admin,query,second)?.is_none()
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==2 && http.ClientStubCtrl.open_body_count()==0
+            assert AdminProtectionAssertRequest(requests[0],.Get,first,true)? && AdminProtectionAssertRequest(requests[1],.Get,next,true)?
+        }
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+test "Pinned external storage two page item cursor retains project order limit and admin bearer direct and native task" {
+    assert AdminProtectionStoragePages()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AdminProtectionFixtureFailure>>(1,1,|_i:u64|try AdminProtectionStoragePages())
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+priv fn AdminProtectionNoFallback()->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        let vars=std.sys.EnvMap.from([("OPENAI_API_KEY","test-project-key")])?
+        let route=http.StubRoute.text(.Get,.Target {target:"/v1/organization/external_storage/extstorage_test"},200,"{}")
+        provide {std.sys.Env.Fixed(move vars),http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let cfg=AdminConfig {baseUrl:"https://example.com/v1",adminApiKey:""}
+            assert (try OrgExternalStorageRetrieve(cfg,"extstorage_test")) is .Err(SdkError.InvalidConfig)
+            assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+test "Pinned external storage missing explicit admin never falls back to project environment direct and native task" {
+    assert AdminProtectionNoFallback()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AdminProtectionFixtureFailure>>(1,1,|_i:u64|try AdminProtectionNoFallback())
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+priv fn AdminProtectionAudit()->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        let schema=AdminProtectionModels()?;let ops=AdminProtectionOperations()?
+        let route=http.StubRoute.text(.Get,.Target {target:"/v1/organization/audit_logs"},200,AdminProtectionAuditPage())
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let call=PrepareOrgAuditLogsList(AdminProtectionConfig(true),[])?
+            let checked=call.DecodeChecked(ops,"OrgAuditLogsList.response")?
+            let page=checked.Project<AdvancedPage<OrgAuditLogsListResult>>()?
+            assert page.data.len()==1 && page.data[0].id=="audit_test"
+            let .Some(one)=page.data[0].externalStorageRegistered else{fail AdminProtectionFixtureFailure.Unexpected}
+            let .Some(data)=one.data else{fail AdminProtectionFixtureFailure.Unexpected}
+            let .Some(provider)=data.provider else{fail AdminProtectionFixtureFailure.Unexpected}
+            let audit=ProjectExternalStorageProvider(provider.value,schema,.AuditRegistered)?
+            assert audit.Provider() is .Oci {value} && value.tenancyOcid=="ocid1.tenancy.synthetic" && value.regionValue=="us-ashburn-1" && value.bucket=="test-oci-bucket"
+            assert audit.Wire().get("future_provider_field")?.get("retained")?.as_bool()==.Some(true)
+            let raw=checked.Value().get("data")?.at_view(0) ?? fail AdminProtectionFixtureFailure.Unexpected
+            assert CommonPinnedValueEqual(raw,std.json.Value.parse(AdminProtectionAuditItem())?)
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+            assert AdminProtectionAssertRequest(requests[0],.Get,"/organization/audit_logs",true)?
+        }
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+test "Pinned OCI audit log shared provider typed branch exact raw nested extras and admin auth direct and native task" {
+    assert AdminProtectionAudit()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AdminProtectionFixtureFailure>>(1,1,|_i:u64|try AdminProtectionAudit())
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+priv fn AdminProtectionKeyCreate()->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        let ops=AdminProtectionOperations()?
+        for payload in AdminProtectionKeyCases(){
+            let route=http.StubRoute.text(.Post,.Target {target:"/v1/organization/external_keys"},200,AdminProtectionKeyResponse())
+            provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+                let request=std.json.decode<OrgExternalKeysCreateRequest>(payload)?
+                let call=PrepareOrgExternalKeysCreate(AdminProtectionConfig(false),request)?
+                let checked=call.CheckJsonBody(ops,"OrgExternalKeysCreate.request")?
+                assert CommonPinnedValueEqual(checked.Value(),std.json.Value.parse(payload)?)
+                let response=call.DecodeChecked(ops,"OrgExternalKeysCreate.response")?
+                let typed=response.Project<OrgExternalKeysCreateResult>()?
+                assert typed.id=="extkey_test" && typed.purpose.is_none() && CommonPinnedValueEqual(response.Value(),std.json.Value.parse(AdminProtectionKeyResponse())?)
+                let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+                assert AdminProtectionAssertRequest(requests[0],.Post,"/organization/external_keys",false,.Some(payload.clone()))?
+            }
+        }
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+test "Pinned external key exact AWS GCP Azure request bodies strict opaque purpose absence and admin bearer direct and native task" {
+    assert AdminProtectionKeyCreate()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AdminProtectionFixtureFailure>>(1,1,|_i:u64|try AdminProtectionKeyCreate())
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+priv fn AdminProtectionKeyPages()->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        let query:Vec<QueryParam>=[QueryParam {name:"purpose",value:"psp_decryption"},QueryParam {name:"limit",value:"1"}]
+        let first="/organization/external_keys?purpose=psp_decryption&limit=1";let next="$first&after=extkey_first"
+        let cfg=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Url {url:"https://example.com/v1$first"},200,AdminProtectionKeyPageOne())).with_route(http.StubRoute.text(.Get,.Url {url:"https://example.com/v1$next"},200,AdminProtectionKeyPageTwo()))
+        provide {http.Client.Stub(move cfg)}{
+            let admin=AdminProtectionConfig(false)
+            let page=OrgExternalKeysList(admin,query)?;assert page.data.len()==1 && page.data[0].id=="extkey_first" && http.ClientStubCtrl.request_count()==1
+            let .Some(second)=OrgExternalKeysListNext(admin,query,page)? else{fail AdminProtectionFixtureFailure.Unexpected}
+            assert second.data.len()==1 && second.data[0].id=="extkey_last" && OrgExternalKeysListNext(admin,query,second)?.is_none()
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==2 && http.ClientStubCtrl.open_body_count()==0
+            assert AdminProtectionAssertRequest(requests[0],.Get,first,false)? && AdminProtectionAssertRequest(requests[1],.Get,next,false)?
+        }
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+test "Pinned external key two page item cursor preserves purpose limit and admin bearer direct and native task" {
+    assert AdminProtectionKeyPages()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AdminProtectionFixtureFailure>>(1,1,|_i:u64|try AdminProtectionKeyPages())
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+priv fn AdminProtectionKeyLifecycle(owned:bool)->bool fails {AdminProtectionFixtureFailure}{
+    try{
+        let ops=AdminProtectionOperations()?
+        let base="/organization/external_keys/extkey_test"
+        let cfg=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1$base"},200,AdminProtectionKeyResponse())).with_route(http.StubRoute.text(.Post,.Target {target:"/v1$base/validate"},200,r#"{"status":"valid"}"#)).with_route(http.StubRoute.text(.Delete,.Target {target:"/v1$base"},200,AdminProtectionKeyDelete()))
+        provide {http.Client.Stub(move cfg)}{
+            let admin=AdminProtectionConfig(false)
+            let call=PrepareOrgExternalKeysRetrieve(admin,"extkey_test")?
+            let response=if owned{call.DecodeChecked(ops,"OrgExternalKeysRetrieve.response")?}else{
+                let raw=call.Raw()?;assert raw.status==200 && http.ClientStubCtrl.open_body_count()==0
+                ops.Decode("OrgExternalKeysRetrieve.response",std.text.from_utf8_slice(raw.body)?)?
+            }
+            assert response.Project<OrgExternalKeysRetrieveResult>()?.id=="extkey_test" && CommonPinnedValueEqual(response.Value(),std.json.Value.parse(AdminProtectionKeyResponse())?)
+            assert OrgExternalKeysValidate(admin,"extkey_test")?.status=="valid"
+            let deletion=PrepareOrgExternalKeysDelete(admin,"extkey_test")?.DecodeChecked(ops,"OrgExternalKeysDelete.response")?
+            assert deletion.Project<OrgExternalKeysDeleteResult>()?.id=="extkey_test" && CommonPinnedValueEqual(deletion.Value(),std.json.Value.parse(AdminProtectionKeyDelete())?)
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==3 && http.ClientStubCtrl.open_body_count()==0
+            assert AdminProtectionAssertRequest(requests[0],.Get,base,false)? && AdminProtectionAssertRequest(requests[1],.Post,"$base/validate",false)? && AdminProtectionAssertRequest(requests[2],.Delete,base,false)?
+        }
+        true
+    }catch{_=>fail AdminProtectionFixtureFailure.Unexpected}
+}
+test "Pinned external key actual retrieve raw and owned body validate delete exact wire returned and admin auth" {
+    assert AdminProtectionKeyLifecycle(false)? && AdminProtectionKeyLifecycle(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AdminProtectionFixtureFailure>>(2,2,|i:u64|try AdminProtectionKeyLifecycle(i==1))
+        assert result.len()==2
+        for r in result{assert r is .Ok(true)}
+    }
+}
+test "External storage projection fails wrong union and retains redacted custom endpoint explicit raw fields" {
+    let registry=AdminProtectionModels()?
+    for raw in [r#"{"type":"oci","bucket":"fixture","region":"synthetic"}"#,r#"{"type":"future","bucket":"fixture"}"#,r#"{"type":"gcp","bucket":23}"#,r#"{"bucket":"fixture"}"#]{
+        assert (try ProjectExternalStorageProvider(std.json.Value.parse(raw)?,registry)) is .Err(_)
+    }
+    let custom=std.json.Value.parse(r#"{"type":"custom_endpoint","endpoint_url":"https://example.test/fixture?private=fixture-private","signing_secret_hint":"fixture-hint","signing_secret":"synthetic-fixture-secret","future_field":true}"#)?
+    let record=ProjectExternalStorageProvider(custom,registry)?
+    assert record.Provider() is .CustomEndpoint {value} && value.signingSecret==.Some("synthetic-fixture-secret")
+    assert CommonPinnedValueEqual(record.Wire(),custom) && !"$record".contains("synthetic-fixture-secret")
+    let provider=record.Provider();assert !"$provider".contains("fixture-private") && !"$provider".contains("synthetic-fixture-secret")
+    let audit=ProjectExternalStorageProvider(std.json.Value.parse(r#"{"type":"custom_endpoint","future_audit_provider":true}"#)?,registry,.AuditRegistered)?
+    assert audit.Provider() is .AuditCustomEndpoint {value} && value.typeValue=="custom_endpoint" && audit.Wire().get("future_audit_provider")?.as_bool()==.Some(true)
+}

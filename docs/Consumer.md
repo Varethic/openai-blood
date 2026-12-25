@@ -85,7 +85,9 @@ fixtures for foreground response routing, trusted socket lifecycle, sealed
 send ownership and explicit subject sources, then adds six public-only v0.25
 fixtures for provider selection, scoped regional WebSocket routing, explicit
 static Bedrock, recovery receipt, Translation lifecycle and deferred audio.
-All 92 executed freshly with
+Adds four independent v0.26 public fixtures for administrator provider projection,
+explicit hosted timing, platform metadata and owned Chat accepted-body timeout.
+All 96 executed freshly with
 Blood 0.0.21 native Linux, in eight-choice exact disjoint shards.
 
 ```sh

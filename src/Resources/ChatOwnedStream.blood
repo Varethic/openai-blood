@@ -1,0 +1,68 @@
+namespace openai
+
+// Explicit inspection only. No authorization, URL, arbitrary request headers
+// or raw transport exception detail are retained on this inspection record.
+// The actual prepared JSON body is sensitive and never rendered automatically.
+pub struct ChatPreparedStreamRequest {
+    priv body:str
+    priv headers:Vec<QueryParam>
+}
+impl std.Show for ChatPreparedStreamRequest {
+    fn show(_value:Self,mut out:str){out.push("Prepared Chat stream request ([redacted])")}
+}
+pub fn ChatPreparedStreamRequest.Body(request:ChatPreparedStreamRequest)->str{request.body.clone()}
+pub fn ChatPreparedStreamRequest.Header(request:ChatPreparedStreamRequest,name:str)->Option<str>{
+    let lower=std.text.ascii_lower_str(name)
+    for header in request.headers{if std.text.ascii_lower_str(header.name)==lower{return .Some(header.value.clone())}}
+    .None
+}
+pub enum ChatOwnedStreamEnd {Done,Stopped,Failed {error:ChatPullError}}
+pub struct ChatOwnedStreamReport {
+    pub request:ChatPreparedStreamRequest
+    pub status:u16
+    pub delivered:u64
+    pub end:ChatOwnedStreamEnd
+}
+impl std.Show for ChatOwnedStreamReport {
+    fn show(report:Self,mut out:str){out.push("Owned Chat stream report (HTTP ${report.status}, delivered ${report.delivered}; [redacted])")}
+}
+priv fn SnapshotChatPreparedStream(request:http.ClientRequest,maxBytes:u64)->ChatPreparedStreamRequest fails {ChatPullError}{
+    let .Json {data}=request.body else{fail .InvalidPlan}
+    if data.len()>maxBytes{fail .InvalidPlan}
+    let headers:Vec<QueryParam>=[]
+    // Only content negotiation and SDK language/version metadata. Never copy
+    // auth, cookie, organization, project, arbitrary headers or request ID.
+    for name in ["Accept","Content-Type","X-Stainless-Lang","X-Stainless-Package-Version"]{
+        if request.headers.get(name) is .Some(value){headers.push(QueryParam {name:name.clone(),value:value.clone()})}
+    }
+    ChatPreparedStreamRequest {body:data.clone(),headers}
+}
+// Configure the request (including opening retry policy) once. After a 2xx body
+// is accepted, every read is owned by one SSE reader; never reopen/retry a
+// failed body, even before the first frame is delivered. `defer` closes every
+// accepted body on terminal marker, caller stop or typed read/parse error.
+pub fn VisitConfiguredOwnedChatStream(client:SdkClient,op:PreparedRequest<CommonTypedChatCompletionChunk>,onChunk:|TypedChatPullChunk|->bool,
+    options:SdkCallOptions=SdkCallOptions{},readerOptions:AdvancedEventReaderOptions=AdvancedEventReaderOptions{},maxPreparedRequestBytes:u64=16777216)->ChatOwnedStreamReport needs {http.Client,std.sys.Clock} fails {ChatPullError}{
+    if maxPreparedRequestBytes==0 || maxPreparedRequestBytes>67108864{fail .InvalidPlan}
+    let readerSettings=readerOptions;readerSettings.detailedReadErrors=true
+    try{CheckAdvancedEventLimits(readerSettings)?}catch{error=>fail ChatPullError.Reader {error}}
+    let applied=try{ApplyClientCallOptions(op,options)?}catch{_=>fail ChatPullError.InvalidPlan}
+    let prepared=CheckedChatPullPlan(applied)?
+    let retries=SdkCallOptions {retryPolicy:options.retryPolicy,maxRetries:options.maxRetries}
+    let request=try{client.Build(prepared,retries)?}catch{_=>fail ChatPullError.InvalidPlan}
+    let inspection=SnapshotChatPreparedStream(request,maxPreparedRequestBytes)?
+    let opened=try{client.Open(prepared,retries)?}catch{error=>fail ChatPullError.Request {error}}
+    let status=opened.status
+    let underlying=try{AdvancedEventReader.Open(move opened,readerSettings)?}catch{error=>fail ChatPullError.Reader {error}}
+    let reader=TypedChatChunkReader {reader:move underlying}
+    defer reader.Close()
+    let delivered:u64=0
+    loop{
+        let result=try reader.NextEnvelope()
+        match result{
+            .Err(error)=>return ChatOwnedStreamReport {request:inspection.clone(),status,delivered,end:.Failed {error}},
+            .Ok(.None)=>return ChatOwnedStreamReport {request:inspection.clone(),status,delivered,end:.Done},
+            .Ok(.Some(chunk))=>{delivered+=1;if !onChunk(chunk){return ChatOwnedStreamReport {request:inspection.clone(),status,delivered,end:.Stopped}}},
+        }
+    }
+}

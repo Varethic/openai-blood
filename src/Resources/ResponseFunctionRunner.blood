@@ -7,6 +7,8 @@ pub struct ResponseFunctionRunLimits {
     pub maxBytes:u64=4194304
     pub maxArgumentBytes:u64=65536
     pub maxOutputBytes:u64=65536
+    // Explicit opt-in; only completed hosted clock receipts, never local clock execution.
+    pub hostedClock:bool=false
 }
 
 @derive(Copy,std.Eq)
@@ -205,7 +207,11 @@ priv fn RunnerToolRegistry(registrations:Vec<ResponseFunctionRegistration>,limit
 
 priv fn RunnerNames(tools:Vec<std.json.Value>) -> Vec<str> fails {ResponseFunctionRunIssue} {
     let result:Vec<str>=[]
-    for tool in tools {result.push(RunnerText(tool,"name")?)}
+    for tool in tools {
+        if RunnerText(tool,"type")?=="clock" {continue}
+        if RunnerText(tool,"type")?!="function" {fail .InvalidAdmission}
+        result.push(RunnerText(tool,"name")?)
+    }
     result
 }
 
@@ -305,6 +311,7 @@ priv fn RunnerObservation(history:Vec<std.json.Value>) -> bool {
 
 priv fn RunnerCallerAllowed(tools:Vec<std.json.Value>,name:str,caller:ResponseFunctionAllowedCaller)->bool fails {ResponseFunctionRunIssue} {
     for tool in tools {
+        if RunnerText(tool,"type")?=="clock" {continue}
         if RunnerText(tool,"name")?!=name {continue}
         let value=SnapshotGet(tool,"allowed_callers") ?? .Null
         if value is .Null {return true}
@@ -356,6 +363,7 @@ priv fn RunnerHistoryCalls(history:Vec<std.json.Value>,tools:Vec<std.json.Value>
     if history.len()>limits.maxItems {fail .Limit}
     RunnerBound(RunnerEncode(history)?,limits.maxBytes)?
     let names=RunnerNames(tools)?
+    let _=RunnerValidateHostedTiming(history,tools,limits)?
     let ids:Set<str>=Set.new()
     let calls:Vec<str>=[]
     let returned:Vec<str>=[]
@@ -380,7 +388,8 @@ priv fn RunnerHistoryCalls(history:Vec<std.json.Value>,tools:Vec<std.json.Value>
             let output=RunnerText(item,"output")?
             if output.len()>limits.maxOutputBytes {fail .Limit}
             returned.push(id)
-        } else {fail .InvalidAdmission}
+        } else if RunnerHostedTimingKind(kind) {continue}
+        else {fail .InvalidAdmission}
     }
     if returned.len()!=calls.len() {fail .InvalidCheckpoint}
     calls
@@ -410,8 +419,17 @@ priv fn RunnerAdmit(requestBody:str,registrations:Vec<ResponseFunctionRegistrati
         if SnapshotGet(request,key) is .Some(value) && !(value is .Null) {fail .InvalidAdmission}
     }
     let _=RunnerOptionalBool(request,"store")?
+    let clockDeclared=false
     if SnapshotGet(request,"tools") is .Some(value) && !(value is .Null) {
-        if !RunnerArray(value)?.is_empty() {fail .InvalidAdmission}
+        let supplied=RunnerArray(value)?
+        if !supplied.is_empty(){
+            if !limits.hostedClock || supplied.len()!=1 || RunnerText(supplied[0],"type")?!="clock" {fail .InvalidAdmission}
+            RunnerFields(supplied[0],["type"])?
+            clockDeclared=true
+            // This foreground extension admits a clock only in ordinary auto selection.
+            let choice=SnapshotGet(request,"tool_choice") ?? .Null
+            if !(choice is .Null) && choice.as_str()!=.Some("auto"){fail .InvalidAdmission}
+        }
     }
     if SnapshotGet(request,"extra_body") is .Some(extra) {
         if extra is .Object {keys,..} {
@@ -429,6 +447,7 @@ priv fn RunnerAdmit(requestBody:str,registrations:Vec<ResponseFunctionRegistrati
         "prompt_cache_key","prompt_cache_retention"]
     for i in 0..keys.len() {if !RunnerContains(allowed,keys[i]) {fail .InvalidAdmission}}
     let tools=RunnerToolRegistry(registrations,limits)?
+    if clockDeclared{tools.push(RunnerDecode(r#"{"type":"clock"}"#,limits.maxBytes)?)}
     let selection=RunnerSelected(request,tools)?
     let history=RunnerHistoryInput(request)?
     if history.is_empty() {fail .InvalidAdmission}
@@ -516,6 +535,10 @@ priv fn RunnerBatch(run:ResponseFunctionRun,response:std.json.Value,validate:|Re
     for item in RunnerArray(SnapshotGet(response,"output") ?? fail ResponseFunctionRunIssue.InvalidResponse)? {items.push(RunnerReplayItem(item)?)}
     if run.checkpoint.history.len()+items.len()>run.limits.maxItems {fail .Limit}
     let calls=RunnerHistoryCalls(run.checkpoint.history,run.checkpoint.tools,run.limits)?
+    let allItems=run.checkpoint.history.clone()
+    for item in items{allItems.push(item.clone())}
+    let priorClock=RunnerValidateHostedTiming(run.checkpoint.history,run.checkpoint.tools,run.limits)?
+    let completeClock=RunnerValidateHostedTiming(allItems,run.checkpoint.tools,run.limits)?
     let ids:Set<str>=Set.new()
     for item in run.checkpoint.history {RunnerNativeItemId(item,mut ids)?}
     let invocations:Vec<ResponseFunctionInvocation>=[]
@@ -533,9 +556,10 @@ priv fn RunnerBatch(run:ResponseFunctionRun,response:std.json.Value,validate:|Re
             calls.push(call.callId.clone())
             if !validate(call) {fail .ArgumentRejected}
             invocations.push(call)
-        } else {fail .InvalidResponse}
+        } else if RunnerHostedTimingKind(kind) {continue}
+        else {fail .InvalidResponse}
     }
-    if invocations.is_empty() && !hasFinal {fail .InvalidResponse}
+    if invocations.is_empty() && !hasFinal && completeClock==priorClock {fail .InvalidResponse}
     if !invocations.is_empty() && run.checkpoint.consumedRequests>=run.checkpoint.maxSteps {fail .Limit}
     if run.checkpoint.history.len()+items.len()+invocations.len()>run.limits.maxItems {fail .Limit}
     (items,invocations)

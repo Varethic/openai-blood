@@ -16,20 +16,21 @@ names, matching type names or passing a different set of native tests.
 - [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
 - [ ] Review every unreviewed declaration individually; no invented N/A.
-- [ ] Resolve separately identified source-only capabilities (70 total, 52 fully verified, 11 partial, 4 missing, 3 unverified).
+- [ ] Resolve separately identified source-only capabilities (74 total, 56 fully verified, 11 partial, 4 missing, 3 unverified).
 
-The v0.25 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,126/6,060 SDK-facing applicable or
-unknown definitions (68.085809% conservative whole-definition floor):
-6 strict equivalent, 4,120 explicit native alternate; 807 partial, 474 missing, 124 reviewed unverified, 529 not reviewed.
-Entire pinned repository: 4,126/6,404 (64.428482%), 5,675/6,422 reviewed;
-18 justified N/A unchanged. All 3,793 generated definitions remain
-verified native alternate; example (236) and repository workflow (108)
-separate. Full applicable Goal remains open.
+The v0.26 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,153/6,051 SDK-facing applicable or
+unknown definitions (68.633284% conservative whole-definition floor):
+6 strict equivalent, 4,147 explicit native alternate; 815 partial, 475 missing, 133 reviewed unverified, 475 not reviewed.
+Entire pinned repository: 4,153/6,395 (64.941360%), 5,729/6,422 reviewed;
+27 individually justified N/A (nine pure Python-only import/reflection cases,
+see rationale; prior 6,060 denominator retained historically). All3,793
+generated definitions remain verified native alternate; example (236) and
+repository workflow (108) separate. Full applicable Goal remains open.
 
-**Release gate:** exact v0.25.0 9,119/9,119 fresh native SDK,92/92 independent
+**Release gate:** exact v0.26.0 9,139/9,139 fresh native SDK,96/96 independent
 public consumers,6/6 actual synthetic local transport, full check/lint;
-295 prior runtime fingerprints unchanged, 298 in 88 source groups.
+298 prior runtime fingerprints unchanged,299 in92 source groups.
 No full native Windows or production/live interoperability claim.
 
 ## Remaining ordered work
@@ -44,13 +45,15 @@ No full native Windows or production/live interoperability claim.
    X509 boundaries/security/regressions are source-reviewed; matching
    authority and caller text decoding are now tested. Remaining exact
    cache/copy/scope/retry/transport cases need actual evidence. Do not
-   weaken origin/credential restrictions for language parity.
+   weaken origin/credential restrictions for language parity. Configured Chat
+   accepted-body typed read faults/no replay and explicit platform metadata now tested.
 3. [ ] Portable library lifecycle: Responses tool runner (strict admission,
    bounded explicit handler/receipt state, no shell or external automatic
    execution). Foreground caller policy and basic pure WS projection tested;
    Bounded foreground lane routing and explicit split-phase terminal send
    seal now tested. Full reader/recovery/overflow isolation, rich accumulation,
    steer/buffer controls, stream and eager lanes remain open.
+   Explicit hosted-clock foreground receipts/restore tested (stream/eager open);
    Responses queues, compaction/history, stateless Responses, and Beta
    Agents native lifecycle. Hosted or external tool effects require
    separate explicit caller authority; reproduce the observable contracts

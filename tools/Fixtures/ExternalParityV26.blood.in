@@ -1,0 +1,69 @@
+namespace consumer
+
+test "ExternalAdminExternalStorageProviderStrictTaggedProjectionAndRawRetention" {
+    let registry=openai.AdvancedWireRegistry.New(r#"{"format":1,"pin":"3e432ed070623e8b2ea7e131d06b297ca0d36b73","roots":{"AdvAdminOrganizationExternalStorageConfigurationProvider":13},"nodes":[{"kind":"string"},{"kind":"null"},{"kind":"union","items":[0,1]},{"kind":"object","fields":[{"name":"account_id","schema":0,"required":true},{"name":"bucket","schema":0,"required":true},{"name":"external_id","schema":0,"required":true},{"name":"region","schema":0,"required":true},{"name":"role_arn","schema":0,"required":true},{"name":"type","schema":4,"required":true}]},{"kind":"literal","literals":["aws"]},{"kind":"object","fields":[{"name":"account_name","schema":0,"required":true},{"name":"container","schema":0,"required":true},{"name":"region","schema":0,"required":true},{"name":"resource_group","schema":0,"required":true},{"name":"subscription_id","schema":0,"required":true},{"name":"tenant_id","schema":0,"required":true},{"name":"type","schema":6,"required":true}]},{"kind":"literal","literals":["azure"]},{"kind":"object","fields":[{"name":"audience","schema":0,"required":true},{"name":"bucket","schema":0,"required":true},{"name":"region","schema":0,"required":true},{"name":"type","schema":8,"required":true},{"name":"workload_identity_pool_id","schema":0,"required":true},{"name":"workload_identity_project_number","schema":0,"required":true},{"name":"workload_identity_provider_id","schema":0,"required":true}]},{"kind":"literal","literals":["gcp"]},{"kind":"object","fields":[{"name":"bucket","schema":0,"required":true},{"name":"region","schema":0,"required":true},{"name":"tenancy_ocid","schema":0,"required":true},{"name":"type","schema":10,"required":true}]},{"kind":"literal","literals":["oci"]},{"kind":"literal","literals":["custom_endpoint"]},{"kind":"object","fields":[{"name":"endpoint_url","schema":0,"required":true},{"name":"signing_secret_hint","schema":0,"required":true},{"name":"type","schema":11,"required":true},{"name":"signing_secret","schema":2,"required":false,"defaultKind":"literal","defaultValue":null}]},{"kind":"ref","items":[14]},{"kind":"union","items":[3,5,7,9,12],"discriminator":"type"}]}"#)?
+    let raw=std.json.Value.parse(r#"{"type":"aws","bucket":"test-bucket","role_arn":"arn:aws:iam::000000000000:role/test","account_id":"000000000000","region":"us-east-1","external_id":"test-external-id","future_provider_field":{"retained":true}}"#)?
+    let record=openai.ProjectExternalStorageProvider(raw,registry)?
+    assert record.Provider() is .Aws {value} && value.bucket=="test-bucket" && value.regionValue=="us-east-1"
+    assert record.Wire().get("future_provider_field")?.get("retained")?.as_bool()==.Some(true)
+    assert !"$record".contains("test-bucket")
+    assert (try openai.ProjectExternalStorageProvider(std.json.Value.parse(r#"{"type":"gcp"}"#)?,registry)) is .Err(_)
+}
+
+priv fn ExternalV26Close(move run:openai.ResponseFunctionRun){let _=run.Close()}
+
+test "ExternalHostedClockReceiptNoLocalEffectsAndStrictOptIn" {
+    let body=r#"{"model":"fixture-model","input":"Initial observation","tools":[{"type":"clock"}]}"#
+    let reply=r#"{"object":"response","id":"resp_done","status":"completed","output":[{"type":"clock_call","id":"cc_1","call_id":"clock_1"},{"type":"clock_call_output","id":"cco_1","call_id":"clock_1","output":"2028-02-29T23:59:59.123456789+00:00"}]}"#
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/responses"},200,reply)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+        let run=openai.NewResponseFunctionRun(body,[],"external-clock",openai.ResponseFunctionRunLimits {hostedClock:true})?
+        defer ExternalV26Close(move run)
+        let rejected=try{let denied=openai.NewResponseFunctionRun(body,[],"external-clock")?;ExternalV26Close(move denied);false}catch{openai.ResponseFunctionRunIssue.InvalidAdmission=>true,other=>fail other}
+        assert rejected && http.ClientStubCtrl.request_count()==0
+        let effects:u64=0
+        let validations:u64=0
+        let result=run.Run(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"},|_call:openai.ResponseFunctionInvocation|->bool{validations+=1;false},|_call:openai.ResponseFunctionInvocation|->Option<str>{effects+=1;.None},|_cp:openai.ResponseFunctionCheckpoint|->bool{true},||->bool{false})?
+        assert result.phase=="final" && result.attemptedCallIds.is_empty() && effects==0 && validations==0
+        let .Some(response)=result.finalResponse else{assert false;return}
+        assert response.get("id")?.as_str()==.Some("resp_done")
+        assert response.get("output")?.at_view(1) is .Some(output) && output.get("output")?.as_str()==.Some("2028-02-29T23:59:59.123456789+00:00")
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+test "ExternalExplicitPlatformSnapshotAndImmutableCopyClear" {
+    let lookups:u64=0
+    let meta=openai.NewSdkPlatformMetadata(.Some("Linux"),.Some("Linux-6"),||->Option<str>{lookups+=1;.Some("freebsd")},.Some("aarch64"),64,.Some("0.0.21"))?
+    let client=openai.NewSdkClient(openai.SdkConfig {apiKey:"fixture"})?
+    let selected=client.WithOptions(openai.SdkClientOptions {platformMetadata:.Set(meta)})?
+    let request=selected.Build(openai.PrepareListModels())?
+    assert request.headers.get("X-Stainless-OS")==.Some("FreeBSD") && request.headers.get("X-Stainless-Arch")==.Some("arm64") && request.headers.get("X-Stainless-Runtime")==.Some("blood") && lookups==1
+    let cleared=selected.WithOptions(openai.SdkClientOptions {platformMetadata:.Clear})?
+    assert cleared.Build(openai.PrepareListModels())?.headers.get("X-Stainless-OS").is_none() && client.Build(openai.PrepareListModels())?.headers.get("X-Stainless-OS").is_none()
+}
+
+priv layer ExternalV26ChatReadTimeout:http.Client needs {http.Client}{
+    let reads:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{http.Client.open(req)?}
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{
+        let i=reads.with_mutex(|mut count:u64|->u64{let prior=count;count+=1;prior})
+        if i==0{let chunk=http.Client.read_body(mut handle,max_bytes)?;return http.ClientBodyChunk {data:chunk.data.clone(),done:false}}
+        fail http.ClientError.Request {method:.Post,url:"https://example.test/v1/chat/completions",kind:.Timeout {phase:.Idle}}
+    }
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+test "ExternalConfiguredChatReadTimeoutAfterOneEventNoReplayAndClosed" {
+    let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+    let chunk=r#"{"id":"fixture","object":"chat.completion.chunk","created":0,"model":"fixture","choices":[{"index":0,"delta":{"content":"hello"},"finish_reason":null}]}"#
+    let route=http.StubRoute.ok(.Post,.Target {target:"/v1/chat/completions"},200,headers,std.bytes.of_str("data: $chunk\n\n"))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),ExternalV26ChatReadTimeout,std.sys.Clock.Live}{
+        let client=openai.NewSdkClient(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"})?.WithOptions(openai.SdkClientOptions {maxRetries:.Some(2)})?
+        let params=std.json.decode<openai.CommonTypedCompletionCreateParamsStreaming>(r#"{"model":"fixture","messages":[],"stream":true}"#)?
+        let count:u64=0
+        let report=openai.VisitConfiguredOwnedChatStream(client,openai.PrepareTypedChatStream(params),|event:openai.TypedChatPullChunk|->bool{assert event.chunk.choices[0].delta.content==.Some("hello");count+=1;true})?
+        assert report.status==200 && count==1 && report.delivered==1 && report.end is .Failed {error:.Reader {error:.Timeout {phase:.Idle}}}
+        assert report.request.Header("Authorization").is_none() && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

@@ -4,6 +4,20 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.26.0] - 2026-12-25
+
+### Added
+- [External storage/provider and key request contracts](docs/AdminExternalProtection.md): strict pinned tagged projection, explicit raw preservation, redacted display, exact admin-only bearer, four storage/three key inputs and two-page/OCI audit/raw/owned response tests. No provider driver or real credentials.
+- [Explicit hosted clock receipts](docs/ResponseRunnerHostedTiming.md): opt-in foreground runner, bounded UTC Gregorian leap-day/fractional lexical checks, correlated calls/results and collision/malformed/mismatched receipt refusal before sibling effects, verified boundary restoration. No local clock execution, eager/stream runner or real hosted tools.
+- [Caller-owned platform metadata](docs/SdkPlatformMetadata.md): exact pinned platform and architecture classifier, one explicit snapshot callback, immutable optional client copy/clear and actual HTTP diagnostic headers; no ambient OS file or fabricated Python metadata.
+- [Configured owned Chat stream](docs/ChatOwnedStream.md): typed accepted-HTTP-body timeout phase, redacted request inspection, no reopening/replay after HTTP 200, exact first-event before/after exceptions and terminal/stop closure. Existing generic reader defaults preserved.
+- Review 54 previously unreviewed definitions and upgrade one prior partial case. Twenty-six new and one existing whole native alternate verified, nine new partial, one missing, nine reviewed unverified. Nine individual Python-only reflection/import declarations are explicitly N/A, changing the SDK-facing denominator from 6,060 to 6,051; historical figures preserved and portable parts of mixed cases stay applicable.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 native Linux: **9,139/9,139 fresh SDK** tests, **96/96 independent public consumers**, 95/95 focused, check/lint exit 0 (191 prior advice only). Four exact locked dependencies; actual synthetic localhost HTTPS/WSS 6/6 with exactly 16 application requests and no invalid-peer HTTP dispatch.
+- All 298 prior runtime fingerprints unchanged; 299 compiler-resolved symbols in 92 source groups. 429 indexed REST names,30 helpers and 1,252 indexed public references unchanged. Python audit7+6 and native runner4, deterministic admin generator verification. No entire Windows/native live provider audit.
+- SDK-facing whole-definition evidence floor **4,153/6,051 = 68.633284%** (6 strict,4,147 native alternate; 815 partial, 475 missing, 133 reviewed unverified, 475 not reviewed). Overall 4,153/6,395 = 64.941360%; 5,729/6,422 reviewed; all3,793 generated definitions remain native alternate. 74 source-only cases separate, excluded from this denominator.
+
 ## [0.25.0] - 2026-12-25
 
 ### Added

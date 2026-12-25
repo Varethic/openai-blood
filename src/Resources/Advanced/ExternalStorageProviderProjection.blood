@@ -1,0 +1,43 @@
+namespace openai
+
+// The generated provider aliases retain raw JSON. This opt-in projection
+// validates the exact pinned union before returning a native tagged branch.
+// Unknown future fields stay available via an explicit raw inspection; no
+// storage connector, key service, cloud request or credential action is run.
+@derive(Copy,std.Eq)
+pub enum ExternalStorageProjectionScope {Configuration,AuditRegistered}
+pub enum ExternalStorageProviderKind {
+    Aws {value:AdvAdminOrganizationAwsExternalStorageProvider},
+    Azure {value:AdvAdminOrganizationAzureExternalStorageProvider},
+    Gcp {value:AdvAdminOrganizationGcpExternalStorageProvider},
+    Oci {value:AdvAdminOrganizationOciExternalStorageProvider},
+    CustomEndpoint {value:AdvAdminOrganizationCustomEndpointProvider},
+    AuditCustomEndpoint {value:AdvAdminOrganizationAuditLogListResponseExternalStorageRegisteredDataProviderCustomEndpoint},
+}
+impl std.Show for ExternalStorageProviderKind {
+    fn show(_value:Self,mut out:str){out.push("External storage provider ([redacted])")}
+}
+pub struct ExternalStorageProviderRecord {
+    priv value:ExternalStorageProviderKind
+    priv wire:std.json.Value
+}
+impl std.Show for ExternalStorageProviderRecord {
+    fn show(_value:Self,mut out:str){out.push("External storage provider record ([redacted])")}
+}
+pub fn ExternalStorageProviderRecord.Provider(record:ExternalStorageProviderRecord)->ExternalStorageProviderKind {record.value.clone()}
+pub fn ExternalStorageProviderRecord.Wire(record:ExternalStorageProviderRecord)->std.json.Value{record.wire.clone()}
+pub fn ProjectExternalStorageProvider(raw:std.json.Value,registry:AdvancedWireRegistry,scope:ExternalStorageProjectionScope=.Configuration,
+    options:AdvancedWireOptions=AdvancedWireOptions{})->ExternalStorageProviderRecord fails {AdvancedWireError}{
+    let root=if scope==.Configuration{"AdvAdminOrganizationExternalStorageConfigurationProvider"}else{"AdvAdminOrganizationAuditLogListResponseExternalStorageRegisteredDataProvider"}
+    let checked=registry.Decode(root,raw.encode(),options)?
+    let .Some(tag)=raw.get_view("type") else{fail .ProjectionFailed}
+    let kind:ExternalStorageProviderKind=match tag.as_str(){
+        .Some("aws")=>.Aws {value:checked.Project<AdvAdminOrganizationAwsExternalStorageProvider>()?},
+        .Some("azure")=>.Azure {value:checked.Project<AdvAdminOrganizationAzureExternalStorageProvider>()?},
+        .Some("gcp")=>.Gcp {value:checked.Project<AdvAdminOrganizationGcpExternalStorageProvider>()?},
+        .Some("oci")=>.Oci {value:checked.Project<AdvAdminOrganizationOciExternalStorageProvider>()?},
+        .Some("custom_endpoint")=>if scope==.Configuration{.CustomEndpoint {value:checked.Project<AdvAdminOrganizationCustomEndpointProvider>()?}}else{.AuditCustomEndpoint {value:checked.Project<AdvAdminOrganizationAuditLogListResponseExternalStorageRegisteredDataProviderCustomEndpoint>()?}},
+        _=>fail .ProjectionFailed,
+    }
+    ExternalStorageProviderRecord {value:kind,wire:checked.Value()}
+}

@@ -1,0 +1,63 @@
+namespace openai
+
+test "Pinned platform exact nine nonlinux and Android iOS variants never consult Linux release" {
+    let rows:Vec<(str,str,str)>=[("Darwin","Darwin-iPhone12,1","iOS"),("Darwin","Darwin-iPad7,11","iOS"),("Darwin","macOS","MacOS"),("Windows","Windows-11","Windows"),("Linux","Linux-android12","Android"),("FreeBSD","FreeBSD-14","FreeBSD"),("OpenBSD","OpenBSD-7","OpenBSD"),("SunOS","SunOS-5","Other:sunos-5"),("","","Unknown")]
+    let lookups:u64=0
+    for (system,name,expected) in rows{
+        assert ResolveSdkPlatform(.Some(system.clone()),.Some(name.clone()),||->Option<str>{lookups+=1;.None})==expected
+    }
+    assert lookups==0
+}
+test "Pinned Linux release exact four classifications three unreadable cases and failed platform availability" {
+    let lookup:u64=0
+    for (id,expected) in [("","Linux"),("ubuntu","Linux"),("FREEBSD","FreeBSD"),("openbsd","OpenBSD")]{
+        assert ResolveSdkPlatform(.Some("Linux"),.Some("Linux-6"),||->Option<str>{lookup+=1;.Some(id.clone())})==expected
+    }
+    // FileNotFoundError, PermissionError and OSError all map to the explicit
+    // unavailable snapshot; the native SDK never opens an ambient file.
+    for _i in 0..3u64{assert ResolveSdkPlatform(.Some("Linux"),.Some("Linux-6"),||->Option<str>{lookup+=1;.None})=="Linux"}
+    assert ResolveSdkPlatform(.None,.Some("Linux-6"),||->Option<str>{lookup+=1;.None})=="Unknown"
+    assert ResolveSdkPlatform(.Some("Linux"),.None,||->Option<str>{lookup+=1;.None})=="Unknown" && lookup==7
+}
+@derive(Copy)
+priv enum PlatformFixtureFailure {Unexpected}
+priv fn PlatformNativeHeader(freeBsd:bool)->bool needs {std.sys.Clock} fails {PlatformFixtureFailure}{
+    try{
+        let count:u64=0
+        let meta=NewSdkPlatformMetadata(.Some("Linux"),.Some("Linux-6"),||->Option<str>{count+=1;if freeBsd{.Some("freebsd")}else{.None}},.Some("x86_64"),64,.Some("0.0.21"))?
+        let expected=if freeBsd{"FreeBSD"}else{"Linux"}
+        let client=NewSdkClient(SdkConfig {apiKey:"test-key"})?.WithOptions(SdkClientOptions {platformMetadata:.Set(meta),allowCustomHeaders:.Some(false)})?
+        let route=http.StubRoute.text(.Get,.Target {target:"/v1/models"},200,r#"{"object":"list","data":[]}"#)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let copied=client.WithOptions(SdkClientOptions{})?
+            assert client.SendRaw(PrepareListModels())?.status==200
+            if freeBsd{assert copied.SendRaw(PrepareListModels())?.status==200}
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==(if freeBsd{2u64}else{1u64})
+            for request in requests{
+                assert request.headers.get("X-Stainless-OS")==.Some(expected.clone()) && request.headers.get("X-Stainless-Arch")==.Some("x64") && request.headers.get("X-Stainless-Runtime")==.Some("blood") && request.headers.get("X-Stainless-Runtime-Version")==.Some("0.0.21")
+            }
+            assert count==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PlatformFixtureFailure.Unexpected}
+}
+test "Pinned sync Linux platform HTTP header and native task FreeBSD snapshot reused for two calls" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert PlatformNativeHeader(false)?;let result=std.tasks.for_n_bounded<Result<bool,PlatformFixtureFailure>>(1,1,|_i:u64|try PlatformNativeHeader(true));assert result.len()==1 && result[0] is .Ok(true)}
+}
+test "Explicit platform metadata is optional immutable copy clear per-call override and safe diagnostic values" {
+    let meta=NewSdkPlatformMetadata(.Some("Windows"),.Some("Windows-11"),||->Option<str>{.None},.Some("aarch64"))?
+    assert meta.Os()=="Windows" && meta.Arch()=="arm64" && meta.RuntimeVersion()=="unknown"
+    assert ResolveSdkArchitecture(.Some("arm"),32)=="arm" && ResolveSdkArchitecture(.Some("i686"),32)=="x32" && ResolveSdkArchitecture(.Some("riscv64"),64)=="other:riscv64" && ResolveSdkArchitecture(.None,64)=="unknown"
+    assert ResolveSdkPlatform(.Some("unknown"),.Some("bad\nheader"),||->Option<str>{.None})=="Unknown"
+    assert (try NewSdkPlatformMetadata(.None,.None,||->Option<str>{.None},.None,64,.Some("bad\r\nheader"))) is .Err(SdkError.InvalidConfig)
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture"})?
+    let selected=client.WithOptions(SdkClientOptions {platformMetadata:.Set(meta)})?
+    assert client.Build(PrepareListModels())?.headers.get("X-Stainless-OS").is_none()
+    assert selected.Build(PrepareListModels())?.headers.get("X-Stainless-OS")==.Some("Windows")
+    let cleared=selected.WithOptions(SdkClientOptions {platformMetadata:.Clear})?
+    assert cleared.Build(PrepareListModels())?.headers.get("X-Stainless-OS").is_none() && selected.Build(PrepareListModels())?.headers.get("X-Stainless-OS")==.Some("Windows")
+    let override=selected.WithOptions(SdkClientOptions {defaultHeaders:[QueryParam {name:"X-Stainless-OS",value:"Linux"}]})?
+    assert override.Build(PrepareListModels())?.headers.get("X-Stainless-OS")==.Some("Linux")
+    let disabled=selected.WithOptions(SdkClientOptions {includeClientHeaders:.Some(false)})?
+    assert disabled.Build(PrepareListModels())?.headers.get("X-Stainless-OS").is_none()
+}

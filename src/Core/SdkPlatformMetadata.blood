@@ -1,0 +1,59 @@
+namespace openai
+
+// Explicit diagnostic snapshot, not automatic host/distro discovery and not
+// authentication. The caller controls any platform metadata disclosed on wire.
+pub struct SdkPlatformMetadata {
+    priv osName:str
+    priv archName:str
+    priv runtimeVersion:str
+}
+impl std.Show for SdkPlatformMetadata {
+    fn show(_value:Self,mut out:str){out.push("SDK platform metadata ([redacted])")}
+}
+pub fn SdkPlatformMetadata.Os(value:SdkPlatformMetadata)->str{value.osName.clone()}
+pub fn SdkPlatformMetadata.Arch(value:SdkPlatformMetadata)->str{value.archName.clone()}
+pub fn SdkPlatformMetadata.RuntimeVersion(value:SdkPlatformMetadata)->str{value.runtimeVersion.clone()}
+priv fn SafePlatformDiagnostic(value:str)->bool{
+    if value.is_empty() || value.len()>128{return false}
+    for i in 0..value.len(){let b=value.byte(i);if b<=32 || b>=127{return false}}
+    true
+}
+// The injected Linux lookup is evaluated at most once and only when source
+// rules require it. No process, host file or network capability is needed.
+pub fn ResolveSdkPlatform(system:Option<str>,platformName:Option<str>,linuxRelease:||->Option<str>)->str{
+    let .Some(systemName)=system else{return "Unknown"}
+    let .Some(display)=platformName else{return "Unknown"}
+    let sys=std.text.ascii_lower_str(systemName);let name=std.text.ascii_lower_str(display)
+    if name.contains("iphone") || name.contains("ipad"){return "iOS"}
+    if sys=="darwin"{return "MacOS"}
+    if sys=="windows"{return "Windows"}
+    if name.contains("android"){return "Android"}
+    if sys=="freebsd"{return "FreeBSD"}
+    if sys=="openbsd"{return "OpenBSD"}
+    if sys=="linux"{
+        let id=std.text.ascii_lower_str(linuxRelease() ?? "")
+        if id=="freebsd"{return "FreeBSD"}
+        if id=="openbsd"{return "OpenBSD"}
+        return "Linux"
+    }
+    if SafePlatformDiagnostic(name) && name.len()<=122{return "Other:$name"}
+    "Unknown"
+}
+pub fn ResolveSdkArchitecture(machine:Option<str>,pointerBits:u64)->str{
+    let .Some(raw)=machine else{return "unknown"}
+    let name=std.text.ascii_lower_str(raw)
+    if name=="arm64" || name=="aarch64"{return "arm64"}
+    if name=="arm"{return "arm"}
+    if name=="x86_64"{return "x64"}
+    if pointerBits==32{return "x32"}
+    if pointerBits==64 && SafePlatformDiagnostic(name) && name.len()<=122{return "other:$name"}
+    "unknown"
+}
+// Validated immutable snapshot. `runtimeVersion` is the caller's actual Blood
+// runtime version or absent, not the SDK version or an invented Python version.
+pub fn NewSdkPlatformMetadata(system:Option<str>,platformName:Option<str>,linuxRelease:||->Option<str>,machine:Option<str>,pointerBits:u64=64,runtimeVersion:Option<str>=.None)->SdkPlatformMetadata fails {SdkError}{
+    if pointerBits!=32 && pointerBits!=64{fail .InvalidConfig}
+    let version=runtimeVersion ?? "unknown"
+    if !SafePlatformDiagnostic(version){fail .InvalidConfig}
+    SdkPlatformMetadata {osName:ResolveSdkPlatform(system,platformName,linuxRelease),archName:ResolveSdkArchitecture(machine,pointerBits),runtimeVersion:version.clone()}
+}

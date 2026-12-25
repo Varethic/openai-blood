@@ -5,10 +5,13 @@ pub struct AdvancedEventReaderOptions {
     pub maxBytes: u64 = 67108864
     pub maxEvents: u64 = 100000
     pub maxEventBytes: u64 = 1048576
+    // Additive opt-in; preserve historical generic transport classification by default.
+    pub detailedReadErrors: bool = false
 }
 @derive(Copy, std.Eq)
 pub enum AdvancedEventReaderError {
     InvalidLimit, InvalidMediaType, Transport, InvalidEvent, LimitExceeded, AlreadyFailed,
+    Timeout { phase: http.TimeoutPhase }, Cancelled,
     HttpStatus { status: u16 },
 }
 @derive(Copy, std.Eq)
@@ -78,7 +81,14 @@ pub fn AdvancedEventReader.Next(mut reader: AdvancedEventReader) -> Option<Advan
         let remaining = reader.options.maxBytes - reader.received
         let size = std.num.min<u64>(remaining+1,16384)
         let next = try { http.Client.read_body(mut reader.handle,size)? }
-                   catch { _ => { reader.state = .Failed; fail AdvancedEventReaderError.Transport } }
+                   catch { error => {
+                       reader.state = .Failed
+                       if reader.options.detailedReadErrors {
+                           if error is .Request {kind:.Timeout {phase},..} {fail AdvancedEventReaderError.Timeout {phase}}
+                           if error is .Request {kind:.Cancelled,..} {fail AdvancedEventReaderError.Cancelled}
+                       }
+                       fail AdvancedEventReaderError.Transport
+                   } }
         if next.data.len() > remaining { reader.state = .Failed; fail .LimitExceeded }
         if next.data.is_empty() && !next.done { reader.state = .Failed; fail .Transport }
         reader.received += next.data.len()

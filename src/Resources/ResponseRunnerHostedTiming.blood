@@ -1,0 +1,95 @@
+namespace openai
+
+// This extension only validates/replays provider-delivered hosted timing
+// receipts. It does not read a local clock, execute a model action, change a
+// deadline, create reminders, or invoke any server tool itself.
+priv fn RunnerHostedTimingKind(kind:str)->bool{
+    kind=="reasoning_deadline" || kind=="current_time_reminder" || kind=="clock_call" || kind=="clock_call_output"
+}
+priv fn RunnerClockDigits(value:str,start:u64,count:u64)->Option<u64>{
+    if start+count>value.len(){return .None}
+    let parsed:u64=0
+    for i in start..start+count{let b=value.byte(i);if b<48 || b>57{return .None};parsed=parsed*10+b.to_u64()-48}
+    .Some(parsed)
+}
+// Validate the actual pinned UTC lexical domain, not a host timestamp
+// conversion that rounds fractional seconds or normalizes invalid 24:00.
+priv fn RunnerClockTimestamp(value:str)->bool{
+    if value.len()<20 || value.len()>1024{return false}
+    let .Some(year)=RunnerClockDigits(value,0,4) else{return false}
+    let .Some(month)=RunnerClockDigits(value,5,2) else{return false}
+    let .Some(day)=RunnerClockDigits(value,8,2) else{return false}
+    let .Some(hour)=RunnerClockDigits(value,11,2) else{return false}
+    let .Some(minute)=RunnerClockDigits(value,14,2) else{return false}
+    let .Some(second)=RunnerClockDigits(value,17,2) else{return false}
+    if value.byte(4)!=45 || value.byte(7)!=45 || (value.byte(10)!=84 && value.byte(10)!=116) || value.byte(13)!=58 || value.byte(16)!=58{return false}
+    if year==0 || month==0 || month>12 || day==0 || hour>23 || minute>59 || second>59{return false}
+    let leap=year%4==0 && (year%100!=0 || year%400==0)
+    let days=if month==2{if leap{29u64}else{28u64}}else if month==4 || month==6 || month==9 || month==11{30u64}else{31u64}
+    if day>days{return false}
+    let pos:u64=19
+    if value.byte(pos)==46{
+        pos+=1
+        let first=pos
+        while pos<value.len(){let c=value.byte(pos);if c<48 || c>57{break};pos+=1}
+        if pos==first{return false}
+    }
+    value[pos..value.len()]=="Z" || value[pos..value.len()]=="+00:00"
+}
+priv fn RunnerClockDeclared(tools:Vec<std.json.Value>,limits:ResponseFunctionRunLimits)->bool fails {ResponseFunctionRunIssue}{
+    let present=false
+    for tool in tools{
+        if RunnerText(tool,"type")?=="clock"{
+            if present || !limits.hostedClock{fail .InvalidAdmission}
+            RunnerFields(tool,["type"])?;present=true
+        }
+    }
+    present
+}
+// A full history or response-plus-history validation must be complete before
+// invoking any local effect. A call and result may interleave with other calls,
+// but no orphan, repeat or function/clock ID collision is accepted.
+priv fn RunnerValidateHostedTiming(items:Vec<std.json.Value>,tools:Vec<std.json.Value>,limits:ResponseFunctionRunLimits)->u64 fails {ResponseFunctionRunIssue}{
+    let declared=RunnerClockDeclared(tools,limits)?
+    let clock:Map<str,bool>=Map.new()
+    let local:Set<str>=Set.new()
+    let completed:u64=0
+    for item in items{
+        let kind=RunnerOptionalText(item,"type")? ?? "message"
+        if kind=="function_call"{
+            let id=RunnerText(item,"call_id")?
+            if clock.lookup(id).is_some(){fail .DuplicateCall}
+            let _=local.insert_str_view(id)
+            continue
+        }
+        if !RunnerHostedTimingKind(kind){continue}
+        if !limits.hostedClock{fail .InvalidAdmission}
+        let id=RunnerText(item,"id")?
+        RunnerId(id)?
+        if kind=="reasoning_deadline"{
+            RunnerFields(item,["type","id","deadline","reason"])?
+            let reason=RunnerText(item,"reason")?
+            if !RunnerClockTimestamp(RunnerText(item,"deadline")?) || (reason!="activated" && reason!="turn_start" && reason!="updated"){fail .InvalidResponse}
+        }else if kind=="current_time_reminder"{
+            RunnerFields(item,["type","id","current_time"])?
+            if !RunnerClockTimestamp(RunnerText(item,"current_time")?){fail .InvalidResponse}
+        }else{
+            if !declared{fail .InvalidAdmission}
+            if kind=="clock_call"{RunnerFields(item,["type","id","call_id"])?}
+            else{RunnerFields(item,["type","id","call_id","output"])?}
+            let callId=RunnerText(item,"call_id")?
+            RunnerId(callId)?
+            if local.contains_str(callId){fail .DuplicateCall}
+            if kind=="clock_call"{
+                if clock.lookup(callId).is_some(){fail .DuplicateCall}
+                clock.insert(callId.clone(),false)
+            }else{
+                if clock.lookup(callId)!=.Some(false){fail .InvalidResponse}
+                if !RunnerClockTimestamp(RunnerText(item,"output")?){fail .InvalidResponse}
+                clock.insert(callId.clone(),true);completed+=1
+            }
+        }
+    }
+    if clock.len()!=completed{fail .InvalidResponse}
+    completed
+}

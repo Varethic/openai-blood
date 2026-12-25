@@ -151,4 +151,13 @@ boundary. Whole pinned inventory 4,126/6,404 = 64.428482%, 5,675/6,422 reviewed.
 obligations, not a regression or a new denominator. Historical snapshots
 remain unchanged.
 
+v0.26 retains the same exact raw 6,078 SDK-facing definitions, but increases
+explicit individually reviewed N/A from 18 to 27 (six pure Python Generic/TypeVar
+reflection and three exclusively Python lazy import/optional-package/class identity).
+See [review rationale](BehaviorParity.md) and the exact ledger rows. Mixed
+portable assertions stay applicable; the prior 6,060 denominator is historical.
+New current evidence floor **4,153/6,051 = 68.633284%**, strict 0.099157%; 815 partial, 475 missing, 133 reviewed unverified, 475 not reviewed.
+Overall 4,153/6,395 = 64.941360%, 5,729/6,422 reviewed; optimistic non-missing
+ceiling 92.150058% is not a functionality estimate. All3,793 generated definitions retained.
+
 Run the checker on the current committed ledger for the latest counts.
