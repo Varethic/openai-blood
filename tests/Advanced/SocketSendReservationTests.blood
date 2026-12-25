@@ -1,0 +1,204 @@
+namespace openai
+
+priv fn BeginReservedFixture(mut q:SocketReservedSendQueue)->SocketSendTicket fails {SocketReservationIssue}{
+    q.Begin()? ?? fail SocketReservationIssue.StaleTicket
+}
+priv fn ReservedFramesText(frames:Vec<http.WsMessage>)->Vec<str> fails {SocketReservationIssue}{
+    let out:Vec<str>=[]
+    for frame in frames{let .Text(text)=frame else{fail .StaleTicket};out.push(text.clone())}
+    out
+}
+test "Socket reservation repeated definitely unsent flushes keep original UTF8 bytes charged" {
+    let q=NewSocketReservedSendQueue(3,2)?
+    assert !q.Enqueue(.Text("ignored"),true)?
+    assert q.Enqueue(.Text("é"))? && q.Enqueue(.Text("a"))?
+    for _ in 0..3{
+        let t=BeginReservedFixture(mut q)?
+        assert q.OfferNext(t)?==.Some(.Text("é"))
+        assert q.Resolve(t,.NotSent)? is .DefinitelyUnsent
+        assert q.Usage().chargedBytes==3 && q.Usage().queuedFrames==2
+        assert (try q.Enqueue(.Text("b"))) is .Err(SocketReservationIssue.Full)
+    }
+    assert ReservedFramesText(q.Drain())?==["é","a"]
+}
+test "Socket reservation partial writes release only confirmed charged bytes and restore unsent FIFO" {
+    let q=NewSocketReservedSendQueue(5)?
+    assert q.Enqueue(.Text("é"))? && q.Enqueue(.Text("bb"))?
+    let t=BeginReservedFixture(mut q)?
+    assert q.OfferNext(t)?==.Some(.Text("é")) && q.Resolve(t,.Written)? is .Continue
+    assert q.OfferNext(t)?==.Some(.Text("bb"))
+    assert q.Enqueue(.Text("cc"),true)? && q.Usage().chargedBytes==4
+    assert (try q.Enqueue(.Text("dd"))) is .Err(SocketReservationIssue.Full)
+    assert q.Resolve(t,.NotSent)? is .DefinitelyUnsent
+    assert ReservedFramesText(q.Drain())?==["bb","cc"]
+    assert q.Usage().chargedBytes==0 && !q.HasPending()
+}
+test "Socket reservation drain preserves offered bytes and releases all unoffered queued frames" {
+    let q=NewSocketReservedSendQueue(4)?
+    assert q.Enqueue(.Text("aaa"))?
+    let t=BeginReservedFixture(mut q)?
+    assert q.OfferNext(t)?==.Some(.Text("aaa")) && q.Enqueue(.Text("b"))?
+    assert ReservedFramesText(q.Drain())?==["b"]
+    assert q.Usage().chargedBytes==3 && q.Usage().hasOwner && !q.HasPending()
+    assert !q.Enqueue(.Text("d"),true)? && q.Enqueue(.Text("c"))?
+    assert (try q.Enqueue(.Text("d"))) is .Err(SocketReservationIssue.Full)
+    assert q.Resolve(t,.NotSent)? is .DefinitelyUnsent
+    assert ReservedFramesText(q.Drain())?==["aaa","c"]
+}
+test "Socket reservation overlapping owners cannot overtake and stale foreign tickets cannot resolve writes" {
+    let q=NewSocketReservedSendQueue(4)?
+    let o=NewSocketReservedSendQueue(4)?
+    assert q.Enqueue(.Text("a"))? && o.Enqueue(.Text("b"))?
+    let t=BeginReservedFixture(mut q)?
+    let other=BeginReservedFixture(mut o)?
+    assert q.OfferNext(t)?==.Some(.Text("a"))
+    assert (try q.Begin()) is .Err(SocketReservationIssue.Busy)
+    assert (try q.Resolve(other,.Written)) is .Err(SocketReservationIssue.StaleTicket)
+    assert q.Resolve(t,.NotSent)? is .DefinitelyUnsent
+    let next=BeginReservedFixture(mut q)?
+    assert (try q.OfferNext(t)) is .Err(SocketReservationIssue.StaleTicket)
+    q.Decline(next)?
+    assert ReservedFramesText(q.Drain())?==["a"]
+    o.Decline(other)?
+    assert ReservedFramesText(o.Drain())?==["b"]
+}
+test "Socket reservation pre-send preparation decline preserves whole batch and uncertain writes never replay" {
+    let q=NewSocketReservedSendQueue(4)?
+    assert q.Enqueue(.Binary([0u8,255u8]))? && q.Enqueue(.Text("b"))?
+    let t=BeginReservedFixture(mut q)?
+    q.Decline(t)?
+    let future=BeginReservedFixture(mut q)?
+    assert q.OfferNext(future)?==.Some(.Binary([0u8,255u8]))
+    assert (try q.Decline(future)) is .Err(SocketReservationIssue.ActiveWrite)
+    let .Uncertain {frame}=q.Resolve(future,.Indeterminate)? else{assert false;return}
+    assert frame==http.WsMessage.Binary([0u8,255u8])
+    assert ReservedFramesText(q.Drain())?==["b"] && q.Usage().chargedBytes==0
+}
+test "Socket reservation explicit terminal seal drains ordered tail and rejects every later admission" {
+    for disposition in [SocketWriteDisposition.Written,.NotSent,.Indeterminate]{
+        let q=NewSocketReservedSendQueue(4)?
+        assert q.Enqueue(.Text("a"))? && q.Enqueue(.Text("b"))?
+        let t=BeginReservedFixture(mut q)?
+        assert q.OfferNext(t)?==.Some(.Text("a")) && q.Enqueue(.Text("c"))?
+        assert ReservedFramesText(q.Seal())?==["b","c"]
+        assert q.Usage().sealed && q.Usage().chargedBytes==1 && !q.HasPending()
+        assert (try q.Enqueue(.Text("d"))) is .Err(SocketReservationIssue.Sealed)
+        assert (try q.Enqueue(.Text("d"),true)) is .Err(SocketReservationIssue.Sealed)
+        assert (try q.Begin()) is .Err(SocketReservationIssue.Sealed)
+        let result=q.Resolve(t,disposition)?
+        match disposition{
+            .Written=>assert result is .BatchComplete,
+            .NotSent=>assert result is .UnsentAfterSeal {frame} && frame==http.WsMessage.Text("a"),
+            .Indeterminate=>assert result is .Uncertain {frame} && frame==http.WsMessage.Text("a"),
+        }
+        assert q.Seal().is_empty() && q.Drain().is_empty() && q.Usage().chargedBytes==0
+    }
+}
+priv struct ReservedSharedFixture {
+    pub queue:SocketReservedSendQueue
+    pub offered:bool=false
+    pub release:bool=false
+}
+priv fn ReservedSendWorker(move state:std.sync.Shared<std.sync.Mutex<ReservedSharedFixture>>)->bool needs {std.sys.Clock} fails {SocketReservationIssue}{
+    defer std.sync.Shared.release_mutex(move state)
+    let ticket=std.sync.Shared.with_mutex<ReservedSharedFixture,Result<SocketSendTicket,SocketReservationIssue>>(state,|mut fixture:ReservedSharedFixture|{
+        let t=BeginReservedFixture(mut fixture.queue)?
+        assert fixture.queue.OfferNext(t)?==.Some(.Text("aaa"))
+        fixture.offered=true
+        .Ok(t)
+    })?
+    let ready=false
+    for _ in 0..2000{
+        if state.with_mutex(|f|f.release){ready=true;break}
+        std.sys.Clock.sleep(std.time.Duration {ns:1000000})
+    }
+    if !ready{fail .ActiveWrite}
+    std.sync.Shared.with_mutex<ReservedSharedFixture,Result<bool,SocketReservationIssue>>(state,|mut fixture:ReservedSharedFixture|{
+        let .Uncertain {frame}=fixture.queue.Resolve(ticket,.Indeterminate)? else{fail .StaleTicket}
+        assert frame==http.WsMessage.Text("aaa") && fixture.queue.Usage().chargedBytes==0
+        .Ok(true)
+    })?
+}
+priv fn ReservedTerminalWorker(move state:std.sync.Shared<std.sync.Mutex<ReservedSharedFixture>>)->bool needs {std.sys.Clock} fails {SocketReservationIssue}{
+    defer std.sync.Shared.release_mutex(move state)
+    let ready=false
+    for _ in 0..2000{
+        if state.with_mutex(|f|f.offered){ready=true;break}
+        std.sys.Clock.sleep(std.time.Duration {ns:1000000})
+    }
+    if !ready{fail .NoOfferedFrame}
+    std.sync.Shared.with_mutex<ReservedSharedFixture,Result<bool,SocketReservationIssue>>(state,|mut fixture:ReservedSharedFixture|{
+        assert fixture.queue.Enqueue(.Text("b"))?
+        assert ReservedFramesText(fixture.queue.Seal())?==["b"]
+        assert (try fixture.queue.Enqueue(.Text("c"))) is .Err(SocketReservationIssue.Sealed)
+        assert fixture.queue.Usage().chargedBytes==3
+        fixture.release=true
+        .Ok(true)
+    })?
+}
+test "Socket reservation native tasks terminal seal wins admission while active write retains ownership" {
+    let q=NewSocketReservedSendQueue(4)?
+    assert q.Enqueue(.Text("aaa"))?
+    let state=std.sync.Shared.new_mutex(ReservedSharedFixture {queue:q})
+    defer std.sync.Shared.release_mutex(move state)
+    provide {std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live}{
+        let results=std.tasks.for_n_bounded<Result<bool,SocketReservationIssue>>(2,2,|i:u64|->Result<bool,SocketReservationIssue>{
+            let owned=state.share()
+            if i==0{try ReservedSendWorker(move owned)}else{try ReservedTerminalWorker(move owned)}
+        })
+        assert results.len()==2 && results[0] is .Ok(true) && results[1] is .Ok(true)
+    }
+    assert state.with_mutex(|f|f.queue.Usage().sealed && f.queue.Usage().chargedBytes==0)
+}
+
+priv fn PinnedReservedFlush(mut q:SocketReservedSendQueue,failAt:Option<str>=.None)->Vec<str> fails {SocketReservationIssue}{
+    let sent:Vec<str>=[]
+    let ticket=BeginReservedFixture(mut q)?
+    loop{
+        let .Some(frame)=q.OfferNext(ticket)? else{break}
+        let .Text(text)=frame else{fail .StaleTicket}
+        if failAt==.Some(text.clone()){assert q.Resolve(ticket,.NotSent)? is .DefinitelyUnsent;break}
+        sent.push(text.clone())
+        if q.Resolve(ticket,.Written)? is .BatchComplete{break}
+    }
+    sent
+}
+priv fn PinnedReservedQueueCases()->bool fails {SocketReservationIssue}{
+    let q=NewSocketReservedSendQueue()?
+    assert !q.HasPending() && q.Usage().queuedFrames==0
+    assert q.Enqueue(.Text(r#"{"type": "session.update"}"#))? && q.Enqueue(.Text(r#"{"type": "response.create"}"#))?
+    assert q.Usage().queuedFrames==2 && q.HasPending()
+    assert ReservedFramesText(q.Drain())?==[r#"{"type": "session.update"}"#,r#"{"type": "response.create"}"#]
+    assert q.Usage().queuedFrames==0 && !q.HasPending()
+    assert q.Enqueue(.Text("hello"))? && q.HasPending()
+    assert ReservedFramesText(q.Drain())?==["hello"] && !q.HasPending()
+    assert q.Enqueue(.Text("x"))? && q.HasPending()
+    let _=q.Drain()
+    let limited=NewSocketReservedSendQueue(10)?
+    assert limited.Enqueue(.Text("12345"))?
+    assert (try limited.Enqueue(.Text("123456"))) is .Err(SocketReservationIssue.Full) && limited.Usage().queuedFrames==1
+    for count in [2u64,3u64]{
+        for item in ["a","b","c"][..count]{assert q.Enqueue(.Text(item.clone()))?}
+        let expected:Vec<str>=if count==2{["a","b"]}else{["a","b","c"]}
+        assert PinnedReservedFlush(mut q)?==expected && q.Usage().chargedBytes==0
+    }
+    for _ in 0..2{
+        assert q.Enqueue(.Text("a"))? && q.Enqueue(.Text("b"))? && q.Enqueue(.Text("c"))?
+        assert PinnedReservedFlush(mut q,.Some("b"))?==["a"]
+        assert ReservedFramesText(q.Drain())?==["b","c"]
+    }
+    assert q.Enqueue(.Text("a"))? && q.Enqueue(.Text("b"))?
+    let ticket=BeginReservedFixture(mut q)?
+    assert q.OfferNext(ticket)?==.Some(.Text("a")) && q.Resolve(ticket,.Written)? is .Continue
+    assert q.OfferNext(ticket)?==.Some(.Text("b")) && q.Enqueue(.Text("new"))?
+    assert q.Resolve(ticket,.NotSent)? is .DefinitelyUnsent
+    assert ReservedFramesText(q.Drain())?==["b","new"]
+    true
+}
+test "Pinned outbound queue exact enqueue drain truth and direct or native-task flush sequences" {
+    assert PinnedReservedQueueCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,SocketReservationIssue>>(1,1,|_i:u64|try PinnedReservedQueueCases())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}

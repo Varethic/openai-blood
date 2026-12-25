@@ -45,7 +45,8 @@ The separate server asserts exactly 16 application requests: two valid HTTPS,
 one successful WSS, and 13 rejected upgrade requests. The verifier requires
 six unique expected native choices freshly executed, zero failed/skipped/
 refused/cache. The earlier v0.22 local run passed 4/4; v0.23 Linux Blood
-0.0.21 / Clang 19.1.7 expanded run passed 6/6. Hostname and
+0.0.21 / Clang 19.1.7 expanded run passed 6/6; exact v0.24 verifier
+passed the same six fresh native choices again. Hostname and
 CA rejection in one synthetic local setup do not establish complete
 certificate-chain/security validation, client-certificate mTLS, production
 cryptographic safety, cross-platform WSS behavior, or live provider service

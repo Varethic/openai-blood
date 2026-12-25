@@ -1,0 +1,128 @@
+namespace openai
+
+priv fn SubjectMetadataReply(status:u16,body:str)->http.ClientResponse{
+    http.ClientResponse {status,headers:http.ClientHeaders.new(),body:std.bytes.of_str(body)}
+}
+test "Pinned Kubernetes explicit token mount reads current bounded synthetic file without ambient discovery" {
+    provide {std.sys.MemFs}{
+        std.sys.Fs.write("/fixture-k8s",std.bytes.of_str(" my-k8s-token\n"))?
+        let subject=ReadKubernetesWorkloadSubject("/fixture-k8s")?
+        assert subject.Mode()==.Jwt && subject.Value()=="my-k8s-token" && !"$subject".contains("my-k8s-token")
+        provide {KubernetesWorkloadSubjectProvider("/fixture-k8s",65536)}{
+            assert WorkloadSubjectTokenProvider.subject_token(.Jwt)?=="my-k8s-token"
+            std.sys.Fs.write("/fixture-k8s",std.bytes.of_str("rotated-token"))?
+            assert WorkloadSubjectTokenProvider.subject_token(.Jwt)?=="rotated-token"
+            assert (try WorkloadSubjectTokenProvider.subject_token(.IdToken)) is .Err(SdkError.InvalidConfig)
+        }
+        assert (try ReadKubernetesWorkloadSubject("/fixture-k8s",3)) is .Err(WorkloadSubjectIssue.TooLarge)
+        assert (try ReadKubernetesWorkloadSubject("/absent")) is .Err(WorkloadSubjectIssue.ReadFailed)
+        std.sys.Fs.write("/fixture-k8s",std.bytes.of_str("bad token"))?
+        assert (try ReadKubernetesWorkloadSubject("/fixture-k8s")) is .Err(WorkloadSubjectIssue.InvalidToken)
+    }
+}
+priv layer SubjectMetadataFixture:TrustedWorkloadMetadataTransport {
+    fn fetch(plan:WorkloadMetadataPlan)->http.ClientResponse fails {WorkloadSubjectIssue}{
+        let req=plan.Request()
+        assert req.method==.Get && !req.headers.contains("Authorization") && req.max_response_bytes>0
+        if plan.Mode()==.Jwt{
+            assert req.url=="http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fmanagement.azure.com%2F"
+            assert req.headers.get("Metadata")==.Some("true") && req.timeout.total_ms==10000
+            return SubjectMetadataReply(200,r#"{"access_token":"azure-token"}"#)
+        }
+        assert plan.Mode()==.IdToken && req.url=="http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=https%3A%2F%2Fapi.openai.com%2Fv1"
+        assert req.headers.get("Metadata-Flavor")==.Some("Google") && req.timeout.total_ms==10000
+        SubjectMetadataReply(200," gcp-token\n")
+    }
+}
+test "Pinned Azure workload metadata explicit trusted adapter exact endpoint header query and JWT mode" {
+    let plan=BuildAzureWorkloadMetadataPlan()?
+    provide {SubjectMetadataFixture}{
+        let subject=FetchWorkloadMetadataSubject(plan)?
+        assert subject.Mode()==.Jwt && subject.Value()=="azure-token"
+        provide {MetadataWorkloadSubjectProvider(plan)}{
+            assert WorkloadSubjectTokenProvider.subject_token(.Jwt)?=="azure-token"
+            assert (try WorkloadSubjectTokenProvider.subject_token(.IdToken)) is .Err(SdkError.InvalidConfig)
+        }
+    }
+    let custom=BuildAzureWorkloadMetadataPlan(AzureWorkloadMetadataOptions {resource:"https://example.test/a+b",objectId:.Some("obj id"),clientId:.Some("client"),msiResourceId:.Some("/id"),timeoutMs:42,maxResponseBytes:55})?
+    let r=custom.Request()
+    assert r.url.ends_with("resource=https%3A%2F%2Fexample.test%2Fa%2Bb&object_id=obj%20id&client_id=client&msi_res_id=%2Fid")
+    assert r.timeout.total_ms==42 && r.max_response_bytes==55
+}
+test "Pinned GCP workload metadata explicit trusted adapter exact audience header and trimmed ID token" {
+    let plan=BuildGcpWorkloadMetadataPlan()?
+    provide {SubjectMetadataFixture}{
+        let subject=FetchWorkloadMetadataSubject(plan)?
+        assert subject.Mode()==.IdToken && subject.Value()=="gcp-token"
+        provide {MetadataWorkloadSubjectProvider(plan)}{assert WorkloadSubjectTokenProvider.subject_token(.IdToken)?=="gcp-token"}
+    }
+}
+priv layer BadSubjectMetadataFixture(status:u16,body:str):TrustedWorkloadMetadataTransport{
+    fn fetch(_plan:WorkloadMetadataPlan)->http.ClientResponse fails {WorkloadSubjectIssue}{SubjectMetadataReply(status,body)}
+}
+test "Workload metadata plans fail closed on redirects malformed token responses duplicate fields and bounds" {
+    let plan=BuildAzureWorkloadMetadataPlan()?
+    for status in [302u16,401u16,500u16]{
+        provide {BadSubjectMetadataFixture(status,r#"{"access_token":"fake"}"#)}{
+            assert (try FetchWorkloadMetadataSubject(plan)) is .Err(WorkloadSubjectIssue.Status {code}) && code==status
+        }
+    }
+    for body in [r#"{}"#,r#"{"access_token":null}"#,r#"{"access_token":"a","access_token":"b"}"#,"[]"]{
+        provide {BadSubjectMetadataFixture(200,body)}{assert (try FetchWorkloadMetadataSubject(plan)) is .Err(WorkloadSubjectIssue.InvalidResponse)}
+    }
+    provide {BadSubjectMetadataFixture(200,r#"{"access_token":"bad token"}"#)}{assert (try FetchWorkloadMetadataSubject(plan)) is .Err(WorkloadSubjectIssue.InvalidToken)}
+    let bounded=BuildAzureWorkloadMetadataPlan(AzureWorkloadMetadataOptions {maxResponseBytes:3})?
+    provide {BadSubjectMetadataFixture(200,r#"{"access_token":"fake"}"#)}{assert (try FetchWorkloadMetadataSubject(bounded)) is .Err(WorkloadSubjectIssue.TooLarge)}
+    assert (try BuildGcpWorkloadMetadataPlan(GcpWorkloadMetadataOptions {audience:"x\ny"})) is .Err(WorkloadSubjectIssue.InvalidOptions)
+}
+priv shareable service BasicSubjectFixtureCtrl {fn Count()->u64;}
+priv layer BasicSubjectFixture:WorkloadSubjectTokenProvider,BasicSubjectFixtureCtrl {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn subject_token(mode:WorkloadIdentityMode)->str fails {SdkError}{
+        assert mode==.Jwt
+        count.with_mutex(|mut n:u64|{n+=1})
+        "fake_subject_token"
+    }
+    fn Count()->u64{count.with_mutex(|n|n)}
+}
+priv shareable service BasicExchangeFixtureCtrl {fn Count()->u64;}
+priv layer BasicExchangeFixture(status:u16):WorkloadExchangeTransport,BasicExchangeFixtureCtrl {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn exchange(request:http.ClientRequest,mutualTls:bool)->http.ClientResponse fails {WorkloadExchangeFailure}{
+        count.with_mutex(|mut n:u64|{n+=1})
+        assert request.method==.Post && request.url==WorkloadTokenExchangeUrl && !mutualTls
+        let .Json {data}=request.body else{fail .InvalidConfig}
+        let raw=try {std.json.Value.parse(data)?} catch {_=>fail WorkloadExchangeFailure.InvalidConfig}
+        let expected=try {std.json.Value.parse(r#"{"grant_type":"urn:ietf:params:oauth:grant-type:token-exchange","subject_token":"fake_subject_token","subject_token_type":"urn:ietf:params:oauth:token-type:jwt","identity_provider_id":"idp_123","service_account_id":"sa_123"}"#)?} catch {_=>fail WorkloadExchangeFailure.InvalidConfig}
+        assert CommonPinnedValueEqual(raw,expected)
+        if status==200{return SubjectMetadataReply(200,r#"{"access_token":"fake_access_token","issued_token_type":"urn:ietf:params:oauth:token-type:access_token","token_type":"Bearer","expires_in":3600}"#)}
+        SubjectMetadataReply(401,r#"{"error":"invalid_grant","error_description":"No service account mapping found for the provided service_account_id."}"#)
+    }
+    fn Count()->u64{count.with_mutex(|n|n)}
+}
+priv fn BasicSubjectSettings()->WorkloadIdentitySettings{WorkloadIdentitySettings {mode:.Jwt,identityProviderId:"idp_123",serviceAccountId:"sa_123"}}
+test "Pinned workload basic auth and cache exact token exchange payload then two authorized Models API requests" {
+    let settings=BasicSubjectSettings()
+    let client=NewWorkloadIdentityClient(settings)?
+    let route=http.StubRoute.text(.Get,.Url {url:"https://api.openai.com/v1/models"},200,r#"{"data":[],"object":"list"}"#)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock,BasicSubjectFixture,BasicExchangeFixture(200),CachedWorkloadIdentityProvider(settings,client.Origin())}{
+        assert client.Send(PrepareListModels())?.data.is_empty()
+        assert BasicSubjectFixtureCtrl.Count()==1 && BasicExchangeFixtureCtrl.Count()==1 && http.ClientStubCtrl.request_count()==1
+        assert client.Send(PrepareListModels())?.data.is_empty()
+        assert BasicSubjectFixtureCtrl.Count()==1 && BasicExchangeFixtureCtrl.Count()==1 && http.ClientStubCtrl.request_count()==2
+        for req in http.ClientStubCtrl.requests(){assert req.headers.get("Authorization")==.Some("Bearer fake_access_token")}
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Pinned workload issuer rejection opt-in bounded source description preserves default redaction and no API dispatch" {
+    let settings=BasicSubjectSettings()
+    let client=NewWorkloadIdentityClient(settings)?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,BasicSubjectFixture,BasicExchangeFixture(401),CachedWorkloadIdentityProvider(settings,client.Origin())}{
+        assert (try client.Send(PrepareListModels())) is .Err(.InvalidConfig)
+        assert BasicSubjectFixtureCtrl.Count()==1 && BasicExchangeFixtureCtrl.Count()==1 && http.ClientStubCtrl.request_count()==0
+    }
+    let details=InspectWorkloadOAuthRejection(SubjectMetadataReply(401,r#"{"error":"invalid_grant","error_description":"No service account mapping found for the provided service_account_id."}"#))?
+    assert details.Status()==401 && details.Code()==.Some("invalid_grant") && details.Description()==.Some("No service account mapping found for the provided service_account_id.")
+    assert !"$details".contains("No service account mapping") && !"$details".contains("invalid_grant")
+    assert (try InspectWorkloadOAuthRejection(SubjectMetadataReply(401,r#"{"error":"a","error":"b"}"#))) is .Err(WorkloadSubjectIssue.InvalidResponse)
+}

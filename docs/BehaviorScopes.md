@@ -130,4 +130,15 @@ Optimistic non-missing ceiling 94.306931%. Complete pinned inventory floor
 4,086/6,404 = 63.803873%, with 5,364/6,422 reviewed. Historical checkpoints
 above remain unmodified. Neither count estimates total SDK functionality.
 
+The v0.24 snapshot retains the same denominator and 18 individually
+justified N/A. All 3,793 generated-resource definitions remain verified
+explicit native alternate. 71 previously unreviewed definitions and
+16 previously missing Responses session cases were reviewed/deepened.
+**4,113/6,060 = 67.871287%** SDK-facing verified whole-definition floor,
+strict 6/6,060 = 0.099010%; 725 partial, 330 missing,
+123 reviewed unverified and 769 not reviewed.
+Optimistic non-missing ceiling 94.554455%. Whole pinned inventory
+4,113/6,404 = 64.225484%, 5,435/6,422 reviewed. Historical checkpoints remain
+unchanged; neither metric estimates total SDK functionality.
+
 Run the checker on the current committed ledger for the latest counts.

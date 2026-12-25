@@ -1,0 +1,80 @@
+namespace openai
+
+@derive(std.Json)
+priv struct DumpBasicFixture {pub key:str,pub number:i64}
+@derive(std.Json)
+priv struct DumpUserFixture {
+    @std.Json(rename:"first_name")
+    pub firstName:str
+    @std.Json(rename:"last_name")
+    pub lastName:str
+    pub age:i64
+}
+@derive(std.Json)
+priv struct DumpModelFixture<T> {pub model:T}
+@derive(std.Json)
+priv struct DumpDefaultFixture {
+    pub name:str
+    @std.Json(omit_empty)
+    pub role:Option<str>=.None
+    @std.Json(omit_empty)
+    pub active:Option<bool>=.None
+    @std.Json(omit_empty)
+    pub score:Option<i64>=.None
+}
+@derive(std.Json)
+priv struct DumpAliasFixture {
+    @std.Json(rename:"firstName")
+    pub first:str
+    @std.Json(rename:"lastName")
+    pub last:str
+}
+@derive(std.Json)
+priv struct DumpAliasDefaultFixture {
+    pub userName:str
+    @std.Json(omit_empty)
+    pub userRole:Option<str>=.None
+    @std.Json(omit_empty)
+    pub isActive:Option<bool>=.None
+}
+@derive(std.Json)
+priv struct DumpAddressFixture {
+    pub street:str
+    @std.Json(omit_empty)
+    pub city:Option<str>=.None
+}
+@derive(std.Json)
+priv struct DumpNestedUserFixture {
+    pub name:str
+    pub address:DumpAddressFixture
+    @std.Json(omit_empty)
+    pub verified:Option<bool>=.None
+}
+@derive(std.Json)
+priv struct DumpNestedFixture {pub user:DumpNestedUserFixture}
+@derive(std.Json)
+priv struct DumpNullableFixture {pub name:str,pub email:DataRequiredNullable<str>,pub phone:DataRequiredNullable<str>}
+test "Pinned native OpenAPI dumps exact compact basic declared model default omission and explicit overridden defaults" {
+    assert std.json.encode(DumpBasicFixture {key:"value",number:42})==r#"{"key":"value","number":42}"#
+    assert std.json.encode(DumpModelFixture<DumpUserFixture> {model:DumpUserFixture {firstName:"John",lastName:"Kramer",age:83}})==r#"{"model":{"first_name":"John","last_name":"Kramer","age":83}}"#
+    assert std.json.encode(DumpModelFixture<DumpDefaultFixture> {model:DumpDefaultFixture {name:"Alice"}})==r#"{"model":{"name":"Alice"}}"#
+    assert std.json.encode(DumpModelFixture<DumpDefaultFixture> {model:DumpDefaultFixture {name:"Bob",role:.Some("admin"),active:.Some(false)}})==r#"{"model":{"name":"Bob","role":"admin","active":false}}"#
+}
+test "Pinned native OpenAPI dumps exact aliases nested optional presence and required null JSON" {
+    assert std.json.encode(DumpModelFixture<DumpAliasFixture> {model:DumpAliasFixture {first:"John",last:"Doe"}})==r#"{"model":{"firstName":"John","lastName":"Doe"}}"#
+    assert std.json.encode(DumpModelFixture<DumpAliasDefaultFixture> {model:DumpAliasDefaultFixture {userName:"charlie"}})==r#"{"model":{"userName":"charlie"}}"#
+    assert std.json.encode(DumpModelFixture<DumpAliasDefaultFixture> {model:DumpAliasDefaultFixture {userName:"diana",userRole:.Some("admin"),isActive:.Some(false)}})==r#"{"model":{"userName":"diana","userRole":"admin","isActive":false}}"#
+    assert std.json.encode(DumpNestedFixture {user:DumpNestedUserFixture {name:"Diana",address:DumpAddressFixture {street:"123 Main St"}}})==r#"{"user":{"name":"Diana","address":{"street":"123 Main St"}}}"#
+    assert std.json.encode(DumpNestedFixture {user:DumpNestedUserFixture {name:"Eve",address:DumpAddressFixture {street:"456 Oak Ave",city:.Some("Boston")},verified:.Some(true)}})==r#"{"user":{"name":"Eve","address":{"street":"456 Oak Ave","city":"Boston"},"verified":true}}"#
+    assert std.json.encode(DumpModelFixture<DumpNullableFixture> {model:DumpNullableFixture {name:"Eve",email:.Null,phone:.Null}})==r#"{"model":{"name":"Eve","email":null,"phone":null}}"#
+    assert std.json.encode(DumpModelFixture<DumpNullableFixture> {model:DumpNullableFixture {name:"Frank",email:.Value("frank@example.com"),phone:.Null}})==r#"{"model":{"name":"Frank","email":"frank@example.com","phone":null}}"#
+}
+test "Pinned native OpenAPI dump one MiB media exact explicit raw null key" {
+    let data=std.text.repeat("a",1048576)
+    let builder=std.json.object()
+    builder.push("null",.Str {value:data.clone()})
+    let encoded=std.json.ObjectBuilder.finish(move builder).encode()
+    let expected="{\"null\":\""
+    expected.push(data);expected.push("\"}")
+    assert encoded==expected && encoded.len()==1048587
+}

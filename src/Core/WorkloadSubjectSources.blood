@@ -1,0 +1,144 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+pub enum WorkloadSubjectIssue {InvalidOptions,ReadFailed,Changed,TooLarge,InvalidToken,InvalidResponse,Status {code:u16},Transport}
+pub struct WorkloadSubjectValue {
+    priv mode:WorkloadIdentityMode
+    priv value:str
+}
+impl std.Show for WorkloadSubjectValue {
+    fn show(_subject:Self,mut out:str){out.push("Workload subject ([redacted])")}
+}
+pub fn WorkloadSubjectValue.Mode(subject:WorkloadSubjectValue)->WorkloadIdentityMode{subject.mode}
+pub fn WorkloadSubjectValue.Value(subject:WorkloadSubjectValue)->str{subject.value.clone()}
+priv fn CheckedWorkloadSubject(mode:WorkloadIdentityMode,value:str)->WorkloadSubjectValue fails {WorkloadSubjectIssue}{
+    if mode==.X509 || !WorkloadBearerSyntax(value){fail .InvalidToken}
+    WorkloadSubjectValue {mode,value:value.clone()}
+}
+pub fn ReadKubernetesWorkloadSubject(path:str,maxBytes:u64=65536)->WorkloadSubjectValue needs {std.sys.Fs} fails {WorkloadSubjectIssue}{
+    if path.is_empty() || path.len()>4096 || maxBytes==0 || maxBytes>65536{fail .InvalidOptions}
+    for i in 0..path.len(){if path.byte(i)<32 || path.byte(i)==127{fail .InvalidOptions}}
+    let fd=try {std.sys.Fs.open(path,.ReadNonBlock)?} catch {_=>fail WorkloadSubjectIssue.ReadFailed}
+    defer std.sys.Fs.close_quiet(move fd)
+    let before=try {std.sys.Fs.stat_fd(fd)?} catch {_=>fail WorkloadSubjectIssue.ReadFailed}
+    if before.kind!=.File{fail .ReadFailed}
+    if before.len>maxBytes{fail .TooLarge}
+    let bytes=try {std.sys.Fs.read_exact_at(fd,0,before.len)?} catch {_=>fail WorkloadSubjectIssue.ReadFailed}
+    let after=try {std.sys.Fs.stat_fd(fd)?} catch {_=>fail WorkloadSubjectIssue.ReadFailed}
+    if before!=after || bytes.len()!=before.len{fail .Changed}
+    let text=try {std.text.from_utf8_slice(bytes)?} catch {_=>fail WorkloadSubjectIssue.InvalidToken}
+    CheckedWorkloadSubject(.Jwt,text.trim())?
+}
+pub layer KubernetesWorkloadSubjectProvider(path:str,maxBytes:u64):WorkloadSubjectTokenProvider needs {std.sys.Fs}{
+    fn subject_token(mode:WorkloadIdentityMode)->str fails {SdkError}{
+        if mode!=.Jwt{fail .InvalidConfig}
+        let value=try {ReadKubernetesWorkloadSubject(path,maxBytes)?} catch {_=>fail SdkError.InvalidConfig}
+        value.Value()
+    }
+}
+
+pub struct AzureWorkloadMetadataOptions {
+    pub resource:str="https://management.azure.com/"
+    pub apiVersion:str="2018-02-01"
+    pub objectId:Option<str>=.None
+    pub clientId:Option<str>=.None
+    pub msiResourceId:Option<str>=.None
+    pub timeoutMs:u64=10000
+    pub maxResponseBytes:u64=65536
+}
+pub struct GcpWorkloadMetadataOptions {
+    pub audience:str="https://api.openai.com/v1"
+    pub timeoutMs:u64=10000
+    pub maxResponseBytes:u64=65536
+}
+pub struct WorkloadMetadataPlan {
+    priv mode:WorkloadIdentityMode
+    priv request:http.ClientRequest
+}
+impl std.Show for WorkloadMetadataPlan {
+    fn show(_plan:Self,mut out:str){out.push("Explicit fixed metadata request ([redacted])")}
+}
+pub fn WorkloadMetadataPlan.Mode(plan:WorkloadMetadataPlan)->WorkloadIdentityMode{plan.mode}
+pub fn WorkloadMetadataPlan.Request(plan:WorkloadMetadataPlan)->http.ClientRequest{plan.request.clone()}
+// No implementation uses the ordinary HTTP layer or enables private-IP access.
+// The application explicitly supplies a trusted fixed-route, no-proxy/no-redirect authority.
+pub shareable service TrustedWorkloadMetadataTransport {
+    fn fetch(plan:WorkloadMetadataPlan)->http.ClientResponse fails {WorkloadSubjectIssue};
+}
+priv fn WorkloadMetadataField(value:str)->str fails {WorkloadSubjectIssue}{
+    if value.is_empty() || value.len()>4096{fail .InvalidOptions}
+    for i in 0..value.len(){if value.byte(i)<32 || value.byte(i)==127{fail .InvalidOptions}}
+    try {EncodeQueryComponent(value)?} catch {_=>fail WorkloadSubjectIssue.InvalidOptions}
+}
+priv fn WorkloadMetadataRequest(url:str,header:str,value:str,timeout:u64,cap:u64)->http.ClientRequest fails {WorkloadSubjectIssue}{
+    if timeout==0 || timeout>60000 || cap==0 || cap>1048576{fail .InvalidOptions}
+    try{
+        http.ClientRequest.get(url).with_header(header,value)?
+            .with_timeout(http.ClientTimeout {connect_ms:timeout,headers_ms:timeout,total_ms:timeout,idle_ms:timeout})
+            .with_max_response_bytes(cap)
+    }catch{_=>fail WorkloadSubjectIssue.InvalidOptions}
+}
+pub fn BuildAzureWorkloadMetadataPlan(options:AzureWorkloadMetadataOptions=AzureWorkloadMetadataOptions{})->WorkloadMetadataPlan fails {WorkloadSubjectIssue}{
+    let version=WorkloadMetadataField(options.apiVersion)?
+    let resource=WorkloadMetadataField(options.resource)?
+    let url="http://169.254.169.254/metadata/identity/oauth2/token?api-version=$version&resource=$resource"
+    for (name,field) in [("object_id",options.objectId.clone()),("client_id",options.clientId.clone()),("msi_res_id",options.msiResourceId.clone())]{
+        if field is .Some(value){let encoded=WorkloadMetadataField(value)?;url.push("&$name=$encoded")}
+    }
+    WorkloadMetadataPlan {mode:.Jwt,request:WorkloadMetadataRequest(url,"Metadata","true",options.timeoutMs,options.maxResponseBytes)?}
+}
+pub fn BuildGcpWorkloadMetadataPlan(options:GcpWorkloadMetadataOptions=GcpWorkloadMetadataOptions{})->WorkloadMetadataPlan fails {WorkloadSubjectIssue}{
+    let audience=WorkloadMetadataField(options.audience)?
+    let url="http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=$audience"
+    WorkloadMetadataPlan {mode:.IdToken,request:WorkloadMetadataRequest(url,"Metadata-Flavor","Google",options.timeoutMs,options.maxResponseBytes)?}
+}
+pub fn FetchWorkloadMetadataSubject(plan:WorkloadMetadataPlan)->WorkloadSubjectValue needs {TrustedWorkloadMetadataTransport} fails {WorkloadSubjectIssue}{
+    let response=TrustedWorkloadMetadataTransport.fetch(plan)?
+    if !response.is_ok(){fail .Status {code:response.status}}
+    if response.body.len()>plan.request.max_response_bytes{fail .TooLarge}
+    if plan.mode==.IdToken{
+        let text=try {std.text.from_utf8_slice(response.body)?} catch {_=>fail WorkloadSubjectIssue.InvalidToken}
+        return CheckedWorkloadSubject(.IdToken,text.trim())?
+    }
+    let raw=try {std.json.decode_bytes<std.json.Value>(response.body.view_of())?} catch {_=>fail WorkloadSubjectIssue.InvalidResponse}
+    let .Object {keys,..}=raw else{fail .InvalidResponse}
+    let seen:Set<str>=Set.new()
+    for i in 0..keys.len(){if !seen.insert_str_view(keys[i]){fail .InvalidResponse}}
+    let .Some(value)=raw.get_view("access_token") else{fail .InvalidResponse}
+    let token=value.as_str() ?? fail WorkloadSubjectIssue.InvalidResponse
+    CheckedWorkloadSubject(.Jwt,token)?
+}
+pub layer MetadataWorkloadSubjectProvider(plan:WorkloadMetadataPlan):WorkloadSubjectTokenProvider needs {TrustedWorkloadMetadataTransport}{
+    fn subject_token(mode:WorkloadIdentityMode)->str fails {SdkError}{
+        if mode!=plan.Mode(){fail .InvalidConfig}
+        let value=try {FetchWorkloadMetadataSubject(plan)?} catch {_=>fail SdkError.InvalidConfig}
+        value.Value()
+    }
+}
+pub struct WorkloadOAuthRejection {
+    priv status:u16
+    priv code:Option<str>
+    priv description:Option<str>
+}
+impl std.Show for WorkloadOAuthRejection {
+    fn show(value:Self,mut out:str){let status=value.status;out.push("Workload OAuth rejection HTTP $status ([redacted])")}
+}
+pub fn WorkloadOAuthRejection.Status(value:WorkloadOAuthRejection)->u16{value.status}
+pub fn WorkloadOAuthRejection.Code(value:WorkloadOAuthRejection)->Option<str>{value.code.clone()}
+pub fn WorkloadOAuthRejection.Description(value:WorkloadOAuthRejection)->Option<str>{value.description.clone()}
+priv fn ReadOAuthDetail(raw:std.json.Value,name:str)->Option<str> fails {WorkloadSubjectIssue}{
+    let .Some(field)=raw.get_view(name) else{return .None}
+    let value=field.as_str() ?? fail WorkloadSubjectIssue.InvalidResponse
+    if value.len()>8192{fail .TooLarge}
+    .Some(value.clone())
+}
+// Opt-in inspection of the original bounded response only; no automatic logging.
+pub fn InspectWorkloadOAuthRejection(response:http.ClientResponse)->WorkloadOAuthRejection fails {WorkloadSubjectIssue}{
+    if response.status!=400 && response.status!=401 && response.status!=403{fail .InvalidResponse}
+    if response.body.len()>65536{fail .TooLarge}
+    let raw=try {std.json.decode_bytes<std.json.Value>(response.body.view_of())?} catch {_=>fail WorkloadSubjectIssue.InvalidResponse}
+    let .Object {keys,..}=raw else{fail .InvalidResponse}
+    let seen:Set<str>=Set.new()
+    for i in 0..keys.len(){if !seen.insert_str_view(keys[i]){fail .InvalidResponse}}
+    WorkloadOAuthRejection {status:response.status,code:ReadOAuthDetail(raw,"error")?,description:ReadOAuthDetail(raw,"error_description")?}
+}

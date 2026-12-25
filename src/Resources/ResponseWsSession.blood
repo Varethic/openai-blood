@@ -1,0 +1,278 @@
+namespace openai
+
+@derive(Copy)
+pub struct ResponseWsSessionLimits {
+    pub maxLanes:u64=32
+    pub maxEventsPerLane:u64=256
+    pub maxEvents:u64=1024
+    pub maxBytesPerLane:u64=8388608
+    pub maxBytes:u64=33554432
+    pub maxFrameBytes:u64=1048576
+    pub maxCompletedIdsPerLane:u64=128
+}
+@derive(Copy,std.Eq)
+pub enum ResponseWsSessionIssue {
+    InvalidLimits,InvalidLane,DuplicateLane,UnknownLane,LaneLimit,LaneDetached,InvalidFrame,FrameLimit,QueueOverflow,Ended,CreatePending,InvalidCreate,MissingTerminal,Transport,ResponseIdLimit
+}
+@derive(Copy,std.Eq)
+pub enum ResponseWsRouteOutcome {Queued,Dropped,Ended}
+@derive(Copy)
+pub struct ResponseWsQueueUsage {
+    pub events:u64
+    pub bytes:u64
+    pub registeredLanes:u64
+}
+pub struct ResponseWsLaneEvent {
+    pub frame:http.WsMessage
+    pub raw:std.json.Value
+    pub streamId:Option<str>
+    pub belongsToLane:bool
+    pub receivedBytes:u64
+    pub completesCreate:bool=false
+}
+pub enum ResponseWsLaneRead {Event {event:ResponseWsLaneEvent},Empty,EndOfStream}
+priv struct ResponseWsLaneSlot {
+    pub streamId:Option<str>
+    pub queue:Vec<Option<ResponseWsLaneEvent>>=[]
+    pub head:u64=0
+    pub bytes:u64=0
+    pub detached:bool=false
+    pub pending:bool=false
+    pub responseId:Option<str>=.None
+    pub completedIds:Set<str>=Set.new()
+}
+pub struct ResponseWsLaneRouter {
+    priv limits:ResponseWsSessionLimits
+    priv lanes:Vec<ResponseWsLaneSlot>
+    priv named:Map<str,u64>=Map.new()
+    priv events:u64=0
+    priv bytes:u64=0
+    priv ended:bool=false
+    priv failure:Option<ResponseWsSessionIssue>=.None
+}
+pub fn NewResponseWsLaneRouter(limits:ResponseWsSessionLimits=ResponseWsSessionLimits{})->ResponseWsLaneRouter fails {ResponseWsSessionIssue}{
+    if limits.maxLanes==0 || limits.maxLanes>1024 || limits.maxEventsPerLane==0 || limits.maxEventsPerLane>65536 ||
+       limits.maxEvents==0 || limits.maxEvents>65536 || limits.maxBytesPerLane==0 || limits.maxBytesPerLane>134217728 ||
+       limits.maxBytes==0 || limits.maxBytes>134217728 || limits.maxFrameBytes==0 || limits.maxFrameBytes>16777216 || limits.maxCompletedIdsPerLane==0 || limits.maxCompletedIdsPerLane>1024{fail .InvalidLimits}
+    ResponseWsLaneRouter {limits,lanes:[ResponseWsLaneSlot {streamId:.None}]}
+}
+pub fn ResponseWsLaneRouter.Usage(router:ResponseWsLaneRouter)->ResponseWsQueueUsage{
+    ResponseWsQueueUsage {events:router.events,bytes:router.bytes,registeredLanes:router.lanes.len()}
+}
+pub fn ResponseWsLaneRouter.Ended(router:ResponseWsLaneRouter)->bool{router.ended}
+pub fn ResponseWsLaneRouter.Failure(router:ResponseWsLaneRouter)->Option<ResponseWsSessionIssue>{router.failure}
+priv fn ResponseWsCount(lane:ResponseWsLaneSlot)->u64{lane.queue.len()-lane.head}
+priv fn ValidResponseWsLaneName(name:str)->bool{
+    if name.is_empty() || name.len()>256{return false}
+    for i in 0..name.len(){let b=name.byte(i);if !((b>=65&&b<=90)||(b>=97&&b<=122)||(b>=48&&b<=57)||b==95||b==45||b==46){return false}}
+    true
+}
+priv fn ResponseWsLaneIndex(router:ResponseWsLaneRouter,id:Option<str>)->u64 fails {ResponseWsSessionIssue}{
+    match id{.None=>0,.Some(name)=>router.named.lookup(name) ?? fail ResponseWsSessionIssue.UnknownLane}
+}
+pub fn ResponseWsLaneRouter.RegisterLane(mut router:ResponseWsLaneRouter,id:Option<str>) fails {ResponseWsSessionIssue}{
+    if id is .Some(name) && !ValidResponseWsLaneName(name){fail .InvalidLane}
+    if router.ended{fail .Ended}
+    let name=id ?? fail ResponseWsSessionIssue.DuplicateLane
+    if router.named.contains(name){fail .DuplicateLane}
+    if router.lanes.len()>=router.limits.maxLanes{fail .LaneLimit}
+    router.named.insert(name.clone(),router.lanes.len())
+    router.lanes.push(ResponseWsLaneSlot {streamId:.Some(name.clone())})
+}
+pub fn ResponseWsLaneRouter.RegisterLaneWire(mut router:ResponseWsLaneRouter,id:std.json.Value) fails {ResponseWsSessionIssue}{
+    if id is .Null{router.RegisterLane(.None)?;return}
+    let name=id.as_str() ?? fail ResponseWsSessionIssue.InvalidLane
+    router.RegisterLane(.Some(name))?
+}
+pub fn ResponseWsLaneRouter.Detach(mut router:ResponseWsLaneRouter,id:Option<str>) fails {ResponseWsSessionIssue}{
+    let slot=ResponseWsLaneIndex(router,id)?
+    if router.lanes[slot].detached{return}
+    router.events-=ResponseWsCount(router.lanes[slot]);router.bytes-=router.lanes[slot].bytes
+    router.lanes[slot].queue.clear();router.lanes[slot].head=0;router.lanes[slot].bytes=0
+    router.lanes[slot].pending=false;router.lanes[slot].responseId=.None;router.lanes[slot].completedIds=Set.new()
+    router.lanes[slot].detached=true
+}
+pub fn ResponseWsLaneRouter.Finish(mut router:ResponseWsLaneRouter){router.ended=true}
+priv fn ResponseWsFail(mut router:ResponseWsLaneRouter,issue:ResponseWsSessionIssue){
+    if !router.ended{router.ended=true;router.failure=.Some(issue)}
+}
+priv fn ResponseWsEventLane(raw:std.json.Value)->Option<str> fails {ResponseWsSessionIssue}{
+    if WsGet(raw,"stream_id") is .Some(value) && !(value is .Null){return .Some(value.as_str() ?? fail ResponseWsSessionIssue.InvalidFrame)}
+    .None
+}
+priv fn ReadResponseWsFrame(frame:http.WsMessage,maxBytes:u64)->std.json.Value fails {ResponseWsSessionIssue}{
+    if SocketBytes(frame)>maxBytes{fail .FrameLimit}
+    let text=match frame{
+        .Text(value)=>value.clone(),
+        .Binary(bytes)=>try {std.text.from_utf8_slice(bytes)?}catch{_=>fail ResponseWsSessionIssue.InvalidFrame},
+    }
+    try{
+        WireTextBounds(text,maxBytes,64)?
+        let raw=DecodeSocketEvent(text)?
+        let budget:u64=100000
+        WireTree(raw,0,64,"",mut budget)?
+        raw
+    }catch{AdvancedWireError.ResourceLimit=>fail ResponseWsSessionIssue.FrameLimit,_=>fail ResponseWsSessionIssue.InvalidFrame}
+}
+pub fn ResponseWsLaneRouter.RouteFrame(mut router:ResponseWsLaneRouter,frame:http.WsMessage)->ResponseWsRouteOutcome fails {ResponseWsSessionIssue}{
+    if router.ended{fail .Ended}
+    let size=SocketBytes(frame)
+    let (raw,id)=try{
+        let raw=ReadResponseWsFrame(frame,router.limits.maxFrameBytes)?
+        let id=ResponseWsEventLane(raw)?
+        (raw,id)
+    }catch{issue=>{ResponseWsFail(mut router,issue);fail issue}}
+    let slot=if id is .Some(name){router.named.lookup(name) ?? 0}else{0}
+    if router.lanes[slot].detached{slot=0}
+    if router.lanes[slot].detached{return .Dropped}
+    if ResponseWsCount(router.lanes[slot])>=router.limits.maxEventsPerLane || router.events>=router.limits.maxEvents ||
+       size>router.limits.maxBytesPerLane-router.lanes[slot].bytes || size>router.limits.maxBytes-router.bytes{
+        ResponseWsFail(mut router,.QueueOverflow);fail .QueueOverflow
+    }
+    let belongs=id==router.lanes[slot].streamId
+    let entry=ResponseWsLaneEvent {frame:frame.clone(),raw,streamId:id,belongsToLane:belongs,receivedBytes:size}
+    router.lanes[slot].queue.push(.Some(entry))
+    router.lanes[slot].bytes+=size;router.bytes+=size;router.events+=1
+    .Queued
+}
+priv fn ResponseWsTerminalKind(kind:str)->bool{kind=="response.completed" || kind=="response.failed" || kind=="response.incomplete"}
+priv fn ResponseWsIdentity(raw:std.json.Value)->Option<str>{
+    if WsGet(raw,"response") is .Some(response){
+        if WsGet(response,"id") is .Some(value) && value.as_str() is .Some(id) && !id.is_empty() && id.len()<=512{return .Some(id.clone())}
+    }
+    .None
+}
+pub fn ResponseWsLaneEvent.TerminalRaw(event:ResponseWsLaneEvent)->std.json.Value fails {ResponseWsSessionIssue}{
+    let kind=try {SocketEventType(event.raw)?}catch{_=>fail ResponseWsSessionIssue.InvalidFrame}
+    if !ResponseWsTerminalKind(kind) || ResponseWsIdentity(event.raw).is_none(){fail .MissingTerminal}
+    WsGet(event.raw,"response") ?? fail ResponseWsSessionIssue.MissingTerminal
+}
+pub fn ResponseWsLaneEvent.CompletedCreateRaw(event:ResponseWsLaneEvent)->std.json.Value fails {ResponseWsSessionIssue}{
+    if !event.completesCreate{fail .MissingTerminal}
+    event.TerminalRaw()?
+}
+pub fn ResponseWsLaneRouter.HasPendingCreate(router:ResponseWsLaneRouter,id:Option<str>)->bool fails {ResponseWsSessionIssue}{
+    let slot=ResponseWsLaneIndex(router,id)?
+    router.lanes[slot].pending
+}
+// Explicit admission. No event is reserved until preflight succeeds.
+pub fn ResponseWsLaneRouter.ReserveCreate(mut router:ResponseWsLaneRouter,id:Option<str>) fails {ResponseWsSessionIssue}{
+    if router.ended{fail .Ended}
+    let slot=ResponseWsLaneIndex(router,id)?
+    if router.lanes[slot].detached{fail .LaneDetached}
+    if router.lanes[slot].pending{fail .CreatePending}
+    if router.lanes[slot].completedIds.len()>=router.limits.maxCompletedIdsPerLane{fail .ResponseIdLimit}
+    router.lanes[slot].pending=true;router.lanes[slot].responseId=.None
+}
+priv fn ResponseWsCancelReservation(mut router:ResponseWsLaneRouter,id:Option<str>) fails {ResponseWsSessionIssue}{
+    let slot=ResponseWsLaneIndex(router,id)?
+    router.lanes[slot].pending=false;router.lanes[slot].responseId=.None
+}
+priv fn ResponseWsObserveLane(mut lane:ResponseWsLaneSlot,mut event:ResponseWsLaneEvent){
+    if !lane.pending || !event.belongsToLane{return}
+    let kind=SocketEventType(event.raw) ?? ""
+    let responseId=ResponseWsIdentity(event.raw)
+    let id=responseId.clone() ?? ""
+    if id.is_empty() || lane.completedIds.contains(id){return}
+    if kind=="response.created" && lane.responseId.is_none(){lane.responseId=responseId.clone();return}
+    if !ResponseWsTerminalKind(kind){return}
+    if lane.responseId.is_some() && lane.responseId!=responseId{return}
+    event.completesCreate=true
+    lane.pending=false;let _=lane.completedIds.insert_str_view(id);lane.responseId=.None
+}
+pub fn ResponseWsLaneRouter.Pop(mut router:ResponseWsLaneRouter,id:Option<str>)->ResponseWsLaneRead fails {ResponseWsSessionIssue}{
+    let slot=ResponseWsLaneIndex(router,id)?
+    if router.lanes[slot].detached{fail .LaneDetached}
+    if ResponseWsCount(router.lanes[slot])==0{
+        if router.ended{
+            if router.failure is .Some(issue){fail issue}
+            return .EndOfStream
+        }
+        return .Empty
+    }
+    let idx=router.lanes[slot].head
+    let entry=std.mem.replace(mut router.lanes[slot].queue[idx],.None) ?? fail ResponseWsSessionIssue.InvalidFrame
+    router.lanes[slot].head+=1
+    router.lanes[slot].bytes-=entry.receivedBytes;router.bytes-=entry.receivedBytes;router.events-=1
+    ResponseWsObserveLane(mut router.lanes[slot],mut entry)
+    if ResponseWsCount(router.lanes[slot])==0{router.lanes[slot].queue.clear();router.lanes[slot].head=0}
+    else if router.lanes[slot].head>=64 && router.lanes[slot].head>=ResponseWsCount(router.lanes[slot]){
+        let remaining:Vec<Option<ResponseWsLaneEvent>>=[]
+        for i in router.lanes[slot].head..router.lanes[slot].queue.len(){remaining.push(router.lanes[slot].queue[i].clone())}
+        router.lanes[slot].queue=remaining;router.lanes[slot].head=0
+    }
+    .Event {event:move entry}
+}
+priv fn CheckResponseWsCreateBufferReferences(raw:std.json.Value) fails {ResponseWsSessionIssue}{
+    if WsGet(raw,"input") is .Some(input) && input is .List {items}{
+        for i in 0..items.len(){
+            if WsGet(items[i],"content") is .Some(content) && content is .List {items:parts}{
+                for j in 0..parts.len(){
+                    if WsGet(parts[j],"type") is .Some(kind) && kind.as_str()==.Some("content_part_buffer_reference"){
+                        let reference=WsGet(parts[j],"buffer_id") ?? fail ResponseWsSessionIssue.InvalidCreate
+                        let id=reference.as_str() ?? fail ResponseWsSessionIssue.InvalidCreate
+                        if id.is_empty(){fail .InvalidCreate}
+                    }
+                }
+            }
+        }
+    }
+}
+priv fn PrepareResponseWsCreate(id:Option<str>,raw:std.json.Value,maxFrameBytes:u64)->http.WsMessage fails {ResponseWsSessionIssue}{
+    let kind=try {SocketEventType(raw)?} catch {_=>fail ResponseWsSessionIssue.InvalidCreate}
+    if kind!="response.create"{fail .InvalidCreate}
+    let budget:u64=100000
+    try {WireTree(raw,0,64,"",mut budget)?}catch{_=>fail ResponseWsSessionIssue.InvalidCreate}
+    CheckResponseWsCreateBufferReferences(raw)?
+    let existing=ResponseWsEventLane(raw)?
+    let streamPresent=raw.get_view("stream_id").is_some()
+    if streamPresent && existing!=id{fail .InvalidCreate}
+    let .Object {keys,values}=raw else{fail .InvalidCreate}
+    let builder=std.json.object()
+    for i in 0..keys.len(){if keys[i]!="stream_id"{builder.push(keys[i].clone(),values[i].clone())}}
+    if id is .Some(name){builder.push("stream_id",.Str {value:name.clone()})}else if streamPresent{builder.push("stream_id",.Null)}
+    let text=std.json.ObjectBuilder.finish(move builder).encode()
+    if text.len()>maxFrameBytes{fail .FrameLimit}
+    .Text(text)
+}
+pub linear struct ForegroundResponseWsSession {
+    priv socket:AdaptedSocket
+    priv router:ResponseWsLaneRouter
+}
+pub fn ConnectForegroundResponseWsSession(config:SdkConfig,limits:ResponseWsSessionLimits=ResponseWsSessionLimits{},
+    options:SocketAdapterOptions=SocketAdapterOptions{})->ForegroundResponseWsSession needs {TrustedSocketTransport} fails {SocketAdapterError,ResponseWsSessionIssue}{
+    let router=NewResponseWsLaneRouter(limits)?
+    let socket=ConnectAdaptedSocket(config,.Responses,[],[],options)?
+    ForegroundResponseWsSession {socket:move socket,router}
+}
+pub fn ForegroundResponseWsSession.RegisterLane(mut session:ForegroundResponseWsSession,id:Option<str>) fails {ResponseWsSessionIssue}{session.router.RegisterLane(id)?}
+pub fn ForegroundResponseWsSession.Detach(mut session:ForegroundResponseWsSession,id:Option<str>) fails {ResponseWsSessionIssue}{session.router.Detach(id)?}
+pub fn ForegroundResponseWsSession.HasPendingCreate(session:ForegroundResponseWsSession,id:Option<str>)->bool fails {ResponseWsSessionIssue}{session.router.HasPendingCreate(id)?}
+pub fn ForegroundResponseWsSession.Usage(session:ForegroundResponseWsSession)->ResponseWsQueueUsage{session.router.Usage()}
+pub fn ForegroundResponseWsSession.Pop(mut session:ForegroundResponseWsSession,id:Option<str>)->ResponseWsLaneRead fails {ResponseWsSessionIssue}{session.router.Pop(id)?}
+pub fn ForegroundResponseWsSession.Pump(mut session:ForegroundResponseWsSession,deadline:u64)->ResponseWsRouteOutcome needs {TrustedSocketTransport} fails {SocketAdapterError,ResponseWsSessionIssue}{
+    if session.router.Ended(){fail ResponseWsSessionIssue.Ended}
+    let read=try {session.socket.ReceiveRaw(deadline)?}catch{issue=>{ResponseWsFail(mut session.router,.Transport);fail issue}}
+    match read{
+        .Message {data}=>session.router.RouteFrame(data)?,
+        .EndOfStream | .Closed {..}=>{session.router.Finish();.Ended},
+    }
+}
+pub fn ForegroundResponseWsSession.SendCreate(mut session:ForegroundResponseWsSession,id:Option<str>,raw:std.json.Value,deadline:u64)->SocketWriteDisposition
+    needs {TrustedSocketTransport} fails {SocketAdapterError,ResponseWsSessionIssue}{
+    let frame=PrepareResponseWsCreate(id,raw,session.router.limits.maxFrameBytes)?
+    session.router.ReserveCreate(id)?
+    let outcome=try {session.socket.SendRaw(frame,deadline)?}catch{issue=>{ResponseWsFail(mut session.router,.Transport);fail issue}}
+    if outcome==.NotSent{ResponseWsCancelReservation(mut session.router,id)?}
+    if outcome==.Indeterminate{ResponseWsFail(mut session.router,.Transport)}
+    outcome
+}
+pub fn ForegroundResponseWsSession.Close(move session:ForegroundResponseWsSession,code:u16=1000,reason:str="",timeoutMs:u64=5000)
+    needs {TrustedSocketTransport} fails {SocketAdapterError}{
+    let ForegroundResponseWsSession {socket,..}=move session
+    socket.Close(code,reason,timeoutMs)?
+}
+pub fn ForegroundResponseWsSession.Abort(move session:ForegroundResponseWsSession) needs {TrustedSocketTransport}{
+    let ForegroundResponseWsSession {socket,..}=move session
+    socket.Abort()
+}

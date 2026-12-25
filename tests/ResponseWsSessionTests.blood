@@ -1,0 +1,271 @@
+namespace openai
+
+priv fn PopWsFixture(mut router:ResponseWsLaneRouter,id:Option<str>)->ResponseWsLaneEvent fails {ResponseWsSessionIssue}{
+    let .Event {event}=router.Pop(id)? else{fail .InvalidFrame}
+    event
+}
+test "Responses foreground session validates lane identifiers before reserving capacity and preserves detached IDs" {
+    let router=NewResponseWsLaneRouter(ResponseWsSessionLimits {maxLanes:2})?
+    for invalid in [r#""""#,r#""with space""#,"42","[]",r#""a/b""#]{
+        let raw=std.json.Value.parse(invalid)?
+        assert (try router.RegisterLaneWire(raw)) is .Err(ResponseWsSessionIssue.InvalidLane)
+        assert router.Usage().registeredLanes==1
+    }
+    router.RegisterLane(.Some("worker"))?
+    router.Detach(.Some("worker"))?
+    assert (try router.RegisterLane(.Some("worker"))) is .Err(ResponseWsSessionIssue.DuplicateLane)
+    assert (try router.RegisterLane(.Some("other"))) is .Err(ResponseWsSessionIssue.LaneLimit)
+    assert (try router.Pop(.Some("worker"))) is .Err(ResponseWsSessionIssue.LaneDetached)
+    assert router.Usage().registeredLanes==2
+}
+test "Responses foreground bounded queues preserve prior events and surface overflow without silent EOF" {
+    let raw=r#"{"type":"response.future","data":"é"}"#
+    for laneBound in [false,true]{
+        let limits=ResponseWsSessionLimits {maxEventsPerLane:if laneBound{1}else{2},maxEvents:if laneBound{2}else{1}}
+        let router=NewResponseWsLaneRouter(limits)?
+        assert router.RouteFrame(.Text(raw.clone()))?==.Queued
+        assert (try router.RouteFrame(.Text(raw.clone()))) is .Err(ResponseWsSessionIssue.QueueOverflow)
+        assert router.Ended() && router.Usage().events==1 && router.Usage().bytes==raw.len()
+        let event=PopWsFixture(mut router,.None)?
+        assert event.frame==http.WsMessage.Text(raw.clone())
+        assert (try router.Pop(.None)) is .Err(ResponseWsSessionIssue.QueueOverflow)
+        assert router.Usage().events==0 && router.Usage().bytes==0
+    }
+}
+test "Responses foreground router interleaves lane events and preserves unclaimed and detached raw messages on default" {
+    let router=NewResponseWsLaneRouter()?
+    router.RegisterLane(.Some("alpha"))?;router.RegisterLane(.Some("beta"))?
+    let a=r#"{"type":"response.future","stream_id":"alpha","extra":{"n":1}}"#
+    let b=r#"{"type":"response.future","stream_id":"beta","extra":{"n":2}}"#
+    let unknown=r#"{"type":"response.future","stream_id":"foreign","new_field":{"n":3}}"#
+    assert router.RouteFrame(.Text(a.clone()))?==.Queued && router.RouteFrame(.Binary(std.bytes.of_str(b)))?==.Queued
+    assert router.RouteFrame(.Text(unknown))?==.Queued
+    assert PopWsFixture(mut router,.Some("alpha"))?.frame==http.WsMessage.Text(a.clone())
+    let be=PopWsFixture(mut router,.Some("beta"))?
+    assert be.frame==http.WsMessage.Binary(std.bytes.of_str(b)) && be.belongsToLane
+    let u=PopWsFixture(mut router,.None)?
+    assert !u.belongsToLane && u.streamId==.Some("foreign") && u.raw.get_view("new_field").is_some()
+    router.Detach(.Some("alpha"))?
+    assert router.RouteFrame(.Text(a.clone()))?==.Queued
+    assert !PopWsFixture(mut router,.None)?.belongsToLane
+    router.Finish()
+    assert router.Pop(.None)? is .EndOfStream
+}
+test "Responses foreground foreign detached terminal cannot finish default reservation and malformed terminal stays pending" {
+    let router=NewResponseWsLaneRouter()?
+    router.RegisterLane(.Some("detached"))?;router.Detach(.Some("detached"))?
+    router.ReserveCreate(.None)?
+    for raw in [r#"{"type":"response.completed","stream_id":"detached","response":{"id":"r1"}}"#,r#"{"type":"response.failed","stream_id":"foreign","response":{"id":"r2"}}"#,r#"{"type":"response.completed","response":null}"#,r#"{"type":"response.failed"}"#]{
+        assert router.RouteFrame(.Text(raw.clone()))?==.Queued
+        let event=PopWsFixture(mut router,.None)?
+        assert !event.completesCreate && router.HasPendingCreate(.None)?
+        assert (try event.CompletedCreateRaw()) is .Err(ResponseWsSessionIssue.MissingTerminal)
+    }
+    assert !router.Ended()
+    assert router.RouteFrame(.Text(r#"{"type":"response.completed","response":{"id":"r3","output":[]}}"#))?==.Queued
+    let terminal=PopWsFixture(mut router,.None)?
+    assert terminal.completesCreate && !router.HasPendingCreate(.None)?
+    assert terminal.CompletedCreateRaw()?.get("id")? is .Str {value:"r3"}
+}
+test "Responses foreground reservations require matching non-stale terminal before explicit reuse" {
+    let router=NewResponseWsLaneRouter()?
+    router.ReserveCreate(.None)?
+    assert (try router.ReserveCreate(.None)) is .Err(ResponseWsSessionIssue.CreatePending)
+    assert router.RouteFrame(.Text(r#"{"type":"response.created","response":{"id":"r1"}}"#))?==.Queued
+    let _=PopWsFixture(mut router,.None)?
+    assert router.RouteFrame(.Text(r#"{"type":"response.completed","response":{"id":"foreign"}}"#))?==.Queued
+    assert !PopWsFixture(mut router,.None)?.completesCreate
+    assert router.RouteFrame(.Text(r#"{"type":"response.completed","response":{"id":"r1"}}"#))?==.Queued
+    assert PopWsFixture(mut router,.None)?.completesCreate
+    router.ReserveCreate(.None)?
+    assert router.RouteFrame(.Text(r#"{"type":"response.completed","response":{"id":"r1"}}"#))?==.Queued
+    assert !PopWsFixture(mut router,.None)?.completesCreate && router.HasPendingCreate(.None)?
+    assert router.RouteFrame(.Text(r#"{"type":"response.incomplete","response":{"id":"r2"}}"#))?==.Queued
+    assert PopWsFixture(mut router,.None)?.completesCreate
+}
+priv fn WsByteBudgetFixture()->bool fails {ResponseWsSessionIssue}{
+    let raw=r#"{"type":"response.future","value":"é😀"}"#
+    for binary in [false,true]{
+        let frame=if binary{http.WsMessage.Binary(std.bytes.of_str(raw))}else{http.WsMessage.Text(raw.clone())}
+        for global in [false,true]{
+            let limits=ResponseWsSessionLimits {maxBytesPerLane:if global{raw.len()+2}else{raw.len()},maxBytes:if global{raw.len()}else{raw.len()+2}}
+            let router=NewResponseWsLaneRouter(limits)?
+            assert router.RouteFrame(frame)?==.Queued && router.Usage().bytes==raw.len()
+            assert (try router.RouteFrame(frame)) is .Err(ResponseWsSessionIssue.QueueOverflow)
+            assert PopWsFixture(mut router,.None)?.frame==frame
+        }
+        let limited=NewResponseWsLaneRouter(ResponseWsSessionLimits {maxBytes:raw.len()-1})?
+        assert (try limited.RouteFrame(frame)) is .Err(ResponseWsSessionIssue.QueueOverflow)
+        assert limited.Usage().events==0
+        let perLane=NewResponseWsLaneRouter(ResponseWsSessionLimits {maxBytesPerLane:raw.len()-1})?
+        assert (try perLane.RouteFrame(frame)) is .Err(ResponseWsSessionIssue.QueueOverflow)
+        assert perLane.Usage().events==0
+    }
+    true
+}
+test "Pinned Responses foreground UTF8 queue byte budget exact plus one byte overflow direct and native tasks" {
+    assert WsByteBudgetFixture()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,ResponseWsSessionIssue>>(1,1,|_i:u64|try WsByteBudgetFixture())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+test "Responses foreground raw frame limits and malformed JSON terminate without discarding queued messages" {
+    for frame in [http.WsMessage.Binary([255u8]),.Text("not-json"),.Text(r#"{"type":"x","type":"y"}"#),.Text(r#"{"type":"x","stream_id":42}"#)]{
+        let router=NewResponseWsLaneRouter()?
+        assert (try router.RouteFrame(frame)) is .Err(ResponseWsSessionIssue.InvalidFrame)
+        assert router.Ended() && router.Usage().events==0
+    }
+    let router=NewResponseWsLaneRouter(ResponseWsSessionLimits {maxFrameBytes:2})?
+    assert (try router.RouteFrame(.Text("abc"))) is .Err(ResponseWsSessionIssue.FrameLimit)
+}
+priv shareable service WsSessionFixtureCtrl{fn Sends()->u64;fn Closes()->u64;}
+priv layer WsSessionFixture(disposition:SocketWriteDisposition):TrustedSocketTransport,WsSessionFixtureCtrl{
+    let mint:SocketAdapterMint=SocketAdapterMint.New()
+    let sent:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    let closed:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    let reads:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn Open(plan:SocketAdapterUpgrade,options:SocketAdapterOptions)->SocketAdapterHandle fails {SocketAdapterError}{
+        assert plan.Url()=="wss://example.test/v1/responses" && plan.Headers().contains(("Authorization","Bearer fixture"))
+        assert options.maxReceiveBytes>0
+        SocketAdapterHandle.Mint(mint,0,1)
+    }
+    fn Send(mut handle:SocketAdapterHandle,frame:http.WsMessage,deadline:u64)->SocketWriteDisposition fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Parts(mint,handle)==.Some((0u32,1u32)) && deadline>0
+        let .Text(text)=frame else{fail .InvalidFrame}
+        let raw=try{std.json.Value.parse(text)?}catch{_=>fail SocketAdapterError.InvalidFrame}
+        assert raw.get_view("stream_id") is .Some(value) && value.as_str()==.Some("worker")
+        sent.with_mutex(|mut n:u64|{n+=1})
+        disposition
+    }
+    fn Receive(mut handle:SocketAdapterHandle,deadline:u64)->SocketRead fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Parts(mint,handle)==.Some((0u32,1u32)) && deadline>0
+        let n=reads.with_mutex(|mut i:u64|->u64{let old=i;i+=1;old})
+        if n==0{return .Message {data:.Text(r#"{"type":"response.future","stream_id":"foreign","raw_extra":true}"#)}}
+        if n==1{return .Message {data:.Text(r#"{"type":"response.completed","stream_id":"worker","response":{"id":"fixture-terminal","output":[]}}"#)}}
+        .EndOfStream
+    }
+    fn Close(move handle:SocketAdapterHandle,code:u16,reason:str,timeoutMs:u64) fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Unpack(mint,move handle)==.Some((0u32,1u32)) && code==1000 && reason.is_empty() && timeoutMs>0
+        closed.with_mutex(|mut n:u64|{n+=1})
+    }
+    fn Abort(move handle:SocketAdapterHandle){let _=SocketAdapterHandle.Unpack(mint,move handle)}
+    fn Sends()->u64{sent.with_mutex(|n|n)}
+    fn Closes()->u64{closed.with_mutex(|n|n)}
+}
+test "Responses foreground trusted session validates create then interleaves raw unknown and matching terminal and closes" {
+    provide {WsSessionFixture(.Written)}{
+      {
+        let session=ConnectForegroundResponseWsSession(SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"})?
+        defer session.Close() ?? ()
+        session.RegisterLane(.Some("worker"))?
+        let bad=std.json.Value.parse(r#"{"type":"response.create","stream_id":"other"}"#)?
+        assert try{let _=session.SendCreate(.Some("worker"),bad,1000)?;false}catch{ResponseWsSessionIssue.InvalidCreate=>true,other=>fail other}
+        assert WsSessionFixtureCtrl.Sends()==0
+        let create=std.json.Value.parse(r#"{"type":"response.create","previous_response_id":"prior"}"#)?
+        assert session.SendCreate(.Some("worker"),create,1000)?==.Written
+        assert session.HasPendingCreate(.Some("worker"))?
+        assert session.Pump(1000)?==.Queued
+        let .Event {event}=session.Pop(.None)? else{assert false;return}
+        assert !event.belongsToLane && event.raw.get_view("raw_extra").is_some()
+        assert session.Pump(1000)?==.Queued
+        let .Event {event}=session.Pop(.Some("worker"))? else{assert false;return}
+        assert event.completesCreate && !session.HasPendingCreate(.Some("worker"))?
+        assert event.CompletedCreateRaw()?.get("id")? is .Str {value:"fixture-terminal"}
+        assert session.Pump(1000)?==.Ended && session.Pop(.None)? is .EndOfStream
+      }
+        assert WsSessionFixtureCtrl.Sends()==1 && WsSessionFixtureCtrl.Closes()==1
+    }
+}
+test "Responses foreground definitely-unsent creates may explicitly retry but uncertain disposition never replays" {
+    let raw=std.json.Value.parse(r#"{"type":"response.create"}"#)?
+    for disposition in [SocketWriteDisposition.NotSent,.Indeterminate]{
+        provide {WsSessionFixture(disposition)}{
+            let session=ConnectForegroundResponseWsSession(SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"})?
+            defer session.Close() ?? ()
+            session.RegisterLane(.Some("worker"))?
+            assert session.SendCreate(.Some("worker"),raw,1000)?==disposition && WsSessionFixtureCtrl.Sends()==1
+            if disposition==.NotSent{
+                assert !session.HasPendingCreate(.Some("worker"))?
+                assert session.SendCreate(.Some("worker"),raw,1000)?==.NotSent && WsSessionFixtureCtrl.Sends()==2
+            }else{
+                assert session.HasPendingCreate(.Some("worker"))?
+                assert try{let _=session.SendCreate(.Some("worker"),raw,1000)?;false}catch{ResponseWsSessionIssue.Ended=>true,other=>fail other}
+                assert WsSessionFixtureCtrl.Sends()==1
+            }
+        }
+    }
+}
+
+test "Responses foreground native typed limits refuse zero and excessive bounds before transport" {
+    let cases:Vec<ResponseWsSessionLimits>=[
+        ResponseWsSessionLimits {maxLanes:0},ResponseWsSessionLimits {maxEventsPerLane:0},
+        ResponseWsSessionLimits {maxEvents:0},ResponseWsSessionLimits {maxBytesPerLane:0},
+        ResponseWsSessionLimits {maxBytes:0},ResponseWsSessionLimits {maxFrameBytes:0},
+        ResponseWsSessionLimits {maxLanes:1025},ResponseWsSessionLimits {maxEventsPerLane:65537},
+        ResponseWsSessionLimits {maxEvents:65537},ResponseWsSessionLimits {maxBytesPerLane:134217729},
+        ResponseWsSessionLimits {maxBytes:134217729},ResponseWsSessionLimits {maxFrameBytes:16777217},
+    ]
+    for limits in cases{assert (try NewResponseWsLaneRouter(limits)) is .Err(ResponseWsSessionIssue.InvalidLimits)}
+}
+priv fn PinnedRawResponseReceiveFixture()->bool fails {SocketAdapterError}{
+    let text=" { \"type\": \"response.future\", \"text\": \"東京🙂\" }\n"
+    let binary:Vec<u8>=[0u8,255u8,128u8]
+    let data:Vec<SocketRead>=[.Message {data:.Text(text.clone())},.Message {data:.Binary(binary.clone())},.EndOfStream]
+    provide {SocketAdapterFixture(AdapterFixtureState {messages:data})}{
+        {
+            let conn=ConnectAdaptedSocket(AdapterConfig(),.Responses,[])?
+            defer conn.Close() ?? ()
+            let first=conn.ReceiveRaw(1000)?
+            let second=conn.ReceiveRaw(1000)?
+            assert first is .Message {data:.Text(value)} && std.bytes.of_str(value)==std.bytes.of_str(text)
+            assert second is .Message {data:.Binary(value)} && value==binary
+            assert conn.ReceiveRaw(1000)? is .EndOfStream
+        }
+        assert SocketAdapterFixtureCtrl.CloseCount()==1
+    }
+    true
+}
+@derive(Copy)
+priv enum RawResponseReceiveFixtureIssue {Unexpected}
+priv fn PinnedRawResponseReceiveTask()->bool fails {RawResponseReceiveFixtureIssue}{
+    try{PinnedRawResponseReceiveFixture()?}catch{_=>fail RawResponseReceiveFixtureIssue.Unexpected}
+}
+test "Pinned Responses shared stable beta raw receive exact UTF8 and arbitrary binary direct and native task" {
+    assert PinnedRawResponseReceiveFixture()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,RawResponseReceiveFixtureIssue>>(1,1,|_i:u64|try PinnedRawResponseReceiveTask())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+
+test "Responses foreground completed ID budget seals admission against older stale terminal identities" {
+    let router=NewResponseWsLaneRouter(ResponseWsSessionLimits {maxCompletedIdsPerLane:3})?
+    for id in ["r1","r2"]{
+        router.ReserveCreate(.None)?
+        let raw="{\"type\":\"response.completed\",\"response\":{\"id\":\"$id\"}}"
+        assert router.RouteFrame(.Text(raw))?==.Queued
+        assert PopWsFixture(mut router,.None)?.completesCreate
+    }
+    router.ReserveCreate(.None)?
+    assert router.RouteFrame(.Text(r#"{"type":"response.completed","response":{"id":"r1"}}"#))?==.Queued
+    assert !PopWsFixture(mut router,.None)?.completesCreate && router.HasPendingCreate(.None)?
+    assert router.RouteFrame(.Text(r#"{"type":"response.completed","response":{"id":"r3"}}"#))?==.Queued
+    assert PopWsFixture(mut router,.None)?.completesCreate
+    assert (try router.ReserveCreate(.None)) is .Err(ResponseWsSessionIssue.ResponseIdLimit)
+}
+test "Pinned Responses named stream explicit null mismatch and missing buffer references fail before reservation" {
+    let null=std.json.Value.parse(r#"{"type":"response.create","stream_id":null}"#)?
+    assert (try PrepareResponseWsCreate(.Some("worker"),null,1000)) is .Err(ResponseWsSessionIssue.InvalidCreate)
+    let frame=PrepareResponseWsCreate(.None,null,1000)?
+    assert frame is .Text(text) && text==r#"{"type":"response.create","stream_id":null}"#
+    for raw in [r#"{"type":"response.create","input":[{"content":[{"type":"content_part_buffer_reference"}]}]}"#,
+        r#"{"type":"response.create","input":[{"content":[{"type":"content_part_buffer_reference","buffer_id":""}]}]}"#,
+        r#"{"type":"response.create","input":[{"content":[{"type":"content_part_buffer_reference","buffer_id":42}]}]}"#]{
+        let value=std.json.Value.parse(raw)?
+        assert (try PrepareResponseWsCreate(.None,value,1000)) is .Err(ResponseWsSessionIssue.InvalidCreate)
+    }
+    let valid=std.json.Value.parse(r#"{"type":"response.create","input":[{"content":[{"type":"content_part_buffer_reference","buffer_id":"explicit"}]}]}"#)?
+    let good=PrepareResponseWsCreate(.None,valid,1000)?
+    assert good is .Text(text) && std.json.Value.parse(text)?==valid
+}

@@ -16,23 +16,22 @@ names, matching type names or passing a different set of native tests.
 - [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
 - [ ] Review every unreviewed declaration individually; no invented N/A.
-- [ ] Resolve separately identified source-only capabilities (61 total, 43 fully verified, 11 partial, 4 missing, 3 unverified).
+- [ ] Resolve separately identified source-only capabilities (64 total, 46 fully verified, 11 partial, 4 missing, 3 unverified).
 
-The v0.23 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,086/6,060 SDK-facing applicable or
-unknown definitions (67.425743% conservative whole-definition floor):
-6 strict equivalent, 4,080 explicit native alternate; 669 partial,
-345 missing, 120 reviewed unverified, 840 not reviewed. Entire
-pinned repository: 4,086/6,404 (63.803873%); 5,364/6,422 reviewed;
-18 justified N/A unchanged. All 3,793 generated definitions still
-verified native alternate. Examples (236) and repository workflow
-(108) separately visible. Full applicable SDK Goal remains open.
+The v0.24 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,113/6,060 SDK-facing applicable or
+unknown definitions (67.871287% conservative whole-definition floor):
+6 strict equivalent, 4,107 explicit native alternate; 725 partial,
+330 missing, 123 reviewed unverified, 769 not reviewed.
+Entire pinned repository: 4,113/6,404 (64.225484%), 5,435/6,422 reviewed;
+18 justified N/A unchanged. All 3,793 generated definitions remain verified
+native alternate. Examples (236) and repository workflow (108) separately
+visible. Full applicable SDK Goal remains open.
 
-**Release gate:** exact v0.23.0 source 9,062/9,062 fresh native SDK,
-82/82 independent public, 6/6 actual synthetic local transport, full
-check/lint; 287 prior runtime fingerprints unchanged, 290 captured
-in 78 source groups. No full native Windows or production/live
-interoperability claim.
+**Release gate:** exact v0.24.0 9,092/9,092 fresh native SDK,86/86
+independent public consumers,6/6 actual synthetic local transport,
+full check/lint; 290 prior runtime fingerprints unchanged,295 captured
+in 82 groups. No complete native Windows or production/live interoperability claim.
 
 ## Remaining ordered work
 
@@ -50,7 +49,9 @@ interoperability claim.
 3. [ ] Portable library lifecycle: Responses tool runner (strict admission,
    bounded explicit handler/receipt state, no shell or external automatic
    execution). Foreground caller policy and basic pure WS projection tested;
-   rich accumulator/session/overflow, stream and eager lanes remain open.
+   Bounded foreground lane routing and explicit split-phase terminal send
+   seal now tested. Full reader/recovery/overflow isolation, rich accumulation,
+   steer/buffer controls, stream and eager lanes remain open.
    Responses queues, compaction/history, stateless Responses, and Beta
    Agents native lifecycle. Hosted or external tool effects require
    separate explicit caller authority; reproduce the observable contracts
@@ -58,7 +59,8 @@ interoperability claim.
 4. [ ] AWS Bedrock and Azure/Vertex provider configurations and auth
    precedence/reconfiguration, explicit trust/signing capability and native
    tests. Three exact public synthetic Bedrock signer vectors verified;
-   broader auth selection/runtime/credential discovery remains open. Keep
+   Explicit selected file/trusted metadata subject sources tested. Broader
+   provider auth selection, AWS credential chains and runtime remain open. Keep
    credential values and .env out of tests/docs/Git.
 5. [ ] Portable Live transcript grouping lifecycle, schema/transform edge
    cases, native model/reflection alternatives. Independently mark only

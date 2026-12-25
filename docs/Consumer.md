@@ -74,3 +74,20 @@ blood test -k ExternalPackageCallsOpenai
 For the mocked HTTP effect and a typed request to the Responses endpoint, see
 [Responses.md](Responses.md). This prototype is not suitable for production or
 real credentials while Blood's TLS implementation remains unaudited. This example uses a local checkout; use a verified development tag for a pinned version. No registry package is published.
+
+## Repeatable public consumer regression gate
+
+The committed `tools/VerifyPublicConsumer.py` creates a separate SDK/consumer
+workspace from exact local source and verified locked dependencies, copies 82
+published public-oriented regression cases (configuration, retry, provider,
+workload, paging, schema, and typed HTTP tasks), and adds four public-only
+fixtures for foreground response routing, trusted socket lifecycle, sealed
+send ownership and explicit subject sources. All 86 executed freshly with
+Blood 0.0.21 native Linux, in eight-choice exact disjoint shards.
+
+```sh
+python -B tools/VerifyPublicConsumer.py --sdk . --workspace /tmp/IndependentBloodConsumer --report-dir /tmp/BloodConsumerReports --chunk 8
+```
+
+This is independent public package compilation and mock/pure native execution,
+not live provider inference or a replacement for the full native SDK suite.

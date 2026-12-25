@@ -1,0 +1,95 @@
+namespace consumer
+
+test "ExternalForegroundResponsesLaneRoutingPreservesRawUnknownAndBoundedDefault" {
+    let router=openai.NewResponseWsLaneRouter(openai.ResponseWsSessionLimits {maxLanes:2,maxBytes:200})?
+    router.RegisterLane(.Some("named"))?
+    let text=r#"{"type":"response.future","stream_id":"other","new_field":{"nested":true}}"#
+    assert router.RouteFrame(.Text(text.clone()))?==.Queued
+    let .Event {event}=router.Pop(.None)? else{assert false;return}
+    assert !event.belongsToLane && !event.completesCreate && event.streamId==.Some("other")
+    assert event.frame is .Text(value) && value==text
+    assert event.raw.get("new_field")?==std.json.Value.parse(r#"{"nested":true}"#)?
+    router.Detach(.Some("named"))?
+    assert (try router.RegisterLane(.Some("new"))) is .Err(openai.ResponseWsSessionIssue.LaneLimit)
+    router.Finish()
+    assert router.Pop(.None)? is .EndOfStream
+}
+priv layer ExternalV24TrustedSocket:openai.TrustedSocketTransport {
+    let cap:openai.SocketAdapterMint=openai.SocketAdapterMint.New()
+    let sent:std.sync.Shared<std.sync.Mutex<bool>>=std.sync.Shared.new_mutex(false)
+    let delivered:std.sync.Shared<std.sync.Mutex<bool>>=std.sync.Shared.new_mutex(false)
+    fn Open(plan:openai.SocketAdapterUpgrade,options:openai.SocketAdapterOptions)->openai.SocketAdapterHandle fails {openai.SocketAdapterError}{
+        assert plan.Url()=="wss://example.test/v1/responses" && options.maxReceiveBytes>0
+        assert plan.Headers().contains(("Authorization","Bearer fixture"))
+        openai.SocketAdapterHandle.Mint(cap,0,1)
+    }
+    fn Send(mut handle:openai.SocketAdapterHandle,frame:http.WsMessage,deadline:u64)->openai.SocketWriteDisposition fails {openai.SocketAdapterError}{
+        assert openai.SocketAdapterHandle.Parts(cap,handle)==.Some((0u32,1u32)) && deadline>0
+        let .Text(data)=frame else{fail .InvalidFrame}
+        let raw=try{std.json.Value.parse(data)?}catch{_=>fail openai.SocketAdapterError.InvalidFrame}
+        assert raw.get_view("stream_id") is .Some(value) && value.as_str()==.Some("named")
+        sent.with_mutex(|mut value:bool|{value=true})
+        .Written
+    }
+    fn Receive(mut handle:openai.SocketAdapterHandle,deadline:u64)->openai.SocketRead fails {openai.SocketAdapterError}{
+        assert openai.SocketAdapterHandle.Parts(cap,handle)==.Some((0u32,1u32)) && deadline>0
+        if !sent.with_mutex(|value|value){fail .Transport}
+        let wasDelivered=delivered.with_mutex(|mut value:bool|->bool {let prior=value;value=true;prior})
+        if wasDelivered{return .EndOfStream}
+        .Message {data:.Text(r#"{"type":"response.completed","stream_id":"named","response":{"id":"fixture-terminal","output":[]}}"#)}
+    }
+    fn Close(move handle:openai.SocketAdapterHandle,code:u16,reason:str,timeoutMs:u64) fails {openai.SocketAdapterError}{
+        assert openai.SocketAdapterHandle.Unpack(cap,move handle)==.Some((0u32,1u32))
+        assert code==1000 && reason.is_empty() && timeoutMs>0
+    }
+    fn Abort(move handle:openai.SocketAdapterHandle){let _=openai.SocketAdapterHandle.Unpack(cap,move handle)}
+}
+test "ExternalForegroundResponsesSessionConnectSendPumpCompleteAndClose" {
+    provide {ExternalV24TrustedSocket}{
+        let session=openai.ConnectForegroundResponseWsSession(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"})?
+        defer session.Close() ?? ()
+        session.RegisterLane(.Some("named"))?
+        let payload=std.json.Value.parse(r#"{"type":"response.create","previous_response_id":"fixture-ancestor"}"#)?
+        assert session.SendCreate(.Some("named"),payload,100000)?==.Written
+        assert session.HasPendingCreate(.Some("named"))?
+        assert session.Pump(100000)?==.Queued
+        let .Event {event}=session.Pop(.Some("named"))? else{assert false;return}
+        assert event.completesCreate && !session.HasPendingCreate(.Some("named"))?
+        let terminal=event.CompletedCreateRaw()?
+        assert terminal.get_view("id") is .Some(id) && id.as_str()==.Some("fixture-terminal")
+    }
+}
+test "ExternalSocketReservedSendQueueSealedAndUncertainDisposition" {
+    let queue=openai.NewSocketReservedSendQueue(4,4)?
+    assert queue.Enqueue(.Text("é"))? && queue.Enqueue(.Text("a"))?
+    let ticket=queue.Begin()? ?? fail openai.SocketReservationIssue.StaleTicket
+    assert queue.OfferNext(ticket)?==.Some(.Text("é")) && queue.Usage().chargedBytes==3
+    assert queue.Enqueue(.Text("b"))?
+    let retained=queue.Seal()
+    assert retained==[http.WsMessage.Text("a"),http.WsMessage.Text("b")] && queue.Usage().chargedBytes==2
+    let .Uncertain {frame}=queue.Resolve(ticket,.Indeterminate)? else{assert false;return}
+    assert frame==http.WsMessage.Text("é") && queue.Usage().chargedBytes==0 && queue.Usage().sealed
+    assert (try queue.Enqueue(.Text("c"))) is .Err(openai.SocketReservationIssue.Sealed)
+}
+priv layer ExternalV24Metadata:openai.TrustedWorkloadMetadataTransport {
+    fn fetch(plan:openai.WorkloadMetadataPlan)->http.ClientResponse fails {openai.WorkloadSubjectIssue}{
+        let request=plan.Request()
+        assert request.url=="http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity?audience=https%3A%2F%2Fapi.openai.com%2Fv1"
+        assert request.headers.get("Metadata-Flavor")==.Some("Google") && !request.headers.contains("Authorization")
+        http.ClientResponse {status:200,headers:http.ClientHeaders.new(),body:std.bytes.of_str(" synthetic-id-token\n")}
+    }
+}
+test "ExternalWorkloadExplicitFixtureMountMetadataAndBoundedOAuthDetail" {
+    provide {std.sys.MemFs,ExternalV24Metadata}{
+        std.sys.Fs.write("/synthetic-subject",std.bytes.of_str("fixture-k8s-token"))?
+        let subject=openai.ReadKubernetesWorkloadSubject("/synthetic-subject")?
+        assert subject.Mode()==.Jwt && subject.Value()=="fixture-k8s-token"
+        assert !"$subject".contains("fixture-k8s-token")
+        let google=openai.FetchWorkloadMetadataSubject(openai.BuildGcpWorkloadMetadataPlan()?)?
+        assert google.Mode()==.IdToken && google.Value()=="synthetic-id-token"
+        let response=http.ClientResponse {status:401,headers:http.ClientHeaders.new(),body:std.bytes.of_str(r#"{"error":"invalid_grant","error_description":"fixture private detail"}"#)}
+        let details=openai.InspectWorkloadOAuthRejection(response)?
+        assert details.Status()==401 && details.Code()==.Some("invalid_grant") && details.Description()==.Some("fixture private detail")
+        assert !"$details".contains("fixture private detail")
+    }
+}

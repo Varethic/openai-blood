@@ -1,0 +1,147 @@
+namespace openai
+
+// Split-phase queue ownership; the caller may perform transport I/O outside the queue lock.
+@derive(Copy,std.Eq)
+pub enum SocketReservationIssue {InvalidLimit,Full,Busy,StaleTicket,ActiveWrite,NoOfferedFrame,GenerationExhausted,Sealed}
+@derive(Copy,std.Eq)
+pub struct SocketSendTicket {
+    priv owner:u64
+    priv generation:u64
+}
+pub enum SocketSendResolution {
+    Continue,BatchComplete,DefinitelyUnsent,Uncertain {frame:http.WsMessage},UnsentAfterSeal {frame:http.WsMessage},
+}
+@derive(Copy)
+pub struct SocketReservedQueueUsage {
+    pub queuedFrames:u64
+    pub reservedFrames:u64
+    pub chargedBytes:u64
+    pub hasOwner:bool
+    pub hasOfferedFrame:bool
+    pub sealed:bool
+}
+pub struct SocketReservedSendQueue {
+    priv owner:u64
+    priv generation:u64=0
+    priv maxBytes:u64
+    priv maxFrames:u64
+    priv pending:Vec<http.WsMessage>=[]
+    priv active:Vec<http.WsMessage>=[]
+    priv head:u64=0
+    priv chargedBytes:u64=0
+    priv reserved:bool=false
+    priv offered:bool=false
+    priv admitting:bool=false
+    priv sealed:bool=false
+}
+pub fn NewSocketReservedSendQueue(maxBytes:u64=1048576,maxFrames:u64=1024)->SocketReservedSendQueue fails {SocketReservationIssue}{
+    if maxBytes==0 || maxBytes>67108864 || maxFrames==0 || maxFrames>65536{fail .InvalidLimit}
+    let owner=std.sync.next_unique_id()
+    if owner==0{fail .GenerationExhausted}
+    SocketReservedSendQueue {owner,maxBytes,maxFrames}
+}
+priv fn ReservedSocketFrames(queue:SocketReservedSendQueue)->u64{queue.active.len()-queue.head}
+pub fn SocketReservedSendQueue.Usage(queue:SocketReservedSendQueue)->SocketReservedQueueUsage{
+    SocketReservedQueueUsage {queuedFrames:queue.pending.len(),reservedFrames:ReservedSocketFrames(queue),
+        chargedBytes:queue.chargedBytes,hasOwner:queue.reserved,hasOfferedFrame:queue.offered,sealed:queue.sealed}
+}
+pub fn SocketReservedSendQueue.HasPending(queue:SocketReservedSendQueue)->bool{
+    !queue.sealed && (!queue.pending.is_empty() || queue.admitting)
+}
+pub fn SocketReservedSendQueue.Enqueue(mut queue:SocketReservedSendQueue,frame:http.WsMessage,onlyIfPending:bool=false)->bool fails {SocketReservationIssue}{
+    if queue.sealed{fail .Sealed}
+    if onlyIfPending && !queue.HasPending(){return false}
+    let size=SocketBytes(frame)
+    if queue.pending.len()+ReservedSocketFrames(queue)>=queue.maxFrames || size>queue.maxBytes-queue.chargedBytes{fail .Full}
+    queue.pending.push(frame.clone())
+    queue.chargedBytes+=size
+    true
+}
+pub fn SocketReservedSendQueue.Begin(mut queue:SocketReservedSendQueue)->Option<SocketSendTicket> fails {SocketReservationIssue}{
+    if queue.sealed{fail .Sealed}
+    if queue.reserved{fail .Busy}
+    if queue.pending.is_empty(){return .None}
+    if queue.generation==18446744073709551615u64{fail .GenerationExhausted}
+    queue.generation+=1
+    queue.active=std.mem.take(mut queue.pending)
+    queue.head=0
+    queue.reserved=true;queue.admitting=true;queue.offered=false
+    .Some(SocketSendTicket {owner:queue.owner,generation:queue.generation})
+}
+priv fn CheckSocketTicket(queue:SocketReservedSendQueue,ticket:SocketSendTicket) fails {SocketReservationIssue}{
+    if !queue.reserved || ticket.owner!=queue.owner || ticket.generation!=queue.generation{fail .StaleTicket}
+}
+priv fn ReleaseSocketReservation(mut queue:SocketReservedSendQueue){
+    queue.active.clear();queue.head=0
+    queue.reserved=false;queue.offered=false;queue.admitting=false
+}
+priv fn RestoreSocketReservedTail(mut queue:SocketReservedSendQueue){
+    let pending:Vec<http.WsMessage>=[]
+    pending.reserve(ReservedSocketFrames(queue)+queue.pending.len())
+    for i in queue.head..queue.active.len(){pending.push(queue.active[i].clone())}
+    for i in 0..queue.pending.len(){pending.push(queue.pending[i].clone())}
+    queue.pending=pending
+    ReleaseSocketReservation(mut queue)
+}
+pub fn SocketReservedSendQueue.Decline(mut queue:SocketReservedSendQueue,ticket:SocketSendTicket) fails {SocketReservationIssue}{
+    CheckSocketTicket(queue,ticket)?
+    if queue.offered{fail .ActiveWrite}
+    RestoreSocketReservedTail(mut queue)
+}
+pub fn SocketReservedSendQueue.OfferNext(mut queue:SocketReservedSendQueue,ticket:SocketSendTicket)->Option<http.WsMessage> fails {SocketReservationIssue}{
+    CheckSocketTicket(queue,ticket)?
+    if queue.offered{fail .ActiveWrite}
+    if queue.sealed{fail .Sealed}
+    if ReservedSocketFrames(queue)==0{ReleaseSocketReservation(mut queue);return .None}
+    queue.offered=true
+    .Some(queue.active[queue.head].clone())
+}
+priv fn RetireSocketOffered(mut queue:SocketReservedSendQueue){
+    queue.chargedBytes-=SocketBytes(queue.active[queue.head])
+    queue.active[queue.head]=.Text("")
+    queue.head+=1;queue.offered=false
+}
+pub fn SocketReservedSendQueue.Resolve(mut queue:SocketReservedSendQueue,ticket:SocketSendTicket,disposition:SocketWriteDisposition)->SocketSendResolution fails {SocketReservationIssue}{
+    CheckSocketTicket(queue,ticket)?
+    if !queue.offered{fail .NoOfferedFrame}
+    match disposition{
+        .Written=>{
+            RetireSocketOffered(mut queue)
+            if ReservedSocketFrames(queue)==0{ReleaseSocketReservation(mut queue);.BatchComplete}else{.Continue}
+        },
+        .NotSent=>{
+            if queue.sealed{
+                let frame=queue.active[queue.head].clone()
+                RetireSocketOffered(mut queue)
+                ReleaseSocketReservation(mut queue)
+                return .UnsentAfterSeal {frame:move frame}
+            }
+            RestoreSocketReservedTail(mut queue)
+            .DefinitelyUnsent
+        },
+        .Indeterminate=>{
+            let frame=queue.active[queue.head].clone()
+            RetireSocketOffered(mut queue)
+            RestoreSocketReservedTail(mut queue)
+            .Uncertain {frame:move frame}
+        },
+    }
+}
+// Drain only frames not yet offered. An active transport attempt keeps its owner and charge.
+pub fn SocketReservedSendQueue.Drain(mut queue:SocketReservedSendQueue)->Vec<http.WsMessage>{
+    let out:Vec<http.WsMessage>=[]
+    let start=if queue.offered{queue.head+1}else{queue.head}
+    for i in start..queue.active.len(){out.push(queue.active[i].clone());queue.chargedBytes-=SocketBytes(queue.active[i])}
+    for frame in queue.pending{out.push(frame.clone());queue.chargedBytes-=SocketBytes(frame)}
+    queue.pending.clear()
+    if queue.offered{
+        let retained=queue.active[queue.head].clone()
+        queue.active=[retained];queue.head=0;queue.admitting=false
+    }else{ReleaseSocketReservation(mut queue)}
+    out
+}
+// Terminal admission is sealed atomically under the caller's existing mutex.
+pub fn SocketReservedSendQueue.Seal(mut queue:SocketReservedSendQueue)->Vec<http.WsMessage>{
+    queue.sealed=true
+    queue.Drain()
+}

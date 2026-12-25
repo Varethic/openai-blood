@@ -4,6 +4,21 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.24.0] - 2026-12-25
+
+### Added
+- Explicit foreground Responses WebSocket named/default lane routing over a caller-trusted linear socket. Raw UTF-8/binary JSON, unknown event retention, finite lane/event/frame/byte budgets, reserved detached IDs, explicit lane-matching create and buffer-reference preflight, finite completed-response ID retention, exact matching terminal receipt and no uncertain-create replay. No background reader, reconnect migration, steering or managed buffer lifecycle.
+- Split-phase outbound send reservations: owner/generation, outstanding offer charge, confirmed-write retirement, definitely-unsent FIFO restoration and separate uncertain frames. Explicit terminal seal drains unoffered tail and refuses later admission; actual native two-worker seal while a write is active, without holding a queue lock during transport.
+- Explicit bounded selected Kubernetes mount and injected fixed Azure/GCP metadata subject plans with exact JWT/ID modes and query/header options. No ambient credential discovery, ordinary private-IP exception, real metadata or production identity claim. Existing trusted synthetic JWT exchange/cache and opt-in bounded OAuth rejection details, while default errors/display remain redacted.
+- Exact native compact JSON fixtures for declared aliases, optional presence/default omission, nested shapes, required nullable fields and one-MiB explicit raw key. No Python Pydantic reflection, dynamic key coercion, naive datetime or surrogate/float error precedence claim.
+- Reproducible [public consumer verifier](docs/Consumer.md) builds independent SDK/consumer package boundaries and exercises 82 published public-oriented regression fixtures and 4 new public-entry fixtures in bounded disjoint native shards.
+- 87 exact pinned declaration reviews: 71 previously unreviewed and 16 previously missing WebSocket session definitions deepened. 27 newly whole explicit native alternates, 56 partial, 3 reviewed unverified, 1 missing.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7: **9,092/9,092 fresh native Linux SDK** tests, **86/86** fresh independent public consumers, 96/96 focused fresh (30 new,66 related); full check/lint exit 0 (191 advice, no warnings/errors), four exact locked packages. The new generic fixture-only Copy advice reflects a deliberately generic payload type. Actual synthetic local HTTPS/WSS 6/6, 16 application requests; invalid peers never HTTP. No cached, skipped, failed or refused native choices.
+- 290 prior runtime fingerprints unchanged; five actual new dependency calls captured (295 symbols,82 groups). 429 HTTP names,30 helpers,1,252 indexed public types unchanged. Pinned behavior audit, scope partition, and mutation units 7+6 pass. No production TLS/mTLS, real hosted inference, full native Windows or full Python-runtime claim.
+- SDK-facing whole-definition evidence floor **4,113/6,060 = 67.871287%** (6 strict,4,107 explicit native alternate; 725 partial, 330 missing, 123 reviewed unverified, 769 not reviewed). Whole pinned inventory 4,113/6,404 = 64.225484%, 5,435/6,422 reviewed. Generated-resource definitions remain 3,793/3,793 explicit native alternate, not total SDK functionality; 18 justified N/A, 64 source-only cases separately.
+
 ## [0.23.0] - 2026-12-24
 
 ### Added

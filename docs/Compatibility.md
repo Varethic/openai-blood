@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,062/9,062 native SDK tests (all fresh, exact-name discovery/execution shards), 82/82 independent consumer tests, and type checking passed. Lint exited 0 with 190 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,092/9,092 native SDK tests (all fresh, exact-name discovery/execution shards), 86/86 independent consumer tests, and type checking passed. Lint exited 0 with 191 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -298,3 +298,15 @@ fingerprints unchanged; three newly exercised native error enums captured
 (290 total / 78 source groups). Deterministic pinned signature vectors
 and explicit safe framing validated. No production TLS/mTLS,
 full native Windows, live provider, or full Python runtime parity claim.
+
+### v0.24.0 foreground lifecycle and explicit subject sources
+
+Linux offline 9,092/9,092 fresh native SDK and 86/86 independent consumer;
+96/96 focused exact tests and 6/6 actual synthetic local HTTPS/WSS.
+Full check/lint 0 (191 advice only). The 290 prior runtime fingerprints
+are unchanged; 295 captured across 82 actual groups. Bounded foreground
+session/lane creation and receipt, split-phase terminal seal, explicit
+fixture mount and injected fixed metadata provider, and exact compact
+native JSON presence fixtures retain closed default credential/redirect
+policies. No automatic session recovery or real cloud metadata.
+No live/provider, production TLS, or full native Windows certification.
