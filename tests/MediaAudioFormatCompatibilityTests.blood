@@ -1,0 +1,135 @@
+namespace openai
+
+priv fn AudioFormatMatrix()->Vec<(AudioFormatResource,Option<str>,AudioFormatProjection)>{[
+    (.Transcription,.None,.TranscriptionJson),(.Transcription,.Some("json"),.TranscriptionJson),
+    (.Transcription,.Some("verbose_json"),.TranscriptionVerbose),(.Transcription,.Some("diarized_json"),.TranscriptionDiarized),
+    (.Transcription,.Some("text"),.Text),(.Transcription,.Some("srt"),.Text),(.Transcription,.Some("vtt"),.Text),
+    (.Translation,.None,.TranslationJson),(.Translation,.Some("json"),.TranslationJson),
+    (.Translation,.Some("verbose_json"),.TranslationVerbose),(.Translation,.Some("text"),.Text),
+    (.Translation,.Some("srt"),.Text),(.Translation,.Some("vtt"),.Text),
+]}
+priv fn AudioFormatSourceSelection(resource:AudioFormatResource,format:Option<str>)->AudioFormatSelection fails {SdkError}{
+    SelectAudioFormat(resource,if format is .Some(name){.Format(name.clone())}else{.Omitted})?
+}
+test "Pinned audio selector all thirteen exact supported formats and omitted null defaults" {
+    for (resource,format,expected) in AudioFormatMatrix(){
+        let selection=AudioFormatSourceSelection(resource,format)?
+        assert selection.projection==expected && selection.notice.is_none()
+    }
+    for resource in [AudioFormatResource.Transcription,.Translation]{
+        let default=if resource==.Transcription{AudioFormatProjection.TranscriptionJson}else{AudioFormatProjection.TranslationJson}
+        assert SelectAudioFormat(resource,.Null)?.projection==default && SelectAudioFormat(resource,.Omitted)?.notice.is_none()
+        assert SelectAudioFormat(resource,.Null)?.notice.is_none()
+    }
+}
+test "Pinned audio selector five fallback source cases explicit historical logger warning and redaction" {
+    let cases:Vec<(AudioFormatResource,AudioFormatInput,str)>=[
+        (.Transcription,.Format("future-format"),"future-format"),(.Transcription,.NotGiven,"NOT_GIVEN"),
+        (.Translation,.Format("future-format"),"future-format"),(.Translation,.NotGiven,"NOT_GIVEN"),(.Translation,.Format("diarized_json"),"diarized_json")]
+    for (resource,input,text) in cases{
+        let selection=SelectAudioFormat(resource,input)?
+        assert selection.projection==(if resource==.Transcription{AudioFormatProjection.TranscriptionJson}else{AudioFormatProjection.TranslationJson})
+        let notice=selection.notice ?? fail SdkError.InvalidResponse
+        assert notice.LoggerName()=="openai.audio.transcriptions" && notice.Message()=="Unexpected audio response format: $text"
+        assert !"$notice".contains(text)
+    }
+    assert (try SelectAudioFormat(.Translation,.Format("bad\nformat"))) is .Err(SdkError.InvalidRequest)
+}
+priv fn AudioFormatFixturePlan(resource:AudioFormatResource,format:Option<str>)->MediaPlan fails {SdkError}{
+    let file=MediaFile {filename:"fixture.wav",data:std.bytes.of_str("fake audio"),contentType:"audio/wav"}
+    if resource==.Transcription{return PrepareCreateTranscription(move file,TranscriptionRequest {model:"whisper-1",responseFormat:format.clone()})?}
+    PrepareCreateTranslation(move file,TranslationRequest {model:"whisper-1",responseFormat:format.clone()})?
+}
+priv fn CheckAudioSelectedValue(value:SelectedAudioValue,expected:AudioFormatProjection){
+    match expected{
+        .TranscriptionJson=>assert value is .Transcription {value:v} && v.text=="test transcript",
+        .TranscriptionVerbose=>assert value is .TranscriptionVerbose {value:v} && v.text=="test transcript" && v.language=="english" && v.duration==1.0,
+        .TranscriptionDiarized=>assert value is .TranscriptionDiarized {value:v} && v.text=="test transcript" && v.task=="transcribe" && v.segments.is_empty(),
+        .TranslationJson=>assert value is .Translation {value:v} && v.text=="test transcript",
+        .TranslationVerbose=>assert value is .TranslationVerbose {value:v} && v.language=="english" && v.duration==1.0,
+        .Text=>assert value is .Text {value:"test transcript"},
+    }
+}
+@derive(Copy)
+priv enum AudioFormatFixtureFailure {Unexpected}
+priv fn AudioFormatActualMatrix()->bool fails {AudioFormatFixtureFailure}{
+    try{
+        let cfg=SdkConfig {apiKey:"synthetic-key"}
+        let body=r#"{"text":"test transcript","duration":1.0,"language":"english","segments":[],"task":"transcribe"}"#
+        for (resource,format,expected) in AudioFormatMatrix(){
+            for mode in ["normal","raw","streaming"]{
+                let plan=AudioFormatFixturePlan(resource,format)?
+                let routePath=if resource==.Transcription{"/v1/audio/transcriptions"}else{"/v1/audio/translations"}
+                if resource==.Translation{assert plan.DeprecationNotice() is .Some(notice) && notice.message=="deprecated"}else{assert plan.DeprecationNotice().is_none()}
+                let selection=AudioFormatSourceSelection(resource,format)?
+                let bytes=std.bytes.of_str(if expected==.Text{"test transcript"}else{body})
+                let headers=http.ClientHeaders.new();headers.set("Content-Type",if expected==.Text{"text/plain"}else{"application/json"})?;headers.set("x-request-id","fixture-request")?
+                let stub=http.StubRoute.ok(.Post,.Target {target:routePath.clone()},200,headers,bytes.clone())
+                provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(stub)),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+                    if mode=="normal"{
+                        // Existing strict convenience entry point selects the same supported return variants.
+                        let file=MediaFile {filename:"fixture.wav",data:std.bytes.of_str("fake audio"),contentType:"audio/wav"}
+                        if resource==.Transcription{
+                            let result=CreateTranscription(cfg,move file,TranscriptionRequest {model:"whisper-1",responseFormat:format.clone()})?
+                            match expected{.TranscriptionJson=>assert result is .Json {value} && value.text=="test transcript",.TranscriptionVerbose=>assert result is .Verbose {value} && value.text=="test transcript",.TranscriptionDiarized=>assert result is .Diarized {value} && value.text=="test transcript",.Text=>assert result is .Text {value:"test transcript"},_=>assert false}
+                        }else{
+                            let result=CreateTranslation(cfg,move file,TranslationRequest {model:"whisper-1",responseFormat:format.clone()})?
+                            match expected{.TranslationJson=>assert result is .Json {value} && value.text=="test transcript",.TranslationVerbose=>assert result is .Verbose {value} && value.language=="english",.Text=>assert result is .Text {value:"test transcript"},_=>assert false}
+                        }
+                    }else{
+                        let result=if mode=="raw"{ParseSelectedAudioResponse(selection,SendMediaCallDetailed(cfg,plan)?)?}else{
+                            let opened=OpenMediaCallDetailed(cfg,plan)?
+                            assert http.ClientStubCtrl.open_body_count()==1
+                            ParseSelectedOpenedAudioResponse(selection,move opened)?
+                        }
+                        CheckAudioSelectedValue(result.value,expected)
+                        assert result.response.status==200 && result.response.body==bytes && result.response.headers.get("x-request-id")==.Some("fixture-request")
+                    }
+                    assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+                    let req=http.ClientStubCtrl.requests()[0]
+                    assert req.method==.Post && req.url.ends_with(routePath) && req.headers.get("Authorization")==.Some("Bearer synthetic-key")
+                    let .Some(content)=req.headers.get("Content-Type") else{fail AudioFormatFixtureFailure.Unexpected}
+                    assert content.starts_with("multipart/form-data; boundary=")
+                    let .Bytes {data}=req.body else{fail AudioFormatFixtureFailure.Unexpected}
+                    let wire=std.text.from_utf8_slice(data)?
+                    if format is .Some(name){assert wire.contains("name=\"response_format\"\r\n\r\n$name\r\n")}else{assert !wire.contains("name=\"response_format\"")}
+                    assert wire.contains("fake audio") && wire.contains("whisper-1")
+                }
+            }
+        }
+        true
+    }catch{_=>fail AudioFormatFixtureFailure.Unexpected}
+}
+test "Pinned audio all thirteen response shapes three direct raw owned open modes source multipart and native tasks" {
+    assert AudioFormatActualMatrix()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,AudioFormatFixtureFailure>>(1,1,|_i:u64|try AudioFormatActualMatrix())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+priv fn AudioFormatExactSse()->bool fails {AudioFormatFixtureFailure}{
+    try{
+        let wire="event: transcript.text.delta\ndata: {\"type\":\"transcript.text.delta\",\"delta\":\"hello\"}\n\ndata: [DONE]\n\n"
+        let headers=http.ClientHeaders.new();headers.set("content-type","text/event-stream")?
+        let route=http.StubRoute.ok(.Post,.Target {target:"/v1/audio/transcriptions"},200,headers,std.bytes.of_str(wire))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route).with_chunk_size(1)),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            let call=PrepareCheckedCreateTranscription(MediaFile {filename:"fixture.wav",data:std.bytes.of_str("fake audio"),contentType:"audio/wav"},TranscriptionRequest {model:"gpt-4o-transcribe",responseFormat:.Some("json"),stream:.Some(true)})?
+            let count:u64=0
+            let report=call.StreamPinned<ExactMediaTranscriptionEvent>(SdkConfig {apiKey:"synthetic-key"},.Transcription,|event|{
+                count+=1
+                assert event.value.raw.get_view("delta") is .Some(delta) && delta.as_str()==.Some("hello")
+                assert event.frame.event=="transcript.text.delta" && event.value.typed is .Delta {delta:"hello",..}
+                true
+            },PinnedMediaStreamOptions {termination:.Compatible})?
+            assert report.finish is .Completed && report.eventsRead==1 && count==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail AudioFormatFixtureFailure.Unexpected}
+}
+test "Pinned audio transcription exact delta DONE stream shape direct and native tasks" {
+    assert AudioFormatExactSse()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,AudioFormatFixtureFailure>>(1,1,|_i:u64|try AudioFormatExactSse())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}

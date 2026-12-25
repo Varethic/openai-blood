@@ -1,0 +1,101 @@
+namespace openai
+
+priv fn RecoveryReceiptEndpoints()->Vec<SocketEndpoint>{
+    // Stable and beta Responses use the same physical route.
+    [.Responses,.Responses,.Live,.LiveSideband {sessionId:"fake-session"},.LiveFork {sessionId:"fake-session"},.Realtime,.Translations]
+}
+priv fn RecoveryReceiptFourFrames()->Vec<http.WsMessage>{
+    [.Text("first"),.Binary([0u8,255u8,128u8]),.Binary(std.bytes.of_str(r#"{"type":"synthetic.raw"}"#)),.Text("last")]
+}
+priv fn RecoveryReceiptCloseAndAbort(endpoint:SocketEndpoint)->bool needs {TrustedSocketTransport,SocketAdapterFixtureCtrl,std.sys.Clock,std.sys.Random} fails {SocketAdapterError,SocketReservationIssue,AdaptedReconnectError}{
+    {
+        let original=ConnectAdaptedSocket(AdapterConfig(),endpoint,[])?
+        defer original.Close() ?? ()
+        assert original.SendRaw(.Text("original"),100000)?==.Written
+        assert original.ReceiveRaw(100000)? is .Closed {code:1012,reason:"service restart"}
+    }
+    let queue=NewSocketReservedSendQueue()?
+    let frames=RecoveryReceiptFourFrames()
+    for frame in frames{assert queue.Enqueue(frame)?}
+    let aborted=try{
+        let replacement=ReconnectAdaptedSocket(AdapterConfig(),endpoint,1012,[],[],SocketReconnectOptions {maxAttempts:1,initialDelayMs:0,maxDelayMs:0},SocketAdapterOptions{},|_|.Abort)?
+        replacement.Abort();false
+    }catch{AdaptedReconnectError.Aborted=>true,other=>fail other}
+    assert aborted && SocketAdapterFixtureCtrl.OpenCount()==1 && SocketAdapterFixtureCtrl.Writes()==[http.WsMessage.Text("original")]
+    let receipt=queue.SealReceipt()?
+    assert receipt.Frames()==RecoveryReceiptFourFrames() && receipt.Messages()==["first",r#"{"type":"synthetic.raw"}"#,"last"]
+    assert queue.Usage().sealed && queue.Usage().chargedBytes==0 && SocketAdapterFixtureCtrl.CloseCount()==1
+    true
+}
+test "Pinned raw recovery aborted explicit receipt all seven routes retains original opcode and valid textual projection" {
+    for endpoint in RecoveryReceiptEndpoints(){
+        provide {SocketAdapterFixture(AdapterFixtureState {messages:[.Closed {code:1012,reason:"service restart"}]}),std.sim.SimTapeStore,std.sim.SimClockStore,std.sim.SimClock,std.sim.SimRandom}{
+            assert RecoveryReceiptCloseAndAbort(endpoint)?
+        }
+    }
+}
+priv fn RecoveryReceiptReplay(endpoint:SocketEndpoint,payload:http.WsMessage)->bool needs {TrustedSocketTransport,SocketAdapterFixtureCtrl,std.sys.Clock,std.sys.Random} fails {SocketAdapterError,SocketQueueError,AdaptedReconnectError}{
+    {
+        let original=ConnectAdaptedSocket(AdapterConfig(),endpoint,[])?
+        defer original.Close() ?? ()
+        assert original.SendRaw(payload,100000)?==.Written
+        assert original.ReceiveRaw(100000)? is .Closed {code:1012,reason:"service restart"}
+    }
+    let queue=SocketSendQueue.New()?
+    queue.Enqueue(payload,|_|true)?
+    {
+        let replacement=ReconnectAdaptedSocket(AdapterConfig(),endpoint,1012,[],[],SocketReconnectOptions {maxAttempts:1,initialDelayMs:0,maxDelayMs:0},SocketAdapterOptions{},|_|.Continue)?
+        defer replacement.Close() ?? ()
+        assert SocketAdapterFixtureCtrl.Writes().len()==1
+        assert queue.FlushAdapted(mut replacement,100000)?==1
+        assert replacement.ReceiveEvent(100000)? is .Event {data} && data.get_view("type") is .Some(t) && t.as_str()==.Some("synthetic.progress")
+    }
+    assert SocketAdapterFixtureCtrl.Writes()==[payload.clone(),payload.clone()] && queue.Count()==0
+    assert SocketAdapterFixtureCtrl.OpenCount()==2 && SocketAdapterFixtureCtrl.CloseCount()==2 && !SocketAdapterFixtureCtrl.Active()
+    true
+}
+priv fn RecoveryReceiptReplayMatrix()->bool fails {SocketAdapterError,SocketQueueError,AdaptedReconnectError}{
+    let text=r#"{"type":"synthetic.raw","text":"é"}"#
+    let payloads:Vec<http.WsMessage>=[.Text(text.clone()),.Binary(std.bytes.of_str(text)),.Binary([0u8,255u8,128u8,1u8])]
+    for endpoint in RecoveryReceiptEndpoints(){
+        for payload in payloads{
+            provide {SocketAdapterFixture(AdapterFixtureState {messages:[.Closed {code:1012,reason:"service restart"},.Message {data:.Text(r#"{"type":"synthetic.progress","event_id":"fake-event"}"#)}]}),std.sim.SimTapeStore,std.sim.SimClockStore,std.sim.SimClock,std.sim.SimRandom}{
+                assert RecoveryReceiptReplay(endpoint,payload)?
+            }
+        }
+    }
+    true
+}
+@derive(Copy)
+priv enum RecoveryReceiptFixtureFailure {Unexpected}
+priv fn RecoveryReceiptMatrixUnchecked()->bool fails {RecoveryReceiptFixtureFailure}{try{RecoveryReceiptReplayMatrix()?}catch{_=>fail RecoveryReceiptFixtureFailure.Unexpected}}
+test "Pinned raw recovery three exact payloads seven route variants explicit reconnect and native task preserve bytes and opcode" {
+    assert RecoveryReceiptReplayMatrix()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,RecoveryReceiptFixtureFailure>>(1,1,|_i:u64|try RecoveryReceiptMatrixUnchecked())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+test "Pinned recovery receipt redacted default exact owned frames valid UTF8 projection and finite bounds" {
+    let opaque:Vec<u8>=[255u8,102u8,97u8,107u8,101u8,45u8,111u8,112u8,97u8,113u8,117u8,101u8,45u8,98u8,105u8,110u8,97u8,114u8,121u8,45u8,99u8,111u8,110u8,116u8,101u8,110u8,116u8]
+    let frames:Vec<http.WsMessage>=[.Text("fake-text-customer-content"),.Binary(std.bytes.of_str("fake-valid-binary-content")),.Binary(opaque)]
+    let receipt=NewSocketRecoveryReceipt(frames)?
+    assert receipt.Frames()==frames && receipt.Messages()==["fake-text-customer-content","fake-valid-binary-content"]
+    assert "$receipt"=="Socket recovery receipt ([redacted])"
+    let metadata=std.json.encode(receipt.RedactedMetadata())
+    for privateText in ["fake-text-customer-content","fake-valid-binary-content","fake-opaque-binary-content"]{
+        assert !"$receipt".contains(privateText) && !metadata.contains(privateText)
+    }
+    assert receipt.RedactedMetadata().count==3 && receipt.RedactedMetadata().bytes==receipt.Bytes()
+    let returned=receipt.Frames();returned.clear()
+    assert receipt.Count()==3 && receipt.Frames()==frames
+    assert (try NewSocketRecoveryReceipt(frames,1,3)) is .Err(SocketReservationIssue.Full)
+    assert (try NewSocketRecoveryReceipt(frames,100,2)) is .Err(SocketReservationIssue.Full)
+    let q=NewSocketReservedSendQueue(8,4)?
+    assert q.Enqueue(.Text("first"))? && q.Enqueue(.Binary([0u8]))?
+    let ticket=q.Begin()? ?? fail SocketReservationIssue.StaleTicket
+    assert q.OfferNext(ticket)?==.Some(.Text("first"))
+    let tail=q.SealReceipt()?;assert tail.Frames()==[http.WsMessage.Binary([0u8])] && tail.Bytes()==1 && q.Usage().chargedBytes==5
+    let .Uncertain {frame}=q.Resolve(ticket,.Indeterminate)? else{assert false;return}
+    assert frame==http.WsMessage.Text("first") && q.Usage().chargedBytes==0 && q.SealReceipt()?.Count()==0
+}

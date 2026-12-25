@@ -1,0 +1,167 @@
+namespace openai
+
+priv fn TranslationNativePlan()->TranslationSocketPlan fails {TranslationSocketIssue}{
+    let cfg=SdkConfig {apiKey:"ek_fake_translation",baseUrl:"https://example.test/v1/customer",allowCustomHeaders:true,
+        defaultQuery:[QueryParam {name:"tenant",value:"fixture"}],defaultHeaders:[QueryParam {name:"X-Translation-Test",value:"default"},QueryParam {name:"X-Client-Only",value:"present"}]}
+    PrepareTranslationSocket(cfg,"gpt-realtime-translate",[QueryParam {name:"routing",value:"test"}],[QueryParam {name:"X-Translation-Test",value:"caller"}])?
+}
+priv fn TranslationSourceRaw(text:str)->std.json.Value fails {TranslationSocketIssue}{try{std.json.Value.parse(text)?}catch{_=>fail TranslationSocketIssue.InvalidFrame}}
+priv fn TranslationSourceFrames()->Vec<str>{[
+    r#"{"event_id":"fixture","future_field":{"present":true},"type":"session.created","session":{"type":"translation","id":"trans_test","model":"gpt-realtime-translate","expires_at":2000000000,"audio":{"output":{"language":"fr"}}}}"#,
+    r#"{"event_id":"fixture","future_field":{"present":true},"type":"session.updated","session":{"type":"translation","id":"trans_test","model":"gpt-realtime-translate","expires_at":2000000000,"audio":{"output":{"language":"fr"}}}}"#,
+    r#"{"event_id":"fixture","future_field":{"present":true},"type":"session.input_transcript.delta","delta":"こんにちは"}"#,
+    r#"{"event_id":"fixture","future_field":{"present":true},"type":"session.output_transcript.delta","delta":"Bonjour"}"#,
+    r#"{"event_id":"fixture","future_field":{"present":true},"type":"session.output_audio.delta","delta":"AA=="}"#,
+    r#"{"event_id":"fixture","future_field":{"present":true},"type":"error","error":{"type":"invalid_request_error","message":"synthetic","code":null}}"#,
+    r#"{"type":"session.closed"}"#,
+    r#"{"type":"session.output_audio.delta","event_id":"final-audio","delta":"AQ=="}"#,
+    r#"{"type":"session.closed","event_id":"done"}"#,
+]}
+priv fn TranslationNativeRouting()->bool fails {TranslationSocketIssue}{
+    let frames:Vec<SocketRead>=[]
+    let sourceFrames=TranslationSourceFrames()
+    for i in 0..sourceFrames.len(){
+        let src=sourceFrames[i]
+        let data:http.WsMessage=if i%2==0{.Text(src.clone())}else{.Binary(std.bytes.of_str(src))}
+        frames.push(.Message {data})
+    }
+    let plan=TranslationNativePlan()?
+    let url=plan.Url()
+    assert url.starts_with("wss://example.test/v1/customer/realtime/translations?") && url.contains("tenant=fixture") && url.contains("model=gpt-realtime-translate") && url.contains("routing=test")
+    provide {SocketAdapterFixture(AdapterFixtureState {messages:frames})}{
+        {
+            let session=OpenTranslationSocket(plan)?
+            defer session.Close() ?? ()
+            assert SocketAdapterFixtureCtrl.OpenCount()==1
+            let headers=SocketAdapterFixtureCtrl.Headers()
+            assert headers.contains(("Authorization","Bearer ek_fake_translation")) && headers.contains(("X-Translation-Test","caller")) && headers.contains(("X-Client-Only","present"))
+            assert !headers.contains(("X-Translation-Test","default"))
+            assert session.Send(TranslationSourceRaw(r#"{"type":"session.update","session":{"audio":{"output":{"language":"fr"}}}}"#)?,100000)?==.Written
+            assert session.Send(TranslationSourceRaw(r#"{"type":"session.input_audio_buffer.append","audio":"AA=="}"#)?,100000)?==.Written
+            for i in 0..6u64{
+                let event=session.Next(100000)?
+                assert CommonPinnedValueEqual(event.raw,TranslationSourceRaw(TranslationSourceFrames()[i])?) && !event.terminal
+                match i{
+                    0=>assert event.typed is .SessionCreated {..},1=>assert event.typed is .SessionUpdated {..},
+                    2=>assert event.typed is .SessionInputTranscriptDelta {..},3=>assert event.typed is .SessionOutputTranscriptDelta {..},
+                    4=>assert event.typed is .SessionOutputAudioDelta {..},_=>assert event.typed is .Error {..},
+                }
+            }
+            assert session.Finish(100000)?==.Written && session.Finish(100000)?==.AlreadyFinishing
+            assert session.State()==.Finishing && (try session.Send(TranslationSourceRaw(r#"{"type":"session.input_audio_buffer.append","audio":"AA=="}"#)?,100000)) is .Err(TranslationSocketIssue.InputClosed)
+            assert (try session.Next(100000)) is .Err(TranslationSocketIssue.InvalidFrame) && session.State()==.Finishing
+            let audio=session.Next(100000)?;assert audio.typed is .SessionOutputAudioDelta {..} && CommonPinnedValueEqual(audio.raw,TranslationSourceRaw(TranslationSourceFrames()[7])?)
+            let terminal=session.Next(100000)?;assert terminal.terminal && terminal.typed is .SessionClosed {value} && value.eventId=="done" && session.State()==.Completed
+            assert (try session.Next(100000)) is .Err(TranslationSocketIssue.InputClosed)
+            let writes=SocketAdapterFixtureCtrl.Writes();assert writes.len()==3
+            let expected=[r#"{"type":"session.update","session":{"audio":{"output":{"language":"fr"}}}}"#,r#"{"type":"session.input_audio_buffer.append","audio":"AA=="}"#,r#"{"type":"session.close"}"#]
+            for i in 0..writes.len(){let .Text(sent)=writes[i] else{assert false;return false};assert CommonPinnedValueEqual(TranslationSourceRaw(sent)?,TranslationSourceRaw(expected[i])?)}
+        }
+        assert SocketAdapterFixtureCtrl.CloseCount()==1 && !SocketAdapterFixtureCtrl.Active()
+    }
+    true
+}
+@derive(Copy)
+priv enum TranslationFixtureFailure{Unexpected}
+priv fn TranslationRoutingUnchecked()->bool fails {TranslationFixtureFailure}{try{TranslationNativeRouting()?}catch{_=>fail TranslationFixtureFailure.Unexpected}}
+test "Pinned Translation exact six typed events raw future keys malformed terminal then final audio and finish once direct and task" {
+    assert TranslationNativeRouting()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,TranslationFixtureFailure>>(1,1,|_i:u64|try TranslationRoutingUnchecked())
+        assert result.len()==1 && result[0] is .Ok(true)
+    }
+}
+test "Translation explicit preflight refuses intent in defaults call and base before trusted transport" {
+    provide {SocketAdapterFixture(AdapterFixtureState {})}{
+        let cfg=AdapterConfig()
+        assert (try PrepareTranslationSocket(cfg,"")) is .Err(TranslationSocketIssue.InvalidModel)
+        assert (try PrepareTranslationSocket(cfg,"gpt-realtime-translate",[QueryParam {name:"intent",value:"translation"}])) is .Err(TranslationSocketIssue.InvalidQuery)
+        let defaults=cfg.clone();defaults.defaultQuery=[QueryParam {name:"intent",value:"translation"}]
+        assert (try PrepareTranslationSocket(defaults,"gpt-realtime-translate")) is .Err(TranslationSocketIssue.InvalidQuery)
+        let base=cfg.clone();base.baseUrl="https://example.test/v1?intent=translation"
+        assert (try PrepareTranslationSocket(base,"gpt-realtime-translate")) is .Err(TranslationSocketIssue.InvalidQuery)
+        assert (try PrepareTranslationSocket(cfg,"gpt-realtime-translate",[QueryParam {name:"model",value:"other"}])) is .Err(TranslationSocketIssue.InvalidQuery)
+        assert SocketAdapterFixtureCtrl.OpenCount()==0
+    }
+}
+test "Translation bounded drain closes exactly once on completed missing terminal cancellation and event limit" {
+    let final=http.WsMessage.Text(r#"{"type":"session.output_audio.delta","event_id":"final","delta":"AQ=="}"#)
+    let terminal=http.WsMessage.Text(r#"{"type":"session.closed","event_id":"done"}"#)
+    for scenario in ["complete","eof","cancel","limit"]{
+        let frames:Vec<SocketRead>=if scenario=="eof"{[.Message {data:final.clone()},.Closed {code:1000,reason:""}]}else{[.Message {data:final.clone()},.Message {data:terminal.clone()}]}
+        provide {SocketAdapterFixture(AdapterFixtureState {messages:frames}),std.tasks.Tasks=std.tasks.PoolTasks}{
+            let session=OpenTranslationSocket(TranslationNativePlan()?)?
+            let valid=true
+            let report=DrainTranslationSocket(move session,100000,|event|{
+                valid=valid && event.raw.get_view("event_id").is_some()
+                scenario!="cancel"
+            },if scenario=="limit"{1}else{8})
+            assert valid
+            assert SocketAdapterFixtureCtrl.OpenCount()==1 && SocketAdapterFixtureCtrl.CloseCount()==1 && !SocketAdapterFixtureCtrl.Active()
+            assert SocketAdapterFixtureCtrl.Writes()==[http.WsMessage.Text(r#"{"type":"session.close"}"#)] && report.closeError.is_none()
+            if scenario=="complete"{assert report.completed && report.events==2 && report.issue.is_none()}
+            else{assert !report.completed && report.events==1 && report.issue==.Some(if scenario=="cancel"{TranslationSocketIssue.Cancelled}else if scenario=="limit"{TranslationSocketIssue.EventLimit}else{TranslationSocketIssue.MissingTerminal})}
+        }
+    }
+}
+test "Translation uncertain or definitely unsent finish never retries and explicit cleanup consumes original" {
+    for disposition in [SocketWriteDisposition.NotSent,.Indeterminate]{
+        provide {SocketAdapterFixture(AdapterFixtureState {dispositions:[disposition]})}{
+            {
+                let session=OpenTranslationSocket(TranslationNativePlan()?)?
+                defer session.Close() ?? ()
+                assert (try session.Finish(100000)) is .Err(issue) && issue==(if disposition==.NotSent{TranslationSocketIssue.NotSent}else{TranslationSocketIssue.Indeterminate})
+                assert session.State()==.Failed && (try session.Finish(100000)) is .Err(TranslationSocketIssue.InputClosed)
+                assert SocketAdapterFixtureCtrl.OpenCount()==1 && SocketAdapterFixtureCtrl.Writes().len()==(if disposition==.NotSent{0u64}else{1u64})
+            }
+            assert SocketAdapterFixtureCtrl.CloseCount()==1 && !SocketAdapterFixtureCtrl.Active()
+        }
+    }
+}
+priv layer TranslationTimeoutReceive:TrustedSocketTransport needs {TrustedSocketTransport}{
+    fn Open(plan:SocketAdapterUpgrade,options:SocketAdapterOptions)->SocketAdapterHandle fails {SocketAdapterError}{TrustedSocketTransport.Open(plan,options)?}
+    fn Send(mut handle:SocketAdapterHandle,frame:http.WsMessage,deadline:u64)->SocketWriteDisposition fails {SocketAdapterError}{TrustedSocketTransport.Send(mut handle,frame,deadline)?}
+    fn Receive(mut _handle:SocketAdapterHandle,_deadline:u64)->SocketRead fails {SocketAdapterError}{fail .Timeout}
+    fn Close(move handle:SocketAdapterHandle,code:u16,reason:str,timeoutMs:u64) fails {SocketAdapterError}{TrustedSocketTransport.Close(move handle,code,reason,timeoutMs)?}
+    fn Abort(move handle:SocketAdapterHandle){TrustedSocketTransport.Abort(move handle)}
+}
+test "Translation explicit missing terminal timeout and pre-cancelled drain retain error and close once" {
+    provide {SocketAdapterFixture(AdapterFixtureState {}),TranslationTimeoutReceive,std.tasks.Tasks=std.tasks.PoolTasks}{
+        let session=OpenTranslationSocket(TranslationNativePlan()?)?
+        let report=DrainTranslationSocket(move session,100000,|_|true)
+        assert report.events==0 && !report.completed && report.issue==.Some(TranslationSocketIssue.Transport {error:.Timeout}) && report.closeError.is_none()
+        assert SocketAdapterFixtureCtrl.Writes()==[http.WsMessage.Text(r#"{"type":"session.close"}"#)] && SocketAdapterFixtureCtrl.CloseCount()==1
+    }
+    provide {SocketAdapterFixture(AdapterFixtureState {}),std.tasks.Tasks=std.tasks.PoolTasks}{
+        let source=std.tasks.CancelSource.new();defer source.close()
+        source.cancel()
+        let session=OpenTranslationSocket(TranslationNativePlan()?)?
+        let report=DrainTranslationSocket(move session,100000,|_|true,12,.Some(source.token()))
+        assert report.events==0 && !report.completed && report.issue==.Some(TranslationSocketIssue.Cancelled) && report.closeError.is_none()
+        assert SocketAdapterFixtureCtrl.Writes().is_empty() && SocketAdapterFixtureCtrl.CloseCount()==1
+    }
+}
+test "Translation explicit larger five MiB audio and bounded smaller receive policy preserve exact data" {
+    let audio=std.text.repeat("a",5242880)
+    let frame="{\"type\":\"session.output_audio.delta\",\"event_id\":\"large\",\"delta\":\"$audio\"}"
+    provide {SocketAdapterFixture(AdapterFixtureState {messages:[.Message {data:.Text(frame)},.Message {data:.Text(r#"{"type":"session.closed","event_id":"finished"}"#)}]})}{
+        {
+            let session=OpenTranslationSocket(TranslationNativePlan()?,SocketAdapterOptions {maxReceiveBytes:6291456})?
+            defer session.Close() ?? ()
+            let event=session.Next(100000)?
+            assert event.typed is .SessionOutputAudioDelta {value} && value.delta==audio && value.eventId=="large"
+            assert session.Next(100000)?.terminal
+        }
+        assert SocketAdapterFixtureCtrl.CloseCount()==1
+    }
+    let small=std.text.repeat("a",2048)
+    let tooLarge="{\"type\":\"session.output_audio.delta\",\"event_id\":\"large\",\"delta\":\"$small\"}"
+    provide {SocketAdapterFixture(AdapterFixtureState {messages:[.Message {data:.Text(tooLarge)}]})}{
+        {
+            let session=OpenTranslationSocket(TranslationNativePlan()?,SocketAdapterOptions {maxReceiveBytes:1024})?
+            defer session.Close() ?? ()
+            assert (try session.Next(100000)) is .Err(TranslationSocketIssue.Transport {error:.LimitExceeded}) && session.State()==.Failed
+        }
+        assert SocketAdapterFixtureCtrl.CloseCount()==1
+    }
+}

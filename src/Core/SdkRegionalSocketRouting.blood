@@ -1,0 +1,85 @@
+namespace openai
+
+// Explicit WebSocket override owns its own credential and metadata scope.
+pub struct SocketBaseOverride {
+    pub url:str
+    pub apiKey:str
+    pub defaultHeaders:Vec<QueryParam>=[]
+    pub defaultQuery:Vec<QueryParam>=[]
+}
+impl std.Show for SocketBaseOverride {
+    fn show(_value:Self,mut out:str){out.push("Socket base override ([redacted])")}
+}
+pub struct SdkSocketRoutingOptions {
+    pub client:SdkClientOptions=SdkClientOptions{}
+    pub websocket:ClientSetting<SocketBaseOverride>=.Inherit
+}
+impl std.Show for SdkSocketRoutingOptions {
+    fn show(_value:Self,mut out:str){out.push("Socket routing options ([redacted])")}
+}
+pub struct SdkSocketRouting {
+    priv client:SdkClient
+    priv websocket:Option<SocketBaseOverride>=.None
+}
+impl std.Show for SdkSocketRouting {
+    fn show(_value:Self,mut out:str){out.push("Socket routing client ([redacted])")}
+}
+pub fn ParseSdkDataResidency(raw:std.json.Value)->DataResidency fails {SdkError}{
+    try{std.json.decode<DataResidency>(raw.encode())?}catch{_=>fail SdkError.InvalidConfig}
+}
+priv fn BuildScopedSocketConfig(override:SocketBaseOverride)->SdkConfig fails {SdkError}{
+    let url=override.url
+    if !url.starts_with("wss://") || url.len()<=6 || url.len()>8192 ||
+       url.contains("?") || url.contains("#") || url.contains("@") || url.contains("\\"){fail .InvalidConfig}
+    for i in 0..url.len(){if url.byte(i)<=32 || url.byte(i)==127{fail .InvalidConfig}}
+    let parsed=try{http.ws_parse_url(url)?}catch{_=>fail SdkError.InvalidConfig}
+    if !(parsed.scheme is .Https){fail .InvalidConfig}
+    if !parsed.target.is_empty(){ValidateRelativePath(parsed.target)?}
+    let config=SdkConfig {baseUrl:"https://${url[6..url.len()]}",apiKey:override.apiKey.clone(),
+        defaultHeaders:override.defaultHeaders.clone(),defaultQuery:override.defaultQuery.clone(),allowCustomHeaders:true}
+    let sample=BuildSocketHandshakeWithHeaders(config,.Responses,[],[])?
+    let _=try{BuildSocketAdapterUpgrade(sample.url,sample.headers)?}catch{_=>fail SdkError.InvalidConfig}
+    config
+}
+pub fn NewSdkSocketRouting(client:SdkClient,override:Option<SocketBaseOverride>=.None)->SdkSocketRouting fails {SdkError}{
+    ValidateSdkClient(client)?
+    if override is .Some(scoped){let _=BuildScopedSocketConfig(scoped)?}
+    SdkSocketRouting {client:client.clone(),websocket:override.clone()}
+}
+pub fn NewRegionalSdkSocketRouting(apiKey:str,residency:DataResidency,override:Option<SocketBaseOverride>=.None)->SdkSocketRouting fails {SdkError}{
+    if override.is_some(){fail .InvalidRequest}
+    NewSdkSocketRouting(NewRegionalSdkClient(apiKey,residency)?)?
+}
+pub fn SdkSocketRouting.HttpClient(routing:SdkSocketRouting)->SdkClient{routing.client.clone()}
+pub fn SdkSocketRouting.WebSocketBaseUrl(routing:SdkSocketRouting)->Option<str>{
+    if routing.websocket is .Some(scoped){return .Some(scoped.url.clone())}
+    .None
+}
+pub fn SdkSocketRouting.WithOptions(routing:SdkSocketRouting,options:SdkSocketRoutingOptions)->SdkSocketRouting fails {SdkError}{
+    let regional=options.client.dataResidency.is_some()
+    if regional && options.websocket is .Set(_){fail .InvalidRequest}
+    let client=routing.client.WithOptions(options.client)?
+    let override:Option<SocketBaseOverride>=if regional{.None}else{
+        match options.websocket{
+            .Inherit=>routing.websocket.clone(),
+            .Clear=>.None,
+            .Set(value)=>.Some(value.clone()),
+        }
+    }
+    NewSdkSocketRouting(client,override)?
+}
+priv fn EffectiveSdkSocketConfig(routing:SdkSocketRouting)->SdkConfig fails {SdkError}{
+    if routing.websocket is .Some(scoped){return BuildScopedSocketConfig(scoped)?}
+    routing.client.configuration.clone()
+}
+pub fn SdkSocketRouting.Handshake(routing:SdkSocketRouting,endpoint:SocketEndpoint,query:Vec<QueryParam>=[],headers:Vec<QueryParam>=[])->SocketHandshake fails {SdkError}{
+    let config=EffectiveSdkSocketConfig(routing)?
+    let plan=BuildSocketHandshakeWithHeaders(config,endpoint,query,headers)?
+    let _=try{BuildSocketAdapterUpgrade(plan.url,plan.headers)?}catch{_=>fail SdkError.InvalidConfig}
+    plan
+}
+pub fn SdkSocketRouting.ConnectAdapted(routing:SdkSocketRouting,endpoint:SocketEndpoint,query:Vec<QueryParam>=[],headers:Vec<QueryParam>=[],
+    options:SocketAdapterOptions=SocketAdapterOptions{})->AdaptedSocket needs {TrustedSocketTransport} fails {SdkError,SocketAdapterError}{
+    let handshake=routing.Handshake(endpoint,query,headers)?
+    OpenSocketAdapterUpgrade(BuildSocketAdapterUpgrade(handshake.url,handshake.headers)?,options)?
+}

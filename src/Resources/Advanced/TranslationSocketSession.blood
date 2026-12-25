@@ -1,0 +1,130 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+pub enum TranslationSocketIssue {
+    InvalidModel,InvalidQuery,InvalidFrame,InputClosed,MissingTerminal,Cancelled,EventLimit,InvalidDeadline,
+    NotSent,Indeterminate,Transport {error:SocketAdapterError},
+}
+@derive(Copy,std.Eq)
+pub enum TranslationSocketState {Open,Finishing,Completed,Failed}
+@derive(Copy,std.Eq)
+pub enum TranslationSocketSend {Written,AlreadyFinishing}
+pub struct TranslationSocketPlan {
+    priv upgrade:SocketAdapterUpgrade
+}
+impl std.Show for TranslationSocketPlan {
+    fn show(_plan:Self,mut out:str){out.push("Translation socket plan ([redacted])")}
+}
+pub fn TranslationSocketPlan.Url(plan:TranslationSocketPlan)->str{plan.upgrade.Url()}
+// Generic OpenAI configuration only; Azure and other provider clients have
+// separate types and cannot silently route this plan to their credentials.
+pub fn PrepareTranslationSocket(config:SdkConfig,model:str,query:Vec<QueryParam>=[],headers:Vec<QueryParam>=[])->TranslationSocketPlan fails {TranslationSocketIssue}{
+    if model.trim().is_empty() || model.len()>1024{fail .InvalidModel}
+    for i in 0..model.len(){if model.byte(i)<32 || model.byte(i)==127{fail .InvalidModel}}
+    let combined:Vec<QueryParam>=[QueryParam {name:"model",value:model.clone()}]
+    for p in config.defaultQuery{if std.text.ascii_lower_str(p.name)=="intent"{fail .InvalidQuery}}
+    for p in query{
+        if std.text.ascii_lower_str(p.name)=="intent" || std.text.ascii_lower_str(p.name)=="model"{fail .InvalidQuery}
+        combined.push(p.clone())
+    }
+    // Core URLs have an explicit no-query policy; use defaultQuery for URL
+    // parameters, keeping all validation ahead of any trusted transport call.
+    let handshake=try{BuildSocketHandshakeWithHeaders(config,.Translations,combined,headers)?}catch{_=>fail TranslationSocketIssue.InvalidQuery}
+    let upgrade=try{BuildSocketAdapterUpgrade(handshake.url,handshake.headers)?}catch{_=>fail TranslationSocketIssue.InvalidQuery}
+    TranslationSocketPlan {upgrade:move upgrade}
+}
+pub struct TranslationSocketEvent {
+    pub raw:std.json.Value
+    pub typed:AdvRealtimeRealtimeTranslationServerEventKind
+    pub terminal:bool
+}
+impl std.Show for TranslationSocketEvent {
+    fn show(_value:Self,mut out:str){out.push("Translation socket event ([redacted])")}
+}
+pub linear struct TranslationSocketSession {
+    priv socket:AdaptedSocket
+    priv state:TranslationSocketState=.Open
+}
+pub fn OpenTranslationSocket(plan:TranslationSocketPlan,options:SocketAdapterOptions=SocketAdapterOptions{})->TranslationSocketSession needs {TrustedSocketTransport} fails {TranslationSocketIssue}{
+    let conn=try{OpenSocketAdapterUpgrade(plan.upgrade,options)?}catch{error=>fail TranslationSocketIssue.Transport {error}}
+    TranslationSocketSession {socket:move conn}
+}
+pub fn TranslationSocketSession.State(session:TranslationSocketSession)->TranslationSocketState{session.state}
+pub fn TranslationSocketSession.Send(mut session:TranslationSocketSession,event:std.json.Value,deadline:u64)->TranslationSocketSend needs {TrustedSocketTransport} fails {TranslationSocketIssue}{
+    if deadline==0{fail .InvalidDeadline}
+    let kind=try{SocketEventType(event)?}catch{_=>fail TranslationSocketIssue.InvalidFrame}
+    let close=kind=="session.close"
+    if session.state==.Finishing && close{return .AlreadyFinishing}
+    if session.state!=.Open{fail .InputClosed}
+    let checked=try{AdvRealtimeRealtimeTranslationClientEvent {value:event.clone()}.Kind()?}catch{_=>fail TranslationSocketIssue.InvalidFrame}
+    if checked is .Unknown {..}{fail .InvalidFrame}
+    let budget:u64=100000
+    try{WireTree(event,0,64,"",mut budget)?}catch{_=>fail TranslationSocketIssue.InvalidFrame}
+    if close{session.state=.Finishing}
+    let disposition=try{session.socket.SendRaw(.Text(event.encode()),deadline)?}catch{error=>{session.state=.Failed;fail TranslationSocketIssue.Transport {error}}}
+    if disposition==.Indeterminate{session.state=.Failed;fail .Indeterminate}
+    if disposition==.NotSent{session.state=.Failed;fail .NotSent}
+    .Written
+}
+pub fn TranslationSocketSession.Finish(mut session:TranslationSocketSession,deadline:u64)->TranslationSocketSend needs {TrustedSocketTransport} fails {TranslationSocketIssue}{
+    let close=try{std.json.Value.parse(r#"{"type":"session.close"}"#)?}catch{_=>fail TranslationSocketIssue.InvalidFrame}
+    session.Send(close,deadline)?
+}
+pub fn TranslationSocketSession.Next(mut session:TranslationSocketSession,deadline:u64)->TranslationSocketEvent needs {TrustedSocketTransport} fails {TranslationSocketIssue}{
+    if deadline==0{fail .InvalidDeadline}
+    if session.state==.Failed || session.state==.Completed{fail .InputClosed}
+    let raw=try{session.socket.ReceiveEvent(deadline)?}catch{error=>{session.state=.Failed;fail TranslationSocketIssue.Transport {error}}}
+    let .Event {data}=raw else{session.state=.Failed;fail .MissingTerminal}
+    // A malformed terminal consumes exactly that event and reports the
+    // validation failure, not completion; later valid frames remain readable.
+    let typed=try{DecodeTranslationSocketEvent(data)?}catch{_=>fail TranslationSocketIssue.InvalidFrame}
+    let terminal=typed is .SessionClosed {..}
+    if terminal{session.state=.Completed}
+    TranslationSocketEvent {raw:data.clone(),typed,terminal}
+}
+pub fn TranslationSocketSession.Close(move session:TranslationSocketSession) needs {TrustedSocketTransport} fails {SocketAdapterError}{
+    let TranslationSocketSession {socket,..}=move session
+    socket.Close()?
+}
+pub fn TranslationSocketSession.Abort(move session:TranslationSocketSession) needs {TrustedSocketTransport}{
+    let TranslationSocketSession {socket,..}=move session
+    socket.Abort()
+}
+@derive(Copy)
+pub struct TranslationDrainReport {
+    pub events:u64
+    pub completed:bool
+    pub issue:Option<TranslationSocketIssue>
+    pub closeError:Option<SocketAdapterError>
+}
+priv fn TranslationDrainCancelled(cancel:Option<std.tasks.CancelToken>)->bool needs {std.tasks.Tasks}{
+    std.tasks.scope_cancelled() || (cancel is .Some(token) && token.is_cancelled())
+}
+// Consumes the foreground connection, sends one finish (or respects a prior
+// finish), delivers incremental events, and closes exactly once. Callers choose
+// finite absolute transport deadline and count; cancellation is cooperative
+// at frame boundaries, not a claim of interruption of a blocked adapter.
+pub fn DrainTranslationSocket(move session:TranslationSocketSession,deadline:u64,onEvent:TranslationSocketEvent->bool,
+    maxEvents:u64=65536,cancel:Option<std.tasks.CancelToken>=.None)->TranslationDrainReport needs {TrustedSocketTransport,std.tasks.Tasks}{
+    let count:u64=0
+    let completed=false
+    let work:Result<(),TranslationSocketIssue>=try{
+        if deadline==0{fail TranslationSocketIssue.InvalidDeadline}
+        if maxEvents==0 || maxEvents>1000000{fail TranslationSocketIssue.EventLimit}
+        if TranslationDrainCancelled(cancel){fail TranslationSocketIssue.Cancelled}
+        let _=session.Finish(deadline)?
+        loop{
+            if TranslationDrainCancelled(cancel){fail TranslationSocketIssue.Cancelled}
+            if count>=maxEvents{fail TranslationSocketIssue.EventLimit}
+            let event=session.Next(deadline)?
+            count+=1
+            if !onEvent(event){fail TranslationSocketIssue.Cancelled}
+            if event.terminal{completed=true;break}
+        }
+        ()
+    }
+    let cleanup=try session.Close()
+    let issue:Option<TranslationSocketIssue>=match work{.Ok(())=>.None,.Err(error)=>.Some(error)}
+    let closeError:Option<SocketAdapterError>=match cleanup{.Ok(())=>.None,.Err(error)=>.Some(error)}
+    TranslationDrainReport {events:count,completed:completed && issue.is_none() && closeError.is_none(),issue,closeError}
+}

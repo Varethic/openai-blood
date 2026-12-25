@@ -4,6 +4,22 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.25.0] - 2026-12-25
+
+### Added
+- [Explicit provider and credential selection](docs/SdkProviderSelection.md): named injected provider presence, ambiguity and selected Azure/Bedrock auth precedence. No Python mutable singleton or generic cross-provider credential reuse.
+- [Regional socket routing](docs/SdkRegionalSocketRouting.md): all seven residency values, immutable copy and explicitly separate WSS credential/header/query authority, no inherited HTTP credentials across origins.
+- [Explicit Bedrock static sources](docs/BedrockStaticSources.md): foreground named environment snapshot and bounded caller-selected INI profile paths, scope-bound signer authority and real signed synthetic Models/profile rotation. Reject dynamic credentials, ambiguous/partial sections and malformed access-key identifiers; no botocore discovery, process, roles, STS or metadata.
+- [Bounded raw socket recovery receipt](docs/SocketRecoveryReceipt.md): original text/binary opcode and bytes, valid UTF-8 textual inspection, redacted metadata, explicit definite-unsent tail vs unresolved offered frame. No automatic recovery takeover or uncertain replay.
+- [Foreground realtime Translation session](docs/TranslationSocketSession.md): typed known events plus raw wire, finish once, malformed terminal handling, final audio and bounded explicit drain/cleanup. No auto-reconnect, background reader or production provider connection.
+- [Audio format selection and deferred parsing](docs/MediaAudioFormatCompatibility.md): exact 13 formats, omitted/null defaults, five explicit fallback notices and raw/owned-open parse retaining original response; normal/raw/streaming and native task fixtures. No automatic Python logging or warning emission.
+- 240 previously unreviewed pinned test definitions audited: 13 new complete native alternate, 82 partial, 144 missing (including 124 computer/browser driver/toolset behaviors), one reviewed unverified. [Computer/browser backlog](docs/ComputerBrowserParityRoadmap.md) separates synthetic driver admission, policy, bounded state and continuation from generated action DTOs. No actual browser/OS actions or live keys.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7: **9,119/9,119 fresh native Linux SDK**, **92/92** independent public consumers, 27/27 focused, full check/lint 0 (191 advice only); four exact locked dependencies. Synthetic local HTTPS/WSS 6/6 and 16 valid application requests; invalid peers never dispatched HTTP. Zero failed/refused/skipped/cached native choices.
+- 295 prior dependency fingerprints unchanged; 298 actual compiler-resolved symbols across 88 source groups. 429 HTTP names, 30 helpers, 1,252 indexed types unchanged. Behavioral/partition/native-runner Python units 7+6+4 passed. No complete Windows, production TLS/mTLS or live-provider proof.
+- SDK-facing whole-definition strict plus explicit alternate evidence floor **4,126/6,060 = 68.085809%** (6 strict,4,120 native alternate; 807 partial, 474 missing, 124 reviewed unverified, 529 not reviewed). Overall 4,126/6,404 = 64.428482%, 5,675/6,422 reviewed; all 3,793 generated definitions retained as native alternate; 70 separate source-only obligations,18 individually justified N/A. This is not an estimate of total SDK functionality.
+
 ## [0.24.0] - 2026-12-25
 
 ### Added

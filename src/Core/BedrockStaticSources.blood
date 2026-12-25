@@ -1,0 +1,131 @@
+namespace openai
+
+// Explicit static capabilities only. None of these functions discovers home
+// directories, runs credential_process, assumes roles or contacts metadata.
+priv fn CheckedStaticAwsCredentials(access:str,secret:str,token:Option<str>)->BedrockAwsCredentials fails {SdkError}{
+    if !ValidBedrockAccessKeyId(access) || !ValidSigningToken(secret){fail .InvalidConfig}
+    if token is .Some(value){if !ValidSigningToken(value){fail .InvalidConfig}}
+    BedrockAwsCredentials {accessKeyId:access.clone(),secretAccessKey:secret.clone(),sessionToken:token.clone()}
+}
+pub fn BedrockAwsCredentialsFromEnvironment()->BedrockAwsCredentials needs {std.sys.Env} fails {SdkError}{
+    let .Some(access)=ReadConfigEnvironment("AWS_ACCESS_KEY_ID")? else{fail .InvalidConfig}
+    let .Some(secret)=ReadConfigEnvironment("AWS_SECRET_ACCESS_KEY")? else{fail .InvalidConfig}
+    let token=ReadConfigEnvironment("AWS_SESSION_TOKEN")?
+    if token.is_none(){token=ReadConfigEnvironment("AWS_SECURITY_TOKEN")?}
+    CheckedStaticAwsCredentials(access,secret,token)?
+}
+priv fn CheckStaticBedrockScope(expected:BedrockSigningScope,actual:BedrockSigningScope) fails {SdkError}{
+    if expected.origin!=actual.origin || expected.awsRegion!=actual.awsRegion || expected.endpoint!=actual.endpoint || expected.service!=actual.service{fail .InvalidConfig}
+}
+// Env itself is not shareable in Blood 0.0.21. Select the static source in
+// the foreground, then explicitly bind that owned snapshot to the authority.
+pub layer ScopedStaticBedrockCredentials(expected:BedrockSigningScope,move credentials:BedrockAwsCredentials):BedrockAwsCredentialProvider {
+    fn resolve(scope:BedrockSigningScope)->BedrockAwsCredentials fails {SdkError}{
+        CheckStaticBedrockScope(expected,scope)?
+        credentials.clone()
+    }
+}
+pub struct BedrockStaticProfile {
+    pub profile:str="default"
+    pub credentialsPath:str
+    pub configPath:str
+    pub maxFileBytes:u64=65536
+}
+impl std.Show for BedrockStaticProfile {
+    fn show(_value:Self,mut out:str){out.push("Explicit AWS static profile ([redacted])")}
+}
+pub struct BedrockStaticProfileValue {
+    priv credentials:BedrockAwsCredentials
+    priv selectedRegion:Option<str>
+}
+impl std.Show for BedrockStaticProfileValue {
+    fn show(_value:Self,mut out:str){out.push("AWS static profile value ([redacted])")}
+}
+pub fn BedrockStaticProfileValue.Credentials(value:BedrockStaticProfileValue)->BedrockAwsCredentials{value.credentials.clone()}
+pub fn BedrockStaticProfileValue.Region(value:BedrockStaticProfileValue)->Option<str>{value.selectedRegion.clone()}
+priv fn CheckBedrockProfilePath(path:str) fails {SdkError}{
+    if path.is_empty() || path.len()>4096{fail .InvalidConfig}
+    for i in 0..path.len(){if path.byte(i)<32 || path.byte(i)==127{fail .InvalidConfig}}
+}
+priv fn ReadBedrockProfileFile(path:str,cap:u64)->str needs {std.sys.Fs} fails {SdkError}{
+    CheckBedrockProfilePath(path)?
+    if cap==0 || cap>262144{fail .InvalidConfig}
+    let fd=try{std.sys.Fs.open(path,.ReadNonBlock)?}catch{_=>fail SdkError.InvalidConfig}
+    defer std.sys.Fs.close_quiet(move fd)
+    let before=try{std.sys.Fs.stat_fd(fd)?}catch{_=>fail SdkError.InvalidConfig}
+    if before.kind!=.File || before.len>cap{fail .InvalidConfig}
+    let bytes=try{std.sys.Fs.read_exact_at(fd,0,before.len)?}catch{_=>fail SdkError.InvalidConfig}
+    let after=try{std.sys.Fs.stat_fd(fd)?}catch{_=>fail SdkError.InvalidConfig}
+    if before!=after || bytes.len()!=before.len{fail .InvalidConfig}
+    try{std.text.from_utf8_slice(bytes)?}catch{_=>fail SdkError.InvalidConfig}
+}
+priv fn CheckBedrockProfileName(profile:str) fails {SdkError}{
+    if profile.is_empty() || profile.len()>128{fail .InvalidConfig}
+    for i in 0..profile.len(){let b=profile.byte(i);if !(CloudAlphaNum(b)||b==45||b==95||b==46){fail .InvalidConfig}}
+}
+// Strict bounded INI subset for caller-selected static profile only. Comments,
+// whitespace, CRLF and padded token bytes are parsed unambiguously; unsupported
+// credential instructions in the selected section are refused rather than run.
+priv fn ParseStaticBedrockSection(text:str,wanted:str)->Map<str,str> fails {SdkError}{
+    let out:Map<str,str>=Map.new()
+    let sections:Set<str>=Set.new()
+    let active=false
+    for raw in text.split("\n"){
+        let line=raw.trim()
+        if line.is_empty() || line.starts_with("#") || line.starts_with(";"){continue}
+        for i in 0..line.len(){let b=line.byte(i);if b==0 || b==127 || (b<32 && b!=9){fail .InvalidConfig}}
+        if line.starts_with("["){
+            if !line.ends_with("]") || line.len()<3{fail .InvalidConfig}
+            let section=line[1..line.len()-1].trim()
+            if section.is_empty() || section.contains("[") || section.contains("]") || !sections.insert_str_view(section){fail .InvalidConfig}
+            active=section==wanted
+            continue
+        }
+        if !active{continue}
+        let at:Option<u64>=try line.find("=")
+        let .Some(eq)=at else{fail .InvalidConfig}
+        let key=std.text.ascii_lower_str(line[..eq].trim())
+        let value=line[eq+1..line.len()].trim()
+        if key.is_empty() || value.is_empty() || out.lookup(key).is_some(){fail .InvalidConfig}
+        match key{
+            "aws_access_key_id"|"aws_secret_access_key"|"aws_session_token"|"aws_security_token"|"region"|"output"=>out.insert(key.clone(),value.clone()),
+            _=>fail .InvalidConfig,
+        }
+    }
+    out
+}
+priv fn CredentialsFromStaticBedrockSection(fields:Map<str,str>)->Option<BedrockAwsCredentials> fails {SdkError}{
+    let access=fields.lookup("aws_access_key_id")
+    let secret=fields.lookup("aws_secret_access_key")
+    let token=fields.lookup("aws_session_token")
+    if token.is_none(){token=fields.lookup("aws_security_token")}
+    if access.is_none() && secret.is_none() && token.is_none(){return .None}
+    let .Some(id)=access else{fail .InvalidConfig}
+    let .Some(key)=secret else{fail .InvalidConfig}
+    .Some(CheckedStaticAwsCredentials(id,key,token)?)
+}
+pub fn ReadBedrockStaticProfile(profile:BedrockStaticProfile)->BedrockStaticProfileValue needs {std.sys.Fs} fails {SdkError}{
+    CheckBedrockProfileName(profile.profile)?
+    let configName=if profile.profile=="default"{"default"}else{"profile ${profile.profile}"}
+    let config=ParseStaticBedrockSection(ReadBedrockProfileFile(profile.configPath,profile.maxFileBytes)?,configName)?
+    let shared=ParseStaticBedrockSection(ReadBedrockProfileFile(profile.credentialsPath,profile.maxFileBytes)?,profile.profile)?
+    // Never mix a partial key pair from one file with another one.
+    let configured=CredentialsFromStaticBedrockSection(config)?
+    let credentials=CredentialsFromStaticBedrockSection(shared)? ?? configured ?? fail SdkError.InvalidConfig
+    let selectedRegion=config.lookup("region")
+    if selectedRegion is .Some(value){if !ValidBedrockRegion(value){fail .InvalidConfig}}
+    BedrockStaticProfileValue {credentials,selectedRegion:selectedRegion.clone()}
+}
+pub fn NewBedrockStaticProfileClient(profile:BedrockStaticProfile,settings:BedrockProviderSettings=BedrockProviderSettings{},options:SdkClientOptions=SdkClientOptions{})->CloudProviderClient needs {std.sys.Fs} fails {SdkError}{
+    let value=ReadBedrockStaticProfile(profile)?
+    let configured=settings.clone()
+    if configured.awsRegion.is_none() && configured.baseUrl.is_none(){configured.awsRegion=value.Region()}
+    NewBedrockSignedClient(configured,options)?
+}
+pub layer ScopedProfileBedrockCredentials(profile:BedrockStaticProfile,expected:BedrockSigningScope):BedrockAwsCredentialProvider needs {std.sys.Fs}{
+    fn resolve(scope:BedrockSigningScope)->BedrockAwsCredentials fails {SdkError}{
+        CheckStaticBedrockScope(expected,scope)?
+        let value=ReadBedrockStaticProfile(profile)?
+        value.Credentials()
+    }
+}

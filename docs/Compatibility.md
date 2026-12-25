@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,092/9,092 native SDK tests (all fresh, exact-name discovery/execution shards), 86/86 independent consumer tests, and type checking passed. Lint exited 0 with 191 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,119/9,119 native SDK tests (all fresh, exact-name discovery/execution shards), 92/92 independent consumer tests, and type checking passed. Lint exited 0 with 191 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -310,3 +310,7 @@ fixture mount and injected fixed metadata provider, and exact compact
 native JSON presence fixtures retain closed default credential/redirect
 policies. No automatic session recovery or real cloud metadata.
 No live/provider, production TLS, or full native Windows certification.
+
+### v0.25.0 foreground provider, socket and audio compatibility
+
+Linux exact 9,119 native + 92 independent public consumers, 27 focused; full check/lint, synthetic localhost HTTPS/WSS 6/6. The 295 prior compiler runtime fingerprints were retained intact; 298 symbols, 88 groups on the identical pinned 0.0.21 compiler. The explicit selected static AWS source, regional WSS credential boundary, bounded raw recovery and Translation session, and audio selection are offline injected capability behavior. No full Windows, live provider, mTLS or audited production crypto claim.

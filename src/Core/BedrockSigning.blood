@@ -91,6 +91,13 @@ priv fn ValidateSigningScope(scope:BedrockSigningScope,request:http.ClientReques
     }
     if lengths.len()>1 || (lengths.len()==1 && lengths[0]!="$length"){fail .InvalidRequest}
 }
+// Access-key IDs appear inside the signed Credential scope. Accept the pinned
+// synthetic hyphenated IDs while still forbidding all scope/header delimiters.
+priv fn ValidBedrockAccessKeyId(value:str)->bool {
+    if value.is_empty() || value.len()>128{return false}
+    for i in 0..value.len(){let b=value.byte(i);if !(CloudAlphaNum(b)||b==45||b==95){return false}}
+    true
+}
 priv fn ValidSigningToken(value:str)->bool {
     if value.is_empty() || value.len()>16_384{return false}
     for i in 0..value.len(){let b=value.byte(i);if b<=32||b>=127{return false}}
@@ -166,8 +173,7 @@ priv fn AwsHmac(key:[u8],message:str)->[u8;32] {
 // Native buffered SigV4 per https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_sigv-create-signed-request.html.
 pub fn SignBedrockRequest(request:http.ClientRequest,scope:BedrockSigningScope,credentials:BedrockAwsCredentials,amzDate:str)->BedrockSignatureHeaders fails {SdkError} {
     ValidateSigningScope(scope,request)?;CheckAmzTimestamp(amzDate)?
-    if credentials.accessKeyId.is_empty() || credentials.accessKeyId.len()>128 || !ValidSigningToken(credentials.secretAccessKey){fail .InvalidConfig}
-    for i in 0..credentials.accessKeyId.len(){if !CloudAlphaNum(credentials.accessKeyId.byte(i)){fail .InvalidConfig}}
+    if !ValidBedrockAccessKeyId(credentials.accessKeyId) || !ValidSigningToken(credentials.secretAccessKey){fail .InvalidConfig}
     if credentials.sessionToken is .Some(token){if !ValidSigningToken(token){fail .InvalidConfig}}
     let parsed=try {http.parse_url(request.url)?} catch {_=>fail SdkError.InvalidRequest}
     let target=parsed.target.clone();let at:Option<u64>=try target.find("?")

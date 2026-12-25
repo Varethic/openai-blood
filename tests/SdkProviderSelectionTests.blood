@@ -1,0 +1,121 @@
+namespace openai
+
+test "Pinned module provider selection explicit native environment decision and ambiguity before credential routing" {
+    let empty=SdkProviderPresence{}
+    assert SelectSdkProviderKind(.None,empty)?==.OpenAI
+    assert SelectSdkProviderKind(.None,SdkProviderPresence {openAiKey:true})?==.OpenAI
+    assert SelectSdkProviderKind(.None,SdkProviderPresence {azureKey:true})?==.Azure
+    assert SelectSdkProviderKind(.None,SdkProviderPresence {azureEndpoint:true})?==.Azure
+    assert SelectSdkProviderKind(.None,SdkProviderPresence {azureAdToken:true})?==.Azure
+    assert SelectSdkProviderKind(.None,SdkProviderPresence {azureAdProvider:true})?==.Azure
+    assert (try SelectSdkProviderKind(.None,SdkProviderPresence {openAiKey:true,azureAdToken:true})) is .Err(SdkProviderSelectionIssue.Ambiguous)
+    assert SelectSdkProviderKind(.Some(.Bedrock),SdkProviderPresence {openAiKey:true,azureAdToken:true})?==.Bedrock
+    let env=std.sys.EnvMap.from([("OPENAI_API_KEY","fake-openai-key"),("AZURE_OPENAI_AD_TOKEN","fake-azure-token")])?
+    provide {std.sys.Env.Fixed(move env)}{
+        assert (try SelectSdkProviderFromEnvironment()) is .Err(SdkProviderSelectionIssue.Ambiguous)
+        assert SelectSdkProviderFromEnvironment(.Some(.OpenAI))?==.OpenAI
+        assert SelectSdkProviderFromEnvironment(.Some(.Azure))?==.Azure
+    }
+    let forced=std.sys.EnvMap.from([("OPENAI_API_TYPE","amazon-bedrock"),("AWS_BEARER_TOKEN_BEDROCK","fake-bedrock-token"),("OPENAI_API_KEY","unrelated")])?
+    provide {std.sys.Env.Fixed(move forced)}{assert SelectSdkProviderFromEnvironment()?==.Bedrock}
+    assert (try ParseSdkProviderKind("unrecognized")) is .Err(SdkProviderSelectionIssue.InvalidChoice)
+}
+priv shareable service ExplicitAzureSelectionCtrl {fn Calls()->u64;}
+priv layer ExplicitAzureSelectionFixture:AzureCredentialProvider,ExplicitAzureSelectionCtrl {
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn resolve(origin:str)->AzureCredential fails {SdkError}{
+        if origin!="https://azure.test"{fail .InvalidConfig}
+        count.with_mutex(|mut n:u64|{n+=1})
+        .Entra {token:"fake-selected"}
+    }
+    fn Calls()->u64{count.with_mutex(|n|n)}
+}
+priv fn CheckSelectedAzureHeaders(rest:http.ClientHeaders,ws:Vec<(str,str)>,mode:str){
+    let key:Option<str>=if mode=="api_key"{.Some("fake-selected")}else{.None}
+    let bearer:Option<str>=if mode=="api_key"{.None}else if mode=="environment"{.Some("Bearer fake-ambient-token")}else{.Some("Bearer fake-selected")}
+    assert rest.get("api-key")==key && rest.get("Authorization")==bearer
+    let foundKey:Option<str>=.None
+    let foundBearer:Option<str>=.None
+    for (name,value) in ws {
+        if std.text.ascii_lower_str(name)=="api-key"{assert foundKey.is_none();foundKey=.Some(value.clone())}
+        if std.text.ascii_lower_str(name)=="authorization"{assert foundBearer.is_none();foundBearer=.Some(value.clone())}
+    }
+    assert foundKey==key && foundBearer==bearer
+}
+test "Pinned Azure explicit key token provider and ambient-only precedence across actual REST and realtime plan" {
+    for forced in [false,true]{
+        for mode in ["api_key","azure_ad_token","azure_ad_token_provider","environment"]{
+            let vars:Vec<(str,str)>=[("AZURE_OPENAI_API_KEY","fake-ambient-key"),("AZURE_OPENAI_AD_TOKEN","fake-ambient-token"),("OPENAI_API_VERSION","2024-02-01"),("AZURE_OPENAI_ENDPOINT","https://azure.test")]
+            let env=std.sys.EnvMap.from(vars)?
+            provide {std.sys.Env.Fixed(move env),ExplicitAzureSelectionFixture,http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"data":[]}"#)))}{
+                assert SelectSdkProviderFromEnvironment(if forced{.Some(.Azure)}else{.None})?==.Azure
+                let options=if mode=="api_key"{AzureExplicitCredentialOptions {apiKey:.Some("fake-selected")}}
+                    else if mode=="azure_ad_token"{AzureExplicitCredentialOptions {entraToken:.Some("fake-selected")}}
+                    else if mode=="azure_ad_token_provider"{AzureExplicitCredentialOptions {entraProvider:true}}
+                    else{AzureExplicitCredentialOptions{}}
+                let selection=SelectAzureCredentialFromEnvironment(options)?
+                let connection=ResolveAzureFromEnvironment(.None,.Some("https://azure.test"))?
+                let realtime=AzureRealtimeOptions {model:"test-model"}
+                let ws=match selection{
+                    .Static(credential)=>{
+                        let settings=AzureSettings {location:.Resource {endpoint:"https://azure.test",deployment:.None},apiVersion:"2024-02-01",trustedCustomOrigin:.Some("https://azure.test")}
+                        let client=NewAzureClient(settings,credential)?
+                        let _=client.SendRaw(PrepareListModels())?
+                        client.RealtimeHandshake(realtime)?
+                    },
+                    .Provider=>{
+                        let _=connection.SendRawWithProvider(PrepareListModels())?
+                        connection.RealtimeHandshakeWithProvider(realtime)?
+                    },
+                }
+                let requests=http.ClientStubCtrl.requests();assert requests.len()==1
+                CheckSelectedAzureHeaders(requests[0].headers,ws.headers,mode)
+                assert ExplicitAzureSelectionCtrl.Calls()==(if mode=="azure_ad_token_provider"{2u64}else{0u64})
+                assert http.ClientStubCtrl.open_body_count()==0
+            }
+        }
+    }
+}
+test "Pinned Azure conflicting explicit auth fails before provider dispatch and generic credentials are never used" {
+    let env=std.sys.EnvMap.from([("AZURE_OPENAI_ENDPOINT","https://azure.test")])?
+    provide {std.sys.Env.Fixed(move env),ExplicitAzureSelectionFixture,http.Client.Stub(http.ClientStubConfig.empty())}{
+        for forced in [false,true]{
+            let kind=SelectSdkProviderFromEnvironment(if forced{.Some(.Azure)}else{.None},SdkProviderExplicitPresence {azureEndpoint:true})?
+            assert kind==.Azure
+            assert (try SelectAzureCredentialFromEnvironment(AzureExplicitCredentialOptions {apiKey:.Some("fake-explicit-key"),entraProvider:true})) is .Err(SdkProviderSelectionIssue.ConflictingCredentials)
+        }
+        assert (try SelectAzureCredentialFromEnvironment()) is .Err(SdkProviderSelectionIssue.MissingCredential)
+        assert ExplicitAzureSelectionCtrl.Calls()==0 && http.ClientStubCtrl.request_count()==0
+    }
+    let generic=std.sys.EnvMap.from([("OPENAI_API_KEY","fake-openai-key")])?
+    provide {std.sys.Env.Fixed(move generic)}{assert (try SelectAzureCredentialFromEnvironment()) is .Err(SdkProviderSelectionIssue.MissingCredential)}
+}
+priv fn BedrockChoiceMock(client:CloudProviderClient,credential:SdkCredentialSet,expected:str) needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {PreparedFailure}{
+    let origin=client.Origin()
+    provide {StaticSdkCredentialProvider(credential.clone(),move origin)}{
+        assert client.Send(PrepareListModels())?.data.is_empty()
+        let requests=http.ClientStubCtrl.requests()
+        let last=requests[requests.len()-1]
+        assert last.url=="https://bedrock-mantle.us-west-2.api.aws/openai/v1/models" && last.headers.get("Authorization")==.Some("Bearer $expected")
+    }
+}
+test "Pinned Bedrock explicit bearer selection overrides named ambient token without consulting generic key or AWS chain" {
+    let vars:Vec<(str,str)>=[("OPENAI_API_TYPE","amazon-bedrock"),("OPENAI_API_KEY","generic-key"),("AWS_BEARER_TOKEN_BEDROCK","env-bedrock-token"),("AWS_REGION","us-west-2")]
+    let env=std.sys.EnvMap.from(vars)?
+    provide {std.sys.Env.Fixed(move env),http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Any,200,r#"{"data":[],"object":"list"}"#))),std.sys.Clock.Live}{
+        assert SelectSdkProviderFromEnvironment()?==.Bedrock
+        let settings=BedrockProviderSettingsFromEnvironment()?
+        let client=NewBedrockBearerClient(settings)?
+        let .Static(ambient)=SelectBedrockCredentialFromEnvironment()? else{assert false;return}
+        BedrockChoiceMock(client,ambient,"env-bedrock-token")?
+        let .Static(explicit)=SelectBedrockCredentialFromEnvironment(BedrockExplicitCredentialOptions {bearer:.Some("explicit-bedrock-token")})? else{assert false;return}
+        BedrockChoiceMock(client,explicit,"explicit-bedrock-token")?
+        assert SelectBedrockCredentialFromEnvironment(BedrockExplicitCredentialOptions {bearerProvider:true})? is .Provider
+        assert SelectBedrockCredentialFromEnvironment(BedrockExplicitCredentialOptions {awsSigning:true})? is .AwsSigning
+        assert (try SelectBedrockCredentialFromEnvironment(BedrockExplicitCredentialOptions {bearer:.Some("bad token")})) is .Err(SdkProviderSelectionIssue.InvalidCredential)
+        assert (try SelectBedrockCredentialFromEnvironment(BedrockExplicitCredentialOptions {awsSigning:true,bearerProvider:true})) is .Err(SdkProviderSelectionIssue.ConflictingCredentials)
+        assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+    }
+    let generic=std.sys.EnvMap.from([("OPENAI_API_KEY","generic-only")])?
+    provide {std.sys.Env.Fixed(move generic)}{assert SelectBedrockCredentialFromEnvironment()? is .AwsSigning}
+}

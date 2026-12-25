@@ -82,7 +82,10 @@ workspace from exact local source and verified locked dependencies, copies 82
 published public-oriented regression cases (configuration, retry, provider,
 workload, paging, schema, and typed HTTP tasks), and adds four public-only
 fixtures for foreground response routing, trusted socket lifecycle, sealed
-send ownership and explicit subject sources. All 86 executed freshly with
+send ownership and explicit subject sources, then adds six public-only v0.25
+fixtures for provider selection, scoped regional WebSocket routing, explicit
+static Bedrock, recovery receipt, Translation lifecycle and deferred audio.
+All 92 executed freshly with
 Blood 0.0.21 native Linux, in eight-choice exact disjoint shards.
 
 ```sh

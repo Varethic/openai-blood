@@ -1,0 +1,75 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+pub enum AudioFormatResource {Transcription,Translation}
+pub enum AudioFormatInput {Omitted,Null,Format(str),NotGiven}
+@derive(Copy,std.Eq)
+pub enum AudioFormatProjection {TranscriptionJson,TranscriptionVerbose,TranscriptionDiarized,TranslationJson,TranslationVerbose,Text}
+pub struct AudioFormatFallbackNotice {priv rendered:str}
+impl std.Show for AudioFormatFallbackNotice {
+    fn show(_notice:Self,mut out:str){out.push("Unexpected audio response format ([redacted])")}
+}
+pub fn AudioFormatFallbackNotice.LoggerName(_notice:AudioFormatFallbackNotice)->str{"openai.audio.transcriptions"}
+pub fn AudioFormatFallbackNotice.Message(notice:AudioFormatFallbackNotice)->str{"Unexpected audio response format: ${notice.rendered}"}
+pub struct AudioFormatSelection {
+    pub projection:AudioFormatProjection
+    pub notice:Option<AudioFormatFallbackNotice>=.None
+}
+// Explicit parser-selection compatibility, not a mutation of the provider's
+// request format or an automatic warning/log containing caller input.
+pub fn SelectAudioFormat(resource:AudioFormatResource,input:AudioFormatInput)->AudioFormatSelection fails {SdkError}{
+    let default=if resource==.Transcription{AudioFormatProjection.TranscriptionJson}else{AudioFormatProjection.TranslationJson}
+    if input is .Omitted || input is .Null{return AudioFormatSelection {projection:default}}
+    let value=match input{.Format(word)=>word.clone(),.NotGiven=>"NOT_GIVEN",_=>fail SdkError.InvalidRequest}
+    if value.len()>1024{fail .InvalidRequest}
+    for i in 0..value.len(){if value.byte(i)<32 || value.byte(i)==127{fail .InvalidRequest}}
+    if input is .Format(_){
+        let selected:Option<AudioFormatProjection>=match value{
+            "json"=>.Some(default),
+            "verbose_json"=>.Some(if resource==.Transcription{AudioFormatProjection.TranscriptionVerbose}else{AudioFormatProjection.TranslationVerbose}),
+            "diarized_json"=>if resource==.Transcription{.Some(AudioFormatProjection.TranscriptionDiarized)}else{.None},
+            "text"|"srt"|"vtt"=>.Some(AudioFormatProjection.Text),
+            _=>.None,
+        }
+        if selected is .Some(projection){return AudioFormatSelection {projection}}
+    }
+    AudioFormatSelection {projection:default,notice:.Some(AudioFormatFallbackNotice {rendered:value})}
+}
+pub enum SelectedAudioValue {
+    Transcription {value:AudioTranscription},
+    TranscriptionVerbose {value:AudioTranscriptionVerbose},
+    TranscriptionDiarized {value:AudioTranscriptionDiarized},
+    Translation {value:AudioTranslation},
+    TranslationVerbose {value:AudioTranslationVerbose},
+    Text {value:str},
+}
+pub struct SelectedAudioResponse {
+    pub value:SelectedAudioValue
+    pub response:http.ClientResponse
+    pub selection:AudioFormatSelection
+}
+// Original raw response is retained; parsing never issues a new request.
+pub fn ParseSelectedAudioResponse(selection:AudioFormatSelection,response:http.ClientResponse,maxBytes:u64=67108864)->SelectedAudioResponse fails {PreparedFailure}{
+    if maxBytes==0 || maxBytes>536870912{fail .InvalidRequest}
+    if response.body.len()>maxBytes{fail .ResponseTooLarge {statusCode:response.status,requestId:response.headers.get("x-request-id"),seen:response.body.len(),limit:maxBytes}}
+    if !response.is_ok(){fail .Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    let value:SelectedAudioValue=match selection.projection{
+        .TranscriptionJson=>.Transcription {value:MediaTypedDetailed<AudioTranscription>(response)?},
+        .TranscriptionVerbose=>.TranscriptionVerbose {value:MediaTypedDetailed<AudioTranscriptionVerbose>(response)?},
+        .TranscriptionDiarized=>.TranscriptionDiarized {value:MediaTypedDetailed<AudioTranscriptionDiarized>(response)?},
+        .TranslationJson=>.Translation {value:MediaTypedDetailed<AudioTranslation>(response)?},
+        .TranslationVerbose=>.TranslationVerbose {value:MediaTypedDetailed<AudioTranslationVerbose>(response)?},
+        .Text=>.Text {value:try{std.text.from_utf8_slice(response.body)?}catch{_=>fail PreparedFailure.InvalidResponse {statusCode:response.status,requestId:response.headers.get("x-request-id"),body:PreparedErrorBody(response.body)}}},
+    }
+    SelectedAudioResponse {value,response:response.clone(),selection:selection.clone()}
+}
+pub fn ParseSelectedOpenedAudioResponse(selection:AudioFormatSelection,move opened:http.OpenedResponse,read:MediaReadOptions=MediaReadOptions {maxBytes:67108864},cancel:Option<std.tasks.CancelToken>=.None)->SelectedAudioResponse needs {http.Client,std.tasks.Tasks} fails {PreparedFailure}{
+    if read.maxBytes==0 || read.maxBytes>536870912{
+        let (_,_,handle)=http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body_quiet(move handle)
+        fail .InvalidRequest
+    }
+    let buffered=BufferDetailedMediaBody(move opened,read,cancel)?
+    let response=http.ClientResponse {status:buffered.status,headers:buffered.headers.clone(),body:buffered.data.clone()}
+    ParseSelectedAudioResponse(selection,response,read.maxBytes)?
+}

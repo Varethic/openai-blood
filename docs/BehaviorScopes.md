@@ -141,4 +141,14 @@ Optimistic non-missing ceiling 94.554455%. Whole pinned inventory
 4,113/6,404 = 64.225484%, 5,435/6,422 reviewed. Historical checkpoints remain
 unchanged; neither metric estimates total SDK functionality.
 
+The v0.25 snapshot retains the same pinned 6,078 SDK-facing definitions,
+18 justified N/A, and all 3,793 generated definitions verified explicit
+native alternate. 240 previously unreviewed exact definitions reviewed;
+13 new complete alternates. **4,126/6,060 = 68.085809%** SDK-facing floor,
+strict 0.099010%; 807 partial, 474 missing, 124 reviewed unverified, 529 not reviewed. Optimistic non-missing ceiling 92.178218% is a hypothetical
+boundary. Whole pinned inventory 4,126/6,404 = 64.428482%, 5,675/6,422 reviewed.
+124 source-reviewed gaps are explicit computer/browser toolset/driver
+obligations, not a regression or a new denominator. Historical snapshots
+remain unchanged.
+
 Run the checker on the current committed ledger for the latest counts.

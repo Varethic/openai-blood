@@ -1,0 +1,105 @@
+namespace consumer
+
+test "ExternalSdkProviderSelectionExactAmbiguityAndExplicitAzurePrecedence" {
+    let vars=std.sys.EnvMap.from([("OPENAI_API_KEY","fixture-openai"),("AZURE_OPENAI_API_KEY","fixture-ambient")])?
+    provide {std.sys.Env.Fixed(move vars)}{
+        assert (try openai.SelectSdkProviderFromEnvironment()) is .Err(openai.SdkProviderSelectionIssue.Ambiguous)
+        assert openai.SelectSdkProviderFromEnvironment(.Some(.Azure))?==.Azure
+        let .Static(credential)=openai.SelectAzureCredentialFromEnvironment(openai.AzureExplicitCredentialOptions {entraToken:.Some("fixture-explicit")})? else{assert false;return}
+        assert credential is .Entra {token:"fixture-explicit"}
+    }
+}
+test "ExternalRegionalSocketOverrideCredentialIsolationAndCopyClearing" {
+    let cfg=openai.SdkConfig {apiKey:"fixture-http",baseUrl:"https://example.test/v1",organization:.Some("fixture-org"),defaultHeaders:[openai.QueryParam {name:"X-Private-HTTP",value:"fixture-data"}],allowCustomHeaders:true}
+    let client=openai.NewSdkClient(cfg)?
+    let routing=openai.NewSdkSocketRouting(client,.Some(openai.SocketBaseOverride {url:"wss://socket.example/v1",apiKey:"fixture-socket"}))?
+    let plan=routing.Handshake(.Responses)?
+    assert plan.url=="wss://socket.example/v1/responses" && plan.headers.contains(("Authorization","Bearer fixture-socket"))
+    assert !plan.headers.contains(("X-Private-HTTP","fixture-data")) && !plan.headers.contains(("OpenAI-Organization","fixture-org"))
+    let eu=routing.WithOptions(openai.SdkSocketRoutingOptions {client:openai.SdkClientOptions {dataResidency:.Some(.EU),apiKey:.Some("fixture-http")}})?
+    assert eu.WebSocketBaseUrl().is_none() && eu.Handshake(.Responses)?.url=="wss://eu.api.openai.com/v1/responses"
+    assert routing.WebSocketBaseUrl()==.Some("wss://socket.example/v1")
+}
+test "ExternalBedrockExplicitSelectedStaticProfileAndSignedRequest" {
+    let profile=openai.BedrockStaticProfile {profile:"work",credentialsPath:"/fixture-credentials",configPath:"/fixture-config"}
+    provide {std.sys.MemFs}{
+        std.sys.Fs.write(profile.credentialsPath,std.bytes.of_str("[work]\naws_access_key_id=fixture-access-key\naws_secret_access_key=fixture-secret-key\naws_session_token=fixture-session-token\n"))?
+        std.sys.Fs.write(profile.configPath,std.bytes.of_str("[profile work]\nregion=us-west-2\n"))?
+        let client=openai.NewBedrockStaticProfileClient(profile)?
+        let scope=client.SigningScope()?
+        let route=http.StubRoute.text(.Get,.Url {url:"https://bedrock-mantle.us-west-2.api.aws/openai/v1/models"},200,r#"{"object":"list","data":[]}"#)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock,openai.ScopedProfileBedrockCredentials(profile,scope),openai.NativeBedrockSigningAuthority}{
+            assert client.SendSigned(openai.PrepareListModels())?.data.is_empty()
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+            let .Some(auth)=requests[0].headers.get("Authorization") else{assert false;return}
+            assert auth.starts_with("AWS4-HMAC-SHA256 Credential=fixture-access-key/") && !auth.contains("fixture-secret-key")
+            assert requests[0].headers.get("X-Amz-Security-Token")==.Some("fixture-session-token")
+        }
+    }
+}
+test "ExternalSocketReceiptOriginalBinaryAndRedactedTextProjection" {
+    let q=openai.NewSocketReservedSendQueue(64,4)?
+    assert q.Enqueue(.Text("fixture-text"))? && q.Enqueue(.Binary([255u8]))? && q.Enqueue(.Binary(std.bytes.of_str("é")))?
+    let receipt=q.SealReceipt()?
+    assert receipt.Count()==3 && receipt.Frames()==[http.WsMessage.Text("fixture-text"),.Binary([255u8]),.Binary(std.bytes.of_str("é"))]
+    assert receipt.Messages()==["fixture-text","é"] && !"$receipt".contains("fixture-text") && receipt.RedactedMetadata().count==3
+    assert q.Usage().sealed && q.Usage().chargedBytes==0
+}
+priv layer ExternalV25TranslationSocket:openai.TrustedSocketTransport {
+    let cap:openai.SocketAdapterMint=openai.SocketAdapterMint.New()
+    let sent:std.sync.Shared<std.sync.Mutex<bool>>=std.sync.Shared.new_mutex(false)
+    let delivered:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    fn Open(plan:openai.SocketAdapterUpgrade,options:openai.SocketAdapterOptions)->openai.SocketAdapterHandle fails {openai.SocketAdapterError}{
+        assert plan.Url()=="wss://example.test/v1/realtime/translations?model=gpt-realtime-translate" && options.maxReceiveBytes>0
+        assert plan.Headers().contains(("Authorization","Bearer fixture"))
+        openai.SocketAdapterHandle.Mint(cap,0,1)
+    }
+    fn Send(mut handle:openai.SocketAdapterHandle,frame:http.WsMessage,deadline:u64)->openai.SocketWriteDisposition fails {openai.SocketAdapterError}{
+        assert openai.SocketAdapterHandle.Parts(cap,handle)==.Some((0u32,1u32)) && deadline>0
+        let .Text(data)=frame else{fail .InvalidFrame}
+        let raw=try{std.json.Value.parse(data)?}catch{_=>fail openai.SocketAdapterError.InvalidFrame}
+        assert raw.get_view("type") is .Some(value) && value.as_str()==.Some("session.close")
+        assert !sent.with_mutex(|value|value)
+        sent.with_mutex(|mut value:bool|{value=true})
+        .Written
+    }
+    fn Receive(mut handle:openai.SocketAdapterHandle,deadline:u64)->openai.SocketRead fails {openai.SocketAdapterError}{
+        assert openai.SocketAdapterHandle.Parts(cap,handle)==.Some((0u32,1u32)) && deadline>0 && sent.with_mutex(|value|value)
+        let step=delivered.with_mutex(|mut value:u64|->u64 {let prior=value;value+=1;prior})
+        if step==0{return .Message {data:.Text(r#"{"type":"session.output_audio.delta","event_id":"fixture-audio","delta":"AQ=="}"#)}}
+        if step==1{return .Message {data:.Text(r#"{"type":"session.closed","event_id":"fixture-done"}"#)}}
+        .EndOfStream
+    }
+    fn Close(move handle:openai.SocketAdapterHandle,code:u16,reason:str,timeoutMs:u64) fails {openai.SocketAdapterError}{
+        assert openai.SocketAdapterHandle.Unpack(cap,move handle)==.Some((0u32,1u32)) && code==1000 && reason.is_empty() && timeoutMs>0
+        assert sent.with_mutex(|value|value) && delivered.with_mutex(|value|value)==2
+    }
+    fn Abort(move handle:openai.SocketAdapterHandle){let _=openai.SocketAdapterHandle.Unpack(cap,move handle)}
+}
+test "ExternalTranslationSocketFinishingOnceFinalAudioAndTerminal" {
+    provide {ExternalV25TranslationSocket}{
+        let plan=openai.PrepareTranslationSocket(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"},"gpt-realtime-translate")?
+        let session=openai.OpenTranslationSocket(plan)?
+        defer session.Close() ?? ()
+        assert session.Finish(100000)?==.Written && session.Finish(100000)?==.AlreadyFinishing
+        let audio=session.Next(100000)?;assert audio.typed is .SessionOutputAudioDelta {..} && !audio.terminal
+        let terminal=session.Next(100000)?;assert terminal.terminal && terminal.typed is .SessionClosed {value} && value.eventId=="fixture-done"
+        assert session.State()==.Completed
+    }
+}
+test "ExternalAudioDeferredOwnedBodyTypedSelectionAndFallbackNotice" {
+    let plan=openai.PrepareCreateTranscription(openai.MediaFile {filename:"fixture.wav",contentType:"audio/wav",data:std.bytes.of_str("fixture audio")},openai.TranscriptionRequest {model:"whisper-1",responseFormat:.Some("text")})?
+    let selection=openai.SelectAudioFormat(.Transcription,.Format("text"))?
+    let fallback=openai.SelectAudioFormat(.Translation,.Format("unknown-synthetic"))?
+    assert fallback.projection==.TranslationJson
+    let .Some(notice)=fallback.notice else{assert false;return}
+    assert notice.Message()=="Unexpected audio response format: unknown-synthetic" && !"$notice".contains("unknown-synthetic")
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/audio/transcriptions"},200,"fixture transcription")
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+        let opened=openai.OpenMediaCallDetailed(openai.SdkConfig {apiKey:"fixture"},plan)?
+        assert http.ClientStubCtrl.open_body_count()==1
+        let parsed=openai.ParseSelectedOpenedAudioResponse(selection,move opened)?
+        assert parsed.value is .Text {value:"fixture transcription"} && parsed.response.body==std.bytes.of_str("fixture transcription")
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

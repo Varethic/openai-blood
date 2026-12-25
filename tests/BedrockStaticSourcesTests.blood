@@ -1,0 +1,100 @@
+namespace openai
+
+priv fn StaticBedrockModelRoute(awsRegion:str)->http.StubRoute{
+    http.StubRoute.text(.Get,.Url {url:"https://bedrock-mantle.$awsRegion.api.aws/openai/v1/models"},200,r#"{"object":"list","data":[]}"#)
+}
+priv fn AssertStaticBedrockRequest(req:http.ClientRequest,name:str,awsRegion:str){
+    assert req.url=="https://bedrock-mantle.$awsRegion.api.aws/openai/v1/models" && req.method==.Get
+    let .Some(auth)=req.headers.get("Authorization") else{assert false;return}
+    assert auth.starts_with("AWS4-HMAC-SHA256 Credential=$name-access-key/")
+    assert req.headers.get("X-Amz-Security-Token")==.Some("$name-session-token")
+    assert !auth.contains("secret-key")
+}
+test "Pinned Bedrock environment static session source real signed Models and scoped refusal" {
+    let env=std.sys.EnvMap.from([("AWS_ACCESS_KEY_ID","environment-access-key"),("AWS_SECRET_ACCESS_KEY","environment-secret-key"),("AWS_SESSION_TOKEN","environment-session-token"),("AWS_REGION","us-east-1")])?
+    provide {std.sys.Env.Fixed(move env)}{
+        let client=NewBedrockSignedClient(BedrockProviderSettingsFromEnvironment()?)?
+        let scope=client.SigningScope()?
+        let route=StaticBedrockModelRoute("us-east-1")
+        let credentials=BedrockAwsCredentialsFromEnvironment()?
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock,ScopedStaticBedrockCredentials(scope,move credentials),NativeBedrockSigningAuthority}{
+            assert client.SendSigned(PrepareListModels())?.data.is_empty()
+            let reqs=http.ClientStubCtrl.requests();assert reqs.len()==1
+            AssertStaticBedrockRequest(reqs[0],"environment","us-east-1")
+            let wrong=NewBedrockSignedClient(BedrockProviderSettings {awsRegion:.Some("us-west-2")})?
+            assert (try wrong.SendSigned(PrepareListModels())) is .Err(PreparedFailure.InvalidConfig)
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+        }
+    }
+    provide {std.sys.Env.Empty}{assert (try BedrockAwsCredentialsFromEnvironment()) is .Err(SdkError.InvalidConfig)}
+}
+test "Pinned Bedrock explicit work profile shared files real signed Models and rotation" {
+    let profile=BedrockStaticProfile {profile:"work",credentialsPath:"/fixture-credentials",configPath:"/fixture-config"}
+    provide {std.sys.MemFs}{
+        std.sys.Fs.write(profile.credentialsPath,std.bytes.of_str("[unselected]\naws_access_key_id=not-selected\n[work]\naws_access_key_id = profile-access-key\naws_secret_access_key = profile-secret-key\naws_session_token = profile-session-token\n"))?
+        std.sys.Fs.write(profile.configPath,std.bytes.of_str("[profile work]\nregion = us-west-2\n"))?
+        let value=ReadBedrockStaticProfile(profile)?
+        assert value.Region()==.Some("us-west-2") && value.Credentials().accessKeyId=="profile-access-key"
+        assert !"$value".contains("profile-secret-key") && !"$profile".contains("fixture-config")
+        let client=NewBedrockStaticProfileClient(profile)?
+        let scope=client.SigningScope()?
+        let route=StaticBedrockModelRoute("us-west-2")
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock,ScopedProfileBedrockCredentials(profile,scope),NativeBedrockSigningAuthority}{
+            assert client.SendSigned(PrepareListModels())?.data.is_empty()
+            std.sys.Fs.write(profile.credentialsPath,std.bytes.of_str("[work]\naws_access_key_id = rotated-access-key\naws_secret_access_key = rotated-secret-key\naws_session_token = rotated-session-token\n"))?
+            assert client.SendSigned(PrepareListModels())?.data.is_empty()
+            let reqs=http.ClientStubCtrl.requests();assert reqs.len()==2 && http.ClientStubCtrl.open_body_count()==0
+            AssertStaticBedrockRequest(reqs[0],"profile","us-west-2");AssertStaticBedrockRequest(reqs[1],"rotated","us-west-2")
+        }
+    }
+}
+test "Static Bedrock sources reject embedded credential scope delimiters dynamic profiles partial pairs and limits" {
+    let profile=BedrockStaticProfile {profile:"work",credentialsPath:"/fixture-credentials",configPath:"/fixture-config"}
+    provide {std.sys.MemFs}{
+        std.sys.Fs.write(profile.credentialsPath,std.bytes.of_str("[work]\naws_access_key_id = fixture-access-key\naws_secret_access_key = fixture-secret-key\n"))?
+        for directive in ["role_arn=arn:aws:iam::123456789012:role/example","source_profile=source","credential_process=never-run","sso_session=company","web_identity_token_file=/fixture-token","credential_source=Ec2InstanceMetadata"]{
+            std.sys.Fs.write(profile.configPath,std.bytes.of_str("[profile work]\nregion=us-east-1\n$directive\n"))?
+            assert (try ReadBedrockStaticProfile(profile)) is .Err(SdkError.InvalidConfig)
+        }
+        std.sys.Fs.write(profile.configPath,std.bytes.of_str("[profile work]\nregion=us-east-1\n"))?
+        for body in ["[work]\naws_access_key_id=fixture/access\naws_secret_access_key=fixture-secret\n","[work]\naws_access_key_id=fixture,access\naws_secret_access_key=fixture-secret\n","[work]\naws_access_key_id=only-key\n","[work]\naws_access_key_id=id\naws_access_key_id=other\naws_secret_access_key=secret\n","[work]\naws_access_key_id=id\naws_secret_access_key=secret\n[work]\n"]{
+            std.sys.Fs.write(profile.credentialsPath,std.bytes.of_str(body))?
+            assert (try ReadBedrockStaticProfile(profile)) is .Err(SdkError.InvalidConfig)
+        }
+        std.sys.Fs.write(profile.credentialsPath,std.bytes.of_str("[work]\naws_access_key_id=fixture-access-key\naws_secret_access_key=fixture-secret-key\n"))?
+        let small=profile.clone();small.maxFileBytes=10
+        assert (try ReadBedrockStaticProfile(small)) is .Err(SdkError.InvalidConfig)
+    }
+    let env=std.sys.EnvMap.from([("AWS_ACCESS_KEY_ID","legacy-access-key"),("AWS_SECRET_ACCESS_KEY","legacy-secret-key"),("AWS_SECURITY_TOKEN","legacy-session-token")])?
+    provide {std.sys.Env.Fixed(move env)}{assert BedrockAwsCredentialsFromEnvironment()?.sessionToken==.Some("legacy-session-token")}
+}
+priv shareable service BedrockRefreshFixtureCtrl{fn Count()->u64;}
+priv layer BedrockRefreshFixture:BedrockAwsCredentialProvider,BedrockRefreshFixtureCtrl{
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0u64)
+    fn resolve(scope:BedrockSigningScope)->BedrockAwsCredentials fails {SdkError}{
+        assert scope.origin=="https://bedrock-mantle.us-east-1.api.aws" && scope.awsRegion=="us-east-1" && scope.service=="bedrock-mantle"
+        let i=count.with_mutex(|mut n:u64|->u64{n+=1;n})
+        BedrockAwsCredentials {accessKeyId:"refresh-$i-access-key",secretAccessKey:"refresh-$i-secret-key",sessionToken:.Some("refresh-$i-session-token")}
+    }
+    fn Count()->u64{count.with_mutex(|n|n)}
+}
+priv layer BedrockRefreshRequests:http.Client needs {http.Client,http.ClientStubCtrl}{
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let count=http.ClientStubCtrl.request_count()
+        assert count<2 && http.ClientStubCtrl.open_body_count()==0
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.set_default_reply(.Some(.Ok {status:if count==0{500}else{200},body:std.bytes.of_str(r#"{"object":"list","data":[]}"#)}))
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+test "Pinned Bedrock native refresh authority resolves fresh keys before actual signed 500 retry" {
+    let client=NewBedrockSignedClient(BedrockProviderSettings {awsRegion:.Some("us-east-1")},SdkClientOptions {retryPolicy:.Some(OpenAIRetryPolicy {maxRetries:1,jitter:false,maxElapsedMs:3000})})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),BedrockRefreshRequests,std.sim.SimClockStore,std.sim.SimClock,BedrockRefreshFixture,NativeBedrockSigningAuthority}{
+        assert client.SendSigned(PrepareListModels())?.data.is_empty()
+        let reqs=http.ClientStubCtrl.requests();assert reqs.len()==2 && BedrockRefreshFixtureCtrl.Count()==2 && http.ClientStubCtrl.open_body_count()==0
+        AssertStaticBedrockRequest(reqs[0],"refresh-1","us-east-1");AssertStaticBedrockRequest(reqs[1],"refresh-2","us-east-1")
+    }
+}

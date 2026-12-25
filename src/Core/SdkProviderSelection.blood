@@ -1,0 +1,114 @@
+namespace openai
+
+@derive(Copy,std.Eq,std.Json)
+pub enum SdkProviderKind {
+    @std.Json(rename:"openai")
+    OpenAI,
+    @std.Json(rename:"azure")
+    Azure,
+    @std.Json(rename:"amazon-bedrock")
+    Bedrock,
+}
+@derive(Copy,std.Eq)
+pub enum SdkProviderSelectionIssue {InvalidChoice,Ambiguous,ConflictingCredentials,MissingCredential,InvalidCredential}
+@derive(Copy)
+pub struct SdkProviderPresence {
+    pub openAiKey:bool=false
+    pub azureKey:bool=false
+    pub azureEndpoint:bool=false
+    pub azureAdToken:bool=false
+    pub azureAdProvider:bool=false
+}
+pub fn SelectSdkProviderKind(explicit:Option<SdkProviderKind>,presence:SdkProviderPresence)->SdkProviderKind fails {SdkProviderSelectionIssue}{
+    if explicit is .Some(kind){return kind}
+    let azure=presence.azureKey || presence.azureEndpoint || presence.azureAdToken || presence.azureAdProvider
+    if presence.openAiKey && azure{fail .Ambiguous}
+    if azure{.Azure}else{.OpenAI}
+}
+pub fn ParseSdkProviderKind(raw:str)->SdkProviderKind fails {SdkProviderSelectionIssue}{
+    match raw{"openai"=>.OpenAI,"azure"=>.Azure,"amazon-bedrock"=>.Bedrock,_=>fail .InvalidChoice}
+}
+@derive(Copy)
+pub struct SdkProviderExplicitPresence {
+    pub azureEndpoint:bool=false
+    pub azureAdProvider:bool=false
+}
+// No ambient singleton mutation or credential transfer between providers.
+pub fn SelectSdkProviderFromEnvironment(explicit:Option<SdkProviderKind>=.None,
+    explicitPresence:SdkProviderExplicitPresence=SdkProviderExplicitPresence{})->SdkProviderKind needs {std.sys.Env} fails {SdkProviderSelectionIssue}{
+    if explicit is .Some(kind){return kind}
+    let forced=try{ReadConfigEnvironment("OPENAI_API_TYPE")?}catch{_=>fail SdkProviderSelectionIssue.InvalidChoice}
+    if forced is .Some(name){return ParseSdkProviderKind(name)?}
+    let presence=try{
+        SdkProviderPresence {openAiKey:ReadConfigEnvironment("OPENAI_API_KEY")?.is_some(),
+            azureKey:ReadConfigEnvironment("AZURE_OPENAI_API_KEY")?.is_some(),
+            azureEndpoint:explicitPresence.azureEndpoint || ReadConfigEnvironment("AZURE_OPENAI_ENDPOINT")?.is_some(),
+            azureAdToken:ReadConfigEnvironment("AZURE_OPENAI_AD_TOKEN")?.is_some(),
+            azureAdProvider:explicitPresence.azureAdProvider}
+    }catch{_=>fail SdkProviderSelectionIssue.InvalidChoice}
+    SelectSdkProviderKind(.None,presence)?
+}
+pub struct AzureExplicitCredentialOptions {
+    pub apiKey:Option<str>=.None
+    pub entraToken:Option<str>=.None
+    pub entraProvider:bool=false
+}
+impl std.Show for AzureExplicitCredentialOptions {
+    fn show(_value:Self,mut out:str){out.push("Azure explicit credentials ([redacted])")}
+}
+pub enum AzureCredentialSelection {Static(AzureCredential),Provider}
+impl std.Show for AzureCredentialSelection {
+    fn show(_value:Self,mut out:str){out.push("Azure selected credential ([redacted])")}
+}
+priv fn CheckedAzureStaticSelection(credential:AzureCredential)->AzureCredentialSelection fails {SdkProviderSelectionIssue}{
+    try{CheckAzureCredential(credential)?}catch{_=>fail SdkProviderSelectionIssue.InvalidCredential}
+    .Static(credential.clone())
+}
+pub fn SelectAzureCredentialFromEnvironment(options:AzureExplicitCredentialOptions=AzureExplicitCredentialOptions{})
+    ->AzureCredentialSelection needs {std.sys.Env} fails {SdkProviderSelectionIssue}{
+    let count:u64=0
+    if options.apiKey.is_some(){count+=1}
+    if options.entraToken.is_some(){count+=1}
+    if options.entraProvider{count+=1}
+    if count>1{fail .ConflictingCredentials}
+    if options.apiKey is .Some(value){return CheckedAzureStaticSelection(.ApiKey {value:value.clone()})?}
+    if options.entraToken is .Some(token){return CheckedAzureStaticSelection(.Entra {token:token.clone()})?}
+    if options.entraProvider{return .Provider}
+    let ambient=try{ReadConfigEnvironment("AZURE_OPENAI_AD_TOKEN")?}catch{_=>fail SdkProviderSelectionIssue.InvalidCredential}
+    if ambient is .Some(token){return CheckedAzureStaticSelection(.Entra {token:token.clone()})?}
+    let key=try{ReadConfigEnvironment("AZURE_OPENAI_API_KEY")?}catch{_=>fail SdkProviderSelectionIssue.InvalidCredential}
+    if key is .Some(value){return CheckedAzureStaticSelection(.ApiKey {value:value.clone()})?}
+    fail .MissingCredential
+}
+
+pub struct BedrockExplicitCredentialOptions {
+    pub bearer:Option<str>=.None
+    pub bearerProvider:bool=false
+    pub awsSigning:bool=false
+}
+impl std.Show for BedrockExplicitCredentialOptions {
+    fn show(_value:Self,mut out:str){out.push("Bedrock explicit credentials ([redacted])")}
+}
+pub enum BedrockCredentialSelection {Static(SdkCredentialSet),Provider,AwsSigning}
+impl std.Show for BedrockCredentialSelection {
+    fn show(_value:Self,mut out:str){out.push("Bedrock selected credential source ([redacted])")}
+}
+priv fn CheckedBedrockStaticSelection(token:str)->BedrockCredentialSelection fails {SdkProviderSelectionIssue}{
+    if !ValidSigningToken(token){fail .InvalidCredential}
+    .Static(SdkCredentialSet {bearer:.Some(token.clone())})
+}
+// Decision only: selecting AWS signing never runs a default credential chain.
+pub fn SelectBedrockCredentialFromEnvironment(options:BedrockExplicitCredentialOptions=BedrockExplicitCredentialOptions{})
+    ->BedrockCredentialSelection needs {std.sys.Env} fails {SdkProviderSelectionIssue}{
+    let count:u64=0
+    if options.bearer.is_some(){count+=1}
+    if options.bearerProvider{count+=1}
+    if options.awsSigning{count+=1}
+    if count>1{fail .ConflictingCredentials}
+    if options.bearer is .Some(token){return CheckedBedrockStaticSelection(token)?}
+    if options.bearerProvider{return .Provider}
+    if options.awsSigning{return .AwsSigning}
+    let ambient=try{ReadConfigEnvironment("AWS_BEARER_TOKEN_BEDROCK")?}catch{_=>fail SdkProviderSelectionIssue.InvalidCredential}
+    if ambient is .Some(token){return CheckedBedrockStaticSelection(token)?}
+    .AwsSigning
+}

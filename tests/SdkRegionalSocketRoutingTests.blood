@@ -1,0 +1,160 @@
+namespace openai
+
+priv fn PinnedResidencyRegionGrid()->Vec<(DataResidency,str,str)>{
+    [(.Global,"global","https://api.openai.com/v1"),(.US,"us","https://us.api.openai.com/v1"),
+     (.EU,"eu","https://eu.api.openai.com/v1"),(.AE,"ae","https://ae.api.openai.com/v1"),
+     (.AU,"au","https://au.api.openai.com/v1"),(.IN,"in","https://in.api.openai.com/v1"),
+     (.JP,"jp","https://jp.api.openai.com/v1")]
+}
+priv fn PinnedRegionCopyGrid()->bool fails {SdkError}{
+    let original=NewSdkClient(SdkConfig {apiKey:"test-key",baseUrl:"https://original.example/v1"})?
+    for (residency,wire,base) in PinnedResidencyRegionGrid(){
+        assert std.json.encode(residency)==std.json.encode(wire)
+        let raw=std.json.Value.parse(std.json.encode(wire)) ?? fail SdkError.InvalidConfig
+        assert ParseSdkDataResidency(raw)?==residency
+        let regional=original.WithOptions(SdkClientOptions {apiKey:.Some("test-key"),dataResidency:.Some(residency)})?
+        assert regional.configuration.baseUrl==base && NewRegionalSdkClient("test-key",residency)?.configuration.baseUrl==base
+        assert original.configuration.baseUrl=="https://original.example/v1"
+        assert regional.WithOptions(SdkClientOptions {})?.configuration.baseUrl==base
+        assert regional.WithOptions(SdkClientOptions {dataResidency:.None})?.configuration.baseUrl==base
+        assert regional.WithOptions(SdkClientOptions {apiKey:.Some("test-key"),baseUrl:.Some("https://override.example/v1")})?.configuration.baseUrl=="https://override.example/v1"
+        assert (try original.WithOptions(SdkClientOptions {dataResidency:.Some(residency)})) is .Err(SdkError.InvalidConfig)
+    }
+    for raw in [r#""""#,r#""UNKNOWN-RESIDENCY""#,"42","[]"]{
+        let value=std.json.Value.parse(raw) ?? fail SdkError.InvalidConfig
+        assert (try ParseSdkDataResidency(value)) is .Err(SdkError.InvalidConfig)
+    }
+    assert (try original.WithOptions(SdkClientOptions {baseUrl:.Some("https://custom.example/v1"),dataResidency:.Some(.Global)})) is .Err(SdkError.InvalidRequest)
+    true
+}
+test "Pinned data residency exact seven public values constructor and credential-authorized copy mappings direct and task" {
+    assert PinnedRegionCopyGrid()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try PinnedRegionCopyGrid())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+test "Pinned data residency explicit synthetic environment selection and immutable copy" {
+    let vars:Vec<(str,str)>=[("OPENAI_API_KEY","test-key"),("OPENAI_BASE_URL","https://environment.example/v1")]
+    let env=std.sys.EnvMap.from(vars)?
+    provide {std.sys.Env.Fixed(move env)}{
+        let original=SdkClientFromEnvironment()?
+        assert original.configuration.baseUrl=="https://environment.example/v1"
+        for (residency,_wire,base) in PinnedResidencyRegionGrid(){
+            let direct=NewRegionalSdkClient("test-key",residency)?
+            let copy=original.WithOptions(SdkClientOptions {apiKey:.Some("test-key"),dataResidency:.Some(residency)})?
+            assert direct.configuration.baseUrl==base && copy.configuration.baseUrl==base
+            let changed=std.sys.EnvMap.from([("OPENAI_BASE_URL","https://changed.example/v1")])?
+            provide {std.sys.Env.Fixed(move changed)}{
+                assert copy.WithOptions(SdkClientOptions {})?.configuration.baseUrl==base
+                assert copy.WithOptions(SdkClientOptions {baseUrl:.None})?.configuration.baseUrl==base
+            }
+        }
+    }
+}
+@derive(Copy)
+priv enum RegionalFixtureFailure {Unexpected}
+priv fn PinnedResidencyRequestOnlyChangesDestination(useResponses:bool)->bool needs {http.Client,std.sys.Clock} fails {RegionalFixtureFailure}{
+    try{
+        let original=if useResponses{NewSdkClient(SdkConfig {apiKey:"test-key"})?}else{NewSdkClient(SdkConfig {apiKey:"test-key",baseUrl:"https://original.example/v1"})?}
+        let residency=if useResponses{DataResidency.EU}else{DataResidency.Global}
+        let regional=original.WithOptions(SdkClientOptions {apiKey:.Some("test-key"),dataResidency:.Some(residency)})?
+        let result=if useResponses{
+            let params=std.json.decode<ResponseTypedResponseCreateParamsNonStreaming>(r#"{"model":"gpt-5.6-sol","input":"Hello"}"#)?
+            regional.SendRaw(PrepareNativeResponseCreate(params)?)?
+        }else{
+            let op=PreparedRequest<std.json.Value> {method:.Post,path:"/data-residency-contract",body:.Json {data:r#"{"message":"hello"}"#},contentType:.Some("application/json")}
+            regional.SendRaw(op)?
+        }
+        let raw=std.json.decode_bytes<std.json.Value>(result.body.view_of())?
+        if useResponses{assert raw.get("id")? is .Str {value:"resp_test"};assert original.configuration.baseUrl=="https://api.openai.com/v1"}
+        else{assert raw.get("ok")? is .Bool {value:true};assert original.configuration.baseUrl=="https://original.example/v1"}
+        true
+    }catch{_=>fail RegionalFixtureFailure.Unexpected}
+}
+test "Pinned data residency exact destination-only generic and Responses HTTP requests direct and native task" {
+    let config=http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Post,.Url {url:"https://api.openai.com/v1/data-residency-contract"},200,r#"{"ok":true}"#))
+        .with_route(http.StubRoute.text(.Post,.Url {url:"https://eu.api.openai.com/v1/responses"},200,r#"{"id":"resp_test","output":[]}"#))
+    provide {http.Client.Stub(move config),std.tasks.Tasks=std.tasks.PoolTasks,std.sys.Clock.Live}{
+        assert PinnedResidencyRequestOnlyChangesDestination(false)? && PinnedResidencyRequestOnlyChangesDestination(true)?
+        let results=std.tasks.for_n_bounded<Result<bool,RegionalFixtureFailure>>(2,2,|i:u64|try PinnedResidencyRequestOnlyChangesDestination(i==1))
+        assert results.len()==2
+        for r in results{assert r is .Ok(true)}
+        let requests=http.ClientStubCtrl.requests();assert requests.len()==4
+        for request in requests{
+            assert request.method==.Post && request.headers.get("Authorization")==.Some("Bearer test-key")
+            for hdr in request.headers.entries(){assert !std.text.ascii_lower_str(hdr.name).contains("residency")}
+            let .Json {data}=request.body else{assert false;return}
+            let raw=std.json.Value.parse(data)?
+            let expected=if request.url=="https://api.openai.com/v1/data-residency-contract"{std.json.Value.parse(r#"{"message":"hello"}"#)?}else{
+                assert request.url=="https://eu.api.openai.com/v1/responses"
+                std.json.Value.parse(r#"{"input":"Hello","model":"gpt-5.6-sol"}"#)?
+            }
+            assert CommonPinnedValueEqual(raw,expected)
+        }
+        assert http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "Pinned regional selection clears inherited explicit websocket authority and resolves all seven HTTPS WSS routes" {
+    let client=NewSdkClient(SdkConfig {apiKey:"test-key"})?
+    let original=NewSdkSocketRouting(client,.Some(SocketBaseOverride {url:"wss://third-party.example/v1",apiKey:"synthetic-socket-key"}))?
+    assert original.WebSocketBaseUrl()==.Some("wss://third-party.example/v1")
+    assert original.WithOptions(SdkSocketRoutingOptions {})?.WebSocketBaseUrl()==original.WebSocketBaseUrl()
+    assert original.WithOptions(SdkSocketRoutingOptions {client:SdkClientOptions {dataResidency:.None}})?.WebSocketBaseUrl()==original.WebSocketBaseUrl()
+    assert original.Handshake(.Realtime)?.url=="wss://third-party.example/v1/realtime"
+    assert original.Handshake(.Responses)?.url=="wss://third-party.example/v1/responses"
+    for (residency,_wire,base) in PinnedResidencyRegionGrid(){
+        let options=SdkSocketRoutingOptions {client:SdkClientOptions {apiKey:.Some("test-key"),dataResidency:.Some(residency)}}
+        let regional=original.WithOptions(options)?
+        let direct=NewRegionalSdkSocketRouting("test-key",residency)?
+        let copied=regional.WithOptions(SdkSocketRoutingOptions {})?
+        let wss="wss://${base[8..base.len()]}"
+        for actual in [regional,direct,copied]{
+            assert actual.WebSocketBaseUrl().is_none() && actual.HttpClient().configuration.baseUrl==base
+            assert actual.Handshake(.Realtime)?.url=="$wss/realtime"
+            assert actual.Handshake(.BetaRealtime)?.url=="$wss/realtime"
+            assert actual.Handshake(.Responses)?.url=="$wss/responses"
+        }
+        let override=SocketBaseOverride {url:"wss://custom.example/v1",apiKey:"synthetic"}
+        assert (try NewRegionalSdkSocketRouting("test-key",residency,.Some(override.clone()))) is .Err(SdkError.InvalidRequest)
+        assert (try original.WithOptions(SdkSocketRoutingOptions {client:options.client.clone(),websocket:.Set(override)})) is .Err(SdkError.InvalidRequest)
+        assert original.WithOptions(SdkSocketRoutingOptions {client:options.client.clone(),websocket:.Clear})?.WebSocketBaseUrl().is_none()
+    }
+    assert original.WebSocketBaseUrl()==.Some("wss://third-party.example/v1")
+}
+test "Explicit websocket scoped override never forwards HTTP credentials organization query or custom headers" {
+    let cfg=SdkConfig {apiKey:"http-fixture",baseUrl:"https://example.test/v1",organization:.Some("http-org"),
+        defaultHeaders:[QueryParam {name:"X-HTTP-Fixture",value:"private-http"}],defaultQuery:[QueryParam {name:"http-query",value:"private"}],allowCustomHeaders:true}
+    let client=NewSdkClient(cfg)?
+    let override=SocketBaseOverride {url:"wss://socket.example/v2",apiKey:"socket-fixture",defaultHeaders:[QueryParam {name:"X-Socket-Fixture",value:"socket"}],defaultQuery:[QueryParam {name:"socket-query",value:"only"}]}
+    let routing=NewSdkSocketRouting(client,.Some(override))?
+    assert !"$routing".contains("http-fixture") && !"$routing".contains("socket-fixture")
+    provide {SocketAdapterFixture(AdapterFixtureState {})}{
+        {
+            let conn=routing.ConnectAdapted(.Responses)?
+            defer conn.Close() ?? ()
+            assert SocketAdapterFixtureCtrl.Urls()==["wss://socket.example/v2/responses?socket-query=only"]
+            let headers=SocketAdapterFixtureCtrl.Headers()
+            assert headers.contains(("Authorization","Bearer socket-fixture")) && headers.contains(("X-Socket-Fixture","socket"))
+            assert !headers.contains(("Authorization","Bearer http-fixture")) && !headers.contains(("X-HTTP-Fixture","private-http")) && !headers.contains(("OpenAI-Organization","http-org"))
+        }
+        assert SocketAdapterFixtureCtrl.CloseCount()==1
+    }
+    let cleared=routing.WithOptions(SdkSocketRoutingOptions {websocket:.Clear})?
+    let plan=cleared.Handshake(.Responses)?
+    assert plan.url=="wss://example.test/v1/responses?http-query=private"
+    assert plan.headers.contains(("Authorization","Bearer http-fixture"))
+}
+test "Explicit websocket base preflight rejects insecure private malformed and missing credential overrides before dispatch" {
+    let client=NewSdkClient(SdkConfig {apiKey:"fixture"})?
+    let invalid:Vec<str>=["ws://example.test/v1","wss://localhost/v1","wss://169.254.169.254/v1","wss://user@example.test/v1","wss://example.test/v1?key=bad","wss://example.test/v1#fragment","wss://example.test/v1/../other"]
+    provide {SocketAdapterFixture(AdapterFixtureState {})}{
+        for url in invalid{
+            let result=try NewSdkSocketRouting(client,.Some(SocketBaseOverride {url:url.clone(),apiKey:"synthetic"}))
+            assert result is .Err(_)
+        }
+        assert (try NewSdkSocketRouting(client,.Some(SocketBaseOverride {url:"wss://example.test/v1",apiKey:""}))) is .Err(_)
+        assert SocketAdapterFixtureCtrl.OpenCount()==0
+    }
+}

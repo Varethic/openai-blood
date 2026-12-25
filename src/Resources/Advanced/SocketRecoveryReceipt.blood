@@ -1,0 +1,57 @@
+namespace openai
+
+// Explicitly owned diagnostic result. Raw frame payloads never appear in Show.
+pub struct SocketRecoveryReceipt {
+    priv frames:Vec<http.WsMessage>
+    priv bytes:u64
+}
+impl std.Show for SocketRecoveryReceipt {
+    fn show(_receipt:Self,mut out:str){out.push("Socket recovery receipt ([redacted])")}
+}
+pub fn NewSocketRecoveryReceipt(frames:Vec<http.WsMessage>,maxBytes:u64=1048576,maxFrames:u64=1024)->SocketRecoveryReceipt fails {SocketReservationIssue}{
+    if maxBytes==0 || maxBytes>67108864 || maxFrames==0 || maxFrames>65536{fail .InvalidLimit}
+    if frames.len()>maxFrames{fail .Full}
+    let bytes:u64=0
+    for frame in frames{
+        let n=SocketBytes(frame)
+        if n>maxBytes-bytes{fail .Full}
+        bytes+=n
+    }
+    SocketRecoveryReceipt {frames:frames.clone(),bytes}
+}
+pub fn SocketRecoveryReceipt.Count(receipt:SocketRecoveryReceipt)->u64{receipt.frames.len()}
+pub fn SocketRecoveryReceipt.Bytes(receipt:SocketRecoveryReceipt)->u64{receipt.bytes}
+@derive(std.Json,Copy)
+pub struct SocketRecoveryMetadata {
+    pub count:u64
+    pub bytes:u64
+}
+pub fn SocketRecoveryReceipt.RedactedMetadata(receipt:SocketRecoveryReceipt)->SocketRecoveryMetadata {
+    SocketRecoveryMetadata {count:receipt.frames.len(),bytes:receipt.bytes}
+}
+// The caller deliberately inspects returned raw frames. Text, binary JSON and
+// opaque bytes retain their exact original opcode and payload.
+pub fn SocketRecoveryReceipt.Frames(receipt:SocketRecoveryReceipt)->Vec<http.WsMessage>{receipt.frames.clone()}
+// Legacy textual view: valid UTF-8 binary frames become text; opaque binary is
+// not silently replacement-decoded, and remains available through Frames().
+pub fn SocketRecoveryReceipt.Messages(receipt:SocketRecoveryReceipt)->Vec<str>{
+    let out:Vec<str>=[]
+    for frame in receipt.frames{
+        match frame{
+            .Text(text)=>out.push(text.clone()),
+            .Binary(bytes)=>{
+                let t=try {std.text.from_utf8_slice(bytes)?}catch{std.Malformed {..}=>continue}
+                out.push(t)
+            },
+        }
+    }
+    out
+}
+// Atomic only under the existing caller-owned queue lock. An already offered
+// frame remains charged until its owner resolves the physical write outcome.
+// No uncertain frame is included among definitely-unoffered/unsent frames.
+pub fn SocketReservedSendQueue.SealReceipt(mut queue:SocketReservedSendQueue)->SocketRecoveryReceipt fails {SocketReservationIssue}{
+    let maxBytes=queue.maxBytes;let maxFrames=queue.maxFrames
+    let frames=queue.Seal()
+    NewSocketRecoveryReceipt(frames,maxBytes,maxFrames)?
+}
