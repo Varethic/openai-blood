@@ -1,0 +1,57 @@
+namespace openai
+
+priv fn PinnedAgentErrorEntryCase(creation:bool,named:bool)->bool fails {AgentBudgetFixtureError}{
+    try{
+        let session=PinnedAgentBudgetSession();let detail=PinnedAgentBudgetError();let warning=PinnedAgentBudgetLowWarning()
+        let expected:Vec<str>=[
+            "{\"type\":\"error\",\"event_id\":\"0\",\"session_id\":\"session_test\",\"error\":$detail}",
+            r#"{"type":"agent.session.future_state","session":{"id":"session_test"},"event_id":"1"}"#,
+            warning.clone(),
+            "{\"type\":\"agent.session.idle\",\"event_id\":\"3\",\"session\":$session}"
+        ]
+        let tags=["error","agent.session.future_state","agent.session.budget_consumed_percentage","agent.session.idle"]
+        let frames:Vec<str>=[]
+        for i in 0..4{let tag=tags[i];let raw=expected[i];frames.push(if named{"event: $tag\ndata: $raw\n\n"}else{"data: $raw\n\n"})}
+        let reads=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move reads)
+        let closes=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move closes)
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let create=http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers.clone(),[])
+        let feed=http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,[])
+        let stub=http.ClientStubConfig.empty().with_route(create).with_route(feed)
+        provide {http.Client.Stub(move stub),AgentBudgetOneFrameBody(frames,reads.share(),closes.share())}{
+            let received:Vec<std.json.Value>=[]
+            let options=AgentBudgetObservationOptions {collectResult:false}
+            let report=if creation{
+                let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+                ObserveCreatedAgentBudget(AgentBudgetConfig(),request,"fixture-input",|event:AdvBetaAgentSessionEvent|->bool{received.push(event.value.clone());true},options)?
+            }else{
+                ObserveExistingAgentBudget(AgentBudgetConfig(),"session_test",|event:AdvBetaAgentSessionEvent|->bool{received.push(event.value.clone());true},options)?
+            }
+            assert report.sessionId==.Some("session_test") && report.observed==4 && report.delivered==4 && !report.stopped
+            assert received.len()==4 && reads.with_mutex(|n|n)==4 && closes.with_mutex(|n|n)==1 && http.ClientStubCtrl.open_body_count()==0
+            for i in 0..4{assert CommonPinnedValueEqual(received[i],std.json.Value.parse(expected[i])?)}
+            let first=AdvBetaAgentSessionEvent {value:received[0].clone()}
+            let .Error {value:error}=first.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+            assert error.sessionId=="session_test" && error.eventId=="0" && error.error.typeValue=="server_error" && error.error.code==.Some("internal_error") && error.error.message=="Synthetic domain failure" && error.error.param==.Some("input")
+            let second=AdvBetaAgentSessionEvent {value:received[1].clone()}
+            let .Unknown {value:future}=second.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+            assert CommonPinnedValueEqual(future,std.json.Value.parse(expected[1])?)
+            let third=AdvBetaAgentSessionEvent {value:received[2].clone()}
+            let .AgentSessionBudgetConsumedPercentage {value:budget}=third.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+            assert budget.sessionId=="session_test" && budget.eventId=="event_budget_83" && budget.thresholdPercentage==83 && budget.spendControl.limit==12345 && budget.spendControl.currency=="usd"
+            let last=AdvBetaAgentSessionEvent {value:received[3].clone()}
+            let .AgentSessionIdle {value:idle}=last.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+            assert idle.eventId=="3" && idle.session.id=="session_test" && idle.session.status=="idle"
+            let req=http.ClientStubCtrl.requests();assert req.len()==1
+            assert req[0].method==(if creation{http.Method.Post}else{http.Method.Get}) && req[0].url==(if creation{"https://example.test/v1/agents/sessions"}else{"https://example.test/v1/agents/sessions/session_test/events"}) && req[0].headers.get("OpenAI-Beta")==.Some("agents=v1")
+        }
+        true
+    }catch{_=>fail AgentBudgetFixtureError.Unexpected}
+}
+test "Pinned Agent domain error unknown warning and idle frames retain exact four IDs and close creation follow named unnamed direct and task" {
+    for creation in [false,true]{for named in [false,true]{assert PinnedAgentErrorEntryCase(creation,named)?}}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let result=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(4,2,|i:u64|try PinnedAgentErrorEntryCase(i>=2,i%2==1))
+        assert result.len()==4;for case in result{assert case is .Ok(true)}
+    }
+}

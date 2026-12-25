@@ -109,7 +109,12 @@ pub fn PrepareParsedTypedChatCompletion<T>(params:CommonTypedCompletionCreatePar
     let request=params.clone()
     let policy=BuildTypedChatParsePolicy(request.tools,format.is_some(),.ParseOnlyStrict)?
     if format is .Some(schema) {request.responseFormat=.Some(BuildStrictChatResponseFormat(schema)?)}
+    // Chat parse explicitly sends nonstreaming, even when caller omitted it.
+    request.stream=.Value(.FalseValue)
     let prepared=PrepareTypedChatCompletion(request)
+    let .Json {data}=prepared.body else{fail SdkError.InvalidRequest}
+    let value=std.json.decode<std.json.Value>(data) ?? fail SdkError.InvalidRequest
+    prepared.body=.Json {data:PrioritizeTypedRoutingBody(value,"messages")?}
     prepared.headers.push(QueryParam {name:"X-Stainless-Helper-Method",value:"chat.completions.parse"})
     TypedChatParsePlan<T> {request:prepared,policy}
 }

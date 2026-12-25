@@ -4,6 +4,20 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.30.0] - 2026-12-25
+
+### Added and fixed
+- [Bounded rich Responses WebSocket progress](docs/RichResponsesProgress.md) projects reasoning content/summary, code, status, inert shell command/output and exact raw future fields. Twenty-eight deterministic literal variants, immutable input and detached snapshots, authority and command-bound refresh, sparse lexical indexes, invalid-no-mutation, 2,048-fragment and 64-independent-group bounds, and absent/null/present tool identity across families. No shell or external action executes.
+- [Typed request routing](docs/TypedRequestRouting.md) prioritizes model, applicable stream and service_tier before large typed input/messages for Chat parse and stable/beta Responses without rewriting caller raw JSON; preserve explicit false/null. [Conversation cursor](docs/PinnedConversationLazyCursor.md) verifies distinct top-level last_id, retained limit/order, no prefetch and terminal no-third-call.
+- [Pinned organization usage and key/subagent fields](docs/PinnedUsageWire.md): actual exact cache-read zero/null/omitted, all three completion windows, opaque query cursor and admin/beta metadata. [Agent message text](docs/AgentMessageText.md), [domain error events](docs/PinnedAgentErrorEvents.md), and [spend controls](docs/PinnedAgentSpendControl.md) preserve exact output projection, raw unknown/error/budget/idle events and nested nullable limit wire, direct and native task where applicable.
+- [Decisions checked raw prompt cache](docs/DecisionWireReplay.md) validates source-derived exact nested requests and preserves original raw membership, null, omission and loose response usage. Explicit prepared planner grants no dispatch or action.
+- Reviewed 102 previously unreviewed pinned definitions and reassessed 25 previously unverified rich progress rows; 39 new complete native-alternate definitions among 127 reviewed or updated cases. No N/A or eligibility change. Browser and socket source reviews identify actual missing/partial capability; no credit from inert wire DTOs, no auto tools or browser effects, no Python reflection or native-live TLS claim.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 native Linux: **9,295/9,295 fresh SDK** tests, **122/122 independent public consumers**, 37/37 exact focused, 201/201 fresh regressions, 6/6 synthetic localhost HTTPS/WSS. Zero cache/failure/refusal/skip; full check/lint0 (192 advice only).
+- Four exact locked dependencies, 315 runtime symbols/119 source groups, all314 prior hashes and signatures unchanged and zero runtime drift. Three exact source fixture generators, 372 generated Advanced files deterministic, source audit7+6 and runner4. Verified 429 REST names/427 distinct pairs (+2 deprecated extra bindings), 30 helpers/29 bindings, 1,216 direct+36 alternate=1,252 type names. No full native Windows/live/production TLS assurance.
+- SDK-facing whole-definition evidence floor **4,301/6,051 = 71.079160%** (6 strict,4,295 native alternate; 966 partial, 556 missing, 130 reviewed unverified, 98 not reviewed). Overall 4,301/6,395 = 67.255668%; 6,106/6,422 reviewed; all3,793 generated definitions complete native alternate. 90 separate source-only obligations outside definition denominator.
+
 ## [0.29.0] - 2026-12-25
 
 ### Added and fixed

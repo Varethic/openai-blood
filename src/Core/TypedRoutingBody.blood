@@ -1,0 +1,20 @@
+namespace openai
+
+// Apply only to SDK-owned typed JSON, not caller-owned raw JSON. Preserve
+// explicit null/false, numeric nodes and all non-routing member order.
+priv fn PrioritizeTypedRoutingBody(body:std.json.Value,payloadField:str)->str fails {SdkError} {
+    if payloadField!="input" && payloadField!="messages"{fail .InvalidRequest}
+    let .Object {keys,values}=body else{fail .InvalidRequest}
+    let seen:Set<str>=Set.new()
+    for i in 0..keys.len(){if !seen.insert_str_view(keys[i]){fail .InvalidRequest}}
+    let result=std.json.object()
+    let priority=["model","stream","service_tier",payloadField.clone()]
+    for field in priority{
+        for i in 0..keys.len(){if keys[i]==field{result.push(keys[i],values[i]);break}}
+    }
+    for i in 0..keys.len(){
+        let key=keys[i]
+        if key!="model" && key!="stream" && key!="service_tier" && key!=payloadField{result.push(key,values[i])}
+    }
+    std.json.ObjectBuilder.finish(move result).encode()
+}

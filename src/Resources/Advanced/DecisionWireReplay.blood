@@ -1,0 +1,12 @@
+namespace openai
+
+/// Validate the pinned Decisions request graph and retain the exact caller
+/// wire, including nullable nested fields. Preparation never dispatches.
+pub fn PrepareDecisionsCreateWire(config:SdkConfig,wire:str,registry:AdvancedWireRegistry,
+    options:AdvancedWireOptions=AdvancedWireOptions {rejectUnknownFields:true})->AdvancedCall fails {CheckedAdvancedCallError}{
+    let checked=try{registry.Decode("DecisionsCreate.request",wire,options)?}catch{error=>fail CheckedAdvancedCallError.Wire {error}}
+    let request=try{checked.Project<DecisionsCreateRequest>()?}catch{error=>fail CheckedAdvancedCallError.Wire {error}}
+    let call=try{PrepareDecisionsCreate(config,request)?}catch{error=>fail CheckedAdvancedCallError.Request {error}}
+    call.payload=.Json {data:wire.clone()}
+    call
+}

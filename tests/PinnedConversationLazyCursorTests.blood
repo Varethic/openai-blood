@@ -1,0 +1,38 @@
+namespace openai
+
+@derive(Copy)
+priv enum ConversationLazyFixtureIssue {Unexpected}
+priv fn ConversationLazyCursorCase()->bool fails {ConversationLazyFixtureIssue}{
+    try{
+        let config=SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"}
+        let source="/v1/conversations/conv_fixture/items"
+        let firstTarget="$source?limit=2&order=asc"
+        let nextTarget="$firstTarget&after=cursor-c"
+        let first=r#"{"object":"list","data":[{"id":"item-a","type":"message","role":"user","content":[],"status":"completed"},{"id":"item-b","type":"message","role":"user","content":[],"status":"completed"}],"last_id":"cursor-c","has_more":true}"#
+        let last=r#"{"object":"list","data":[{"id":"item-c","type":"message","role":"user","content":[],"status":"completed"}],"last_id":"cursor-terminal","has_more":false}"#
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:firstTarget.clone()},200,first)).with_route(http.StubRoute.text(.Get,.Target {target:nextTarget.clone()},200,last))
+        provide {http.Client.Stub(move routes)}{
+            let cursor=PaginateNativeConversationItems(config,"conv_fixture",ResponseItemListParams {limit:.Some(2),order:.Some("asc")},10)?
+            let iterator=IterateNativeResponseItems(move cursor)
+            assert iterator.PagesRead()==0 && http.ClientStubCtrl.request_count()==0
+            let a=iterator.Next(config)? ?? fail ConversationLazyFixtureIssue.Unexpected
+            assert a.value is .Message(message) && message.id=="item-a"
+            assert iterator.PagesRead()==1 && iterator.NextPageInfo().is_none() && http.ClientStubCtrl.request_count()==1
+            let b=iterator.Next(config)? ?? fail ConversationLazyFixtureIssue.Unexpected
+            assert b.value is .Message(message) && message.id=="item-b" && http.ClientStubCtrl.request_count()==1
+            let continuation=iterator.NextPageInfo()
+            assert continuation is .Some(.Params {values}) && values.len()==1 && values[0].name=="after" && values[0].value=="cursor-c"
+            let c=iterator.Next(config)? ?? fail ConversationLazyFixtureIssue.Unexpected
+            assert c.value is .Message(message) && message.id=="item-c"
+            assert iterator.StopReason()==.Done && iterator.Next(config)?.is_none() && iterator.Next(config)?.is_none()
+            assert iterator.PagesRead()==2 && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+            let requests=http.ClientStubCtrl.requests()
+            assert requests.len()==2 && requests[0].url=="https://example.test$firstTarget" && requests[1].url=="https://example.test$nextTarget"
+        }
+        true
+    }catch{_=>fail ConversationLazyFixtureIssue.Unexpected}
+}
+test "Pinned Conversation lazy items retain explicit limit and order use top level cursor not final item and no terminal prefetch direct and task" {
+    assert ConversationLazyCursorCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ConversationLazyFixtureIssue>>(1,1,|_i:u64|try ConversationLazyCursorCase());assert r.len()==1 && r[0] is .Ok(true)}
+}

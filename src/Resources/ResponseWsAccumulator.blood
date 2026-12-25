@@ -50,6 +50,12 @@ priv struct WsPartProjection {
     pub annotations:Vec<WsAnnotationProjection>=[]
     pub annotationSlots:Map<str,u64>=Map.new()
 }
+priv struct WsShellOutputProjection {
+    pub index:str
+    pub raw:std.json.Value
+    pub stdout:Option<Vec<str>>=.None
+    pub stderr:Option<Vec<str>>=.None
+}
 priv struct WsItemProjection {
     pub index:str
     pub raw:std.json.Value
@@ -62,6 +68,8 @@ priv struct WsItemProjection {
     pub partSlots:Map<str,u64>=Map.new()
     pub arguments:Vec<str>=[]
     pub input:Vec<str>=[]
+    pub shellOutput:Vec<WsShellOutputProjection>=[]
+    pub shellSlots:Map<str,u64>=Map.new()
 }
 pub struct ResponseWsAccumulator {
     priv limits:ResponseWsAccumulatorLimits
@@ -75,6 +83,9 @@ pub struct ResponseWsAccumulator {
     priv finalResponse:Option<std.json.Value>=.None
     priv items:Vec<WsItemProjection>=[]
     priv itemSlots:Map<str,u64>=Map.new()
+    // A tombstone invalidates a replaced observed call; reset/lifecycle
+    // replacement clears the bounded map. Unknown companion remains unknown.
+    priv shellCounts:Map<str,Option<u64>>=Map.new()
     priv events:u64=0
     priv inputBytes:u64=0
 }
@@ -149,6 +160,7 @@ priv fn WsIndexOrder(a:str,b:str)->Ordering {
 priv fn WsPartOrder(a:WsPartProjection,b:WsPartProjection)->Ordering {WsIndexOrder(a.index,b.index)}
 priv fn WsItemOrder(a:WsItemProjection,b:WsItemProjection)->Ordering {WsIndexOrder(a.index,b.index)}
 priv fn WsAnnotationOrder(a:WsAnnotationProjection,b:WsAnnotationProjection)->Ordering {WsIndexOrder(a.index,b.index)}
+priv fn WsShellOrder(a:WsShellOutputProjection,b:WsShellOutputProjection)->Ordering {WsIndexOrder(a.index,b.index)}
 priv fn WsJoin(parts:Vec<str>)->str {
     let text:str=""
     for part in parts{text.push(part)}
@@ -200,7 +212,7 @@ priv fn WsLoadItem(index:str,raw:std.json.Value,limits:ResponseWsAccumulatorLimi
     let kind=WsText(raw,"type")?
     if kind.is_empty(){fail .InvalidEvent}
     let row=WsItemProjection {index:index.clone(),raw:raw.clone(),itemId:WsOptionalText(raw,"id")?,wireType:.Some(kind.clone()),name:WsOptionalText(raw,"name")?,callId:WsOptionalText(raw,"call_id")?}
-    if kind=="message" {
+    if kind=="message" || kind=="reasoning" {
         if WsGet(raw,"content") is .Some(content) && !(content is .Null) {
             let items=WsArray(content)?
             if items.len()>limits.maxPartsPerItem{fail .Limit}
@@ -216,10 +228,23 @@ priv fn WsLoadItem(index:str,raw:std.json.Value,limits:ResponseWsAccumulatorLimi
     }
     row
 }
+priv fn WsShellIndexCall(mut state:ResponseWsAccumulator,row:WsItemProjection) {
+    if row.wireType!=.Some("shell_call"){return}
+    if row.callId is .Some(id){
+        if WsGet(row.raw,"action") is .Some(action) && WsGet(action,"commands") is .Some(commands) && commands.is_array(){
+            state.shellCounts.insert(id.clone(),.Some(commands.len()))
+        }
+    }
+}
 priv fn WsPutItem(mut state:ResponseWsAccumulator,row:WsItemProjection) fails {ResponseWsAccumulatorIssue} {
-    if state.itemSlots.lookup(row.index) is .Some(slot){state.items[slot]=row.clone();return}
+    if state.itemSlots.lookup(row.index) is .Some(slot){
+        let old=state.items[slot].clone()
+        if old.wireType==.Some("shell_call") && old.callId is .Some(id){state.shellCounts.insert(id.clone(),.None)}
+        state.items[slot]=row.clone();WsShellIndexCall(mut state,row);return
+    }
     if state.items.len()>=state.limits.maxItems{fail .Limit}
     let slot=state.items.len();state.itemSlots.insert(row.index.clone(),slot);state.items.push(row.clone())
+    WsShellIndexCall(mut state,row)
 }
 priv fn WsPrior(state:ResponseWsAccumulator,index:str)->Option<WsItemProjection> {
     if state.itemSlots.lookup(index) is .Some(slot){return .Some(state.items[slot].clone())}
@@ -290,14 +315,145 @@ priv fn WsApplyLifecycle(mut state:ResponseWsAccumulator,event:std.json.Value,te
             slots.insert(item.index.clone(),replacement.len());replacement.push(move item)
         }
         state.items=move replacement;state.itemSlots=move slots
+        state.shellCounts=Map.new()
+        // Build counts from fully validated replacement rows only.
+        let rows=state.items.clone()
+        for item in rows{WsShellIndexCall(mut state,item)}
     }
     state.response=.Some(head)
     if id is .Some(value) && !value.is_empty(){state.responseId=.Some(value)}
     state.streamId=stream.clone();state.bound=true
     if terminal {state.finalResponse=.Some(response.clone());state.terminalType=.Some(kind.clone())}
 }
+// Fixed provider progress families only, never arbitrary caller field paths.
+priv fn WsRichFamily(name:str)->Option<str> {
+    if name=="response.shell_call_command.added" || name=="response.shell_call_command.delta" || name=="response.shell_call_command.done"{return .Some("shell_call")}
+    if name=="response.shell_call_output_content.delta" || name=="response.shell_call_output_content.done"{return .Some("shell_call_output")}
+
+    if name=="response.reasoning_summary_part.added" || name=="response.reasoning_summary_part.done" ||
+       name=="response.reasoning_summary_text.delta" || name=="response.reasoning_summary_text.done" ||
+       name=="response.reasoning_text.delta" || name=="response.reasoning_text.done" {return .Some("reasoning")}
+    if name=="response.code_interpreter_call_code.delta" || name=="response.code_interpreter_call_code.done" ||
+       name=="response.code_interpreter_call.in_progress" || name=="response.code_interpreter_call.interpreting" || name=="response.code_interpreter_call.completed"{return .Some("code_interpreter_call")}
+    if name=="response.file_search_call.in_progress" || name=="response.file_search_call.searching" || name=="response.file_search_call.completed"{return .Some("file_search_call")}
+    if name=="response.web_search_call.in_progress" || name=="response.web_search_call.searching" || name=="response.web_search_call.completed"{return .Some("web_search_call")}
+    if name=="response.image_generation_call.in_progress" || name=="response.image_generation_call.generating" || name=="response.image_generation_call.completed"{return .Some("image_generation_call")}
+    if name=="response.mcp_call.in_progress" || name=="response.mcp_call.completed" || name=="response.mcp_call.failed"{return .Some("mcp_call")}
+    .None
+}
+priv fn WsRichStatus(name:str)->Option<str> {
+    if name.ends_with(".in_progress"){return .Some("in_progress")}
+    if name.ends_with(".interpreting"){return .Some("interpreting")}
+    if name.ends_with(".searching"){return .Some("searching")}
+    if name.ends_with(".generating"){return .Some("generating")}
+    if name.ends_with(".completed"){return .Some("completed")}
+    if name.ends_with(".failed"){return .Some("failed")}
+    .None
+}
+priv fn WsRichDenseIndex(event:std.json.Value,key:str,limits:ResponseWsAccumulatorLimits)->u64 fails {ResponseWsAccumulatorIssue} {
+    let digits=WsIndex(event,key,limits.maxIndexDigits)?
+    let position=std.num.parse_u64(digits) ?? fail ResponseWsAccumulatorIssue.Limit
+    if position>=limits.maxPartsPerItem{fail .Limit}
+    position
+}
+priv fn WsRichAppend(raw:std.json.Value,field:str,text:str,replace:bool,optional:bool,limit:u64)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let previous=if replace {""} else {if optional{WsOptionalText(raw,field)? ?? ""}else{WsText(raw,field)?}}
+    if previous.len()>limit || text.len()>limit-previous.len(){fail .Limit}
+    WsObjSet(raw,field,.Str {value:"${previous}${text}"})?
+}
+priv fn WsPutShellOutput(mut row:WsItemProjection,part:WsShellOutputProjection,limits:ResponseWsAccumulatorLimits) fails {ResponseWsAccumulatorIssue} {
+    if row.shellSlots.lookup(part.index) is .Some(slot){row.shellOutput[slot]=part.clone();return}
+    if row.shellOutput.len()>=limits.maxPartsPerItem{fail .Limit}
+    let slot=row.shellOutput.len();row.shellSlots.insert(part.index.clone(),slot);row.shellOutput.push(part.clone())
+}
+priv fn WsApplyShellCommand(mut row:WsItemProjection,event:std.json.Value,name:str,limits:ResponseWsAccumulatorLimits) fails {ResponseWsAccumulatorIssue} {
+    let pos=WsRichDenseIndex(event,"command_index",limits)?
+    let action=WsRequire(row.raw,"action")?;let commands=WsArray(WsRequire(action,"commands")?)?
+    if commands.len()>limits.maxPartsPerItem{fail .Limit}
+    let added=name.ends_with(".added");let done=name.ends_with(".done")
+    if pos>commands.len() || (!added && pos==commands.len()){fail .InvalidEvent}
+    let text=WsText(event,if added || done{"command"}else{"delta"})?
+    if added && pos==commands.len(){commands.push(.Str {value:text.clone()})}
+    else{
+        let prior=commands[pos].as_str() ?? fail ResponseWsAccumulatorIssue.InvalidEvent
+        if added || done {commands[pos]=.Str {value:text.clone()}}
+        else{if prior.len()>limits.maxInputBytes || text.len()>limits.maxInputBytes-prior.len(){fail .Limit};commands[pos]=.Str {value:"${prior}${text}"}}
+    }
+    row.raw=WsObjSet(row.raw,"action",WsObjSet(action,"commands",WsJsonArray(commands)?)?)?
+}
+priv fn WsApplyShellOutput(mut row:WsItemProjection,state:ResponseWsAccumulator,event:std.json.Value,name:str) fails {ResponseWsAccumulatorIssue} {
+    let index=WsIndex(event,"command_index",state.limits.maxIndexDigits)?
+    // The source's flat item output does not define command grouping or seed
+    // stdout/stderr. Companion shell call counts alone establish dense bounds.
+    if row.callId is .Some(id) && state.shellCounts.lookup(id) is .Some(.Some(bound)) {
+        if WsIndexOrder(index,"$bound")!=.Less{fail .InvalidEvent}
+    }
+    let part=if row.shellSlots.lookup(index) is .Some(slot){row.shellOutput[slot].clone()}else{WsShellOutputProjection {index:index.clone(),raw:WsEmptyObject()}}
+    if name.ends_with(".done") {
+        let output=WsRequire(event,"output")?;let entries=WsArray(output)?
+        if entries.len()>state.limits.maxPartsPerItem{fail .Limit}
+        for entry in entries{let _=WsText(entry,"stdout")?;let _=WsText(entry,"stderr")?}
+        part.raw=WsObjSet(WsEmptyObject(),"output",output)?;part.stdout=.None;part.stderr=.None
+    }else{
+        let delta=WsRequire(event,"delta")?;if !delta.is_object(){fail .InvalidEvent}
+        // Parse and validate both incoming sides before retaining either.
+        let stdout=WsOptionalText(delta,"stdout")?;let stderr=WsOptionalText(delta,"stderr")?
+        if stdout is .Some(text){
+            if part.stdout.is_none(){if WsOptionalText(part.raw,"stdout")? is .Some(seed){part.stdout=.Some([seed])}}
+            WsAppend(mut part.stdout,text,false)
+        }
+        if stderr is .Some(text){
+            if part.stderr.is_none(){if WsOptionalText(part.raw,"stderr")? is .Some(seed){part.stderr=.Some([seed])}}
+            WsAppend(mut part.stderr,text,false)
+        }
+    }
+    WsPutShellOutput(mut row,part,state.limits)?
+}
+// No action, command, interpreter or tool is executed by this pure projection.
+priv fn WsApplyRich(mut state:ResponseWsAccumulator,event:std.json.Value,name:str,family:str,index:str)->bool fails {ResponseWsAccumulatorIssue} {
+    let .Some(row)=WsPrior(state,index) else{return false}
+    if row.wireType!=.Some(family.clone()){return false}
+    // Shell-command events are routed by observed output index only. An
+    // unmodeled item_id extra is never interpreted as routing authority.
+    if family!="shell_call" && row.itemId!=.Some(WsText(event,"item_id")?){return false}
+    if family=="shell_call"{WsApplyShellCommand(mut row,event,name,state.limits)?}
+    else if family=="shell_call_output"{WsApplyShellOutput(mut row,state,event,name)?}
+    else if WsRichStatus(name) is .Some(status){row.raw=WsObjSet(row.raw,"status",.Str {value:status})?}
+    else if name.starts_with("response.code_interpreter_call_code.") {
+        let done=name.ends_with(".done");let text=WsText(event,if done{"code"}else{"delta"})?
+        row.raw=WsRichAppend(row.raw,"code",text,done,true,state.limits.maxInputBytes)?
+    } else if name.starts_with("response.reasoning_summary_") {
+        let pos=WsRichDenseIndex(event,"summary_index",state.limits)?
+        let parts=WsArray(WsRequire(row.raw,"summary")?)?
+        if parts.len()>state.limits.maxPartsPerItem{fail .Limit}
+        if name.starts_with("response.reasoning_summary_part.") {
+            if pos>parts.len() || (name.ends_with(".done") && pos==parts.len()){fail .InvalidEvent}
+            let part=WsRequire(event,"part")?
+            if WsText(part,"type")? !="summary_text" {fail .InvalidEvent}
+            let _=WsText(part,"text")?
+            if pos==parts.len(){parts.push(part)}else{parts[pos]=part}
+        } else {
+            if pos>=parts.len(){fail .InvalidEvent}
+            let part=parts[pos]
+            if WsText(part,"type")? !="summary_text"{fail .InvalidEvent}
+            let done=name.ends_with(".done");let text=WsText(event,if done{"text"}else{"delta"})?
+            parts[pos]=WsRichAppend(part,"text",text,done,false,state.limits.maxInputBytes)?
+        }
+        row.raw=WsObjSet(row.raw,"summary",WsJsonArray(parts)?)?
+    } else {
+        let pos=WsRichDenseIndex(event,"content_index",state.limits)?;let position="$pos"
+        let slot=row.partSlots.lookup(position) ?? fail ResponseWsAccumulatorIssue.InvalidEvent
+        let part=row.parts[slot].clone()
+        if WsText(part.raw,"type")? !="reasoning_text"{fail .InvalidEvent}
+        let done=name.ends_with(".done");let text=WsText(event,if done{"text"}else{"delta"})?
+        part.raw=WsRichAppend(part.raw,"text",text,done,false,state.limits.maxInputBytes)?
+        WsPutPart(mut row,part,state.limits)?
+    }
+    WsPutItem(mut state,row)?
+    true
+}
 priv fn WsKnown(kind:str)->bool {
-    kind=="response.created" || kind=="response.queued" || kind=="response.in_progress" ||
+    WsRichFamily(kind).is_some() || kind=="response.created" || kind=="response.queued" || kind=="response.in_progress" ||
     kind=="response.completed" || kind=="response.failed" || kind=="response.incomplete" || kind=="error" ||
     kind=="response.output_item.added" || kind=="response.output_item.done" ||
     kind=="response.content_part.added" || kind=="response.content_part.done" ||
@@ -360,6 +516,10 @@ pub fn ResponseWsAccumulator.Observe(mut state:ResponseWsAccumulator,event:std.j
         return if terminal{.Terminal}else{.Accepted}
     }
     let index=WsIndex(event,"output_index",state.limits.maxIndexDigits)?
+    if WsRichFamily(name) is .Some(family){
+        if !WsApplyRich(mut state,event,name,family,index)?{return .Ignored}
+        state.events+=1;state.inputBytes+=size;return .Accepted
+    }
     if name=="response.output_item.added" || name=="response.output_item.done" {
         let item=WsRequire(event,"item")?
         if !(item is .Null) {
@@ -381,6 +541,14 @@ pub fn ResponseWsAccumulator.Observe(mut state:ResponseWsAccumulator,event:std.j
              else if isRefusal {WsText(event,"refusal")?}
              else if name=="response.custom_tool_call_input.done"{WsText(event,"input")?}
              else{WsText(event,"arguments")?}
+    // Reasoning parts are opaque detailed data and must target an observed
+    // reasoning item. Never create a compact output-text item or retire an ID.
+    if nextPart is .Some(part) && WsOptionalText(part.raw,"type")? ==.Some("reasoning_text") {
+        let .Some(prior)=WsPrior(state,index) else{return .Ignored}
+        if prior.itemId!=.Some(itemId) || prior.wireType!=.Some("reasoning"){return .Ignored}
+        WsPutPart(mut prior,part,state.limits)?;WsPutItem(mut state,prior)?
+        state.events+=1;state.inputBytes+=size;return .Accepted
+    }
     let .Some(row)=WsProgressRow(state,index,itemId,name) else{return .Ignored}
     if nextPart is .Some(part){WsPutPart(mut row,part,state.limits)?}
     else if isText || isRefusal {
@@ -408,7 +576,7 @@ pub fn ResponseWsAccumulator.Observe(mut state:ResponseWsAccumulator,event:std.j
 pub fn ResponseWsAccumulator.Reset(mut state:ResponseWsAccumulator) {
     state.bound=false;state.streamId=.None;state.responseId=.None;state.terminalType=.None
     state.failed=false;state.protocolError=.None;state.response=.None;state.finalResponse=.None
-    state.items=[];state.itemSlots=Map.new();state.events=0;state.inputBytes=0
+    state.items=[];state.itemSlots=Map.new();state.shellCounts=Map.new();state.events=0;state.inputBytes=0
 }
 pub fn ResponseWsAccumulator.FinalRaw(state:ResponseWsAccumulator)->std.json.Value fails {ResponseWsAccumulatorIssue} {
     if state.protocolError.is_some(){fail .Protocol}
@@ -486,7 +654,29 @@ pub fn ResponseWsAccumulator.DetailedSnapshot(state:ResponseWsAccumulator)->std.
             if !content.is_empty() || original.is_some() {
                 b.push("content",if !content.is_empty() || (original is .Some(value) && value.is_array()) {WsJsonArray(content)?}else{.Null})
             }
+        } else if row.wireType==.Some("reasoning") {
+            // Project only the contiguous prefix into native provider content.
+            // Sparse indexes stay in indexed detail; never invent placeholders.
+            let original=WsGet(raw,"content")
+            let providerParts:Vec<std.json.Value>=[]
+            for part in parts{
+                if part.index!="${providerParts.len()}"{break}
+                providerParts.push(WsDetailPart(part,state.limits)?)
+            }
+            if !providerParts.is_empty() || (original is .Some(value) && value.is_array()) {raw=WsObjSet(raw,"content",WsJsonArray(providerParts)?)?}
+            b.push("item",raw);b.push("content",WsJsonArray(content)?)
         } else {b.push("item",raw);b.push("content",WsJsonArray(content)?)}
+        if row.wireType==.Some("shell_call_output") {
+            let shell=row.shellOutput.clone();shell.sort_by(WsShellOrder)
+            let entries:Vec<std.json.Value>=[]
+            for part in shell{
+                let detail=part.raw.clone()
+                if part.stdout is .Some(fragments){detail=WsObjSet(detail,"stdout",.Str {value:WsJoin(fragments)})?}
+                if part.stderr is .Some(fragments){detail=WsObjSet(detail,"stderr",.Str {value:WsJoin(fragments)})?}
+                let command=std.json.object();command.push("command_index",WsIndexValue(part.index)?);command.push("data",detail);entries.push(std.json.ObjectBuilder.finish(move command))
+            }
+            b.push("shell_output",WsJsonArray(entries)?)
+        }
         output.push(std.json.ObjectBuilder.finish(move b))
     }
     let b=std.json.object()

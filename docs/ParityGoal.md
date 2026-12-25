@@ -16,20 +16,20 @@ names, matching type names or passing a different set of native tests.
 - [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
 - [ ] Review every unreviewed declaration individually; no invented N/A.
-- [ ] Resolve separately identified source-only capabilities (89 total, 70 fully verified, 12 partial, 4 missing, 3 unverified).
+- [ ] Resolve separately identified source-only capabilities (90 total, 71 fully verified, 12 partial, 4 missing, 3 unverified).
 
-The v0.29 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,262/6,051 SDK-facing applicable or
-unknown definitions (70.434639% conservative whole-definition floor):
-6 strict equivalent, 4,256 explicit native alternate; 931 partial, 504 missing, 154 reviewed unverified, 200 not reviewed.
-Entire pinned repository: 4,262/6,395 (66.645817%), 6,004/6,422 reviewed;
-27 individually justified Python-only N/A, unchanged v0.28 eligibility.
+The v0.30 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,301/6,051 SDK-facing applicable or
+unknown definitions (71.079160% conservative whole-definition floor):
+6 strict equivalent, 4,295 explicit native alternate; 966 partial, 556 missing, 130 reviewed unverified, 98 not reviewed.
+Entire pinned repository: 4,301/6,395 (67.255668%), 6,106/6,422 reviewed;
+27 individually justified Python-only N/A, unchanged v0.29 eligibility.
 All 3,793 generated definitions remain verified native alternate; example (236)
 and repository workflow (108) separate. Full applicable Goal remains open.
 
-**Release gate:** exact v0.29.0 9,258/9,258 fresh native SDK,116/116 independent
-public consumers,6/6 actual synthetic local transport,38 focused and99
-regressions, full check/lint; 309 prior runtime fingerprints unchanged,314 in 112
+**Release gate:** exact v0.30.0 9,295/9,295 fresh native SDK,122/122 independent
+public consumers,6/6 actual synthetic local transport,37 focused and 201
+regressions, full check/lint; 314 prior runtime fingerprints unchanged,315 in 119
 source groups. No full native Windows or production/live interoperability claim.
 
 ## Remaining ordered work
@@ -48,13 +48,12 @@ source groups. No full native Windows or production/live interoperability claim.
    accepted-body typed read faults/no replay and explicit platform metadata now tested.
    Explicit metadata-only safe HTTP/retry trace and request-ID opt-in tested;
    actual seven trusted WSS/HTTP request-local credential isolation, bounded pure URI templates and empty token-page policy now tested. Streamed-input, arbitrary HTTP method, WebSocket/debug queue and Python global
-   logger/filter cases remain explicitly partial/missing.
+   logger/filter cases remain explicitly partial/missing. Typed large-body routing order and distinct Conversation cursor preservation are now tested; exact mixed media Content-Length remains partial.
 3. [ ] Portable library lifecycle: Responses tool runner (strict admission,
    bounded explicit handler/receipt state, no shell or external automatic
    execution). Foreground caller policy and basic pure WS projection tested;
    Bounded foreground lane routing and explicit split-phase terminal send
-   seal now tested. Full reader/recovery/overflow isolation, rich accumulation,
-   steer/buffer controls, stream and eager lanes remain open.
+   seal now tested. Rich bounded accumulation with source-specific reasoning/code/shell/identity variants is now tested; full reader/recovery/overflow isolation, steer/buffer controls, stream and eager lanes remain open.
    Explicit hosted-clock foreground receipts/restore tested (stream/eager open);
    Responses queues, compaction/history, stateless Responses, and Beta
    Agents native lifecycle. Exact Agent budget/private SSE and checked nullable
@@ -66,7 +65,7 @@ source groups. No full native Windows or production/live interoperability claim.
    without enabling real external tools or provider requests. Translation
    foreground lifecycle and explicit socket receipts now tested. The exact
    [computer/browser driver backlog](ComputerBrowserParityRoadmap.md) records
-   124 reviewed missing definitions and safe synthetic-only implementation priorities.
+   124 previously reviewed missing definitions and safe synthetic-only implementation priorities. Another 49 exact Browser definitions are reviewed missing; no runtime credit from inert DTOs.
 4. [ ] AWS Bedrock and Azure/Vertex provider configurations and auth
    precedence/reconfiguration, explicit trust/signing capability and native
    tests. Three exact public synthetic Bedrock signer vectors verified;

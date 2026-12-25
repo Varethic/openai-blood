@@ -1,0 +1,384 @@
+namespace openai
+
+// Compare exact immutable input even when the observation returns a typed error.
+priv fn RichVerifiedFrame(mut state:ResponseWsAccumulator,raw:str)->ResponseWsObserveOutcome fails {ResponseWsAccumulatorIssue}{
+    let event=WsFixture(raw)?;let original=event.clone()
+    let result=try state.Observe(event)
+    assert ResponseTypedWireEqual(event,original)
+    match result {.Ok(outcome)=>outcome,.Err(error)=>fail error}
+}
+
+priv fn RichProgressValue(raw:std.json.Value,path:Vec<std.json.Value>)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let current=raw.clone()
+    for key in path {
+        if key is .Str {value:name}{current=WsRequire(current,name)?}
+        else if key is .Number {value:number}{
+            let position=std.num.parse_u64(number.text) ?? fail ResponseWsAccumulatorIssue.InvalidEvent
+            let values=WsArray(current)?;if position>=values.len(){fail .InvalidEvent};current=values[position].clone()
+        }else{fail .InvalidEvent}
+    }
+    current
+}
+priv fn RichProgressRow(state:ResponseWsAccumulator)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    let rows=WsArray(WsRequire(state.DetailedSnapshot()?,"output")?)?
+    if rows.len()!=1{fail .InvalidEvent}
+    rows[0].clone()
+}
+priv fn RichProgressSeed(mut state:ResponseWsAccumulator,source:str) fails {ResponseWsAccumulatorIssue} {
+    let seed=PinnedRichProgressSeedResponse()
+    assert RichVerifiedFrame(mut state,"{\"type\":\"response.created\",\"stream_id\":\"rich_lane\",\"response\":$seed}")?==.Accepted
+    assert RichVerifiedFrame(mut state,"{\"type\":\"response.output_item.added\",\"stream_id\":\"rich_lane\",\"output_index\":7,\"item\":$source}")?==.Accepted
+}
+priv fn RichProgressOutputText(state:ResponseWsAccumulator)->str fails {ResponseWsAccumulatorIssue}{state.Snapshot()?.outputText}
+
+test "Pinned rich accumulator all 28 summary reasoning code shell and status progress variants preserve raw future fields and compact text" {
+    for (tag,source,event,path,expected) in PinnedRichProgressCases(){
+        let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,source)?
+        let old=state.DetailedSnapshot()?;let compact=state.Snapshot()?
+        let original=WsFixture(event)?
+        if tag.starts_with("response.shell_call_command."){assert WsGet(original,"item_id").is_none()}
+        assert state.Observe(original)?==.Accepted
+        let row=RichProgressRow(state)?;let fields=WsArray(WsFixture(path)?)?
+        assert ResponseTypedWireEqual(RichProgressValue(row,fields)?,WsFixture(expected)?)
+        assert WsRequire(row,"output_index")?==WsFixture("7")?
+        assert ResponseTypedWireEqual(WsRequire(WsRequire(row,"item")?,"future_item")?,WsFixture(r#"{"nested":[1],"optional":null}"#)?)
+        let projected=state.Snapshot()?;assert projected.outputText=="" && compact.outputText=="" && projected.output.len()==compact.output.len()
+        assert projected.streamId==compact.streamId && projected.responseId==compact.responseId && projected.terminalType==compact.terminalType
+        let one=projected.output[0];let before=compact.output[0]
+        assert one.outputIndex==before.outputIndex && one.itemId==before.itemId && one.wireType==before.wireType && one.name==before.name && one.callId==before.callId && one.arguments==before.arguments && one.input==before.input && one.text.is_empty() && before.text.is_empty()
+        assert ResponseTypedWireEqual(original,WsFixture(event)?)
+        let previousRows=WsArray(WsRequire(old,"output")?)?
+        assert ResponseTypedWireEqual(WsRequire(WsRequire(previousRows[0],"item")?,"future_item")?,WsFixture(r#"{"nested":[1],"optional":null}"#)?)
+        let detached=WsRequire(WsRequire(row,"item")?,"future_item")?
+        let updated=WsObjSet(detached,"nested",WsFixture("[1,2]")?)?
+        assert WsRequire(updated,"nested")?==WsFixture("[1,2]")?
+        assert ResponseTypedWireEqual(WsRequire(WsRequire(RichProgressRow(state)?,"item")?,"future_item")?,WsFixture(r#"{"nested":[1],"optional":null}"#)?)
+    }
+}
+
+test "Pinned reasoning content parts added and done retain the other exact indexed part and no compact output text" {
+    for phase in ["added","done"] {
+        let extra=if phase=="done"{r#",{"type":"reasoning_text","text":"draft"}"#}else{""}
+        let source="{\"id\":\"rich_item\",\"type\":\"reasoning\",\"summary\":[{\"type\":\"summary_text\",\"text\":\"seed\"}],\"content\":[{\"type\":\"reasoning_text\",\"text\":\"keep\",\"future_part\":{\"keep\":true}}$extra]}"
+        let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,source)?
+        assert RichVerifiedFrame(mut state,"{\"type\":\"response.content_part.$phase\",\"stream_id\":\"rich_lane\",\"output_index\":7,\"item_id\":\"rich_item\",\"content_index\":1,\"part\":{\"type\":\"reasoning_text\",\"text\":\"$phase\"}}")?==.Accepted
+        let expected="[{\"content_index\":0,\"part\":{\"type\":\"reasoning_text\",\"text\":\"keep\",\"future_part\":{\"keep\":true}}},{\"content_index\":1,\"part\":{\"type\":\"reasoning_text\",\"text\":\"$phase\"}}]"
+        assert ResponseTypedWireEqual(WsRequire(RichProgressRow(state)?,"content")?,WsFixture(expected)?) && RichProgressOutputText(state)?==""
+    }
+}
+
+test "Pinned queued lifecycle with or without created refreshes observed metadata and retains future field without terminal" {
+    for initial in [false,true]{
+        let state=NewResponseWsAccumulator()?
+        if initial{assert RichVerifiedFrame(mut state,r#"{"type":"response.created","stream_id":"rich_lane","response":{"id":"rich_response","status":"queued","output":[],"metadata":{"stage":"created"}}}"#)?==.Accepted}
+        let raw=WsFixture(r#"{"type":"response.queued","stream_id":"rich_lane","response":{"id":"rich_response","status":"queued","output":[],"metadata":{"stage":"queued"},"future_response":{"observed":null}}}"#)?
+        let original=raw.clone();assert state.Observe(raw)?==.Accepted && ResponseTypedWireEqual(raw,original)
+        let head=WsRequire(state.DetailedSnapshot()?,"response")?
+        assert ResponseTypedWireEqual(WsRequire(head,"metadata")?,WsFixture(r#"{"stage":"queued"}"#)?) && ResponseTypedWireEqual(WsRequire(head,"future_response")?,WsFixture(r#"{"observed":null}"#)?)
+        assert state.Snapshot()?.responseId==.Some("rich_response") && (try state.FinalRaw()) is .Err(.NoTerminal)
+    }
+}
+
+test "Pinned normal reasoning content and text share detached detailed projection while summary independently grows" {
+    let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,r#"{"id":"rich_item","type":"reasoning","summary":[{"type":"summary_text","text":"seed"}],"content":[]}"#)?
+    for raw in [
+       r#"{"type":"response.reasoning_summary_text.delta","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","summary_index":0,"delta":"+keep"}"#,
+       r#"{"type":"response.content_part.added","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","content_index":0,"part":{"type":"reasoning_text","text":"part-seed","future_part":{"keep":true}}}"#,
+       r#"{"type":"response.reasoning_text.delta","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","content_index":0,"delta":"+delta"}"#
+    ]{assert RichVerifiedFrame(mut state,raw)?==.Accepted}
+    let before=RichProgressRow(state)?;assert WsArray(WsRequire(before,"content")?)?.len()==1 && WsArray(WsRequire(WsRequire(before,"item")?,"content")?)?.len()==1;let old=WsFixture(r#"{"type":"reasoning_text","text":"part-seed+delta","future_part":{"keep":true}}"#)?
+    assert ResponseTypedWireEqual(WsRequire(WsArray(WsRequire(before,"content")?)?[0],"part")?,old)
+    assert ResponseTypedWireEqual(WsArray(WsRequire(WsRequire(before,"item")?,"content")?)?[0],old)
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.content_part.done","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","content_index":0,"part":{"type":"reasoning_text","text":"part-done","future_part":{"done":true}}}"#)?==.Accepted
+    let row=RichProgressRow(state)?;assert WsArray(WsRequire(row,"content")?)?.len()==1 && WsArray(WsRequire(WsRequire(row,"item")?,"content")?)?.len()==1;let done=WsFixture(r#"{"type":"reasoning_text","text":"part-done","future_part":{"done":true}}"#)?
+    assert ResponseTypedWireEqual(WsRequire(WsArray(WsRequire(row,"content")?)?[0],"part")?,done) && ResponseTypedWireEqual(WsArray(WsRequire(WsRequire(row,"item")?,"content")?)?[0],done)
+    assert WsText(WsArray(WsRequire(WsRequire(row,"item")?,"summary")?)?[0],"text")?=="seed+keep" && RichProgressOutputText(state)?==""
+    assert ResponseTypedWireEqual(WsRequire(WsArray(WsRequire(before,"content")?)?[0],"part")?,old)
+}
+
+test "Pinned summary delta done full item and terminal independent authority preserves detached earlier snapshots" {
+    let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,r#"{"id":"rich_item","type":"reasoning","summary":[{"type":"summary_text","text":"seed"}]}"#)?
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.reasoning_summary_text.delta","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","summary_index":0,"delta":"+delta"}"#)?==.Accepted
+    let afterDelta=RichProgressRow(state)?
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.reasoning_summary_text.done","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","summary_index":0,"text":"done"}"#)?==.Accepted
+    let afterDone=RichProgressRow(state)?
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.output_item.done","stream_id":"rich_lane","output_index":7,"item":{"id":"rich_item","type":"reasoning","summary":[{"type":"summary_text","text":"full-item"}],"future_item":{"authority":"full-item"}}}"#)?==.Accepted
+    assert WsText(WsArray(WsRequire(WsRequire(RichProgressRow(state)?,"item")?,"summary")?)?[0],"text")?=="full-item"
+    let terminal=WsFixture(r#"{"type":"response.completed","stream_id":"rich_lane","response":{"id":"rich_response","status":"completed","output":[{"id":"rich_item","type":"reasoning","summary":[{"type":"summary_text","text":"terminal"}],"future_item":{"authority":"full-item"}}]}}"#)?
+    assert state.Observe(terminal)?==.Terminal
+    let final=state.FinalRaw()?;let first=WsArray(WsRequire(final,"output")?)?[0]
+    assert WsText(first,"type")?=="reasoning" && WsText(WsArray(WsRequire(first,"summary")?)?[0],"text")?=="terminal"
+    assert WsText(WsArray(WsRequire(WsRequire(afterDelta,"item")?,"summary")?)?[0],"text")?=="seed+delta"
+    assert WsText(WsArray(WsRequire(WsRequire(afterDone,"item")?,"summary")?)?[0],"text")?=="done"
+    let detached=WsObjSet(final,"output",WsFixture("[]")?)?;assert WsArray(WsRequire(detached,"output")?)?.is_empty() && WsArray(WsRequire(state.FinalRaw()?,"output")?)?.len()==1
+}
+
+test "Pinned code status changes and independent summary replacement preserve accumulated neighboring text" {
+    let code=NewResponseWsAccumulator()?;RichProgressSeed(mut code,r#"{"id":"rich_item","type":"code_interpreter_call","container_id":"synthetic_container","status":"in_progress","code":"seed"}"#)?
+    for raw in [
+      r#"{"type":"response.code_interpreter_call_code.delta","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","delta":"+before"}"#,
+      r#"{"type":"response.code_interpreter_call.interpreting","stream_id":"rich_lane","output_index":7,"item_id":"rich_item"}"#,
+      r#"{"type":"response.code_interpreter_call_code.delta","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","delta":"+after"}"#
+    ]{assert RichVerifiedFrame(mut code,raw)?==.Accepted}
+    let item=WsRequire(RichProgressRow(code)?,"item")?;assert WsText(item,"code")?=="seed+before+after" && WsText(item,"status")?=="interpreting"
+    let summary=NewResponseWsAccumulator()?;RichProgressSeed(mut summary,r#"{"id":"rich_item","type":"reasoning","summary":[{"type":"summary_text","text":"seed"},{"type":"summary_text","text":"other"}]}"#)?
+    assert RichVerifiedFrame(mut summary,r#"{"type":"response.reasoning_summary_text.delta","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","summary_index":0,"delta":"+keep"}"#)?==.Accepted
+    assert RichVerifiedFrame(mut summary,r#"{"type":"response.reasoning_summary_part.done","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","summary_index":1,"part":{"type":"summary_text","text":"replacement"}}"#)?==.Accepted
+    let parts=WsArray(WsRequire(WsRequire(RichProgressRow(summary)?,"item")?,"summary")?)?
+    assert parts.len()==2 && WsText(parts[0],"text")?=="seed+keep" && WsText(parts[1],"text")?=="replacement"
+}
+
+test "Pinned missing and explicit null interpreter code remains exact raw presence until progress and authoritative full item" {
+    for nulled in [false,true]{
+        let suffix=if nulled{",\"code\":null"}else{""}
+        let source="{\"type\":\"code_interpreter_call\",\"id\":\"rich_item\",\"container_id\":\"synthetic_container\",\"status\":\"in_progress\"$suffix}"
+        let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,source)?
+        assert WsGet(WsRequire(RichProgressRow(state)?,"item")?,"code").is_some()==nulled
+        assert RichVerifiedFrame(mut state,r#"{"type":"response.code_interpreter_call_code.delta","stream_id":"rich_lane","output_index":7,"item_id":"rich_item","delta":"observed"}"#)?==.Accepted
+        assert WsText(WsRequire(RichProgressRow(state)?,"item")?,"code")?=="observed"
+        assert RichVerifiedFrame(mut state,"{\"type\":\"response.output_item.done\",\"stream_id\":\"rich_lane\",\"output_index\":7,\"item\":$source}")?==.Accepted
+        let code=WsGet(WsRequire(RichProgressRow(state)?,"item")?,"code");assert code.is_some()==nulled
+        if nulled{assert code==.Some(.Null)}
+    }
+}
+
+test "Pinned rich progress refuses absent mismatched kind foreign ID and retired ID without changing exact snapshot" {
+    for target in ["absent","wrong_id","wrong_kind","retired_id"]{
+        let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,r#"{"id":"rich_item","type":"reasoning","summary":[{"type":"summary_text","text":"seed"}]}"#)?
+        if target=="wrong_kind"{assert RichVerifiedFrame(mut state,r#"{"type":"response.output_item.done","stream_id":"rich_lane","output_index":7,"item":{"id":"rich_item","type":"message","role":"assistant","status":"completed","content":[]}}"#)?==.Accepted}
+        if target=="retired_id"{assert RichVerifiedFrame(mut state,r#"{"type":"response.output_item.done","stream_id":"rich_lane","output_index":7,"item":{"id":"replacement_item","type":"reasoning","summary":[{"type":"summary_text","text":"seed"}]}}"#)?==.Accepted}
+        let before=state.DetailedSnapshot()?;let index:u64=if target=="absent"{8}else{7};let id=if target=="wrong_id"{"other_item"}else{"rich_item"}
+        assert RichVerifiedFrame(mut state,"{\"type\":\"response.reasoning_summary_text.delta\",\"stream_id\":\"rich_lane\",\"output_index\":$index,\"item_id\":\"$id\",\"summary_index\":0,\"delta\":\"must-not-apply\"}")?==.Ignored
+        assert ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+    }
+}
+
+priv fn RichShellCall(id:str,commands:str,callId:str="synthetic_call")->str {
+    "{\"id\":\"$id\",\"type\":\"shell_call\",\"future_item\":{\"nested\":[1],\"optional\":null},\"call_id\":\"$callId\",\"status\":\"in_progress\",\"action\":{\"commands\":$commands,\"timeout_ms\":100,\"future_action\":null}}"
+}
+priv fn RichShellOutput(id:str="rich_item",output:str="[]",callId:str="synthetic_call")->str {
+    "{\"id\":\"$id\",\"type\":\"shell_call_output\",\"future_item\":{\"nested\":[1],\"optional\":null},\"call_id\":\"$callId\",\"status\":\"in_progress\",\"output\":$output}"
+}
+priv fn RichShellRowAt(snapshot:std.json.Value,index:str)->std.json.Value fails {ResponseWsAccumulatorIssue} {
+    for row in WsArray(WsRequire(snapshot,"output")?)?{if WsRequire(row,"output_index")?==WsFixture(index)?{return row.clone()}}
+    fail .InvalidEvent
+}
+priv fn RichShellAt(state:ResponseWsAccumulator,index:str)->std.json.Value fails {ResponseWsAccumulatorIssue}{RichShellRowAt(state.DetailedSnapshot()?,index)?}
+priv fn RichShellProgress(state:ResponseWsAccumulator,index:str)->std.json.Value fails {ResponseWsAccumulatorIssue}{WsRequire(RichShellAt(state,index)?,"shell_output")?}
+priv fn RichShellSet(mut state:ResponseWsAccumulator,index:str,item:str,phase:str="added") fails {ResponseWsAccumulatorIssue} {
+    assert RichVerifiedFrame(mut state,"{\"type\":\"response.output_item.$phase\",\"stream_id\":\"rich_lane\",\"output_index\":$index,\"item\":$item}")?==.Accepted
+}
+priv fn RichShellDelta(mut state:ResponseWsAccumulator,index:str,id:str,command:str,delta:str) ->ResponseWsObserveOutcome fails {ResponseWsAccumulatorIssue} {
+    RichVerifiedFrame(mut state,"{\"type\":\"response.shell_call_output_content.delta\",\"stream_id\":\"rich_lane\",\"output_index\":$index,\"item_id\":\"$id\",\"command_index\":$command,\"delta\":$delta}")?
+}
+priv fn RichShellDone(mut state:ResponseWsAccumulator,index:str,id:str,command:str,output:str) fails {ResponseWsAccumulatorIssue} {
+    assert RichVerifiedFrame(mut state,"{\"type\":\"response.shell_call_output_content.done\",\"stream_id\":\"rich_lane\",\"output_index\":$index,\"item_id\":\"$id\",\"command_index\":$command,\"output\":$output}")?==.Accepted
+}
+priv fn RichShellAssert(state:ResponseWsAccumulator,index:str,expected:str) fails {ResponseWsAccumulatorIssue} {
+    assert ResponseTypedWireEqual(RichShellProgress(state,index)?,WsFixture(expected)?)
+}
+priv fn RichShellLifecycle(mut state:ResponseWsAccumulator,raw:str,tag:str,parallel:bool=false) fails {ResponseWsAccumulatorIssue} {
+    assert RichVerifiedFrame(mut state,"{\"type\":\"response.$tag\",\"stream_id\":\"rich_lane\",\"response\":{\"id\":\"rich_response\",\"object\":\"response\",\"created_at\":1,\"model\":\"synthetic-model\",\"parallel_tool_calls\":$parallel,\"tool_choice\":\"auto\",\"tools\":[],\"status\":\"in_progress\",\"metadata\":{\"stage\":\"created\"},\"output\":$raw}}")?==.Accepted
+}
+
+test "Pinned shell output starts empty without inventing output and later sparse command remains detached" {
+    let empty=NewResponseWsAccumulator()?;RichProgressSeed(mut empty,RichShellOutput())?
+    assert RichShellDelta(mut empty,"7","rich_item","0",r#"{"stdout":"first"}"#)?==.Accepted
+    assert WsRequire(WsRequire(RichShellAt(empty,"7")?,"item")?,"output")?==WsFixture("[]")?
+    RichShellAssert(empty,"7",r#"[{"command_index":0,"data":{"stdout":"first"}}]"#)?
+    let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,RichShellCall("rich_item",r#"["first","second","third"]"#))?
+    RichShellSet(mut state,"8",RichShellOutput("shell_output"))?
+    assert RichShellDelta(mut state,"8","shell_output","2",r#"{"stdout":"late"}"#)?==.Accepted
+    assert RichShellDelta(mut state,"8","shell_output","0",r#"{"stdout":"first"}"#)?==.Accepted
+    let before=state.DetailedSnapshot()?
+    RichShellAssert(state,"8",r#"[{"command_index":0,"data":{"stdout":"first"}},{"command_index":2,"data":{"stdout":"late"}}]"#)?
+    RichShellDone(mut state,"8","shell_output","2",r#"[{"stdout":"done","stderr":"done-error","outcome":{"type":"exit","exit_code":7},"future_output":null}]"#)?
+    assert RichShellDelta(mut state,"8","shell_output","1",r#"{"stderr":"middle"}"#)?==.Accepted
+    assert WsRequire(WsRequire(RichShellAt(state,"8")?,"item")?,"output")?==WsFixture("[]")?
+    RichShellAssert(state,"8",r#"[{"command_index":0,"data":{"stdout":"first"}},{"command_index":1,"data":{"stderr":"middle"}},{"command_index":2,"data":{"output":[{"stdout":"done","stderr":"done-error","outcome":{"type":"exit","exit_code":7},"future_output":null}]}}]"#)?
+    assert ResponseTypedWireEqual(WsRequire(RichShellRowAt(before,"8")?,"shell_output")?,WsFixture(r#"[{"command_index":0,"data":{"stdout":"first"}},{"command_index":2,"data":{"stdout":"late"}}]"#)?)
+}
+
+test "Pinned shell commands replacement preserves neighboring fragments and ignores extra item id routing" {
+    let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,RichShellCall("rich_item",r#"["seed"]"#))?
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.shell_call_command.delta","stream_id":"rich_lane","output_index":7,"command_index":0,"delta":"+keep"}"#)?==.Accepted
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.shell_call_command.added","stream_id":"rich_lane","output_index":7,"command_index":1,"command":"second"}"#)?==.Accepted
+    let before=state.DetailedSnapshot()?
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.shell_call_command.delta","stream_id":"rich_lane","output_index":7,"command_index":1,"delta":"+delta"}"#)?==.Accepted
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.shell_call_command.done","stream_id":"rich_lane","output_index":7,"command_index":1,"command":"done"}"#)?==.Accepted
+    assert WsRequire(WsRequire(WsRequire(RichShellAt(state,"7")?,"item")?,"action")?,"commands")?==WsFixture(r#"["seed+keep","done"]"#)?
+    assert WsRequire(WsRequire(WsRequire(RichShellRowAt(before,"7")?,"item")?,"action")?,"commands")?==WsFixture(r#"["seed+keep","second"]"#)?
+    for rawId in ["42",r#""unrelated_item""#] {
+        for (phase,fields,expected) in [
+            ("added",r#""command_index":1,"command":"added""#,r#"["seed","added"]"#),
+            ("delta",r#""command_index":0,"delta":"+delta""#,r#"["seed+delta"]"#),
+            ("done",r#""command_index":0,"command":"done""#,r#"["done"]"#)
+        ] {
+            let trial=NewResponseWsAccumulator()?;RichProgressSeed(mut trial,RichShellCall("rich_item",r#"["seed"]"#))?
+            let original=WsFixture("{\"type\":\"response.shell_call_command.$phase\",\"stream_id\":\"rich_lane\",\"output_index\":7,\"item_id\":$rawId,\"future_event\":{\"keep\":[1]},$fields}")?
+            assert trial.Observe(original)?==.Accepted
+            assert WsRequire(WsRequire(WsRequire(RichShellAt(trial,"7")?,"item")?,"action")?,"commands")?==WsFixture(expected)?
+            assert WsRequire(original,"item_id")?==WsFixture(rawId)? && WsRequire(original,"future_event")?==WsFixture(r#"{"keep":[1]}"#)?
+        }
+    }
+}
+
+test "Pinned commands at an absent or wrong-kind item do not overwrite caller observed state" {
+    let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,r#"{"id":"rich_item","type":"message","role":"assistant","status":"completed","content":[],"action":{"commands":["owned"]}}"#)?
+    let before=state.DetailedSnapshot()?
+    for index in [7u64,8]{
+        assert RichVerifiedFrame(mut state,"{\"type\":\"response.shell_call_command.delta\",\"stream_id\":\"rich_lane\",\"output_index\":$index,\"command_index\":0,\"delta\":\"must-not-apply\"}")?==.Ignored
+        assert ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+    }
+}
+
+test "Pinned shell late companion growth replacement and removal refresh exact command bounds" {
+    let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,RichShellOutput())?
+    assert RichShellDelta(mut state,"7","rich_item","0",r#"{"stdout":"first"}"#)?==.Accepted
+    RichShellSet(mut state,"8",RichShellCall("call_item",r#"["first","second"]"#))?
+    assert RichShellDelta(mut state,"7","rich_item","1",r#"{"stdout":"second"}"#)?==.Accepted
+    assert RichVerifiedFrame(mut state,r#"{"type":"response.shell_call_command.added","stream_id":"rich_lane","output_index":8,"command_index":2,"command":"third"}"#)?==.Accepted
+    assert RichShellDelta(mut state,"7","rich_item","2",r#"{"stdout":"third"}"#)?==.Accepted
+    RichShellAssert(state,"7",r#"[{"command_index":0,"data":{"stdout":"first"}},{"command_index":1,"data":{"stdout":"second"}},{"command_index":2,"data":{"stdout":"third"}}]"#)?
+    RichShellSet(mut state,"8",RichShellCall("call_item",r#"["only"]"#),"done")?
+    let before=state.DetailedSnapshot()?
+    assert (try RichShellDelta(mut state,"7","rich_item","1",r#"{"stdout":"must-not-apply"}"#)) is .Err(.InvalidEvent)
+    assert ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+    RichShellSet(mut state,"8",r#"{"id":"message_item","type":"message","role":"assistant","status":"completed","content":[]}"#,"done")?
+    assert RichShellDelta(mut state,"7","rich_item","1",r#"{"stdout":"+after-removal"}"#)?==.Accepted
+    RichShellAssert(state,"7",r#"[{"command_index":0,"data":{"stdout":"first"}},{"command_index":1,"data":{"stdout":"second+after-removal"}},{"command_index":2,"data":{"stdout":"third"}}]"#)?
+}
+
+test "Pinned shell two streams invalid atomically and negative command index never creates progress" {
+    let source=r#"[{"stdout":"seed-out","stderr":"seed-err","outcome":{"type":"exit","exit_code":0},"future_output":{"keep":true}}]"#
+    let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,RichShellOutput("rich_item",source))?
+    let before=state.DetailedSnapshot()?
+    assert (try RichShellDelta(mut state,"7","rich_item","0",r#"{"stdout":"+valid","stderr":42}"#)) is .Err(.InvalidEvent)
+    assert ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+    let empty=NewResponseWsAccumulator()?;RichProgressSeed(mut empty,RichShellOutput())?;let emptyBefore=empty.DetailedSnapshot()?
+    assert (try RichShellDelta(mut empty,"7","rich_item","-1",r#"{"stdout":"must-not-apply"}"#)) is .Err(.InvalidEvent)
+    assert ResponseTypedWireEqual(empty.DetailedSnapshot()?,emptyBefore)
+}
+
+test "Pinned shell authoritative done arrays empty and two chunks leave neighbor and detached whole item" {
+    let source=r#"[{"stdout":"seed-out","stderr":"seed-err","outcome":{"type":"exit","exit_code":0},"future_output":{"keep":true}}]"#
+    for chunks in ["[]",r#"[{"stdout":"first-output","stderr":"first-error","outcome":{"type":"exit","exit_code":3},"created_by":"first-actor","future_output":{"keep":[false,null]}},{"stdout":"second-output","stderr":"second-error","outcome":{"type":"timeout"},"created_by":"second-actor","future_output":null}]"#]{
+        let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,RichShellCall("rich_item",r#"["first","second","third"]"#))?
+        RichShellSet(mut state,"8",RichShellOutput("output_item",source))?
+        assert RichShellDelta(mut state,"8","output_item","2",r#"{"stdout":"neighbor"}"#)?==.Accepted
+        assert RichShellDelta(mut state,"8","output_item","0",r#"{"stdout":"draft"}"#)?==.Accepted
+        let before=state.DetailedSnapshot()?
+        RichShellDone(mut state,"8","output_item","0",chunks)?
+        RichShellAssert(state,"8","[{\"command_index\":0,\"data\":{\"output\":$chunks}},{\"command_index\":2,\"data\":{\"stdout\":\"neighbor\"}}]")?
+        assert ResponseTypedWireEqual(WsRequire(WsRequire(RichShellAt(state,"8")?,"item")?,"output")?,WsFixture(source)?)
+        let first=WsArray(RichShellProgress(state,"8")?)?[0]
+        let mutated=WsObjSet(WsRequire(first,"data")?,"output",WsFixture(r#"[{"caller":"mutation"}]"#)?)?
+        assert !ResponseTypedWireEqual(WsRequire(mutated,"output")?,WsFixture(chunks)?)
+        assert ResponseTypedWireEqual(WsRequire(WsRequire(WsArray(RichShellProgress(state,"8")?)?[0],"data")?,"output")?,WsFixture(chunks)?)
+        let full=r#"[{"stdout":"whole-item-output","stderr":"seed-err","outcome":{"type":"exit","exit_code":0},"future_output":{"keep":true}}]"#
+        RichShellSet(mut state,"8",RichShellOutput("output_item",full),"done")?
+        RichShellAssert(state,"8","[]")?
+        assert ResponseTypedWireEqual(WsRequire(WsRequire(RichShellAt(state,"8")?,"item")?,"output")?,WsFixture(full)?)
+        let terminal=r#"[{"stdout":"terminal-output","stderr":"seed-err","outcome":{"type":"exit","exit_code":0},"future_output":{"keep":true}}]"#
+        let item=RichShellOutput("output_item",terminal)
+        assert RichVerifiedFrame(mut state,"{\"type\":\"response.completed\",\"stream_id\":\"rich_lane\",\"response\":{\"id\":\"rich_response\",\"status\":\"completed\",\"output\":[$item]}}")?==.Terminal
+        let final=WsArray(WsRequire(state.FinalRaw()?,"output")?)?[0]
+        assert WsText(final,"type")?=="shell_call_output" && ResponseTypedWireEqual(WsRequire(final,"output")?,WsFixture(terminal)?)
+        RichShellAssert(state,"0","[]")?
+        assert WsRequire(WsArray(WsRequire(RichShellRowAt(before,"8")?,"shell_output")?)?[0],"data")?==WsFixture(r#"{"stdout":"draft"}"#)?
+    }
+}
+
+test "Pinned shell sparse arbitrary integer indexes and flat output arrays establish no command grouping" {
+    for command in ["5","36893488147419103232"]{
+        let state=NewResponseWsAccumulator()?;RichProgressSeed(mut state,RichShellOutput())?
+        assert RichShellDelta(mut state,"7","rich_item",command,r#"{"stdout":"sparse"}"#)?==.Accepted
+        assert WsRequire(WsRequire(RichShellAt(state,"7")?,"item")?,"output")?==WsFixture("[]")?
+        RichShellAssert(state,"7","[{\"command_index\":$command,\"data\":{\"stdout\":\"sparse\"}}]")?
+    }
+    let state=NewResponseWsAccumulator()?;let source=r#"[{"stdout":"seed-out","stderr":"seed-err","outcome":{"type":"exit","exit_code":0},"future_output":{"keep":true}},{"stdout":"another-whole-item-row","stderr":"seed-err","outcome":{"type":"exit","exit_code":0},"future_output":{"keep":true}}]"#
+    RichProgressSeed(mut state,RichShellOutput("rich_item",source))?
+    assert RichShellDelta(mut state,"7","rich_item","1",r#"{"stdout":"observed"}"#)?==.Accepted
+    assert ResponseTypedWireEqual(WsRequire(WsRequire(RichShellAt(state,"7")?,"item")?,"output")?,WsFixture(source)?)
+    RichShellAssert(state,"7",r#"[{"command_index":1,"data":{"stdout":"observed"}}]"#)?
+}
+
+test "Pinned shell lifecycle and explicit reset retire old call bounds" {
+    for reset in [false,true]{
+        let state=NewResponseWsAccumulator()?;let source=RichShellOutput();RichProgressSeed(mut state,source)?
+        RichShellSet(mut state,"8",RichShellCall("empty_call","[]"))?
+        let before=state.DetailedSnapshot()?
+        assert (try RichShellDelta(mut state,"7","rich_item","0",r#"{"stdout":"must-not-apply"}"#)) is .Err(.InvalidEvent)
+        assert ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+        if reset{state.Reset();RichShellLifecycle(mut state,"[$source]","created")?}else{RichShellLifecycle(mut state,"[$source]","in_progress")?}
+        assert RichShellDelta(mut state,"0","rich_item","5",r#"{"stdout":"unknown-bound"}"#)?==.Accepted
+        RichShellAssert(state,"0",r#"[{"command_index":5,"data":{"stdout":"unknown-bound"}}]"#)?
+    }
+}
+
+test "Pinned shell 2048 fragments with or without companion and 64 unrelated items preserve older snapshot across lifecycle" {
+    for withCall in [false,true]{
+        let state=NewResponseWsAccumulator()?;RichShellLifecycle(mut state,"[]","created")?
+        let output=RichShellOutput("output_item")
+        for i in 0..64{
+            let index=9+i
+            RichShellSet(mut state,"$index","{\"id\":\"unrelated_$i\",\"type\":\"message\",\"role\":\"assistant\",\"status\":\"completed\",\"content\":[]}")?
+        }
+        if withCall{RichShellSet(mut state,"7",RichShellCall("rich_item",r#"["first","second"]"#))?}
+        RichShellSet(mut state,"8",output)?
+        let command=if withCall{"1"}else{"0"}
+        let joined=""
+        for _ in 0..2048{
+            assert RichShellDelta(mut state,"8","output_item",command,r#"{"stdout":"x"}"#)?==.Accepted
+            joined.push("x")
+        }
+        let prior=state.DetailedSnapshot()?
+        RichShellAssert(state,"8","[{\"command_index\":$command,\"data\":{\"stdout\":\"$joined\"}}]")?
+        let call=RichShellCall("new_call",r#"["only"]"#)
+        RichShellLifecycle(mut state,"[$call,$output]","in_progress")?
+        let before=state.DetailedSnapshot()?
+        assert (try RichShellDelta(mut state,"1","output_item","1",r#"{"stdout":"must-not-apply"}"#)) is .Err(.InvalidEvent)
+        assert ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+        let priorParts=WsArray(WsRequire(RichShellRowAt(prior,"8")?,"shell_output")?)?
+        assert WsText(WsRequire(priorParts[0],"data")?,"stdout")?==joined
+    }
+}
+
+test "Pinned shell 64 independent companion bounds survive 64 unrelated calls without mutating prior snapshots" {
+    let state=NewResponseWsAccumulator()?;RichShellLifecycle(mut state,"[]","created",true)?
+    let outputs:Vec<str>=[];let calls:Vec<str>=[]
+    for index in 0..64{
+        outputs.push(RichShellOutput("output_$index","[]","call_$index"))
+        let options=[r#"["command"]"#,r#"["command","command"]"#,r#"["command","command","command"]"#]
+        calls.push(RichShellCall("call_item_$index",options[index % 3],"call_$index"))
+    }
+    let items="["
+    for i in 0..64{if i>0{items.push(",")};items.push(outputs[i])}
+    for i in 0..64{items.push(",");items.push(calls[i])}
+    items.push("]")
+    RichShellLifecycle(mut state,items,"in_progress",true)?
+    for index in 0..64{
+        let command=index % 3
+        assert RichShellDelta(mut state,"$index","output_$index","$command","{\"stdout\":\"first_$index\"}")?==.Accepted
+    }
+    let prior=state.DetailedSnapshot()?
+    for index in 0..64{
+        let position=128+index
+        RichShellSet(mut state,"$position",RichShellCall("unrelated_item_$index",r#"["unrelated"]"#,"unrelated_call_$index"))?
+        let command=index % 3
+        assert RichShellDelta(mut state,"$index","output_$index","$command",r#"{"stdout":"+after-unrelated-call"}"#)?==.Accepted
+    }
+    let details=state.DetailedSnapshot()?
+    assert WsRequire(WsRequire(details,"response")?,"parallel_tool_calls")?==WsFixture("true")?
+    for index in 0..64{
+        let row=RichShellRowAt(details,"$index")?;let command=index % 3
+        assert WsRequire(WsRequire(row,"item")?,"output")?==WsFixture("[]")?
+        assert ResponseTypedWireEqual(WsRequire(row,"shell_output")?,WsFixture("[{\"command_index\":$command,\"data\":{\"stdout\":\"first_$index+after-unrelated-call\"}}]")?)
+        assert ResponseTypedWireEqual(WsRequire(RichShellRowAt(prior,"$index")?,"shell_output")?,WsFixture("[{\"command_index\":$command,\"data\":{\"stdout\":\"first_$index\"}}]")?)
+    }
+    for index in 0..3{
+        let command=index % 3+1
+        assert (try RichShellDelta(mut state,"$index","output_$index","$command",r#"{"stdout":"must-not-apply"}"#)) is .Err(.InvalidEvent)
+    }
+    assert ResponseTypedWireEqual(state.DetailedSnapshot()?,details)
+}

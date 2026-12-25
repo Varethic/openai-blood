@@ -1,0 +1,72 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedRoutingIssue {Unexpected}
+priv fn PinnedRoutingLarge()->str {
+    let part=""
+    for _ in 0..1024{part.push("x")}
+    let body=""
+    for _ in 0..1024{body.push(part)}
+    body
+}
+priv fn PinnedRoutingCheck(req:http.ClientRequest,path:str,fields:Vec<str>,payloadField:str,large:str) fails {PinnedRoutingIssue}{
+    try{
+        assert req.method==.Post && req.url=="https://example.test/v1$path"
+        let .Json {data}=req.body else{fail PinnedRoutingIssue.Unexpected}
+        let value=std.json.Value.parse(data)?
+        let .Object {keys,..}=value else{fail PinnedRoutingIssue.Unexpected}
+        assert keys.len()>=fields.len()
+        for i in 0..fields.len(){assert keys[i]==fields[i]}
+        assert value.get("model")?.as_str()==.Some("gpt-test")
+        if payloadField=="messages"{
+            let messages=value.get("messages")?
+            let .Some(first)=messages.at_view(0) else{fail PinnedRoutingIssue.Unexpected}
+            assert first.get("content")?.as_str()==.Some(large.clone())
+            assert first.get("role")?.as_str()==.Some("user")
+            assert value.get("stream")?.as_bool()==.Some(false)
+            assert req.headers.get("X-Stainless-Helper-Method")==.Some("chat.completions.parse")
+        }else{assert value.get("input")?.as_str()==.Some(large.clone());if fields.len()==2{assert value.get_view("stream").is_none()}else{assert value.get("stream")?.as_bool()==.Some(false)}}
+        if fields.len()==4{assert value.get("service_tier")?.as_str()==.Some("default") }
+        else{assert value.get_view("service_tier").is_none()}
+    }catch{_=>fail PinnedRoutingIssue.Unexpected}
+}
+priv fn PinnedRoutingScenario()->bool fails {PinnedRoutingIssue}{
+    try{
+        let large=PinnedRoutingLarge();assert large.len()==1048576
+        let config=SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}
+        let response=r#"{"id":"resp_test","created_at":0,"model":"gpt-test","object":"response","output":[],"parallel_tool_calls":true,"status":"completed","tool_choice":"auto","tools":[]}"#
+        let chat=r#"{"id":"chatcmpl_test","choices":[],"created":0,"model":"gpt-test","object":"chat.completion"}"#
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/responses"},200,response)).with_route(http.StubRoute.text(.Post,.Target {target:"/v1/chat/completions"},200,chat))
+        provide {http.Client.Stub(move routes)}{
+            let responseParams=std.json.decode<ResponseTypedResponseCreateParamsNonStreaming>("{\"model\":\"gpt-test\",\"stream\":false,\"service_tier\":\"default\",\"input\":\"$large\"}")?
+            assert PrepareNativeResponseCreate(responseParams)?.Send(config)?.id=="resp_test"
+            let chatParams=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>("{\"model\":\"gpt-test\",\"service_tier\":\"default\",\"messages\":[{\"role\":\"user\",\"content\":\"$large\"}]}")?
+            assert PrepareParsedTypedChatCompletion<std.json.Value>(chatParams)?.Send(config)?.completion.id=="chatcmpl_test"
+            let responseDefault=std.json.decode<ResponseTypedResponseCreateParamsNonStreaming>("{\"model\":\"gpt-test\",\"input\":\"$large\"}")?
+            assert PrepareNativeResponseCreate(responseDefault)?.Send(config)?.id=="resp_test"
+            let chatDefault=std.json.decode<CommonTypedCompletionCreateParamsNonStreaming>("{\"model\":\"gpt-test\",\"messages\":[{\"role\":\"user\",\"content\":\"$large\"}]}")?
+            assert PrepareParsedTypedChatCompletion<std.json.Value>(chatDefault)?.Send(config)?.completion.id=="chatcmpl_test"
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==4 && http.ClientStubCtrl.open_body_count()==0
+            PinnedRoutingCheck(requests[0],"/responses",["model","stream","service_tier","input"],"input",large)?
+            PinnedRoutingCheck(requests[1],"/chat/completions",["model","stream","service_tier","messages"],"messages",large)?
+            PinnedRoutingCheck(requests[2],"/responses",["model","input"],"input",large)?
+            PinnedRoutingCheck(requests[3],"/chat/completions",["model","stream","messages"],"messages",large)?
+        }
+        true
+    }catch{_=>fail PinnedRoutingIssue.Unexpected}
+}
+test "Pinned parse routing prefix model stream service tier then one MiB input messages and exact omission direct and task" {
+    assert PinnedRoutingScenario()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let result=std.tasks.for_n_bounded<Result<bool,PinnedRoutingIssue>>(1,1,|_i:u64|try PinnedRoutingScenario());assert result.len()==1 && result[0] is .Ok(true)}
+}
+test "Typed routing preserves unknown numeric values and explicit null while raw prepared JSON stays byte exact" {
+    let raw=r#"{"future":{"n":9007199254740993,"nil":null},"input":"synthetic","service_tier":null,"model":"gpt-test","stream":false}"#
+    let original=std.json.Value.parse(raw)?
+    let routed=PrioritizeTypedRoutingBody(original,"input")?
+    let expected=std.json.Value.parse(r#"{"model":"gpt-test","stream":false,"service_tier":null,"input":"synthetic","future":{"n":9007199254740993,"nil":null}}"#)?
+    let decoded=std.json.Value.parse(routed)?;assert CommonPinnedValueEqual(decoded,expected) && routed=="{\"model\":\"gpt-test\",\"stream\":false,\"service_tier\":null,\"input\":\"synthetic\",\"future\":{\"n\":9007199254740993,\"nil\":null}}"
+    let config=SdkConfig {apiKey:"test-key",baseUrl:"https://example.test/v1"}
+    let request=BuildHttpRequest(config,.Post,"/responses",[],.Json {data:raw.clone()},.None)?
+    let .Json {data}=request.body else{fail PinnedRoutingIssue.Unexpected}
+    assert data==raw
+}

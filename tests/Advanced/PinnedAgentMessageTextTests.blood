@@ -1,0 +1,34 @@
+namespace openai
+
+priv fn PinnedAgentTextMessage(content:str,role:str,phase:str="null")->AdvBetaAgentSessionMessage fails {std.json.Bad} {
+    std.json.decode<AdvBetaAgentSessionMessage>("{\"content\":$content,\"phase\":$phase,\"role\":\"$role\",\"status\":\"completed\",\"turn_id\":\"turn_test\",\"type\":\"message\"}")?
+}
+
+test "Pinned Agent message output joins all blocks for null commentary and final answer phase" {
+    for phase in ["null",r#""commentary""#,r#""final_answer""#]{
+        let message=PinnedAgentTextMessage(r#"[{"type":"output_text","text":"Hello "},{"type":"output_text","text":""},{"type":"output_text","text":"world!"}]"#,"assistant",phase)?
+        assert message.OutputText()?=="Hello world!"
+    }
+}
+
+test "Pinned Agent message with no output block is empty and mixed content excludes input text and image" {
+    for raw in [
+        "[]",
+        r#"[{"type":"input_text","text":"User input"}]"#,
+        r#"[{"type":"input_text","text":"Describe this image"},{"type":"input_image","image_url":"https://example.com/image.png"}]"#
+    ]{
+        let message=PinnedAgentTextMessage(raw,"user")?
+        assert message.OutputText()?==""
+    }
+    let message=PinnedAgentTextMessage(r#"[{"type":"output_text","text":"First"},{"type":"input_text","text":"Not output"},{"type":"input_image","image_url":"https://example.com/image.png"},{"type":"output_text","text":" second"}]"#,"assistant")?
+    assert message.OutputText()?=="First second"
+}
+
+test "Pinned Agent computed output text reads never alter JSON and caller content append is observed" {
+    let message=PinnedAgentTextMessage(r#"[{"type":"output_text","text":"Answer"}]"#,"assistant")?
+    let original=std.json.encode(message);let before=std.json.Value.parse(original)?
+    assert message.OutputText()?=="Answer" && message.OutputText()?=="Answer"
+    assert std.json.encode(message)==original && CommonPinnedValueEqual(std.json.Value.parse(std.json.encode(message))?,before) && before.get_view("output_text").is_none()
+    message.content.push(AdvBetaAgentSessionMessageContent {value:std.json.Value.parse(r#"{"type":"output_text","text":" updated"}"#)?})
+    assert message.OutputText()?=="Answer updated" && std.json.Value.parse(std.json.encode(message))?.get_view("output_text").is_none()
+}

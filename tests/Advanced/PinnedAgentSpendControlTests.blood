@@ -1,0 +1,92 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedAgentSpendIssue {Unexpected}
+
+priv fn PinnedAgentSpendValue(value:Option<i64>)->str {if value is .Some(number){"$number"}else{"null"}}
+priv fn PinnedAgentSpendSession(limit:Option<i64>,consumed:Option<i64>,budgetReached:bool=false)->str {
+    let lim=PinnedAgentSpendValue(limit);let used=PinnedAgentSpendValue(consumed)
+    let session=PinnedAgentBudgetSession().replace(r#""spend_control":{"limit":null,"consumed":null}"#,"\"spend_control\":{\"limit\":$lim,\"consumed\":$used}")
+    if budgetReached{session.replace(r#""status":"idle""#,r#""status":"budget_reached""#)}else{session}
+}
+priv fn PinnedAgentSpendCreateCase(limit:Option<i64>,consumed:Option<i64>)->bool fails {PinnedAgentSpendIssue}{
+    try{
+        let cfg=AgentBudgetConfig();let registry=PinnedAgentSessionStateRegistry()?
+        let lim=PinnedAgentSpendValue(limit)
+        let raw="{\"environment\":{\"type\":\"none\"},\"spend_control\":{\"limit\":$lim}}"
+        let reply=PinnedAgentSpendSession(limit,consumed)
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions"},200,reply)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let call=PrepareBetaAgentsSessionsCreateWire(cfg,raw,registry)?
+            let result=call.Decode<BetaAgentsSessionsCreateResult>()?
+            assert result.spendControl.limit==limit && result.spendControl.consumed==consumed
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && requests[0].method==.Post && requests[0].url=="https://example.test/v1/agents/sessions" && requests[0].headers.get("OpenAI-Beta")==.Some("agents=v1")
+            let .Json {data}=requests[0].body else{fail PinnedAgentSpendIssue.Unexpected}
+            assert CommonPinnedValueEqual(std.json.Value.parse(data)?,std.json.Value.parse(raw)?) && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedAgentSpendIssue.Unexpected}
+}
+test "Pinned Agent spend response 4321 or null limit with 987 null and zero consumption direct and task" {
+    let cases:Vec<(Option<i64>,Option<i64>)>=[(.Some(4321),.Some(987)),(.None,.Some(987)),(.None,.None),(.None,.Some(0))]
+    for (limit,consumed) in cases{assert PinnedAgentSpendCreateCase(limit,consumed)?}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentSpendIssue>>(4,2,|i:u64|{let (lim,used)=cases[i];try PinnedAgentSpendCreateCase(lim,used)});assert r.len()==4;for c in r{assert c is .Ok(true)}}
+}
+priv fn PinnedAgentSpendUpdateCase(raw:str)->bool fails {PinnedAgentSpendIssue}{
+    try{
+        let registry=PinnedAgentSessionStateRegistry()?
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/session_test"},200,PinnedAgentSpendSession(.None,.Some(987)))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let call=PrepareBetaAgentsSessionsUpdateWire(AgentBudgetConfig(),"session_test",raw,registry)?
+            let result=call.Decode<BetaAgentsSessionsUpdateResult>()?;assert result.id=="session_test"
+            let req=http.ClientStubCtrl.requests();assert req.len()==1 && req[0].method==.Post && req[0].url=="https://example.test/v1/agents/sessions/session_test" && req[0].headers.get("OpenAI-Beta")==.Some("agents=v1")
+            let .Json {data}=req[0].body else{fail PinnedAgentSpendIssue.Unexpected}
+            assert CommonPinnedValueEqual(std.json.Value.parse(data)?,std.json.Value.parse(raw)?) && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedAgentSpendIssue.Unexpected}
+}
+test "Pinned Agent spend update four exact absent null nested null and 4321 bodies direct and task" {
+    let cases=["{}",r#"{"spend_control":null}"#,r#"{"spend_control":{"limit":null}}"#,r#"{"spend_control":{"limit":4321}}"#]
+    for raw in cases{assert PinnedAgentSpendUpdateCase(raw)?}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentSpendIssue>>(4,2,|i:u64|try PinnedAgentSpendUpdateCase(cases[i]));assert r.len()==4;for c in r{assert c is .Ok(true)}}
+}
+priv fn PinnedAgentSpendEventCase(creation:bool,limit:Option<i64>)->bool fails {PinnedAgentSpendIssue}{
+    try{
+        let rawSession=PinnedAgentSpendSession(limit,.Some(4987),true)
+        let raw="{\"type\":\"agent.session.budget_reached\",\"event_id\":\"event_budget\",\"session\":$rawSession}"
+        let frames:Vec<str>=["data: $raw\n\n"]
+        let lim=PinnedAgentSpendValue(limit)
+        let input="{\"environment\":{\"type\":\"none\"},\"stream\":true,\"spend_control\":{\"limit\":$lim}}"
+        let reads=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move reads)
+        let closes=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move closes)
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let create=http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers.clone(),[])
+        let feed=http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,[])
+        let stub=http.ClientStubConfig.empty().with_route(create).with_route(feed)
+        provide {http.Client.Stub(move stub),AgentBudgetOneFrameBody(frames,reads.share(),closes.share())}{
+            let received:Vec<std.json.Value>=[]
+            let options=AgentBudgetObservationOptions {collectResult:false}
+            let report=if creation{
+                let request=std.json.decode<BetaAgentsSessionsCreateRequest>(input)?
+                ObserveCreatedAgentBudget(AgentBudgetConfig(),request,"fixture-input",|event:AdvBetaAgentSessionEvent|->bool{received.push(event.value.clone());true},options)?
+            }else{ObserveExistingAgentBudget(AgentBudgetConfig(),"session_test",|event:AdvBetaAgentSessionEvent|->bool{received.push(event.value.clone());true},options)?}
+            assert report.delivered==1 && report.observed==1 && received.len()==1 && closes.with_mutex(|n|n)==1 && reads.with_mutex(|n|n)==1 && http.ClientStubCtrl.open_body_count()==0
+            let event=AdvBetaAgentSessionEvent {value:received[0].clone()}
+            let .AgentSessionBudgetReached {value:budget}=event.Kind()? else{fail PinnedAgentSpendIssue.Unexpected}
+            assert budget.eventId=="event_budget" && budget.session.id=="session_test" && budget.session.status=="budget_reached" && budget.session.spendControl.limit==limit && budget.session.spendControl.consumed==.Some(4987)
+            assert CommonPinnedValueEqual(received[0],std.json.Value.parse(raw)?)
+            let req=http.ClientStubCtrl.requests();assert req.len()==1 && req[0].headers.get("OpenAI-Beta")==.Some("agents=v1")
+            if creation{
+                assert req[0].method==.Post && req[0].url=="https://example.test/v1/agents/sessions"
+                let .Json {data}=req[0].body else{fail PinnedAgentSpendIssue.Unexpected}
+                assert CommonPinnedValueEqual(std.json.Value.parse(data)?.get("spend_control")?,std.json.Value.parse(input)?.get("spend_control")?)
+            }else{assert req[0].method==.Get && req[0].url=="https://example.test/v1/agents/sessions/session_test/events"}
+        }
+        true
+    }catch{_=>fail PinnedAgentSpendIssue.Unexpected}
+}
+test "Pinned Agent typed budget event creation and follow known or null limit and 4987 consumption direct and task" {
+    for creation in [false,true]{assert PinnedAgentSpendEventCase(creation,.Some(4321))? && PinnedAgentSpendEventCase(creation,.None)?}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedAgentSpendIssue>>(4,2,|i:u64|try PinnedAgentSpendEventCase(i>=2,if i%2==0{.Some(4321)}else{.None}));assert r.len()==4;for c in r{assert c is .Ok(true)}}
+}

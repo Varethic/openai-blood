@@ -1,0 +1,173 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedUsageWireIssue {Unexpected}
+
+priv fn PinnedCacheMetricCase(decisions:bool,value:str,expected:Option<i64>)->bool fails {PinnedUsageWireIssue}{
+    try{
+        let admin=AdminConfig {adminApiKey:"fake-admin-key",baseUrl:"https://example.test"}
+        let endpoint=if decisions{"decisions"}else{"completions"}
+        let tag=if decisions{"organization.usage.decisions.result"}else{"organization.usage.completions.result"}
+        let extra=if value=="omitted"{""}else{",\"input_cache_write_30m_tokens\":$value"}
+        let row="{\"object\":\"$tag\",\"input_tokens\":200,\"output_tokens\":20,\"num_model_requests\":1,\"input_cache_write_tokens\":17,\"input_cache_write_12h_tokens\":19$extra}"
+        let body="{\"object\":\"page\",\"data\":[{\"object\":\"bucket\",\"start_time\":0,\"end_time\":60,\"results\":[$row]}],\"has_more\":false,\"next_page\":null}"
+        let path="/organization/usage/$endpoint?start_time=0"
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:path.clone()},200,body)))}{
+            if decisions{
+                let result=OrgUsageDecisions(admin,OrgUsageDecisionsQuery {startTime:0}.ToQuery()?)?
+                let metric=result.data[0].results[0]
+                assert metric.objectValue==tag && metric.inputCacheWrite30mTokens==expected && metric.inputCacheWriteTokens==.Some(17) && metric.inputCacheWrite12hTokens==.Some(19)
+            }else{
+                let result=OrgUsageCompletions(admin,OrgUsageCompletionsQuery {startTime:0}.ToQuery()?)?
+                let .OrganizationUsageCompletionsResult {value:metric}=result.data[0].results[0].Kind()? else{fail PinnedUsageWireIssue.Unexpected}
+                assert metric.objectValue==tag && metric.inputCacheWrite30mTokens==expected && metric.inputCacheWriteTokens==.Some(17) && metric.inputCacheWrite12hTokens==.Some(19)
+            }
+            let req=http.ClientStubCtrl.requests()
+            assert req.len()==1 && req[0].method==.Get && req[0].url=="https://example.test$path" && req[0].headers.get("Authorization")==.Some("Bearer fake-admin-key") && http.ClientStubCtrl.open_body_count()==0
+        }
+        true
+    }catch{_=>fail PinnedUsageWireIssue.Unexpected}
+}
+priv fn PinnedCacheAll(decisions:bool)->bool fails {PinnedUsageWireIssue}{
+    let cases:Vec<(str,Option<i64>)>=[("73",.Some(73)),("0",.Some(0)),("null",.None),("omitted",.None)]
+    for (value,expected) in cases{assert PinnedCacheMetricCase(decisions,value,expected)?}
+    true
+}
+test "Pinned usage cache write 30 minute 73 zero null omitted and retained totals both routes direct and task" {
+    assert PinnedCacheAll(false)? && PinnedCacheAll(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,PinnedUsageWireIssue>>(2,2,|i:u64|try PinnedCacheAll(i==1))
+        assert results.len()==2;for result in results{assert result is .Ok(true)}
+    }
+}
+
+// Row strings are the exact object members but deliberately omit their closing brace.
+priv fn PinnedWindowPage(row:str,first:bool,grouped:bool)->str {
+    let rows=if !grouped{"$row,\"completion_window\":null},$row}"}else if first{"$row,\"completion_window\":\"2h\"},$row,\"completion_window\":\"8h\"}"}else{"$row,\"completion_window\":\"unlabeled\"}"}
+    let next=if first && grouped{r#""next+/page=?&,""#}else{"null"}
+    let more=first && grouped
+    "{\"object\":\"page\",\"data\":[{\"object\":\"bucket\",\"start_time\":0,\"end_time\":86400,\"results\":[$rows]}],\"has_more\":$more,\"next_page\":$next}"
+}
+priv fn PinnedWindowFixture(costs:bool)->bool fails {PinnedUsageWireIssue}{
+    try{
+        let admin=AdminConfig {adminApiKey:"fake-admin-key",baseUrl:"https://example.test"}
+        let root=if costs{"/organization/costs?start_time=0"}else{"/organization/usage/completions?start_time=0"}
+        let groups:Vec<str>=if costs{["line_item","completion_window"]}else{["model","completion_window"]}
+        let group=groups[0];let first=if costs{"$root&group_by%5B%5D=$group&group_by%5B%5D=completion_window&line_items%5B%5D=example%2C%20input_tokens"}else{"$root&group_by%5B%5D=$group&group_by%5B%5D=completion_window"}
+        let second="$first&page=next%2B%2Fpage%3D%3F%26%2C"
+        let row=if costs{r#"{"object":"organization.costs.result","amount":{"value":0.06,"currency":"usd"},"line_item":"example, input_tokens","project_id":null,"model":"example","token_type":"input""#}else{r#"{"object":"organization.usage.completions.result","model":"example","input_tokens":100,"output_tokens":5,"num_model_requests":1"#}
+        let ungrouped=if costs{r#"{"object":"organization.costs.result","amount":{"value":0.06,"currency":"usd"},"line_item":null,"project_id":null,"model":null,"token_type":null"#}else{r#"{"object":"organization.usage.completions.result","model":null,"input_tokens":100,"output_tokens":5,"num_model_requests":1"#}
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:first.clone()},200,PinnedWindowPage(row,true,true))).with_route(http.StubRoute.text(.Get,.Target {target:second.clone()},200,PinnedWindowPage(row,false,true))).with_route(http.StubRoute.text(.Get,.Target {target:root.clone()},200,PinnedWindowPage(ungrouped,false,false)))
+        provide {http.Client.Stub(move routes)}{
+            let cursor:Option<str>=.None;let values:Vec<str>=[]
+            for _ in 0..2{
+                if costs{
+                    let result=OrgUsageCosts(admin,OrgUsageCostsQuery {startTime:0,groupBy:.Some(groups.clone()),lineItems:.Some(["example, input_tokens"]),page:cursor.clone()}.ToQuery()?)?
+                    for record in result.data[0].results{
+                        let .OrganizationCostsResult {value}=record.Kind()? else{fail PinnedUsageWireIssue.Unexpected}
+                        assert value.model==.Some("example") && value.tokenType==.Some("input")
+                        values.push(value.completionWindow ?? fail PinnedUsageWireIssue.Unexpected)
+                    }
+                    cursor=result.nextPage.clone();assert result.hasMore==cursor.is_some()
+                }else{
+                    let result=OrgUsageCompletions(admin,OrgUsageCompletionsQuery {startTime:0,groupBy:.Some(groups.clone()),page:cursor.clone()}.ToQuery()?)?
+                    for record in result.data[0].results{
+                        let .OrganizationUsageCompletionsResult {value}=record.Kind()? else{fail PinnedUsageWireIssue.Unexpected}
+                        assert value.model==.Some("example")
+                        values.push(value.completionWindow ?? fail PinnedUsageWireIssue.Unexpected)
+                    }
+                    cursor=result.nextPage.clone();assert result.hasMore==cursor.is_some()
+                }
+            }
+            assert values==["2h","8h","unlabeled"] && cursor.is_none()
+            if costs{
+                let result=OrgUsageCosts(admin,OrgUsageCostsQuery {startTime:0}.ToQuery()?)?;assert result.data[0].results.len()==2
+                for i in 0..2{
+                    let record=result.data[0].results[i];let .OrganizationCostsResult {value}=record.Kind()? else{fail PinnedUsageWireIssue.Unexpected}
+                    assert value.completionWindow.is_none()
+                    if i==0{assert record.value.get_view("completion_window") is .Some(.Null)}else{assert record.value.get_view("completion_window").is_none()}
+                }
+            }else{
+                let result=OrgUsageCompletions(admin,OrgUsageCompletionsQuery {startTime:0}.ToQuery()?)?;assert result.data[0].results.len()==2
+                for i in 0..2{
+                    let record=result.data[0].results[i];let .OrganizationUsageCompletionsResult {value}=record.Kind()? else{fail PinnedUsageWireIssue.Unexpected}
+                    assert value.completionWindow.is_none()
+                    if i==0{assert record.value.get_view("completion_window") is .Some(.Null)}else{assert record.value.get_view("completion_window").is_none()}
+                }
+            }
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==3 && http.ClientStubCtrl.open_body_count()==0
+            let expected=[first.clone(),second.clone(),root.clone()]
+            for i in 0..3{let path=expected[i];assert requests[i].method==.Get && requests[i].url=="https://example.test$path" && requests[i].headers.get("Authorization")==.Some("Bearer fake-admin-key")}
+        }
+        true
+    }catch{_=>fail PinnedUsageWireIssue.Unexpected}
+}
+test "Pinned completion window costs and completions query with opaque cursor typed group array and exact nullable presence" {
+    assert PinnedWindowFixture(true)? && PinnedWindowFixture(false)?
+}
+
+test "Pinned admin project key strict status retrieve default false true and actual raw presence and list" {
+    let catalog=PinnedUsageWireCatalog()?
+    let admin=AdminConfig {adminApiKey:"synthetic-admin-key",baseUrl:"https://example.invalid"}
+    let base=r#"{"object":"organization.project.api_key","redacted_value":"example-only","name":"Synthetic key","created_at":1711471533,"last_used_at":1711471534,"id":"key_test","owner_project_access":"active","owner":{"type":"user","user":{"id":"user_test","name":"Example User","email":"user@example.invalid","role":"owner","created_at":1711471533}}}"#
+    let populated=base.replace("\"owner_project_access\":\"active\"","\"owner_project_access\":\"active\",\"status\":\"inactive\",\"deleted_at\":1711888017")
+    let nulled=base.replace("\"owner_project_access\":\"active\"","\"owner_project_access\":\"active\",\"status\":\"active\",\"deleted_at\":null")
+    let prefix="/organization/projects/proj_test/api_keys";let path="$prefix/key_test"
+    let listed="{\"object\":\"list\",\"data\":[$populated],\"first_id\":\"key_test\",\"last_id\":\"key_test\",\"has_more\":false}"
+    let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"$path?include_disabled=true"},200,populated)).with_route(http.StubRoute.text(.Get,.Target {target:"$path?include_disabled=false"},200,nulled)).with_route(http.StubRoute.text(.Get,.Target {target:path.clone()},200,base)).with_route(http.StubRoute.text(.Get,.Target {target:"$prefix?status=inactive"},200,listed))
+    provide {http.Client.Stub(move routes)}{
+        let flags:Vec<Option<bool>>=[.Some(true),.Some(false),.None]
+        for i in 0..3{
+            let checked=PrepareOrgProjectsApiKeysRetrieve(admin,"proj_test","key_test",OrgProjectsApiKeysRetrieveQuery {includeDisabled:flags[i]}.ToQuery()?)?.DecodeOperationChecked(catalog,"OrgProjectsApiKeysRetrieve")?
+            let row=checked.Project<OrgProjectsApiKeysRetrieveResult>()?
+            let raw=checked.Value()
+            if i==0{assert row.status==.Some("inactive") && row.deletedAt==.Some(1711888017)}
+            else if i==1{assert row.status==.Some("active") && row.deletedAt.is_none() && raw.get_view("deleted_at") is .Some(.Null)}
+            else{assert row.status.is_none() && row.deletedAt.is_none() && raw.get_view("status").is_none() && raw.get_view("deleted_at").is_none()}
+        }
+        let checked=PrepareOrgProjectsApiKeysList(admin,"proj_test",OrgProjectsApiKeysListQuery {status:.Some("inactive")}.ToQuery()?)?.DecodeOperationChecked(catalog,"OrgProjectsApiKeysList")?
+        let page=checked.Project<AdvancedPage<OrgProjectsApiKeysListResult>>()?
+        assert page.data.len()==1 && page.data[0].status==.Some("inactive") && page.data[0].deletedAt==.Some(1711888017)
+        let requests=http.ClientStubCtrl.requests();assert requests.len()==4 && http.ClientStubCtrl.open_body_count()==0
+        let expected=["$path?include_disabled=true","$path?include_disabled=false",path.clone(),"$prefix?status=inactive"]
+        for i in 0..4{let target=expected[i];assert requests[i].method==.Get && requests[i].url=="https://example.invalid$target" && requests[i].headers.get("Authorization")==.Some("Bearer synthetic-admin-key")}
+    }
+}
+
+priv fn PinnedSubagentUsageField(usage:Option<AdvBetaTokenUsage>,raw:std.json.Value,i:u64) fails {PinnedUsageWireIssue} {
+    if i==0{
+        let .Some(counts)=usage else{fail PinnedUsageWireIssue.Unexpected}
+        assert counts.inputTokens==97 && counts.inputTokensDetails.cachedTokens==13 && counts.outputTokens==31 && counts.outputTokensDetails.reasoningTokens==7 && counts.totalTokens==128
+    }else if i==1{assert usage.is_none() && raw.get_view("usage") is .Some(.Null)}
+    else{assert usage.is_none() && raw.get_view("usage").is_none()}
+}
+test "Pinned subagent usage three retrievals and list retain token counts null versus omitted and Agents beta header" {
+    let catalog=PinnedUsageWireCatalog()?
+    let config=SdkConfig {apiKey:"synthetic-key",baseUrl:"https://example.invalid"}
+    let row=r#"{"id":"sub_test","object":"agent.session.subagent","session_id":"session_test","name":null,"instructions":null,"parent_agent_id":"parent_test","status":"active","opened_at":42,"closed_at":null}"#
+    let populated=row.replace("\"closed_at\":null","\"closed_at\":null,\"usage\":{\"input_tokens\":97,\"input_tokens_details\":{\"cached_tokens\":13},\"output_tokens\":31,\"output_tokens_details\":{\"reasoning_tokens\":7},\"total_tokens\":128}")
+    let nulled=row.replace("\"closed_at\":null","\"closed_at\":null,\"usage\":null")
+    let rows=[populated.clone(),nulled.clone(),row.clone()]
+    let listed="{\"object\":\"list\",\"data\":[$populated,$nulled,$row],\"first_id\":\"sub_test\",\"last_id\":\"sub_test\",\"has_more\":false}"
+    let path="/agents/sessions/session_test/subagents";let retrieve="$path/sub_test"
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        for i in 0..3{
+            http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Target {target:retrieve.clone()},200,rows[i].clone()))
+            let checked=PrepareBetaAgentsSessionsSubagentsRetrieve(config,"session_test","sub_test")?.DecodeOperationChecked(catalog,"BetaAgentsSessionsSubagentsRetrieve")?
+            let result=checked.Project<BetaAgentsSessionsSubagentsRetrieveResult>()?
+            PinnedSubagentUsageField(result.usage,checked.Value(),i)?
+        }
+        http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.add_route(http.StubRoute.text(.Get,.Target {target:path.clone()},200,listed))
+        let checked=PrepareBetaAgentsSessionsSubagentsList(config,"session_test",[])?.DecodeOperationChecked(catalog,"BetaAgentsSessionsSubagentsList")?
+        let page=checked.Project<AdvancedPage<BetaAgentsSessionsSubagentsListResult>>()?
+        let .Some(rawRows)=checked.Value().get_view("data") else{fail PinnedUsageWireIssue.Unexpected}
+        assert rawRows.len()==3 && page.data.len()==3
+        for i in 0..3{
+            let .Some(raw)=rawRows.at_view(i) else{fail PinnedUsageWireIssue.Unexpected}
+            PinnedSubagentUsageField(page.data[i].usage,raw,i)?
+        }
+        let requests=http.ClientStubCtrl.requests();assert requests.len()==4 && http.ClientStubCtrl.open_body_count()==0
+        let targets=[retrieve.clone(),retrieve.clone(),retrieve.clone(),path.clone()]
+        for i in 0..4{let target=targets[i];assert requests[i].method==.Get && requests[i].url=="https://example.invalid$target" && requests[i].headers.get("OpenAI-Beta")==.Some("agents=v1")}
+    }
+}

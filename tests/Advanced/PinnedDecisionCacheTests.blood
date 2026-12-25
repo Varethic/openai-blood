@@ -1,0 +1,41 @@
+namespace openai
+
+@derive(Copy)
+priv enum PinnedDecisionCacheIssue {Unexpected}
+priv fn PinnedDecisionCacheCase(wire:str)->bool fails {PinnedDecisionCacheIssue}{
+    try{
+        let cfg=SdkConfig {apiKey:"fake-test-key",baseUrl:"https://example.test"}
+        let registry=PinnedDecisionCacheRegistry()?
+        // The official loose fixture has empty usage; do not invent required token
+        // counts or treat it as a strict canonical response.
+        let reply=r#"{"id":"decision_synthetic","answers":[],"model":"synthetic-model","usage":{}}"#
+        let route=http.StubRoute.text(.Post,.Target {target:"/decisions"},200,reply)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let call=PrepareDecisionsCreateWire(cfg,wire,registry)?
+            assert http.ClientStubCtrl.request_count()==0
+            let response=call.Raw()?
+            assert response.status==200 && response.body==std.bytes.of_str(reply)
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && requests[0].method==.Post && requests[0].url=="https://example.test/decisions" && requests[0].headers.get("Authorization")==.Some("Bearer fake-test-key") && http.ClientStubCtrl.open_body_count()==0
+            let .Json {data}=requests[0].body else{fail PinnedDecisionCacheIssue.Unexpected}
+            assert CommonPinnedValueEqual(std.json.Value.parse(data)?,std.json.Value.parse(wire)?) && data==wire
+        }
+        true
+    }catch{_=>fail PinnedDecisionCacheIssue.Unexpected}
+}
+test "Pinned Decision prompt cache explicit implicit nested nulls and omitted exact prepared wire direct and task" {
+    let rows=PinnedDecisionCacheRequests();assert rows.len()==4
+    for raw in rows{assert PinnedDecisionCacheCase(raw)?}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,PinnedDecisionCacheIssue>>(4,2,|i:u64|try PinnedDecisionCacheCase(rows[i]));assert r.len()==4;for item in r{assert item is .Ok(true)}}
+}
+test "Pinned Decision text image shared breakpoint typed literal and two legacy wire names" {
+    let source=r#"{"mode":"explicit"}"#
+    let text=std.json.decode<AdvDecisionInputTextParamPromptCacheBreakpoint>(source)?
+    let image=std.json.decode<AdvDecisionInputImageParamPromptCacheBreakpoint>(source)?
+    let shared=std.json.decode<AdvDecisionPromptCacheBreakpointParam>(source)?
+    assert text.mode=="explicit" && image.mode=="explicit" && shared.mode=="explicit"
+    assert std.json.encode(text)==source && std.json.encode(image)==source && std.json.encode(shared)==source
+    let a=AdvDecisionInputTextParam {text:"synthetic",typeValue:"input_text",promptCacheBreakpoint:.Some(.Some(shared.clone()))}
+    let b=AdvDecisionInputImageParam {imageUrl:"https://example.test/image.png",typeValue:"input_image",promptCacheBreakpoint:.Some(.Some(shared.clone()))}
+    assert std.json.Value.parse(std.json.encode(a))?.get("prompt_cache_breakpoint")?==std.json.Value.parse(source)?
+    assert std.json.Value.parse(std.json.encode(b))?.get("prompt_cache_breakpoint")?==std.json.Value.parse(source)?
+}

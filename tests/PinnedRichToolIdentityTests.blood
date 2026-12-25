@@ -1,0 +1,113 @@
+namespace openai
+
+priv fn RichToolField(family:str)->str {if family=="function_call"{"arguments"}else{"input"}}
+priv fn RichToolPrefix(family:str)->str {if family=="function_call"{"response.function_call_arguments"}else{"response.custom_tool_call_input"}}
+priv fn RichToolSource(family:str,presence:str,value:str)->std.json.Value fails {ResponseWsAccumulatorIssue}{
+    let field=RichToolField(family)
+    let raw=WsFixture("{\"id\":\"rich_item\",\"type\":\"$family\",\"future_item\":{\"nested\":[1],\"optional\":null},\"name\":\"synthetic\",\"call_id\":\"synthetic_call\",\"status\":\"in_progress\"}")?
+    raw=WsObjSet(raw,field,.Str {value:value.clone()})?
+    if presence=="absent"{raw=WsObjOmit(raw,"id")?}
+    else if presence=="null"{raw=WsObjSet(raw,"id",.Null)?}
+    raw
+}
+priv fn RichToolFullEvent(source:std.json.Value,phase:str)->std.json.Value fails {ResponseWsAccumulatorIssue}{
+    let raw=WsFixture("{\"type\":\"response.output_item.$phase\",\"stream_id\":\"rich_lane\",\"output_index\":7}")?
+    WsObjSet(raw,"item",source)?
+}
+priv fn RichToolProgressEvent(family:str,phase:str,id:str,text:str)->std.json.Value fails {ResponseWsAccumulatorIssue}{
+    let tag=RichToolPrefix(family)
+    let raw=WsFixture("{\"type\":\"$tag.$phase\",\"stream_id\":\"rich_lane\",\"output_index\":7,\"item_id\":\"$id\"}")?
+    WsObjSet(raw,if phase=="delta"{"delta"}else{RichToolField(family)},.Str {value:text.clone()})?
+}
+priv fn RichToolSeed(mut state:ResponseWsAccumulator,source:std.json.Value) fails {ResponseWsAccumulatorIssue}{
+    RichShellLifecycle(mut state,"[]","created")?
+    let event=RichToolFullEvent(source,"added")?;let original=event.clone()
+    assert state.Observe(event)?==.Accepted && ResponseTypedWireEqual(event,original)
+}
+priv fn RichToolCompactText(state:ResponseWsAccumulator,family:str)->str fails {ResponseWsAccumulatorIssue}{
+    let compact=state.Snapshot()?;assert compact.output.len()==1
+    if family=="function_call"{compact.output[0].arguments.clone()}else{compact.output[0].input.clone()}
+}
+
+test "Pinned full tool item absent null present raw ID remains separate from observed progress across replacement" {
+    for family in ["function_call","custom_tool_call"]{
+        let field=RichToolField(family)
+        let seed=if family=="function_call"{"{"}else{"seed"}
+        let fragment=if family=="function_call"{r#""observed":true}"#}else{"+delta"}
+        let replacementText=if family=="function_call"{r#"{"replacement":true}"#}else{"replacement"}
+        for presence in ["absent","null","present"]{
+            let source=RichToolSource(family,presence,seed)?
+            let state=NewResponseWsAccumulator()?;RichShellLifecycle(mut state,"[]","created")?
+            let scaffold=RichToolFullEvent(source,"added")?;let originalScaffold=scaffold.clone()
+            assert state.Observe(scaffold)?==.Accepted
+            let before=RichProgressRow(state)?
+            let delta=RichToolProgressEvent(family,"delta","rich_item",fragment)?;let originalDelta=delta.clone()
+            assert state.Observe(delta)?==.Accepted
+            let current=WsRequire(RichProgressRow(state)?,"item")?
+            assert WsGet(current,"id")==WsGet(source,"id")
+            assert WsText(current,field)?=="$seed$fragment"
+            assert state.Snapshot()?.output[0].itemId==.Some("rich_item")
+            assert ResponseTypedWireEqual(WsRequire(before,"item")?,source) && ResponseTypedWireEqual(scaffold,originalScaffold) && ResponseTypedWireEqual(delta,originalDelta)
+            let beforeReplacement=RichProgressRow(state)?
+            let replacement=WsObjSet(source,"status",.Str {value:"completed"})?
+            replacement=WsObjSet(replacement,"future_item",WsFixture(r#"{"authority":"full-item"}"#)?)?
+            replacement=WsObjSet(replacement,field,.Str {value:replacementText.clone()})?
+            let full=RichToolFullEvent(replacement,"done")?;let originalFull=full.clone()
+            assert state.Observe(full)?==.Accepted
+            assert ResponseTypedWireEqual(WsRequire(RichProgressRow(state)?,"item")?,replacement)
+            assert ResponseTypedWireEqual(WsRequire(beforeReplacement,"item")?,current) && ResponseTypedWireEqual(WsRequire(before,"item")?,source)
+            assert ResponseTypedWireEqual(full,originalFull) && ResponseTypedWireEqual(scaffold,originalScaffold) && ResponseTypedWireEqual(delta,originalDelta)
+        }
+    }
+}
+
+test "Pinned full tool id omitted only retains bound identity and null present bootstrap preserve replacement across delta done" {
+    for family in ["function_call","custom_tool_call"]{
+        let field=RichToolField(family)
+        let firstText=if family=="function_call"{r#"{"first":true}"#}else{"first"}
+        let secondText=if family=="function_call"{r#"{"second":true}"#}else{"second"}
+        for phase in ["delta","done"]{for scaffold in ["absent","null","present","bootstrap"]{
+            let state=NewResponseWsAccumulator()?;RichShellLifecycle(mut state,"[]","created")?
+            if scaffold!="bootstrap"{
+                let source=RichToolSource(family,scaffold,"")?
+                assert state.Observe(RichToolFullEvent(source,"added")?)?==.Accepted
+            }
+            let first=RichToolProgressEvent(family,"delta","rich_item",firstText)?;let originalFirst=first.clone()
+            assert state.Observe(first)?==.Accepted
+            let before=state.DetailedSnapshot()?;let compact=state.Snapshot()?
+            assert compact.output[0].itemId==.Some("rich_item")
+            let conflict=RichToolProgressEvent(family,phase,"other_item",secondText)?;let originalConflict=conflict.clone()
+            let result=state.Observe(conflict)?
+            assert ResponseTypedWireEqual(first,originalFirst) && ResponseTypedWireEqual(conflict,originalConflict)
+            if scaffold=="absent"{
+                assert result==.Ignored && ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+                let after=state.Snapshot()?;assert after.output.len()==1
+                assert after.output[0].itemId==compact.output[0].itemId && after.output[0].wireType==compact.output[0].wireType && after.output[0].arguments==compact.output[0].arguments && after.output[0].input==compact.output[0].input
+            }else{
+                assert result==.Accepted && state.Snapshot()?.output[0].itemId==.Some("other_item") && state.Snapshot()?.output[0].wireType.is_none()
+                assert RichToolCompactText(state,family)?==secondText
+            }
+            assert WsText(WsRequire(RichShellRowAt(before,"7")?,"item")?,field)?==firstText
+        }}
+    }
+}
+
+test "Pinned missing full tool id ignores both other-family delta and done before exact observed identity binds" {
+    for family in ["function_call","custom_tool_call"]{for phase in ["delta","done"]{
+        let field=RichToolField(family)
+        let source=RichToolSource(family,"absent","")?
+        let state=NewResponseWsAccumulator()?;RichToolSeed(mut state,source)?
+        let before=state.DetailedSnapshot()?;let compact=state.Snapshot()?
+        let other=if family=="function_call"{"custom_tool_call"}else{"function_call"}
+        let wrong=RichToolProgressEvent(other,phase,"wrong_family_item",r#"{"wrong":true}"#)?;let wrongOrig=wrong.clone()
+        assert state.Observe(wrong)?==.Ignored && ResponseTypedWireEqual(state.DetailedSnapshot()?,before)
+        let same=state.Snapshot()?
+        assert same.output.len()==1 && same.output[0].itemId==compact.output[0].itemId && same.output[0].wireType==compact.output[0].wireType && same.output[0].arguments==compact.output[0].arguments && same.output[0].input==compact.output[0].input
+        let text=if family=="function_call"{r#"{"correct":true}"#}else{"correct"}
+        let matching=RichToolProgressEvent(family,"delta","rich_item",text)?;let matchingOrig=matching.clone()
+        assert state.Observe(matching)?==.Accepted && state.Snapshot()?.output[0].itemId==.Some("rich_item")
+        let current=WsRequire(RichProgressRow(state)?,"item")?
+        assert WsText(current,field)?==text && WsGet(current,"id").is_none()
+        assert ResponseTypedWireEqual(WsRequire(RichShellRowAt(before,"7")?,"item")?,source) && ResponseTypedWireEqual(wrong,wrongOrig) && ResponseTypedWireEqual(matching,matchingOrig)
+    }}
+}
