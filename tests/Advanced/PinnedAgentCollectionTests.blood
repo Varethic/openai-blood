@@ -1,0 +1,90 @@
+namespace openai
+
+// One actual source frame per native accepted-body read. The underlying stub
+// records each request; the fixture's distinct issuer owns and closes its
+// synthetic handle. BrokenBody raises an actual transport error after frames.
+priv layer AgentCollectionFixtureBody(frames:Vec<str>,broken:bool,move reads:std.sync.Shared<std.sync.Mutex<u64>>,move closes:std.sync.Shared<std.sync.Mutex<u64>>):http.Client needs {http.Client}{
+    let cap:http.BodyMintCap=http.next_client_issuer()
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let stream=(req.method==.Post && req.url.ends_with("/agents/sessions")) || (req.method==.Get && req.url.ends_with("/agents/sessions/session_test/events"))
+        let opened=http.Client.open(req)?
+        if !stream{return move opened}
+        let (status,headers,body)=http.OpenedResponse.into_parts(move opened);http.Client.close_body(move body)?
+        assert status==200 && headers.get("Content-Type")==.Some("text/event-stream")
+        http.OpenedResponse.new(status,move headers,http.BodyHandle.mint(cap,0u32,1u32))
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{
+        if http.BodyHandle.parts(cap,handle).is_none(){return http.Client.read_body(mut handle,max_bytes)?}
+        assert http.BodyHandle.parts(cap,handle)==.Some((0u32,1u32)) && closes.with_mutex(|count|count)==0
+        let count=reads.with_mutex(|n|n)
+        if count==frames.len(){
+            if broken{fail http.ClientError.Request {method:.Get,url:"https://example.test/v1/agents/sessions/session_test/events",kind:.Transport {detail:"synthetic interrupted connection"}}}
+            return http.ClientBodyChunk {data:[],done:true}
+        }
+        let bytes=std.bytes.of_str(frames[count]);assert bytes.len()<=max_bytes;reads.with_mutex(|mut n:u64|{n+=1})
+        http.ClientBodyChunk {data:move bytes,done:false}
+    }
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{
+        if http.BodyHandle.parts(cap,handle).is_none(){http.Client.close_body(move handle)?;return}
+        assert http.BodyHandle.unpack(cap,move handle)==.Some((0u32,1u32)) && closes.with_mutex(|n|n)==0
+        closes.with_mutex(|mut n:u64|{n+=1})
+    }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+@derive(Copy)
+priv enum AgentCollectionFixtureIssue {Unexpected}
+priv fn AgentCollectionPartialText(messages:Vec<AdvBetaAgentSessionMessage>)->str fails {SdkError}{let out:str="";for message in messages{for part in message.content{if part.Kind()? is .OutputText {value}{out.push(value.text)}}};out}
+priv fn AgentCollectionResultCase(value:(str,Vec<str>,str,str,u64,u64,u64,bool,str),creation:bool,retain:bool=true)->bool fails {AgentCollectionFixtureIssue}{
+    try{
+        let (label,frames,reason,text,expectedReads,messageCount,actions,broken,turnStatus)=value
+        let reads=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move reads)
+        let closes=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move closes)
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers.clone(),[])).with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,[])).with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/session_test"},200,PinnedAgentBudgetSession())).with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions/session_test/events"},204,http.ClientHeaders.new(),[]))
+        provide {http.Client.Stub(move routes),AgentCollectionFixtureBody(frames,broken,reads.share(),closes.share())}{
+            let options=AgentBudgetObservationOptions {retainReadFailure:retain}
+            let config=SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}
+            let outcome=if creation{
+                let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+                try ObserveCreatedAgentBudget(config,request,"fixture-collection",|_event:AdvBetaAgentSessionEvent|->bool{true},options)
+            }else{try ObserveAgentBudgetTurn(config,"session_test",.Text {text:"Question"},"fixture-collection",|_event:AdvBetaAgentSessionEvent|->bool{true},options)}
+            assert reads.with_mutex(|n|n)==expectedReads && closes.with_mutex(|n|n)==1 && http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==(if creation{1u64}else{3u64})
+            if broken && !retain{assert outcome is .Err(.Reader {error:.Transport});return true}
+            let .Ok(report)=outcome else{fail AgentCollectionFixtureIssue.Unexpected}
+            assert report.sessionId==.Some("session_test") && report.turn is .Some(turn) && turn.id=="turn_root" && turn.status==turnStatus && report.observed==expectedReads && !report.stopped
+            if broken{assert report.observationFailure==.Some(.Transport)}else{assert report.observationFailure.is_none()}
+            assert report.requiredActions.len()==actions
+            if reason=="completed"{
+                let .Ok(result)=report.result else{fail AgentCollectionFixtureIssue.Unexpected}
+                assert report.partialMessages.is_empty() && result.OutputText()?==text && result.messages.len()==messageCount
+                if label=="ordered"{assert result.messages[0].id==.Some("message_a") && result.messages[1].id==.Some("message_b") && result.messages[0].content[0].Kind()? is .OutputText {..}}
+                if label=="legacy-null-phase"{assert result.messages[0].phase.is_none()}
+            }else{
+                assert report.partialMessages.len()==messageCount && AgentCollectionPartialText(report.partialMessages)?==text
+                if reason=="failed"{assert report.result is .Err(.Failed)}else if reason=="cancelled"{assert report.result is .Err(.Cancelled)}else if reason=="requires-action"{assert report.result is .Err(.RequiresAction) && report.requiredActions[0].value.get("type")?.as_str()==.Some("function_call")}else{assert report.result is .Err(.Incomplete)}
+            }
+        }
+        true
+    }catch{_=>fail AgentCollectionFixtureIssue.Unexpected}
+}
+priv fn AgentCollectionGroup(group:u64)->bool needs {std.tasks.Tasks} fails {AgentCollectionFixtureIssue}{
+    let cases:Vec<(str,Vec<str>,str,str,u64,u64,u64,bool,str)>=[]
+    for row in PinnedAgentCollectionCases(){
+        let (label,_frames,reason,_text,_reads,_messages,_actions,broken,_turn)=row
+        let selected=if group==0{label=="ordered" || label=="empty" || label=="legacy-null-phase" || label=="late-added" || label.starts_with("commentary-") || label.starts_with("completed-only-")}
+            else if group==1{!broken && (label.starts_with("unsuccessful-") || label.starts_with("incomplete-"))}
+            else if group==2{reason=="requires-action" || label.starts_with("resolved-")}
+            else if group==3{broken}else{label=="first-boundary"}
+        if selected{cases.push(row.clone())}
+    }
+    assert cases.len()==(if group==0{9u64}else if group==1{4u64}else if group==2{3u64}else{1u64})
+    for row in cases{for creation in [false,true]{assert AgentCollectionResultCase(row,creation)?;if group==3{assert AgentCollectionResultCase(row,creation,false)?}}}
+    let outcomes=std.tasks.for_n_bounded<Result<bool,AgentCollectionFixtureIssue>>(cases.len()*2,2,|i:u64|try AgentCollectionResultCase(cases[i/2],i%2==1));assert outcomes.len()==cases.len()*2;for value in outcomes{assert value is .Ok(true)}
+    if group==3{let other=std.tasks.for_n_bounded<Result<bool,AgentCollectionFixtureIssue>>(2,2,|i:u64|try AgentCollectionResultCase(cases[0],i==1,false));assert other.len()==2;for value in other{assert value is .Ok(true)}}
+    true
+}
+test "Pinned Agent ordered final completed text only excludes stale added commentary child and late deltas exact nine layouts" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentCollectionGroup(0)?}}
+test "Pinned Agent failed cancelled and both incomplete root outcomes retain exact partial messages turn identity and body closure" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentCollectionGroup(1)?}}
+test "Pinned Agent unresolved function action retained and normal/resumed resolved actions not reported again" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentCollectionGroup(2)?}}
+test "Pinned Agent actual accepted stream read fault retains partial answer and redacted typed reason only on explicit opt in" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentCollectionGroup(3)?}}
+test "Pinned Agent first root terminal boundary reads exactly four frames and leaves later turn unread" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentCollectionGroup(4)?}}

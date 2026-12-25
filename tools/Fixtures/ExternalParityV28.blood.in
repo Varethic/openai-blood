@@ -1,0 +1,134 @@
+namespace consumer
+
+priv fn ExternalV28AgentBody()->str{"data: {\"event_id\":\"0\",\"type\":\"agent.session.turn.created\",\"session_id\":\"session_test\",\"turn_id\":\"turn_root\",\"turn\":{\"id\":\"turn_root\",\"object\":\"agent.session.turn\",\"agent_id\":\"agent_test\",\"session_id\":\"session_test\",\"created_at\":1,\"status\":\"in_progress\",\"subagent_id\":null}}\n\ndata: {\"event_id\":\"1\",\"type\":\"agent.session.turn.item.done\",\"session_id\":\"session_test\",\"turn_id\":\"turn_root\",\"output_index\":0,\"item\":{\"id\":\"message_a\",\"turn_id\":\"turn_root\",\"type\":\"message\",\"role\":\"assistant\",\"phase\":\"final_answer\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"{\\\"summary\\\":\\\"done\\\",\\\"findings\\\":[\\\"one\\\"]}\",\"annotations\":[]}]}}\n\ndata: {\"event_id\":\"2\",\"type\":\"agent.session.turn.completed\",\"session_id\":\"session_test\",\"turn_id\":\"turn_root\",\"turn\":{\"id\":\"turn_root\",\"object\":\"agent.session.turn\",\"agent_id\":\"agent_test\",\"session_id\":\"session_test\",\"created_at\":1,\"status\":\"completed\",\"subagent_id\":null}}\n\ndata: {\"event_id\":\"3\",\"type\":\"agent.session.idle\",\"session\":{\"id\":\"session_test\",\"object\":\"agent.session\",\"agent\":{\"id\":\"agent_test\",\"object\":\"agent\",\"created_at\":1,\"updated_at\":1,\"metadata\":{},\"model\":\"test-model\",\"multi_agent\":{\"enabled\":true},\"reasoning\":{},\"service_tier\":\"default\",\"text\":{\"format\":{\"type\":\"text\"},\"verbosity\":\"medium\"},\"tools\":[]},\"created_at\":1,\"last_active_at\":1,\"environment\":{\"type\":\"none\"},\"metadata\":{},\"required_actions\":[],\"status\":\"idle\",\"vault_ids\":[],\"spend_control\":{\"limit\":null,\"consumed\":null}}}\n\n"}
+
+@derive(std.Json)
+priv struct ExternalV28Report {pub summary:str,pub findings:Vec<str>}
+priv fn ExternalV28AgentRoute(body:str)->http.ClientStubConfig fails {http.InvalidHeader}{
+    let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,std.bytes.of_str(body)))
+}
+test "ExternalAgentParsedObservationPreservesRawCompletedResult" {
+    provide {http.Client.Stub(ExternalV28AgentRoute(ExternalV28AgentBody())?)}{
+        let report=openai.ObserveExistingAgentBudget(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"},"session_test",|_event:openai.AdvBetaAgentSessionEvent|->bool{true})?
+        let parsed=report.ParseRetainingObservation<ExternalV28Report>()
+        assert parsed.parsed is .Ok(value) && value.summary=="done" && value.findings==["one"]
+        let .Ok(raw)=parsed.observation.result else{assert false;return}
+        assert raw.OutputText()?==r#"{"summary":"done","findings":["one"]}"# && raw.messages.len()==1
+        assert raw.ParseRetainingRaw<ExternalV28Report>().parsed is .Ok(_)
+        assert parsed.observation.partialMessages.is_empty() && parsed.observation.observationFailure.is_none()
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+test "ExternalAgentPartialObservationRetainsCompletedMessageOnMalformedLaterFrame" {
+    let body=ExternalV28AgentBody()
+    let terminal=body.find("data: {\"event_id\":\"2\"") ?? fail openai.SdkError.InvalidRequest
+    let wire=body[..terminal].clone();wire.push("data: {broken}\n\n")
+    provide {http.Client.Stub(ExternalV28AgentRoute(wire)?)}{
+        let result=openai.ObserveExistingAgentBudget(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"},"session_test",|_event:openai.AdvBetaAgentSessionEvent|->bool{true},openai.AgentBudgetObservationOptions {retainReadFailure:true})?
+        assert result.result is .Err(.Incomplete) && result.partialMessages.len()==1 && result.observationFailure==.Some(.InvalidEvent)
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+@derive(std.Json,Copy)
+priv struct ExternalV28ToolValue {pub count:u64}
+test "ExternalAgentExplicitInvocationCallerOwnedDeduplication" {
+    let schema=std.json.Value.parse(r#"{"type":"object","properties":{"count":{"type":"integer"}},"required":["count"]}"#)?
+    let tool=openai.AgentFunctionTool.New("record","fixture",schema)?
+    let call=openai.AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall {typeValue:"function_call",name:"record",callId:"fixture-call",turnId:"fixture-turn",arguments:std.json.Value.parse(r#"{"count":1}"#)?}
+    let ledger=openai.AgentExplicitInvocationLedger.New(2)?
+    let invocations:u64=0
+    for i in 0..2u64{
+        let receipt=ledger.InvokeOnce<ExternalV28ToolValue>(tool,call,|value:ExternalV28ToolValue,_raw:std.json.Value|->bool{value.count==1},|value:ExternalV28ToolValue|->Option<std.json.Value>{invocations+=1;.Some(.Str {value:"${value.count}"})})?
+        assert receipt.state==.Succeeded && receipt.duplicate==(i==1)
+        assert receipt.submission is .Some(submission) && submission.completion is .Succeeded {output:.Text {text:"1"}}
+    }
+    assert invocations==1 && ledger.Count()==1
+}
+
+test "ExternalAssistantOwnedHookTimeoutRemainsHookFailure" {
+    let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+    let wire="event: thread.created\ndata: {\"id\":\"thread_test\",\"created_at\":0,\"object\":\"thread\"}\n\n"
+    let route=http.StubRoute.ok(.Post,.Target {target:"/v1/threads/thread_test/runs"},200,headers,std.bytes.of_str(wire))
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+        let timed:u64=0;let errors:u64=0
+        let report=openai.VisitObservedAssistantRun(openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"},"thread_test",openai.BetaThreadsRunsCreateRequest {assistantId:"asst_test"},
+            |_event:openai.AdvBetaAssistantStreamEvent|->Result<bool,openai.PreparedFailure>{.Err(.Timeout {phase:.Total})},
+            |_phase:http.TimeoutPhase|->(){timed+=1},
+            |notice:openai.AssistantObservationFailureNotice|->(){assert notice.source==.Hook;errors+=1})?
+        assert report.delivered==1 && report.end is .HookFailed {error:.Timeout {phase:.Total}} && timed==0 && errors==1
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv shareable service ExternalV28RedirectCtrl {fn Count()->u64;}
+priv layer ExternalV28Redirect:openai.TrustedSocketRedirectHandshake,openai.TrustedSocketTransport,ExternalV28RedirectCtrl {
+    let cap:openai.SocketAdapterMint=openai.SocketAdapterMint.New()
+    let count:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    fn Attempt(plan:openai.SocketAdapterUpgrade,_options:openai.SocketAdapterOptions)->openai.SocketAdapterHandle fails {openai.TrustedSocketHandshakeFailure}{
+        count.with_mutex(|mut n:u64|{n+=1});assert plan.Url()=="wss://origin.test/realtime" && plan.Headers().contains(("Authorization","Bearer synthetic"))
+        fail .Redirect {status:302,location:"wss://other.test/final"}
+    }
+    fn Open(_plan:openai.SocketAdapterUpgrade,_options:openai.SocketAdapterOptions)->openai.SocketAdapterHandle fails {openai.SocketAdapterError}{fail .InvalidUpgrade}
+    fn Send(mut _handle:openai.SocketAdapterHandle,_frame:http.WsMessage,_deadline:u64)->openai.SocketWriteDisposition fails {openai.SocketAdapterError}{fail .InvalidHandle}
+    fn Receive(mut _handle:openai.SocketAdapterHandle,_deadline:u64)->openai.SocketRead fails {openai.SocketAdapterError}{fail .InvalidHandle}
+    fn Close(move handle:openai.SocketAdapterHandle,_code:u16,_reason:str,_timeout:u64) fails {openai.SocketAdapterError}{let _=openai.SocketAdapterHandle.Unpack(cap,move handle);fail .InvalidHandle}
+    fn Abort(move handle:openai.SocketAdapterHandle){let _=openai.SocketAdapterHandle.Unpack(cap,move handle)}
+    fn Count()->u64{count.with_mutex(|mut n:u64|->u64{n})}
+}
+test "ExternalExplicitWssRedirectCapabilityNeverAttemptsForeignOrigin" {
+    provide {std.sim.SimClockStore,std.sim.SimClock,ExternalV28Redirect}{
+        let plan=openai.BuildSocketAdapterUpgrade("wss://origin.test/realtime",[("Authorization","Bearer synthetic")])?
+        let result=try openai.OpenSocketAdapterSameOriginRedirects(plan,openai.SocketSameOriginRedirectPolicy{})
+        match move result{
+            .Err(error)=>assert error is .RedirectRejected,
+            .Ok(socket)=>{socket.Abort();assert false},
+        }
+        assert ExternalV28RedirectCtrl.Count()==1
+    }
+}
+test "ExternalDecimalReadTimeoutMetadataUsesActualConfiguredRequest" {
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/models"},200,r#"{"object":"list","data":[]}"#))
+    provide {http.Client.Stub(stub),std.sim.SimClockStore,std.sim.SimClock}{
+        let client=openai.NewSdkClient(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"})?.WithOptions(openai.SdkClientOptions {readTimeoutHeaderFormat:.Some(.DecimalSeconds),timeout:.Set(http.ClientTimeout {connect_ms:30000,headers_ms:30000,idle_ms:12000,total_ms:0})})?
+        assert client.Send(openai.PrepareListModels())?.data.is_empty()
+        assert http.ClientStubCtrl.requests()[0].headers.get("X-Stainless-Read-Timeout")==.Some("12.0") && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv fn ExternalV28CloseRunner(move run:openai.ResponseFunctionRun){let _=run.Close()}
+test "ExternalRunnerStructuralPreflightDoesNotInvokeValidatorForUnfinishedSibling" {
+    let body=r#"{"object":"response","id":"fixture","status":"completed","output":[{"id":"fc_one","type":"function_call","call_id":"one","status":"completed","name":"record","arguments":"{\"text\":\"later\"}"},{"id":"message","type":"message","role":"assistant","status":"incomplete","content":[{"type":"output_text","text":"unfinished","annotations":[]}]}]}"#
+    let stub=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Post,.Target {target:"/v1/responses"},200,body))
+    provide {http.Client.Stub(stub)}{
+        let schema=std.json.Value.parse(r#"{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}"#)?
+        let run=openai.NewResponseFunctionRun(r#"{"model":"fixture","input":"Do the task","store":false}"#,[openai.ResponseFunctionRegistration {name:"record",parameters:schema}],"fixture-run")?
+        defer ExternalV28CloseRunner(move run)
+        let validators:u64=0;let effects:u64=0
+        let result=try run.Advance(openai.SdkConfig {baseUrl:"https://example.test/v1",apiKey:"fixture"},|_c:openai.ResponseFunctionInvocation|->bool{validators+=1;true},|_c:openai.ResponseFunctionInvocation|->Option<str>{effects+=1;.Some("never")},|_cp:openai.ResponseFunctionCheckpoint|->bool{true},||->bool{false})
+        assert result is .Err(.InvalidResponse) && validators==0 && effects==0 && run.Checkpoint().phase=="pending"
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
+
+priv layer ExternalV28Subject:openai.WorkloadSubjectTokenProvider {
+    fn subject_token(_mode:openai.WorkloadIdentityMode)->str fails {openai.SdkError}{"synthetic-subject"}
+}
+priv layer ExternalV28Issuer:openai.WorkloadExchangeTransport {
+    fn exchange(request:http.ClientRequest,mutualTls:bool)->http.ClientResponse fails {openai.WorkloadExchangeFailure}{
+        assert request.url==openai.WorkloadTokenExchangeUrl && !mutualTls
+        fail .Timeout
+    }
+}
+test "ExternalDetailedWorkloadIssuerFailureRemainsTypedWithoutApiDispatch" {
+    let settings=openai.WorkloadIdentitySettings {mode:.Jwt,identityProviderId:"idp_fixture",serviceAccountId:"sa_fixture"}
+    let client=openai.NewWorkloadIdentityClient(settings,openai.SdkClientOptions {maxRetries:.Some(0)})?
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.sim.SimClockStore,std.sim.SimClock,ExternalV28Subject,ExternalV28Issuer,openai.CachedDetailedWorkloadIdentityProvider(settings,client.Origin())}{
+        let timed=try{let _=client.SendWorkloadDetailed(openai.PrepareListModels())?;false}catch{
+            openai.WorkloadExchangeFailure.Timeout=>true,
+            _=>fail openai.SdkError.InvalidResponse,
+        }
+        assert timed && http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}

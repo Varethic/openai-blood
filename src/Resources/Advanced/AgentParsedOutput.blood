@@ -1,0 +1,72 @@
+namespace openai
+
+// Explicit parsed result retains the actual completed raw result even when one
+// final output-text part is invalid. It never issues a request or reruns a tool.
+// All final parts are parsed independently by the existing Parse helper;
+// return the first only if every final output-text part decoded successfully.
+pub struct AgentParsedOutput<T> {
+    pub raw:AgentCollectedResult
+    pub parsed:Result<T,AgentResultError>
+}
+pub fn AgentCollectedResult.ParseRetainingRaw<T:std.Json>(result:AgentCollectedResult)->AgentParsedOutput<T>{
+    let parsed=try result.Parse<T>()
+    AgentParsedOutput<T> {raw:result.clone(),parsed:move parsed}
+}
+// The bounded foreground reader may have a failed/cancelled or incomplete turn.
+// Do not manufacture a parse error from a turn outcome or drop source evidence.
+pub struct AgentParsedObservation<T> {
+    pub observation:AgentBudgetObservation
+    pub parsed:Result<T,AgentResultError>
+}
+pub fn AgentBudgetObservation.ParseRetainingObservation<T:std.Json>(report:AgentBudgetObservation)->AgentParsedObservation<T>{
+    let parsed:Result<T,AgentResultError>=match report.result {
+        .Ok(raw)=>try raw.Parse<T>(),
+        .Err(reason)=>.Err(reason),
+    }
+    AgentParsedObservation<T> {observation:report.clone(),parsed:move parsed}
+}
+// Explicit safe diagnostic text does not inspect result data or caller codecs.
+pub fn AgentParsedOutput.SafeDescription<T>(result:AgentParsedOutput<T>)->str{
+    if result.parsed is .Ok(_){"Agent final output parsed ([redacted])"}else{"Agent final output parse failed ([redacted])"}
+}
+pub fn AgentParsedObservation.SafeDescription<T>(result:AgentParsedObservation<T>)->str{
+    if result.observation.result is .Err(_){"Agent turn did not complete ([redacted])"}
+    else if result.parsed is .Ok(_){"Agent final output parsed ([redacted])"}else{"Agent final output parse failed ([redacted])"}
+}
+
+// Explicit native alternative to a Python loose-result warning filter. Keep the
+// exact original wire value and report only a redacted known field/path. Never
+// stringify the invalid data in a warning or silently coerce it to a string.
+@derive(Copy,std.Eq)
+pub enum AgentOutputSchemaPolicy {Report,Reject}
+@derive(Copy,std.Eq)
+pub enum AgentOutputSchemaNoticeKind {ExpectedTextString}
+@derive(Copy)
+pub struct AgentOutputSchemaNotice {
+    pub messageIndex:u64
+    pub contentIndex:u64
+    pub kind:AgentOutputSchemaNoticeKind
+}
+pub fn AgentOutputSchemaNotice.Message(value:AgentOutputSchemaNotice)->str{"Unexpected response type at content[${value.contentIndex}].text: expected a string."}
+impl std.Show for AgentOutputSchemaNotice {
+    fn show(value:Self,mut out:str){out.push(value.Message())}
+}
+pub struct AgentOutputSchemaReview {
+    pub raw:AgentCollectedResult
+    pub notices:Vec<AgentOutputSchemaNotice>
+    pub accepted:bool
+}
+pub fn AgentCollectedResult.ReviewOutputSchema(result:AgentCollectedResult,policy:AgentOutputSchemaPolicy=.Report)->AgentOutputSchemaReview{
+    let notices:Vec<AgentOutputSchemaNotice>=[]
+    for i in 0..result.messages.len(){
+        let message=result.messages[i]
+        for j in 0..message.content.len(){
+            let raw=message.content[j].value
+            if raw.get_view("type") is .Some(std.json.Value.Str {value:"output_text"}) && !(raw.get_view("text") is .Some(std.json.Value.Str {..})){
+                notices.push(AgentOutputSchemaNotice {messageIndex:i,contentIndex:j,kind:.ExpectedTextString})
+            }
+        }
+    }
+    let accepted=policy==.Report || notices.is_empty()
+    AgentOutputSchemaReview {raw:result.clone(),notices,accepted}
+}

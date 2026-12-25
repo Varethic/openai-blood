@@ -76,9 +76,9 @@ capability grants. The package can also be consumed in someone's own Blood
 workspace; see [Consumer.md](docs/Consumer.md) for a verified local dependency
 example.
 
-Verification (v0.27.0): Blood 0.0.21 on Linux x86-64 with Clang 19.1.7 passed
-9,170/9,170 native offline SDK tests (all fresh, exact-name discovery/execution
-shards) and 100/100 independent external consumer tests. Check and lint exited 0; lint reports 191 advice
+Verification (v0.28.0): Blood 0.0.21 on Linux x86-64 with Clang 19.1.7 passed
+9,220/9,220 native offline SDK tests (all fresh, exact-name discovery/execution
+shards) and 108/108 independent external consumer tests. Check and lint exited 0; lint reports 191 advice
 items, no warnings/errors. Type-specific fixtures and committed-source coverage
 are not live service compatibility tests. A one-off Responses smoke used an
 external certificate-validating HTTPS test adapter; this is not a shipped
@@ -87,6 +87,7 @@ Windows x86-64: portable compiler VM/native probes 1/1 each, isolated SDK source
 See [Compatibility.md](docs/Compatibility.md) and the [0.0.21 migration audit](docs/Blood021Upgrade.md).
 
 New [Agent budget observation](docs/AgentBudgetObservation.md), [checked Agent wire replay](docs/AgentDefaultEnvironmentFixture.md), [explicit safe diagnostics](docs/SdkSafeTrace.md) and [bounded foreground Decisions](docs/DecisionForegroundRunner.md) are verified offline with actual native direct/task and public consumer fixtures.
+New [parsed Agent output](docs/AgentParsedOutput.md), [partial observation](docs/AgentPartialObservation.md), [source-exact schema oracle](docs/AgentOutputSchemaParity.md), [explicit invocation receipts](docs/AgentExplicitToolInvocation.md), [same-origin WSS redirect](docs/SocketSameOriginRedirect.md), [Assistant observer](docs/AssistantOwnedObserver.md), [read timeout metadata](docs/ReadTimeoutHeaderFormat.md), [detailed workload failure](docs/WorkloadDetailedCalls.md) and [runner structural preflight](docs/RunnerServerPreflight.md) are verified with native direct/task fixtures.
 
 New [strict admin external protection](docs/AdminExternalProtection.md), [hosted timing receipts](docs/ResponseRunnerHostedTiming.md), [explicit platform metadata](docs/SdkPlatformMetadata.md) and [owned configured Chat streams](docs/ChatOwnedStream.md) are covered by direct/native-task and independent public mock gates.
 
@@ -123,7 +124,7 @@ and [configured structured tasks](docs/ClientTasks.md) extend offline-tested beh
 - [Pinned Core behavior](docs/PinnedCoreBehavior.md), [loose Responses projection](docs/ResponseCompatibility.md), [managed media polling](docs/MediaManagedPolling.md), [verified Data contracts](docs/DataContracts.md), [webhook behavior](docs/WebhookBehavior.md), and the explicit [embedding billing pause coordinator](docs/EmbeddingBilling.md) extend source-tested behavior without enabling live actions.
 - [Synthetic local native HTTPS/WSS test](docs/LocalTransportVerification.md): six fresh native cases covering trusted local HTTPS/WSS, wrong-host/untrusted-root failure, frame/close, rejected upgrades and redirect refusal. No live provider or audited production cryptographic claim.
 - [Foreground Responses WebSocket lanes](docs/ResponseWsSession.md), [split-phase socket send reservations](docs/SocketSendReservation.md), [explicit workload subject sources](docs/WorkloadSubjectSources.md), [native JSON dump fixtures](docs/NativeJsonDumpsParity.md) and [independent public consumer gate](docs/Consumer.md): explicitly bounded native alternatives.
-- [Behavioral parity evidence](docs/BehaviorParity.md) and [scope partition](docs/BehaviorScopes.md): 5,845/6,422 reviewed; 4,182/6,395 complete equivalent or alternate (65.394840%). SDK-facing: 4,182/6,051 wholly verified (69.112543%) after separate examples/repository workflows and 27 individually justified N/A; 870 partial, 484 missing, 156 reviewed unverified, 359 not reviewed. v0.27 adds 29 verified definitions with the v0.26 eligibility denominator unchanged. Generated resource definitions: 3,793/3,793, zero partial. See the [durable 1:1 goal checklist](docs/ParityGoal.md). These are conservative whole-definition evidence floors, not estimated SDK functionality.
+- [Behavioral parity evidence](docs/BehaviorParity.md) and [scope partition](docs/BehaviorScopes.md): 5,954/6,422 reviewed; 4,228/6,395 complete equivalent or alternate (66.114152%). SDK-facing: 4,228/6,051 wholly verified (69.872748%) after separate examples/repository workflows and 27 individually justified N/A; 917 partial, 502 missing, 154 reviewed unverified, 250 not reviewed. v0.28 adds 46 complete verified definitions with v0.27 eligibility unchanged. Generated resource definitions: 3,793/3,793, zero partial. See the [durable 1:1 goal checklist](docs/ParityGoal.md). These are conservative whole-definition evidence floors, not estimated SDK functionality.
 - [Typed native Responses requests](docs/ResponseTypedRequestOperations.md), [explicit pure-function Responses runner](docs/ResponseFunctionRunner.md), [Live transcript grouping](docs/LiveTranscript.md), [Azure configuration inspection](docs/AzureInspection.md), [retry summaries](docs/RetrySummaries.md), [raw Chat snapshots](docs/ChatRawSnapshot.md) and [loose embedding wire](docs/LooseEmbeddingWire.md) describe the reviewed v0.19 behavior.
 - [Data exact generated behavior](docs/DataBehaviorVerification.md), [Media exact arguments](docs/MediaGeneratedBehavior.md), [bounded upload](docs/MediaClientUpload.md), [attachment extraction](docs/MediaAttachments.md), [native Response operations](docs/ResponseNativeOperations.md), [Common pinned behavior](docs/CommonPinnedBehavior.md), [fileless multipart](docs/EncodedMultipart.md) and [explicit attachment compatibility](docs/AttachmentCompatibility.md) document reviewed v0.18 corrections and fixtures.
 

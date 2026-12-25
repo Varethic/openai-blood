@@ -1,0 +1,122 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+priv enum AssistantObserverFault {Timeout,Protocol,Decode}
+@derive(Copy)
+priv enum AssistantObserverFixtureError {Unexpected}
+priv const AssistantObserverPath:str="/v1/threads/thread_test/runs"
+priv const AssistantObserverUrl:str="https://example.test/v1/threads/thread_test/runs"
+priv const AssistantObserverEvent:str="event: thread.created\ndata: {\"id\":\"thread_test\",\"created_at\":0,\"object\":\"thread\"}\n\n"
+
+priv fn AssistantObserverStub(text:str,status:u16=200)->http.ClientStubConfig fails {http.InvalidHeader}{
+    let headers=http.ClientHeaders.new()
+    headers.set("Content-Type","text/event-stream")?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:AssistantObserverPath},status,headers,std.bytes.of_str(text)))
+}
+priv fn AssistantObserverConfig()->SdkConfig{SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1"}}
+priv layer AssistantObserverReadFault(fault:AssistantObserverFault):http.Client needs {http.Client} {
+    let reads:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{http.Client.open(req)?}
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{
+        let before=reads.with_mutex(|mut n:u64|->u64{let old=n;n+=1;old})
+        if before==0{
+            let chunk=http.Client.read_body(mut h,max_bytes)?
+            assert chunk.data==std.bytes.of_str("partial")
+            return http.ClientBodyChunk {data:chunk.data.clone(),done:false}
+        }
+        match fault{
+            .Timeout=>fail http.ClientError.Request {method:.Post,url:AssistantObserverUrl,kind:.Timeout {phase:.Idle}},
+            .Protocol=>fail http.ClientError.Request {method:.Post,url:AssistantObserverUrl,kind:.Transport {detail:"synthetic stream failure"}},
+            .Decode=>fail http.ClientError.Response {method:.Post,url:AssistantObserverUrl,status:200,headers:http.ClientHeaders.new(),body:[],kind:.Decode {detail:"synthetic stream failure"}},
+        }
+    }
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+
+priv fn AssistantFaultMatrix()->bool fails {AssistantObserverFixtureError}{
+    try{
+        for fault in [AssistantObserverFault.Timeout,.Protocol,.Decode]{
+            provide {http.Client.Stub(AssistantObserverStub("partial")?),AssistantObserverReadFault(fault)}{
+                let eventCalls:u64=0
+                let timeoutCalls:Vec<http.TimeoutPhase>=[]
+                let failureCalls:Vec<AssistantObservationFailureNotice>=[]
+                let report=VisitObservedAssistantRun(AssistantObserverConfig(),"thread_test",BetaThreadsRunsCreateRequest {assistantId:"asst_test"},
+                    |_event:AdvBetaAssistantStreamEvent|->Result<bool,PreparedFailure>{eventCalls+=1;.Ok(true)},
+                    |phase:http.TimeoutPhase|->(){timeoutCalls.push(phase)},
+                    |notice:AssistantObservationFailureNotice|->(){failureCalls.push(notice)})?
+                assert report.delivered==0 && eventCalls==0 && failureCalls.len()==1
+                if fault==.Timeout{
+                    assert timeoutCalls==[http.TimeoutPhase.Idle] && failureCalls[0].source==.ReadTimeout && failureCalls[0].timeoutPhase==.Some(.Idle)
+                    assert report.end is .StreamFailed {error:.Reader {error:.Timeout {phase:.Idle}}}
+                }else{
+                    assert timeoutCalls.is_empty() && failureCalls[0].source==.Read && failureCalls[0].timeoutPhase.is_none()
+                    assert report.end is .StreamFailed {error:.Reader {error:.Transport}}
+                }
+                assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+                let req=http.ClientStubCtrl.requests()[0]
+                assert req.headers.get("OpenAI-Beta")==.Some("assistants=v2")
+                let .Json {data}=req.body else{fail AssistantObserverFixtureError.Unexpected}
+                let body=std.json.Value.parse(data)?
+                assert body.get("stream")? is .Bool {value:true} && body.get("assistant_id")? is .Str {value:"asst_test"}
+                assert !"$report".contains("synthetic stream failure") && !"$report".contains("Bearer synthetic")
+            }
+        }
+        true
+    }catch{_=>fail AssistantObserverFixtureError.Unexpected}
+}
+test "Pinned Assistant accepted stream errors notify timeout only on actual read timeout and close direct and native task" {
+    assert AssistantFaultMatrix()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,AssistantObserverFixtureError>>(1,1,|_i:u64|try AssistantFaultMatrix())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+
+priv fn AssistantHookMatrix()->bool fails {AssistantObserverFixtureError}{
+    try{
+        for timeout in [true,false]{
+            provide {http.Client.Stub(AssistantObserverStub(AssistantObserverEvent)?)}{
+                let events:u64=0;let timeouts:u64=0;let errors:Vec<AssistantObservationFailureNotice>=[]
+                let rawMatches=true
+                let report=VisitObservedAssistantRun(AssistantObserverConfig(),"thread_test",BetaThreadsRunsCreateRequest {assistantId:"asst_test"},
+                    |event:AdvBetaAssistantStreamEvent|->Result<bool,PreparedFailure>{
+                        events+=1
+                        rawMatches=rawMatches && event.value.get_view("event") is .Some(.Str {value:"thread.created"})
+                        if timeout{.Err(.Timeout {phase:.Total})}else{.Err(.Connection)}
+                    },
+                    |_phase:http.TimeoutPhase|->(){timeouts+=1},
+                    |error:AssistantObservationFailureNotice|->(){errors.push(error)})?
+                assert events==1 && report.delivered==1 && rawMatches && timeouts==0 && errors.len()==1 && errors[0].source==.Hook && errors[0].timeoutPhase.is_none()
+                if timeout{assert report.end is .HookFailed {error:.Timeout {phase:.Total}}}
+                else{assert report.end is .HookFailed {error:.Connection}}
+                assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+            }
+        }
+        true
+    }catch{_=>fail AssistantObserverFixtureError.Unexpected}
+}
+test "Pinned Assistant hook API timeout and connection remain typed hook failures not read timeouts direct and native task" {
+    assert AssistantHookMatrix()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,AssistantObserverFixtureError>>(1,1,|_i:u64|try AssistantHookMatrix())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+
+test "Assistant owned observer stop and final snapshot close the accepted body without error callbacks" {
+    for stop in [false,true]{
+        let wire=AssistantObserverEvent
+        wire.push("event: thread.run.completed\ndata: {\"id\":\"run_fixture\",\"assistant_id\":\"asst_test\",\"created_at\":1,\"instructions\":\"synthetic\",\"model\":\"synthetic\",\"object\":\"thread.run\",\"parallel_tool_calls\":true,\"status\":\"completed\",\"thread_id\":\"thread_test\",\"tools\":[]}\n\ndata: [DONE]\n\n")
+        provide {http.Client.Stub(AssistantObserverStub(wire)?)}{
+            let eventCalls:u64=0;let errors:u64=0;let timeouts:u64=0
+            let report=VisitObservedAssistantRun(AssistantObserverConfig(),"thread_test",BetaThreadsRunsCreateRequest {assistantId:"asst_test"},
+                |_event:AdvBetaAssistantStreamEvent|->Result<bool,PreparedFailure>{eventCalls+=1;.Ok(!stop)},
+                |_phase:http.TimeoutPhase|->(){timeouts+=1},
+                |_notice:AssistantObservationFailureNotice|->(){errors+=1})?
+            if stop{assert report.delivered==1 && report.end is .Stopped}
+            else{assert report.delivered==2 && report.end is .Completed {run} && run.id=="run_fixture"}
+            assert eventCalls==report.delivered && errors==0 && timeouts==0 && http.ClientStubCtrl.open_body_count()==0 && http.ClientStubCtrl.request_count()==1
+        }
+    }
+}

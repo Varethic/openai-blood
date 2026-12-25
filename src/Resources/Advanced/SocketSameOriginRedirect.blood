@@ -1,0 +1,105 @@
+namespace openai
+
+// Explicit, opt-in handshake-only same-origin redirect support. Existing native
+// and adapted socket defaults stay fail-closed. A caller-supplied trusted
+// provider attempts exactly one handshake, verifies WSS and the destination,
+// owns and closes each rejected/redirect upgrade, and never itself follows a
+// Location. Only an admitted successful attempt can return a handle minted
+// for the existing TrustedSocketTransport's subsequent I/O lifecycle.
+pub enum TrustedSocketHandshakeFailure {
+    Redirect {status:u16,location:str},
+    Adapter {error:SocketAdapterError},
+}
+impl std.Show for TrustedSocketHandshakeFailure {
+    fn show(_value:Self,mut out:str){out.push("Trusted socket handshake rejected ([redacted])")}
+}
+pub shareable service TrustedSocketRedirectHandshake {
+    fn Attempt(plan:SocketAdapterUpgrade,options:SocketAdapterOptions)->SocketAdapterHandle fails {TrustedSocketHandshakeFailure};
+}
+@derive(Copy)
+pub struct SocketSameOriginRedirectPolicy {pub maxHops:u64=3,pub maxElapsedMs:u64=30_000}
+@derive(Copy)
+pub enum SocketSameOriginRedirectError {InvalidPolicy,InvalidUpgrade,RedirectRejected,TooManyHops,Loop,Timeout,Adapter {error:SocketAdapterError}}
+impl std.Show for SocketSameOriginRedirectError {
+    fn show(value:Self,mut out:str){
+        match value{
+            .InvalidPolicy=>out.push("Invalid socket redirect policy"),
+            .InvalidUpgrade=>out.push("Invalid socket upgrade"),
+            .RedirectRejected=>out.push("Socket redirect rejected"),
+            .TooManyHops=>out.push("Socket redirect limit reached"),
+            .Loop=>out.push("Socket redirect loop"),
+            .Timeout=>out.push("Socket handshake deadline expired"),
+            .Adapter {..}=>out.push("Trusted socket handshake failed"),
+        }
+    }
+}
+priv fn SocketHttpsEquivalent(url:str)->str fails {SocketSameOriginRedirectError}{
+    if !url.starts_with("wss://") || url.len()<=6{fail .InvalidUpgrade}
+    "https://${url[6..url.len()]}"
+}
+priv fn SocketRedirectLocation(location:str)->str fails {SocketSameOriginRedirectError}{
+    if location.is_empty() || location.len()>8192 || location.trim()!=location || location.contains("\\") || location.contains("#"){fail .RedirectRejected}
+    for i in 0..location.len(){let b=location.byte(i);if b<32 || b==127{fail .RedirectRejected}}
+    if location.starts_with("wss://"){return SocketHttpsEquivalent(location)?}
+    // Relative targets may be resolved against the existing HTTPS-equivalent
+    // URI. Reject any other absolute scheme, including ws/http downgrade and
+    // https URI changes that would hide a different WebSocket scheme.
+    if location.contains("://"){fail .RedirectRejected}
+    location.clone()
+}
+priv fn SocketRedirectTarget(plan:SocketAdapterUpgrade,originalOrigin:str,status:u16,location:str)->SocketAdapterUpgrade fails {SocketSameOriginRedirectError}{
+    if !http.is_redirect(status){fail .RedirectRejected}
+    let secure=SocketHttpsEquivalent(plan.Url())?
+    let located=SocketRedirectLocation(location)?
+    let from= http.parse_url(secure) ?? fail SocketSameOriginRedirectError.InvalidUpgrade
+    let next=http.resolve_location(from,located) ?? fail SocketSameOriginRedirectError.RedirectRejected
+    let address=http.url_text(next)
+    let origin=CanonicalSdkOrigin(address) ?? fail SocketSameOriginRedirectError.RedirectRejected
+    if origin!=originalOrigin || !address.starts_with("https://"){fail .RedirectRejected}
+    let wss="wss://${address[8..address.len()]}"
+    // Reuse all existing WSS, numeric IP, protected headers and one-credential
+    // admission guards before any second trusted handshake or header disclosure.
+    BuildSocketAdapterUpgrade(wss,plan.Headers()) ?? fail SocketSameOriginRedirectError.RedirectRejected
+}
+pub fn OpenSocketAdapterSameOriginRedirects(plan:SocketAdapterUpgrade,policy:SocketSameOriginRedirectPolicy,
+    options:SocketAdapterOptions=SocketAdapterOptions{})->AdaptedSocket
+    needs {TrustedSocketRedirectHandshake,TrustedSocketTransport,std.sys.Clock} fails {SocketSameOriginRedirectError}{
+    if policy.maxHops>10 || policy.maxElapsedMs==0 || policy.maxElapsedMs>120_000{fail .InvalidPolicy}
+    if (try CheckSocketAdapterOptions(options)) is .Err(_){fail .InvalidPolicy}
+    let origin=CanonicalSdkOrigin(SocketHttpsEquivalent(plan.Url())?) ?? fail SocketSameOriginRedirectError.InvalidUpgrade
+    let current=plan.clone();let visited:Set<str>=Set.new();let _=visited.insert(current.Url())
+    let deadline=std.u64.saturating_add(std.sys.Clock.now(),policy.maxElapsedMs*1_000_000u64);let hops:u64=0
+    loop{
+        let remaining=std.u64.saturating_sub(deadline,std.sys.Clock.now())/1_000_000u64
+        if remaining==0{fail .Timeout}
+        let bounded=options;bounded.connectTimeoutMs=std.num.min<u64>(remaining,options.connectTimeoutMs)
+        let result=try TrustedSocketRedirectHandshake.Attempt(current,bounded)
+        match move result{
+            .Ok(handle)=>{
+                if std.sys.Clock.now()>=deadline{TrustedSocketTransport.Abort(move handle);fail .Timeout}
+                return AdaptedSocket {handle:move handle,options}
+            },
+            .Err(problem)=>match problem{
+                .Adapter {error}=>fail .Adapter {error},
+                .Redirect {status,location}=>{
+                    // Validate origin even when the hop cap is already reached; a
+                    // rejected Location is never forwarded to the provider.
+                    let next=SocketRedirectTarget(current,origin,status,location)?
+                    if hops>=policy.maxHops{fail .TooManyHops}
+                    if !visited.insert(next.Url()){fail .Loop}
+                    current=move next;hops+=1
+                },
+            },
+        }
+    }
+}
+
+// Typed resource entrypoint; same validation and protected header construction
+// as the existing default fail-closed adapted connector.
+pub fn ConnectAdaptedSocketSameOriginRedirects(config:SdkConfig,endpoint:SocketEndpoint,query:Vec<QueryParam>,
+    policy:SocketSameOriginRedirectPolicy,extraHeaders:Vec<QueryParam>=[],options:SocketAdapterOptions=SocketAdapterOptions{})->AdaptedSocket
+    needs {TrustedSocketRedirectHandshake,TrustedSocketTransport,std.sys.Clock} fails {SocketSameOriginRedirectError}{
+    let handshake=BuildSocketHandshakeWithHeaders(config,endpoint,query,extraHeaders) ?? fail SocketSameOriginRedirectError.InvalidUpgrade
+    let plan=BuildSocketAdapterUpgrade(handshake.url,handshake.headers) ?? fail SocketSameOriginRedirectError.InvalidUpgrade
+    OpenSocketAdapterSameOriginRedirects(plan,policy,options)?
+}

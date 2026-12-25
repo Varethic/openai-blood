@@ -1,0 +1,127 @@
+namespace openai
+
+@derive(Copy,std.Eq)
+priv enum PinnedWorkloadTransportCase {Timeout,Connection,OAuth,Success,Rotate,ApiStatus}
+@derive(Copy)
+priv enum PinnedWorkloadFixtureError {Unexpected}
+priv const PinnedWorkloadApiUrl:str="https://api.openai.com/v1/models"
+priv shareable service PinnedWorkloadTransportCtrl {
+    fn ExchangeCount()->u64;
+    fn ApiCount()->u64;
+}
+priv shareable service PinnedWorkloadSubjectCtrl {fn Count()->u64;}
+priv layer PinnedWorkloadSubject:WorkloadSubjectTokenProvider,PinnedWorkloadSubjectCtrl {
+    let subjects:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    fn subject_token(mode:WorkloadIdentityMode)->str fails {SdkError}{
+        if mode!=.Jwt{fail .InvalidConfig}
+        subjects.with_mutex(|mut n:u64|{n+=1})
+        "subject-token"
+    }
+    fn Count()->u64{subjects.with_mutex(|mut n:u64|->u64{n})}
+}
+priv layer PinnedWorkloadHttp(case:PinnedWorkloadTransportCase):http.Client,PinnedWorkloadTransportCtrl needs {http.Client,http.ClientStubCtrl} {
+    let exchanges:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    let apis:std.sync.Shared<std.sync.Mutex<u64>>=std.sync.Shared.new_mutex(0)
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        assert http.ClientStubCtrl.open_body_count()==0
+        if req.url==WorkloadTokenExchangeUrl{
+            let turn=exchanges.with_mutex(|mut n:u64|->u64{n+=1;n})
+            assert req.method==.Post && req.headers.get("Authorization").is_none()
+            let .Json {data}=req.body else{fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"synthetic wrong body"}}}
+            let value=std.json.Value.parse(data) ?? .Null
+            assert value.get_view("grant_type") is .Some(.Str {value:"urn:ietf:params:oauth:grant-type:token-exchange"})
+            assert value.get_view("subject_token") is .Some(.Str {value:"subject-token"}) && value.get_view("subject_token_type") is .Some(.Str {value:"urn:ietf:params:oauth:token-type:jwt"})
+            assert value.get_view("identity_provider_id") is .Some(.Str {value:"idp_123"}) && value.get_view("service_account_id") is .Some(.Str {value:"sa_123"}) && value.len()==5
+            if case==.Timeout{fail http.ClientError.Request {method:.Post,url:req.url.clone(),kind:.Timeout {phase:.Idle}}}
+            if case==.Connection{fail http.ClientError.Request {method:.Post,url:req.url.clone(),kind:.Transport {detail:"synthetic exchange unavailable"}}}
+            let status=if case==.OAuth{401u16}else{200u16}
+            let body=if status==401{r#"{"error":"invalid_grant","error_description":"invalid workload identity"}"#}else{"{\"access_token\":\"access-token-$turn\",\"expires_in\":3600}"}
+            http.ClientStubCtrl.clear_routes()
+            http.ClientStubCtrl.on(.Post,.Url {url:WorkloadTokenExchangeUrl},status,body)
+            return http.Client.open(req)?
+        }
+        assert req.url==PinnedWorkloadApiUrl && req.method==.Get
+        let turn=apis.with_mutex(|mut n:u64|->u64{n+=1;n})
+        let generation=exchanges.with_mutex(|mut n:u64|->u64{n})
+        assert req.headers.get("Authorization")==.Some("Bearer access-token-$generation")
+        let status=if case==.ApiStatus{500u16}else if case==.Rotate && turn==1{401u16}else{200u16}
+        http.ClientStubCtrl.clear_routes()
+        http.ClientStubCtrl.on(.Get,.Url {url:PinnedWorkloadApiUrl},status,r#"{"object":"list","data":[]}"#)
+        http.Client.open(req)?
+    }
+    fn read_body(mut h:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut h,max_bytes)?}
+    fn close_body(move h:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move h)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+    fn ExchangeCount()->u64{exchanges.with_mutex(|mut n:u64|->u64{n})}
+    fn ApiCount()->u64{apis.with_mutex(|mut n:u64|->u64{n})}
+}
+priv fn PinnedSubjectIdentity()->WorkloadIdentitySettings{
+    WorkloadIdentitySettings {mode:.Jwt,identityProviderId:"idp_123",serviceAccountId:"sa_123"}
+}
+priv fn PinnedWorkloadFailureCase(case:PinnedWorkloadTransportCase,client:SdkProviderClient)->bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock,PinnedWorkloadTransportCtrl,PinnedWorkloadSubjectCtrl,SdkCredentialProvider,WorkloadDetailedCredentialProvider} fails {PinnedWorkloadFixtureError}{
+    try{
+    let op=PrepareListModels()
+    let matched=try{let _=client.SendWorkloadDetailed(op)?;false}catch{
+        WorkloadExchangeFailure.Timeout=>case==.Timeout,
+        WorkloadExchangeFailure.Transport=>case==.Connection,
+        WorkloadExchangeFailure.OAuthStatus {statusCode}=>case==.OAuth && statusCode==401,
+        _=>fail PinnedWorkloadFixtureError.Unexpected,
+    }
+    assert matched
+    assert PinnedWorkloadTransportCtrl.ExchangeCount()==1 && PinnedWorkloadSubjectCtrl.Count()==1 && PinnedWorkloadTransportCtrl.ApiCount()==0 && http.ClientStubCtrl.open_body_count()==0
+    assert (try client.Send(op)) is .Err(PreparedFailure.InvalidConfig)
+    assert PinnedWorkloadTransportCtrl.ExchangeCount()==2 && PinnedWorkloadSubjectCtrl.Count()==2 && PinnedWorkloadTransportCtrl.ApiCount()==0 && http.ClientStubCtrl.open_body_count()==0
+        true
+    }catch{_=>fail PinnedWorkloadFixtureError.Unexpected}
+}
+test "Pinned workload native issuer timeout connection OAuth rejection remain typed before API dispatch direct and native task" {
+    for case in [PinnedWorkloadTransportCase.Timeout,.Connection,.OAuth]{
+        for task in [false,true]{
+            let settings=PinnedSubjectIdentity()
+            let client=NewWorkloadIdentityClient(settings,SdkClientOptions {maxRetries:.Some(0)})?
+            provide {http.Client.Stub(http.ClientStubConfig.empty()),PinnedWorkloadHttp(case),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,
+                PinnedWorkloadSubject,SubjectWorkloadHttpExchange,CachedDetailedWorkloadIdentityProvider(settings,client.Origin())}{
+                if task{let results=std.tasks.for_n_bounded<Result<bool,PinnedWorkloadFixtureError>>(1,1,|_i:u64|try PinnedWorkloadFailureCase(case,client));assert results.len()==1 && results[0] is .Ok(true)}
+                else{assert PinnedWorkloadFailureCase(case,client)?}
+            }
+        }
+    }
+}
+priv fn PinnedDetailedWorkloadSuccessCase(case:PinnedWorkloadTransportCase,client:SdkProviderClient)->bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock,PinnedWorkloadTransportCtrl,PinnedWorkloadSubjectCtrl,SdkCredentialProvider,WorkloadDetailedCredentialProvider} fails {PinnedWorkloadFixtureError}{
+    try{
+    let op=PrepareListModels()
+    if case==.ApiStatus{
+        let matched=try{let _=client.SendWorkloadDetailed(op)?;false}catch{
+            PreparedFailure.Status {error}=>error.statusCode==500,
+            _=>fail PinnedWorkloadFixtureError.Unexpected,
+        }
+        assert matched
+        assert PinnedWorkloadTransportCtrl.ExchangeCount()==1 && PinnedWorkloadSubjectCtrl.Count()==1 && PinnedWorkloadTransportCtrl.ApiCount()==1
+    }else{
+        assert client.SendWorkloadDetailed(op)?.data.is_empty()
+        let generations=if case==.Rotate{2u64}else{1u64}
+        assert PinnedWorkloadTransportCtrl.ExchangeCount()==generations && PinnedWorkloadSubjectCtrl.Count()==generations && PinnedWorkloadTransportCtrl.ApiCount()==generations
+        assert client.Send(op)?.data.is_empty()
+        assert client.SendRawWorkloadDetailed(op)?.status==200
+        let opened=client.OpenWorkloadDetailed(op)?
+        assert opened.status==200 && http.ClientStubCtrl.open_body_count()==1
+        http.OpenedResponse.close_quiet(move opened)
+        assert PinnedWorkloadTransportCtrl.ExchangeCount()==generations && PinnedWorkloadSubjectCtrl.Count()==generations && PinnedWorkloadTransportCtrl.ApiCount()==generations+3
+    }
+    assert http.ClientStubCtrl.open_body_count()==0
+        true
+    }catch{_=>fail PinnedWorkloadFixtureError.Unexpected}
+}
+test "Pinned workload shared detailed legacy cache safe one-generation refresh API error and raw owned response direct and native task" {
+    for case in [PinnedWorkloadTransportCase.Success,.Rotate,.ApiStatus]{
+        for task in [false,true]{
+            let settings=PinnedSubjectIdentity()
+            let client=NewWorkloadIdentityClient(settings,SdkClientOptions {maxRetries:.Some(0)})?
+            provide {http.Client.Stub(http.ClientStubConfig.empty()),PinnedWorkloadHttp(case),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks,
+                PinnedWorkloadSubject,SubjectWorkloadHttpExchange,CachedDetailedWorkloadIdentityProvider(settings,client.Origin())}{
+                if task{let results=std.tasks.for_n_bounded<Result<bool,PinnedWorkloadFixtureError>>(1,1,|_i:u64|try PinnedDetailedWorkloadSuccessCase(case,client));assert results.len()==1 && results[0] is .Ok(true)}
+                else{assert PinnedDetailedWorkloadSuccessCase(case,client)?}
+            }
+        }
+    }
+}

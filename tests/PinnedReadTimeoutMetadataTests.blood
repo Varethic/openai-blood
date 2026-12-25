@@ -1,0 +1,49 @@
+namespace openai
+
+@derive(Copy)
+priv enum ReadTimeoutFixtureError {Unexpected}
+priv fn FloatTimeout(read:u64)->http.ClientTimeout{http.ClientTimeout {connect_ms:30_000,headers_ms:30_000,idle_ms:read,total_ms:0}}
+priv fn ReadTimeoutMetadataMatrix(first:u64,second:u64,firstHeader:str,secondHeader:str)->bool needs {http.Client,http.ClientStubCtrl,std.sys.Clock} fails {ReadTimeoutFixtureError}{
+    try{
+        let original=NewSdkClient(SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1"})?
+        let client=original.WithOptions(SdkClientOptions {timeout:.Set(FloatTimeout(first)),readTimeoutHeaderFormat:.Some(.DecimalSeconds),maxRetries:.Some(0)})?
+        let op=PrepareListModels()
+        assert client.Send(op)?.data.is_empty()
+        assert client.Send(op,SdkCallOptions {request:RequestOptions {timeout:.Some(FloatTimeout(second))}})?.data.is_empty()
+        let requests=http.ClientStubCtrl.requests()
+        assert requests.len()==2 && requests[0].url=="https://example.test/v1/models" && requests[1].url==requests[0].url
+        assert requests[0].headers.get("X-Stainless-Read-Timeout")==.Some(firstHeader.clone())
+        assert requests[1].headers.get("X-Stainless-Read-Timeout")==.Some(secondHeader.clone())
+        assert requests[0].timeout.connect_ms==30_000 && requests[0].timeout.idle_ms==first && requests[1].timeout.idle_ms==second && requests[1].timeout.headers_ms==30_000
+        assert original.Build(op)?.headers.get("X-Stainless-Read-Timeout")==.Some("600")
+        assert http.ClientStubCtrl.open_body_count()==0
+        true
+    }catch{_=>fail ReadTimeoutFixtureError.Unexpected}
+}
+priv fn TimeoutMetadataRoute()->http.ClientStubConfig{
+    http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/models"},200,r#"{"object":"list","data":[]}"#))
+}
+test "Pinned explicit float read timeout header source four wire spellings direct and native task" {
+    provide {http.Client.Stub(TimeoutMetadataRoute()),std.sim.SimClockStore,std.sim.SimClock}{
+        assert ReadTimeoutMetadataMatrix(12_000,7_000,"12.0","7.0")?
+    }
+    provide {http.Client.Stub(TimeoutMetadataRoute()),std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.PoolTasks}{
+        let results=std.tasks.for_n_bounded<Result<bool,ReadTimeoutFixtureError>>(1,1,|_i:u64|try ReadTimeoutMetadataMatrix(13_000,8_000,"13.0","8.0"))
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+test "Explicit decimal timeout header preserves fractional digits defaults omission and immutable copy" {
+    let old=NewSdkClient(SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1"})?
+    let exact=old.WithOptions(SdkClientOptions {readTimeoutHeaderFormat:.Some(.DecimalSeconds)})?
+    let op=PrepareListModels()
+    for pair in [(1000u64,"1.0"),(1u64,"0.001"),(10u64,"0.01"),(100u64,"0.1"),(1250u64,"1.25")]{
+        let call=SdkCallOptions {request:RequestOptions {timeout:.Some(FloatTimeout(pair.0))}}
+        assert exact.Build(op,call)?.headers.get("X-Stainless-Read-Timeout")==.Some(pair.1.clone())
+    }
+    assert exact.Build(op,SdkCallOptions {request:RequestOptions {timeout:.Some(FloatTimeout(0))}})?.headers.get("X-Stainless-Read-Timeout").is_none()
+    assert exact.Build(op,SdkCallOptions {request:RequestOptions {omitDefaultHeaders:["X-Stainless-Read-Timeout"]}})?.headers.get("X-Stainless-Read-Timeout").is_none()
+    assert exact.Build(op,SdkCallOptions {request:RequestOptions {headers:[QueryParam {name:"X-Stainless-Read-Timeout",value:"explicit"}]}})?.headers.get("X-Stainless-Read-Timeout")==.Some("explicit")
+    assert old.Build(op)?.headers.get("X-Stainless-Read-Timeout")==.Some("600")
+    assert exact.WithOptions(SdkClientOptions {readTimeoutHeaderFormat:.Some(.Compact)})?.Build(op)?.headers.get("X-Stainless-Read-Timeout")==.Some("600")
+    assert exact.WithOptions(SdkClientOptions {includeClientHeaders:.Some(false)})?.Build(op)?.headers.get("X-Stainless-Read-Timeout").is_none()
+}

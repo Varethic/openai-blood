@@ -1,0 +1,92 @@
+namespace openai
+
+// An observer reports the native phase and owns the already-accepted stream.
+// The application callback's own typed failure is never reclassified as a
+// transport failure (even when that callback reports timeout or connection).
+@derive(Copy,std.Eq)
+pub enum AssistantObservationFailureSource { ReadTimeout, Read, Stream, Hook }
+
+@derive(Copy)
+pub struct AssistantObservationFailureNotice {
+    pub source:AssistantObservationFailureSource
+    pub timeoutPhase:Option<http.TimeoutPhase>=.None
+}
+pub enum AssistantObservedStreamEnd {
+    Completed {run:AdvBetaThreadsRun},
+    Stopped,
+    StreamFailed {error:AssistantStreamError},
+    HookFailed {error:PreparedFailure},
+}
+pub struct AssistantObservedStreamReport {
+    pub delivered:u64
+    pub snapshot:AssistantStreamCollector
+    pub end:AssistantObservedStreamEnd
+}
+impl std.Show for AssistantObservedStreamReport {
+    fn show(report:Self,mut out:str){out.push("Assistant observed stream (${report.delivered} events; [redacted])")}
+}
+priv fn AssistantObservedFailure(error:AssistantStreamError,onTimeout:|http.TimeoutPhase|->(),
+    onFailure:|AssistantObservationFailureNotice|->())->AssistantObservedStreamEnd {
+    if error is .Reader {error:.Timeout {phase}} {
+        onTimeout(phase)
+        onFailure(AssistantObservationFailureNotice {source:.ReadTimeout,timeoutPhase:.Some(phase)})
+    } else if error is .Reader {..} {
+        onFailure(AssistantObservationFailureNotice {source:.Read})
+    } else {
+        onFailure(AssistantObservationFailureNotice {source:.Stream})
+    }
+    .StreamFailed {error:error.clone()}
+}
+
+// Use an explicit result from the application's callback: true continues,
+// false stops, Err retains the original native PreparedFailure. Opening/route
+// errors are still returned before any stream callback. No retry, handler
+// discovery, tool execution or automatic submit is performed by this visitor.
+pub fn VisitObservedAssistantRun(config:SdkConfig,threadId:str,request:BetaThreadsRunsCreateRequest,
+    onEvent:|AdvBetaAssistantStreamEvent|->Result<bool,PreparedFailure>,onTimeout:|http.TimeoutPhase|->(),
+    onFailure:|AssistantObservationFailureNotice|->(),
+    query:Vec<QueryParam>=[],options:AssistantManagedOptions=AssistantManagedOptions{})->AssistantObservedStreamReport
+    needs {http.Client} fails {AssistantStreamError} {
+    let settings=options
+    settings.reader.detailedReadErrors=true
+    let stream=AssistantManagedStream.CreateRun(config,threadId,request,query,settings)?
+    stream.FinishObserved(onEvent,onTimeout,onFailure)
+}
+
+pub fn AssistantManagedStream.FinishObserved(move stream:AssistantManagedStream,
+    onEvent:|AdvBetaAssistantStreamEvent|->Result<bool,PreparedFailure>,onTimeout:|http.TimeoutPhase|->(),
+    onFailure:|AssistantObservationFailureNotice|->())->AssistantObservedStreamReport needs {http.Client} {
+    defer stream.Close()
+    let delivered:u64=0
+    loop{
+        if stream.collector.ErrorSnapshot() is .Some(_){
+            let end=AssistantObservedFailure(AssistantStreamError.RemoteError,onTimeout,onFailure)
+            return AssistantObservedStreamReport {delivered,snapshot:stream.Snapshot(),end}
+        }
+        let next=try stream.Next()
+        match next{
+            .Err(error)=>{
+                let end=AssistantObservedFailure(error,onTimeout,onFailure)
+                return AssistantObservedStreamReport {delivered,snapshot:stream.Snapshot(),end}
+            },
+            .Ok(.None)=>{
+                let end:AssistantObservedStreamEnd=match (try stream.FinalRun()){
+                    .Ok(run)=>.Completed {run},
+                    .Err(error)=>AssistantObservedFailure(error,onTimeout,onFailure),
+                }
+                return AssistantObservedStreamReport {delivered,snapshot:stream.Snapshot(),end}
+            },
+            .Ok(.Some(event))=>{
+                delivered+=1
+                match onEvent(event){
+                    .Ok(true)=>(),
+                    .Ok(false)=>return AssistantObservedStreamReport {delivered,snapshot:stream.Snapshot(),end:.Stopped},
+                    .Err(error)=>{
+                        onFailure(AssistantObservationFailureNotice {source:.Hook})
+                        return AssistantObservedStreamReport {delivered,snapshot:stream.Snapshot(),end:.HookFailed {error:error.clone()}}
+                    },
+                }
+            },
+        }
+    }
+}

@@ -1,0 +1,52 @@
+namespace openai
+
+// Exact pinned PARAMS (empty model is intentionally accepted by the mock,
+// not a live-model guarantee).
+priv const PinnedServerRunnerParams:str=r#"{"model":"","input":"Do the task","store":false}"#
+priv fn PinnedServerPreflightMatrix()->bool needs {http.Client,http.ClientStubCtrl} fails {ResponseFunctionRunIssue}{
+    for status in ["in_progress","incomplete"]{
+        http.ClientStubCtrl.clear_requests()
+        let reply=r#"{"id":"first","object":"response","created_at":0,"model":"","status":"completed","output":[{"id":"fc_one","type":"function_call","call_id":"one","status":"completed","name":"record","arguments":"{\"text\":\"later\"}"},{"id":"message_one","type":"message","role":"assistant","status":"in_progress","content":[{"type":"output_text","text":"waiting","annotations":[]}]}]}"#
+        if status=="incomplete"{reply=reply.replace("\"status\":\"in_progress\"","\"status\":\"incomplete\"")}
+        FunctionRunnerRoute(reply)
+        let run=NewResponseFunctionRun(PinnedServerRunnerParams,FunctionRunnerTools(),"fixture")?
+        defer FunctionRunnerCloseQuiet(move run)
+        let validations:u64=0;let effects:u64=0;let saves:u64=0
+        let result=try run.Advance(FunctionRunnerConfig(),|_call:ResponseFunctionInvocation|->bool{validations+=1;true},
+            |_call:ResponseFunctionInvocation|->Option<str>{effects+=1;.Some("never")},
+            |_checkpoint:ResponseFunctionCheckpoint|->bool{saves+=1;true},||->bool{false})
+        assert result is .Err(ResponseFunctionRunIssue.InvalidResponse) && effects==0 && validations==0 && saves==1
+        let saved=run.Checkpoint()
+        assert saved.phase=="pending" && saved.consumedRequests==1 && saved.attemptedCallIds.is_empty() && saved.returnedCallIds.is_empty()
+        let body=FunctionRunnerBody(0)?
+        assert SnapshotGet(body,"store") is .Some(.Bool {value:false}) && SnapshotGet(body,"stream") is .Some(.Bool {value:false})
+        assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    true
+}
+test "Pinned runner unfinished assistant messages block deferred sibling validation and execution direct and native task" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks}{
+        assert PinnedServerPreflightMatrix()?
+        let results=std.tasks.for_n_bounded<Result<bool,ResponseFunctionRunIssue>>(1,1,|_i:u64|try PinnedServerPreflightMatrix())
+        assert results.len()==1 && results[0] is .Ok(true)
+    }
+}
+
+priv fn PinnedStatelessUnsupportedImage()->bool needs {http.ClientStubCtrl} {
+    let params=r#"{"model":"","input":"Do the task","store":false,"tools":[{"type":"image_generation"}]}"#
+    let result=try NewResponseFunctionRun(params,FunctionRunnerTools(),"fixture")
+    let rejected=match move result{
+        .Err(.InvalidAdmission)=>true,
+        .Ok(run)=>{let _=run.Close();false},
+        .Err(_)=>false,
+    }
+    assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    rejected
+}
+test "Pinned runner stateless hosted image generation refuses admission before all requests and callbacks direct and native task" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),std.tasks.Tasks=std.tasks.PoolTasks}{
+        assert PinnedStatelessUnsupportedImage()
+        let results=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|PinnedStatelessUnsupportedImage())
+        assert results==[true]
+    }
+}

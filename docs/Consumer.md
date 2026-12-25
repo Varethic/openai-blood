@@ -89,7 +89,9 @@ Adds four independent v0.26 public fixtures for administrator provider projectio
 explicit hosted timing, platform metadata and owned Chat accepted-body timeout.
 Adds four independent v0.27 public fixtures for checked Agent nullable replay,
 explicit budget observation, safe metadata trace, and done-only verified
-foreground Decisions. All 100 executed freshly with
+foreground Decisions. Adds eight independent v0.28 consumer fixtures for
+explicit Agent output/partial observation/tool, workload issuer origin,
+explicit WSS redirect, Assistant observer, runner preflight and decimal timeout metadata. All 108 executed freshly with
 Blood 0.0.21 native Linux, in eight-choice exact disjoint shards.
 
 ```sh

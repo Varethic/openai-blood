@@ -1,0 +1,160 @@
+namespace openai
+
+// Generated using the pinned Python strict-schema normalizer and Pydantic
+// v2.13.4, then consumed by actual native Agent and Responses wire builders.
+@derive(std.Json)
+priv struct PinnedAgentSchemaMap {pub value:Map<str,str>}
+@derive(std.Json)
+priv struct PinnedAgentSchemaDefault {pub value:str="default"}
+@derive(std.Json)
+priv struct PinnedAgentSchemaNullable {pub optional:Option<str>=.None
+    pub values:Vec<Option<str>>}
+
+priv fn CheckPinnedAgentSchema(raw:str,expected:str)->std.json.Value fails {SdkError,std.json.Bad,std.NotFound}{
+    let schema=std.json.Value.parse(raw)?
+    let before=schema.encode()
+    let request=WithStrictAgentOutputSchema(BetaAgentsSessionsCreateRequest {},schema)?
+    let .Some(agent)=request.agent else{fail SdkError.InvalidResponse}
+    let .Some(.Some(text))=agent.text else{fail SdkError.InvalidResponse}
+    let .Some(.Some(format))=text.format else{fail SdkError.InvalidResponse}
+    assert format.value.len()==2 && format.value.get("type")? is .Str {value:"json_schema"}
+    assert format.value.get_view("strict").is_none() && format.value.get_view("name").is_none()
+    let parsed=format.value.get("schema")?
+    let target=std.json.Value.parse(expected)?
+    assert ResponseTypedWireEqual(parsed,target)
+    let responses=PrepareStrictResponseSchema(ResponseJsonSchemaFormat {name:"fixture",schema:schema.clone()})?
+    assert responses.strict==.Some(true) && ResponseTypedWireEqual(responses.schema,target)
+    assert schema.encode()==before
+    parsed
+}
+@derive(Copy)
+priv enum PinnedAgentSchemaRejectionIssue {Unexpected}
+priv fn CheckPinnedAgentSchemaRejection(raw:str,expected:str)->bool fails {PinnedAgentSchemaRejectionIssue}{
+    try{
+        let schema=std.json.Value.parse(raw)?
+        let target=std.json.Value.parse(expected)?
+        let errorBody=r#"{"message":"This schema is not supported","type":"invalid_request_error","code":"invalid_json_schema"}"#
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions"},400,r#"{"error":{"message":"This schema is not supported","type":"invalid_request_error","code":"invalid_json_schema"}}"#)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),std.sim.SimClockStore,std.sim.SimClock}{
+            let config=SdkConfig {apiKey:"synthetic",baseUrl:"https://example.test/v1"}
+            let base=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Summarize the document.","stream":true}"#)?
+            let typed=WithStrictAgentOutputSchema(base,schema)?
+            let call=PrepareBetaAgentsSessionsCreate(config,typed)?.WithHeaders([QueryParam {name:"Accept",value:"text/event-stream"}]).Prepared<std.json.Value>()
+            let client=NewSdkClient(config)?.WithOptions(SdkClientOptions {maxRetries:.Some(0)})?
+            let attempted=try client.Open(call)
+            match move attempted{
+                .Err(.Status {error})=>{
+                    assert error.statusCode==400 && error.code==.Some("invalid_json_schema") && error.message==.Some("This schema is not supported")
+                    let .Json {value}=error.ErrorDetailBody() else{fail PinnedAgentSchemaRejectionIssue.Unexpected}
+                    assert ResponseTypedWireEqual(value,std.json.Value.parse(errorBody)?)
+                },
+                .Ok(opened)=>{http.OpenedResponse.close_quiet(move opened);fail PinnedAgentSchemaRejectionIssue.Unexpected},
+                .Err(_)=>fail PinnedAgentSchemaRejectionIssue.Unexpected,
+            }
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+            let requests=http.ClientStubCtrl.requests();assert requests[0].headers.get("OpenAI-Beta")==.Some("agents=v1")
+            let .Json {data}=requests[0].body else{fail PinnedAgentSchemaRejectionIssue.Unexpected}
+            let body=std.json.Value.parse(data)?
+            let format=body.get("agent")?.get("text")?.get("format")?
+            assert body.get_view("output_type").is_none() && format.len()==2 && format.get("type")? is .Str {value:"json_schema"}
+            assert ResponseTypedWireEqual(format.get("schema")?,target)
+        }
+        true
+    }catch{_=>fail PinnedAgentSchemaRejectionIssue.Unexpected}
+}
+
+test "Pinned Agent explicit schema agents_format" {
+    let _result0=CheckPinnedAgentSchema(r########"{"$defs":{"Report":{"properties":{"summary":{"title":"Summary","type":"string"},"findings":{"items":{"type":"string"},"title":"Findings","type":"array"}},"required":["summary","findings"],"title":"Report","type":"object"}},"properties":{"report":{"$ref":"#/$defs/Report"},"alternative":{"anyOf":[{"$ref":"#/$defs/Report"},{"type":"null"}]}},"required":["report","alternative"],"title":"NestedReport","type":"object"}"########,r########"{"$defs":{"Report":{"properties":{"summary":{"title":"Summary","type":"string"},"findings":{"items":{"type":"string"},"title":"Findings","type":"array"}},"required":["summary","findings"],"title":"Report","type":"object","additionalProperties":false}},"properties":{"report":{"$ref":"#/$defs/Report"},"alternative":{"anyOf":[{"$ref":"#/$defs/Report"},{"type":"null"}]}},"required":["report","alternative"],"title":"NestedReport","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema mapping_schema_matches_responses_without_mutating_tools" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"value":{"additionalProperties":{"type":"string"},"title":"Value","type":"object"}},"required":["value"],"title":"WithMap","type":"object"}"########,r########"{"properties":{"value":{"additionalProperties":{"type":"string"},"title":"Value","type":"object"}},"required":["value"],"title":"WithMap","type":"object","additionalProperties":false}"########)?
+    let source=std.json.Value.parse(r########"{"properties":{"value":{"additionalProperties":{"type":"string"},"title":"Value","type":"object"}},"required":["value"],"title":"WithMap","type":"object"}"########)?
+    let tool=AgentFunctionTool.New("lookup","fixture",source)?
+    let before=tool.Wire()?.value.get("parameters")?
+    let _=CheckPinnedAgentSchema(r########"{"properties":{"value":{"additionalProperties":{"type":"string"},"title":"Value","type":"object"}},"required":["value"],"title":"WithMap","type":"object"}"########,r########"{"properties":{"value":{"additionalProperties":{"type":"string"},"title":"Value","type":"object"}},"required":["value"],"title":"WithMap","type":"object","additionalProperties":false}"########)?
+    assert ResponseTypedWireEqual(before,tool.Wire()?.value.get("parameters")?) && ResponseTypedWireEqual(before,source)
+    let call=AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall {typeValue:"function_call",name:"lookup",callId:"fixture",turnId:"fixture",arguments:std.json.Value.parse(r#"{"value":{"label":"example"}}"#)?}
+    let arguments=tool.DecodeArguments<PinnedAgentSchemaMap>(call)?
+    assert tool.OutputFromJson(arguments.value)? is .Text {text:r#"{"label":"example"}"#}
+    let ledger=AgentExplicitInvocationLedger.New()?;let callbacks:u64=0
+    let receipt=ledger.InvokeOnce<PinnedAgentSchemaMap>(tool,call,|_value:PinnedAgentSchemaMap,_raw:std.json.Value|->bool{true},|value:PinnedAgentSchemaMap|->Option<std.json.Value>{callbacks+=1;let output:Option<std.json.Value>=try std.json.Value.parse(std.json.encode(value.value));output})?
+    assert callbacks==1 && receipt.state==.Succeeded && receipt.submission is .Some(sub) && sub.completion is .Succeeded {output:.Text {text:r#"{"label":"example"}"#}}
+}
+
+test "Pinned Agent explicit schema schema_normalizes_defaults_without_mutating_model" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"value":{"default":"default","title":"Value","type":"string"}},"title":"WithDefault","type":"object"}"########,r########"{"properties":{"value":{"default":"default","title":"Value","type":"string"}},"title":"WithDefault","type":"object","additionalProperties":false,"required":["value"]}"########)?
+    assert std.json.decode<PinnedAgentSchemaDefault>("{}")?.value=="default"
+}
+
+test "Pinned Agent explicit schema unique_items_matches_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"value":{"items":{"type":"string"},"title":"Value","type":"array","uniqueItems":true}},"required":["value"],"title":"WithSet","type":"object"}"########,r########"{"properties":{"value":{"items":{"type":"string"},"title":"Value","type":"array","uniqueItems":true}},"required":["value"],"title":"WithSet","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema discriminated_union_matches_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"$defs":{"Cat":{"properties":{"kind":{"const":"cat","title":"Kind","type":"string"},"lives":{"title":"Lives","type":"integer"}},"required":["kind","lives"],"title":"Cat","type":"object"},"Dog":{"properties":{"kind":{"const":"dog","title":"Kind","type":"string"},"name":{"title":"Name","type":"string"}},"required":["kind","name"],"title":"Dog","type":"object"}},"properties":{"pet":{"discriminator":{"mapping":{"cat":"#/$defs/Cat","dog":"#/$defs/Dog"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/Cat"},{"$ref":"#/$defs/Dog"}],"title":"Pet"}},"required":["pet"],"title":"PetReport","type":"object"}"########,r########"{"$defs":{"Cat":{"properties":{"kind":{"const":"cat","title":"Kind","type":"string"},"lives":{"title":"Lives","type":"integer"}},"required":["kind","lives"],"title":"Cat","type":"object","additionalProperties":false},"Dog":{"properties":{"kind":{"const":"dog","title":"Kind","type":"string"},"name":{"title":"Name","type":"string"}},"required":["kind","name"],"title":"Dog","type":"object","additionalProperties":false}},"properties":{"pet":{"discriminator":{"mapping":{"cat":"#/$defs/Cat","dog":"#/$defs/Dog"},"propertyName":"kind"},"title":"Pet","anyOf":[{"$ref":"#/$defs/Cat"},{"$ref":"#/$defs/Dog"}]}},"required":["pet"],"title":"PetReport","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema custom_reference_to_union_branch" {
+    let _result0=CheckPinnedAgentSchema(r########"{"$defs":{"Cat":{"properties":{"kind":{"const":"cat","title":"Kind","type":"string"},"lives":{"title":"Lives","type":"integer"}},"required":["kind","lives"],"title":"Cat","type":"object"},"Dog":{"properties":{"kind":{"const":"dog","title":"Kind","type":"string"},"name":{"title":"Name","type":"string"}},"required":["kind","name"],"title":"Dog","type":"object"}},"properties":{"cat":{"$ref":"#/properties/pet/oneOf/0"},"pet":{"discriminator":{"mapping":{"cat":"#/$defs/Cat","dog":"#/$defs/Dog"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/Cat"},{"$ref":"#/$defs/Dog"}],"title":"Pet"}},"required":["cat","pet"],"title":"WithCat","type":"object"}"########,r########"{"$defs":{"Cat":{"properties":{"kind":{"const":"cat","title":"Kind","type":"string"},"lives":{"title":"Lives","type":"integer"}},"required":["kind","lives"],"title":"Cat","type":"object","additionalProperties":false},"Dog":{"properties":{"kind":{"const":"dog","title":"Kind","type":"string"},"name":{"title":"Name","type":"string"}},"required":["kind","name"],"title":"Dog","type":"object","additionalProperties":false}},"properties":{"cat":{"$ref":"#/properties/pet/oneOf/0"},"pet":{"discriminator":{"mapping":{"cat":"#/$defs/Cat","dog":"#/$defs/Dog"},"propertyName":"kind"},"oneOf":[{"$ref":"#/$defs/Cat"},{"$ref":"#/$defs/Dog"}],"title":"Pet"}},"required":["cat","pet"],"title":"WithCat","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema fixed_tuple_matches_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"coordinates":{"maxItems":2,"minItems":2,"prefixItems":[{"type":"integer"},{"type":"integer"}],"title":"Coordinates","type":"array"}},"required":["coordinates"],"title":"TupleReport","type":"object"}"########,r########"{"properties":{"coordinates":{"maxItems":2,"minItems":2,"prefixItems":[{"type":"integer"},{"type":"integer"}],"title":"Coordinates","type":"array"}},"required":["coordinates"],"title":"TupleReport","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema recursive_references_preserved" {
+    let _result0=CheckPinnedAgentSchema(r########"{"$defs":{"RecursiveReport":{"properties":{"summary":{"title":"Summary","type":"string"},"children":{"items":{"$ref":"#/$defs/RecursiveReport"},"title":"Children","type":"array"}},"required":["summary","children"],"title":"RecursiveReport","type":"object"}},"$ref":"#/$defs/RecursiveReport"}"########,r########"{"$defs":{"RecursiveReport":{"properties":{"summary":{"title":"Summary","type":"string"},"children":{"items":{"$ref":"#/$defs/RecursiveReport"},"title":"Children","type":"array"}},"required":["summary","children"],"title":"RecursiveReport","type":"object","additionalProperties":false}},"properties":{"summary":{"title":"Summary","type":"string"},"children":{"items":{"$ref":"#/$defs/RecursiveReport"},"title":"Children","type":"array"}},"required":["summary","children"],"title":"RecursiveReport","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema field_types_match_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"value":{"title":"Value"}},"required":["value"],"title":"AnyReport","type":"object"}"########,r########"{"properties":{"value":{"title":"Value"}},"required":["value"],"title":"AnyReport","type":"object","additionalProperties":false}"########)?
+    let _result1=CheckPinnedAgentSchema(r########"{"properties":{"url":{"format":"uri","maxLength":2083,"minLength":1,"title":"Url","type":"string"}},"required":["url"],"title":"URLReport","type":"object"}"########,r########"{"properties":{"url":{"format":"uri","maxLength":2083,"minLength":1,"title":"Url","type":"string"}},"required":["url"],"title":"URLReport","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema nullable_schema_matches_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"$defs":{"NullableChild":{"properties":{"value":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null,"title":"Value"}},"title":"NullableChild","type":"object"}},"properties":{"optional":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null,"title":"Optional"},"child":{"anyOf":[{"$ref":"#/$defs/NullableChild"},{"type":"null"}],"default":null},"values":{"items":{"anyOf":[{"type":"string"},{"type":"null"}]},"title":"Values","type":"array"},"choice":{"anyOf":[{"type":"integer"},{"type":"string"},{"type":"null"}],"default":null,"title":"Choice"}},"required":["values"],"title":"NullableReport","type":"object"}"########,r########"{"$defs":{"NullableChild":{"properties":{"value":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Value"}},"title":"NullableChild","type":"object","additionalProperties":false,"required":["value"]}},"properties":{"optional":{"anyOf":[{"type":"string"},{"type":"null"}],"title":"Optional"},"child":{"anyOf":[{"$ref":"#/$defs/NullableChild"},{"type":"null"}]},"values":{"items":{"anyOf":[{"type":"string"},{"type":"null"}]},"title":"Values","type":"array"},"choice":{"anyOf":[{"type":"integer"},{"type":"string"},{"type":"null"}],"title":"Choice"}},"required":["optional","child","values","choice"],"title":"NullableReport","type":"object","additionalProperties":false}"########)?
+    let local=std.json.decode<PinnedAgentSchemaNullable>(r#"{"values":[null]}"#)?
+    assert local.optional.is_none() && local.values.len()==1 && local.values[0].is_none()
+}
+
+test "Pinned Agent explicit schema nullable_recursive_refs_and_aliases_match_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"$defs":{"NullableTree":{"properties":{"label":{"title":"Label","type":"string"},"parent":{"anyOf":[{"$ref":"#/$defs/NullableTree"},{"type":"null"}],"default":null},"children":{"items":{"anyOf":[{"$ref":"#/$defs/NullableTree"},{"type":"null"}]},"title":"Children","type":"array"}},"required":["label","children"],"title":"NullableTree","type":"object"}},"$ref":"#/$defs/NullableTree"}"########,r########"{"$defs":{"NullableTree":{"properties":{"label":{"title":"Label","type":"string"},"parent":{"anyOf":[{"$ref":"#/$defs/NullableTree"},{"type":"null"}]},"children":{"items":{"anyOf":[{"$ref":"#/$defs/NullableTree"},{"type":"null"}]},"title":"Children","type":"array"}},"required":["label","parent","children"],"title":"NullableTree","type":"object","additionalProperties":false}},"properties":{"label":{"title":"Label","type":"string"},"parent":{"anyOf":[{"$ref":"#/$defs/NullableTree"},{"type":"null"}]},"children":{"items":{"anyOf":[{"$ref":"#/$defs/NullableTree"},{"type":"null"}]},"title":"Children","type":"array"}},"required":["label","parent","children"],"title":"NullableTree","type":"object","additionalProperties":false}"########)?
+    let _result1=CheckPinnedAgentSchema(r########"{"properties":{"optionalCount":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null,"title":"Optionalcount"}},"title":"Aliased","type":"object"}"########,r########"{"properties":{"optionalCount":{"anyOf":[{"type":"integer"},{"type":"null"}],"title":"Optionalcount"}},"title":"Aliased","type":"object","additionalProperties":false,"required":["optionalCount"]}"########)?
+}
+
+test "Pinned Agent explicit schema enum_literals_match_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"$defs":{"Example":{"enum":["say \"hello\"","other"],"title":"Example","type":"string"}},"properties":{"value":{"$ref":"#/$defs/Example"}},"required":["value"],"title":"EnumReport","type":"object"}"########,r########"{"$defs":{"Example":{"enum":["say \"hello\"","other"],"title":"Example","type":"string"}},"properties":{"value":{"$ref":"#/$defs/Example"}},"required":["value"],"title":"EnumReport","type":"object","additionalProperties":false}"########)?
+    let _result1=CheckPinnedAgentSchema(r########"{"$defs":{"Example":{"enum":["two\nlines","other"],"title":"Example","type":"string"}},"properties":{"value":{"$ref":"#/$defs/Example"}},"required":["value"],"title":"EnumReport","type":"object"}"########,r########"{"$defs":{"Example":{"enum":["two\nlines","other"],"title":"Example","type":"string"}},"properties":{"value":{"$ref":"#/$defs/Example"}},"required":["value"],"title":"EnumReport","type":"object","additionalProperties":false}"########)?
+    let _result2=CheckPinnedAgentSchema(r########"{"$defs":{"Example":{"enum":[[1,2],"other"],"title":"Example"}},"properties":{"value":{"$ref":"#/$defs/Example"}},"required":["value"],"title":"EnumReport","type":"object"}"########,r########"{"$defs":{"Example":{"enum":[[1,2],"other"],"title":"Example"}},"properties":{"value":{"$ref":"#/$defs/Example"}},"required":["value"],"title":"EnumReport","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema property_literals_match_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"a\"b":{"title":"A\"B","type":"string"}},"required":["a\"b"],"title":"Aliased","type":"object"}"########,r########"{"properties":{"a\"b":{"title":"A\"B","type":"string"}},"required":["a\"b"],"title":"Aliased","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema pattern_keyed_mapping_matches_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"values":{"patternProperties":{"^item_":{"type":"string"}},"title":"Values","type":"object"}},"required":["values"],"title":"PatternMapping","type":"object"}"########,r########"{"properties":{"values":{"patternProperties":{"^item_":{"type":"string"}},"title":"Values","type":"object","additionalProperties":false}},"required":["values"],"title":"PatternMapping","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema bare_mapping_and_empty_fixed_object_match_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"value":{"additionalProperties":true,"title":"Value","type":"object"}},"required":["value"],"title":"BareMapping","type":"object"}"########,r########"{"properties":{"value":{"additionalProperties":true,"title":"Value","type":"object"}},"required":["value"],"title":"BareMapping","type":"object","additionalProperties":false}"########)?
+    let _result1=CheckPinnedAgentSchema(r########"{"properties":{},"title":"EmptyReport","type":"object"}"########,r########"{"properties":{},"title":"EmptyReport","type":"object","additionalProperties":false,"required":[]}"########)?
+}
+
+test "Pinned Agent explicit schema single_literals_match_responses" {
+    let _result0=CheckPinnedAgentSchema(r########"{"properties":{"value":{"const":"say \"hello\"","title":"Value","type":"string"}},"required":["value"],"title":"LiteralReport","type":"object"}"########,r########"{"properties":{"value":{"const":"say \"hello\"","title":"Value","type":"string"}},"required":["value"],"title":"LiteralReport","type":"object","additionalProperties":false}"########)?
+    let _result1=CheckPinnedAgentSchema(r########"{"properties":{"value":{"const":"two\nlines","title":"Value","type":"string"}},"required":["value"],"title":"LiteralReport","type":"object"}"########,r########"{"properties":{"value":{"const":"two\nlines","title":"Value","type":"string"}},"required":["value"],"title":"LiteralReport","type":"object","additionalProperties":false}"########)?
+}
+
+test "Pinned Agent explicit schema inherited_schema_conversion_errors_are_preserved" {
+    let invalid=std.json.Value.parse(r########"{"$ref":"https://example.com/schema.json","properties":{"value":{"title":"Value","type":"string"}},"required":["value"],"title":"ExternalReference","type":"object"}"########)?
+    assert (try WithStrictAgentOutputSchema(BetaAgentsSessionsCreateRequest {},invalid)) is .Err(SdkError.InvalidRequest)
+    assert (try PrepareStrictResponseSchema(ResponseJsonSchemaFormat {name:"fixture",schema:invalid})) is .Err(SdkError.InvalidRequest)
+}
+
+test "Pinned Agent explicit schema schema_is_sent_and_api_rejection_is_preserved" {
+    let cases:Vec<(str,str)>=[(r########"{"items":{"type":"string"},"title":"RootModel[list[str]]","type":"array"}"########,r########"{"items":{"type":"string"},"title":"RootModel[list[str]]","type":"array"}"########),(r########"{"properties":{"value":{"additionalProperties":{"type":"string"},"title":"Value","type":"object"}},"required":["value"],"title":"MappingOutput","type":"object"}"########,r########"{"properties":{"value":{"additionalProperties":{"type":"string"},"title":"Value","type":"object"}},"required":["value"],"title":"MappingOutput","type":"object","additionalProperties":false}"########),(r########"{"properties":{"url":{"format":"uri","maxLength":2083,"minLength":1,"title":"Url","type":"string"}},"required":["url"],"title":"LocalURLReport","type":"object"}"########,r########"{"properties":{"url":{"format":"uri","maxLength":2083,"minLength":1,"title":"Url","type":"string"}},"required":["url"],"title":"LocalURLReport","type":"object","additionalProperties":false}"########)]
+    for (schema,expected) in cases{assert CheckPinnedAgentSchemaRejection(schema,expected)?}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,PinnedAgentSchemaRejectionIssue>>(cases.len(),2,|i:u64|try CheckPinnedAgentSchemaRejection(cases[i].0,cases[i].1));assert results.len()==cases.len();for r in results{assert r is .Ok(true)}}
+}

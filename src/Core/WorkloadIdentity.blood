@@ -40,6 +40,13 @@ pub shareable service WorkloadSubjectTokenProvider {
 pub shareable service WorkloadExchangeTransport {
     fn exchange(request:http.ClientRequest,mutualTls:bool)->http.ClientResponse fails {WorkloadExchangeFailure};
 }
+
+// Optional typed issuer lane. Both interfaces on CachedDetailedWorkloadIdentityProvider
+// share the same origin-bound cache and generation invalidation.
+pub shareable service WorkloadDetailedCredentialProvider {
+    fn ResolveDetailed(origin:str,scope:SdkCredentialScope)->SdkProvidedCredential fails {WorkloadExchangeFailure};
+    fn InvalidateDetailed(origin:str,scope:SdkCredentialScope,generation:Option<str>);
+}
 priv fn CheckWorkloadSettings(settings:WorkloadIdentitySettings) fails {WorkloadExchangeFailure} {
     if settings.refreshBufferMs>86_400_000 || settings.refreshWaitMs==0 || settings.refreshWaitMs>60_000 || settings.exchangeMaxElapsedMs==0 || settings.exchangeMaxElapsedMs>86_400_000{fail .InvalidConfig}
     for value in [settings.identityProviderId.clone(),settings.serviceAccountId.clone()] {
@@ -309,46 +316,72 @@ priv fn RecoverWorkloadCache(mut cache:WorkloadCache,now:u64,allowFallback:bool)
     cache.current=.None
     .None
 }
-// Scope-bound single-refresh cache; no lock is held across external credential or HTTP effects.
+priv fn ResolveWorkloadDetailed(state:std.sync.Shared<std.sync.Mutex<WorkloadCache>>,settings:WorkloadIdentitySettings,
+    allowedOrigin:str,origin:str,scope:SdkCredentialScope)->SdkProvidedCredential
+    needs {std.sys.Clock,WorkloadExchangeTransport,WorkloadSubjectTokenProvider} fails {WorkloadExchangeFailure} {
+    if scope!=.Bearer || origin!=allowedOrigin || !WorkloadApiOrigin(settings.mode,origin){fail .InvalidConfig}
+    CheckWorkloadSettings(settings)?
+    let deadline=std.sys.Clock.now().saturating_add(settings.refreshWaitMs*1_000_000)
+    loop {
+        let now=std.sys.Clock.now()
+        let decision=state.with_mutex(|mut cache:WorkloadCache|->WorkloadCacheDecision{ChooseWorkloadCache(mut cache,now)})
+        match decision {
+            .Cached(credential)=>return credential.clone(),
+            .Refresh=>{
+                match ExchangeWorkloadIssuer(settings) {
+                    .Token(token)=>{
+                        let refreshedAt=std.sys.Clock.now()
+                        return state.with_mutex(|mut cache:WorkloadCache|->SdkProvidedCredential{FinishWorkloadCache(mut cache,refreshedAt,token,settings.refreshBufferMs)})
+                    },
+                    .Failure {error,transient}=>{
+                        let failedAt=std.sys.Clock.now()
+                        let fallback=state.with_mutex(|mut cache:WorkloadCache|->Option<SdkProvidedCredential>{RecoverWorkloadCache(mut cache,failedAt,settings.mode==.X509 && transient)})
+                        if fallback is .Some(credential){return credential.clone()}
+                        fail error
+                    },
+                }
+            },
+            .Wait=>{
+                if now>=deadline{fail .Timeout}
+                let remaining=deadline-now
+                std.sys.Clock.sleep(std.time.Duration {ns:std.num.min<u64>(remaining,10_000_000).to_i64()})
+            },
+        }
+    }
+}
+priv fn InvalidateWorkloadDetailed(state:std.sync.Shared<std.sync.Mutex<WorkloadCache>>,allowedOrigin:str,origin:str,
+    scope:SdkCredentialScope,generation:Option<str>){
+    if origin!=allowedOrigin || scope!=.Bearer{return}
+    let .Some(used)=generation else{return}
+    state.with_mutex(|mut cache:WorkloadCache|{
+        if cache.current is .Some(entry){if entry.generation==used{cache.current=.None}}
+    })
+}
+// Scope-bound single-refresh cache; never hold a lock across authority/HTTP effects.
+// The historical interface intentionally preserves its coarse InvalidConfig result.
 pub layer CachedWorkloadIdentityProvider(settings:WorkloadIdentitySettings,allowedOrigin:str):SdkCredentialProvider needs {std.sys.Clock,WorkloadExchangeTransport,WorkloadSubjectTokenProvider} {
     let state:std.sync.Shared<std.sync.Mutex<WorkloadCache>>=std.sync.Shared.new_mutex(WorkloadCache {})
     fn resolve(origin:str,scope:SdkCredentialScope)->SdkProvidedCredential fails {SdkError} {
-        if scope!=.Bearer || origin!=allowedOrigin || !WorkloadApiOrigin(settings.mode,origin){fail .InvalidConfig}
-        try {CheckWorkloadSettings(settings)?} catch {_=>fail SdkError.InvalidConfig}
-        let deadline=std.sys.Clock.now().saturating_add(settings.refreshWaitMs*1_000_000)
-        loop {
-            let now=std.sys.Clock.now()
-            let decision=state.with_mutex(|mut cache:WorkloadCache|->WorkloadCacheDecision{ChooseWorkloadCache(mut cache,now)})
-            match decision {
-                .Cached(credential)=>return credential.clone(),
-                .Refresh=>{
-                    match ExchangeWorkloadIssuer(settings) {
-                        .Token(token)=>{
-                            let refreshedAt=std.sys.Clock.now()
-                            return state.with_mutex(|mut cache:WorkloadCache|->SdkProvidedCredential{FinishWorkloadCache(mut cache,refreshedAt,token,settings.refreshBufferMs)})
-                        },
-                        .Failure {transient,..}=>{
-                            let failedAt=std.sys.Clock.now()
-                            let fallback=state.with_mutex(|mut cache:WorkloadCache|->Option<SdkProvidedCredential>{RecoverWorkloadCache(mut cache,failedAt,settings.mode==.X509 && transient)})
-                            if fallback is .Some(credential){return credential.clone()}
-                            fail SdkError.InvalidConfig
-                        },
-                    }
-                },
-                .Wait=>{
-                    if now>=deadline{fail .InvalidConfig}
-                    let remaining=deadline-now
-                    std.sys.Clock.sleep(std.time.Duration {ns:std.num.min<u64>(remaining,10_000_000).to_i64()})
-                },
-            }
-        }
+        try {ResolveWorkloadDetailed(state,settings,allowedOrigin,origin,scope)?} catch {_=>fail SdkError.InvalidConfig}
     }
     fn invalidate(origin:str,scope:SdkCredentialScope,generation:Option<str>) {
-        if origin!=allowedOrigin || scope!=.Bearer{return}
-        let .Some(used)=generation else{return}
-        state.with_mutex(|mut cache:WorkloadCache|{
-            if cache.current is .Some(entry){if entry.generation==used{cache.current=.None}}
-        })
+        InvalidateWorkloadDetailed(state,allowedOrigin,origin,scope,generation)
+    }
+}
+// Explicit opt-in dual interface shares one origin-bound generation cache.
+pub layer CachedDetailedWorkloadIdentityProvider(settings:WorkloadIdentitySettings,allowedOrigin:str):SdkCredentialProvider,WorkloadDetailedCredentialProvider needs {std.sys.Clock,WorkloadExchangeTransport,WorkloadSubjectTokenProvider} {
+    let state:std.sync.Shared<std.sync.Mutex<WorkloadCache>>=std.sync.Shared.new_mutex(WorkloadCache {})
+    fn resolve(origin:str,scope:SdkCredentialScope)->SdkProvidedCredential fails {SdkError} {
+        try {ResolveWorkloadDetailed(state,settings,allowedOrigin,origin,scope)?} catch {_=>fail SdkError.InvalidConfig}
+    }
+    fn invalidate(origin:str,scope:SdkCredentialScope,generation:Option<str>) {
+        InvalidateWorkloadDetailed(state,allowedOrigin,origin,scope,generation)
+    }
+    fn ResolveDetailed(origin:str,scope:SdkCredentialScope)->SdkProvidedCredential fails {WorkloadExchangeFailure} {
+        ResolveWorkloadDetailed(state,settings,allowedOrigin,origin,scope)?
+    }
+    fn InvalidateDetailed(origin:str,scope:SdkCredentialScope,generation:Option<str>){
+        InvalidateWorkloadDetailed(state,allowedOrigin,origin,scope,generation)
     }
 }
 // The explicit ordinary HTTP adapter can never supply a client certificate.

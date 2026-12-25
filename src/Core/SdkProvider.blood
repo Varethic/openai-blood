@@ -81,18 +81,20 @@ priv fn PrepareProviderRetry<T>(client: SdkProviderClient,op: PreparedRequest<T>
     (move request,policy,deadline,autoRetryCount)
 }
 
-priv fn OpenProviderAttempts(client: SdkProviderClient,request: http.ClientRequest,policy: OpenAIRetryPolicy,deadline: u64,autoRetryCount: bool,scope: SdkCredentialScope) -> http.OpenedResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+priv fn OpenProviderAttemptsResolved(client: SdkProviderClient,request: http.ClientRequest,policy: OpenAIRetryPolicy,deadline: u64,autoRetryCount: bool,scope: SdkCredentialScope,
+    resolve:|str,SdkCredentialScope|->SdkProvidedCredential fails E,
+    invalidate:|str,SdkCredentialScope,Option<str>|->()) -> http.OpenedResponse needs {http.Client,std.sys.Clock} fails {PreparedFailure,E} {
     let mayReplay=ProviderMayReplay(request,policy)
     let retries:u64=0
     let refreshed=false
     let rng=std.rand.seeded(policy.jitterSeed ?? std.sys.Clock.now())
     loop {
         let remaining=RetryRemainingNs(deadline)
-        if remaining==0 {fail .Timeout {phase:.Total}}
-        let provided=try {SdkCredentialProvider.resolve(client.origin,scope)?} catch {_ => fail PreparedFailure.InvalidConfig}
+        if remaining==0 {fail PreparedFailure.Timeout {phase:.Total}}
+        let provided=resolve(client.origin,scope)?
         // Accounting for the provider call ensures its time counts against the shared deadline.
         let afterAuth=RetryRemainingNs(deadline)
-        if afterAuth==0 {fail .Timeout {phase:.Total}}
+        if afterAuth==0 {fail PreparedFailure.Timeout {phase:.Total}}
         let attempt=BoundRetryRequest(request,afterAuth)
         if autoRetryCount {attempt=try {attempt.with_header("X-Stainless-Retry-Count","$retries")?} catch {_ => fail PreparedFailure.InvalidRequest}}
         attempt=try {attempt.with_bearer(provided.value)?} catch {_ => fail PreparedFailure.InvalidConfig}
@@ -107,11 +109,11 @@ priv fn OpenProviderAttempts(client: SdkProviderClient,request: http.ClientReque
         if opened.status==401 && client.refreshOnUnauthorized && (scope==.Bearer || client.refreshAdminOnUnauthorized) {
             if !refreshed && mayReplay {
                 http.OpenedResponse.close_quiet(move opened)
-                SdkCredentialProvider.invalidate(client.origin,scope,provided.generation)
+                invalidate(client.origin,scope,provided.generation)
                 refreshed=true
                 continue
             }
-            SdkCredentialProvider.invalidate(client.origin,scope,provided.generation)
+            invalidate(client.origin,scope,provided.generation)
             return move opened
         }
         if opened.is_ok() || !mayReplay || retries>=policy.maxRetries || !StatusMayRetry(opened.status,opened.headers) {return move opened}
@@ -123,6 +125,14 @@ priv fn OpenProviderAttempts(client: SdkProviderClient,request: http.ClientReque
         }
         return move opened
     }
+}
+
+priv fn OpenProviderAttempts(client: SdkProviderClient,request: http.ClientRequest,policy: OpenAIRetryPolicy,deadline: u64,autoRetryCount: bool,scope: SdkCredentialScope) -> http.OpenedResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {
+    OpenProviderAttemptsResolved(client,request,policy,deadline,autoRetryCount,scope,
+        |origin:str,target:SdkCredentialScope|->SdkProvidedCredential {
+            try {SdkCredentialProvider.resolve(origin,target)?} catch {_=>fail PreparedFailure.InvalidConfig}
+        },
+        |origin:str,target:SdkCredentialScope,generation:Option<str>|->(){SdkCredentialProvider.invalidate(origin,target,generation)})?
 }
 
 pub fn SdkProviderClient.SendRaw<T>(client: SdkProviderClient,op: PreparedRequest<T>,scope: SdkCredentialScope = .Bearer,options: SdkCallOptions = SdkCallOptions {}) -> http.ClientResponse needs {http.Client,std.sys.Clock,SdkCredentialProvider} fails {PreparedFailure} {

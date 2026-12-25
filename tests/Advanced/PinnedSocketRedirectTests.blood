@@ -1,0 +1,142 @@
+namespace openai
+
+priv struct SocketRedirectFixtureState {
+    pub locations:Vec<Option<str>>
+    pub attempts:Vec<str>=[]
+    pub timeouts:Vec<u64>=[]
+    pub active:bool=false
+    pub writes:u64=0
+    pub closes:u64=0
+    pub aborts:u64=0
+    pub goodHeaders:bool=true
+}
+priv shareable service SocketRedirectFixtureCtrl {
+    fn Attempts()->Vec<str>;
+    fn Timeouts()->Vec<u64>;
+    fn Writes()->u64;
+    fn Closes()->u64;
+    fn Aborts()->u64;
+    fn Active()->bool;
+    fn GoodHeaders()->bool;
+}
+priv fn SocketRedirectStore(move locations:Vec<Option<str>>)->std.sync.Shared<std.sync.Mutex<SocketRedirectFixtureState>>{
+    std.sync.Shared.new_mutex<SocketRedirectFixtureState>(SocketRedirectFixtureState {locations:move locations})
+}
+priv layer SocketRedirectFixture(move locations:Vec<Option<str>>,credential:str,advanceNs:u64):TrustedSocketRedirectHandshake,TrustedSocketTransport,SocketRedirectFixtureCtrl needs {std.sim.ClockCtrl}{
+    let cap:SocketAdapterMint=SocketAdapterMint.New()
+    let state:std.sync.Shared<std.sync.Mutex<SocketRedirectFixtureState>>=SocketRedirectStore(move locations)
+    fn Attempt(plan:SocketAdapterUpgrade,options:SocketAdapterOptions)->SocketAdapterHandle fails {TrustedSocketHandshakeFailure}{
+        let next:Option<str>=state.with_mutex(|mut f:SocketRedirectFixtureState|->Option<str>{
+            let i=f.attempts.len();assert !f.active && i<f.locations.len()
+            let url=plan.Url();f.attempts.push(url.clone());f.timeouts.push(options.connectTimeoutMs)
+            let auth=false;let custom=false
+            for (name,value) in plan.Headers(){let lower=std.text.ascii_lower_str(name);if lower=="authorization" || lower=="api-key"{auth=value==credential};if lower=="x-custom"{custom=value=="fake-private-header"}}
+            f.goodHeaders=f.goodHeaders && auth && custom
+            let target=f.locations[i].clone();if target.is_none(){f.active=true};target
+        })
+        if advanceNs>0{std.sim.ClockCtrl.advance(advanceNs)}
+        if next is .Some(location){fail .Redirect {status:302,location:location.clone()}}
+        SocketAdapterHandle.Mint(cap,0u32,1u32)
+    }
+    fn Open(_plan:SocketAdapterUpgrade,_options:SocketAdapterOptions)->SocketAdapterHandle fails {SocketAdapterError}{fail .InvalidUpgrade}
+    fn Send(mut handle:SocketAdapterHandle,frame:http.WsMessage,deadline:u64)->SocketWriteDisposition fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Parts(cap,handle)==.Some((0u32,1u32)) && deadline>0 && frame is .Text(_)
+        state.with_mutex(|mut f:SocketRedirectFixtureState|{assert f.active;f.writes+=1});.Written
+    }
+    fn Receive(mut handle:SocketAdapterHandle,deadline:u64)->SocketRead fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Parts(cap,handle)==.Some((0u32,1u32)) && deadline>0 && state.with_mutex(|mut f:SocketRedirectFixtureState|f.active)
+        .Message {data:.Text(r#"{"type":"future.event"}"#)}
+    }
+    fn Close(move handle:SocketAdapterHandle,_code:u16,_reason:str,_timeoutMs:u64) fails {SocketAdapterError}{
+        assert SocketAdapterHandle.Unpack(cap,move handle)==.Some((0u32,1u32));state.with_mutex(|mut f:SocketRedirectFixtureState|{assert f.active;f.active=false;f.closes+=1})
+    }
+    fn Abort(move handle:SocketAdapterHandle){assert SocketAdapterHandle.Unpack(cap,move handle)==.Some((0u32,1u32));state.with_mutex(|mut f:SocketRedirectFixtureState|{assert f.active;f.active=false;f.aborts+=1})}
+    fn Attempts()->Vec<str>{state.with_mutex(|mut f:SocketRedirectFixtureState|f.attempts.clone())}
+    fn Timeouts()->Vec<u64>{state.with_mutex(|mut f:SocketRedirectFixtureState|f.timeouts.clone())}
+    fn Writes()->u64{state.with_mutex(|mut f:SocketRedirectFixtureState|f.writes)}
+    fn Closes()->u64{state.with_mutex(|mut f:SocketRedirectFixtureState|f.closes)}
+    fn Aborts()->u64{state.with_mutex(|mut f:SocketRedirectFixtureState|f.aborts)}
+    fn Active()->bool{state.with_mutex(|mut f:SocketRedirectFixtureState|f.active)}
+    fn GoodHeaders()->bool{state.with_mutex(|mut f:SocketRedirectFixtureState|f.goodHeaders)}
+}
+@derive(Copy)
+priv enum SocketRedirectFixtureIssue {Unexpected}
+priv fn SocketRedirectEndpoint(index:u64)->SocketEndpoint{
+    // Pinned stable and beta Responses share the exact SDK wire route.
+    match index{0=>.Realtime,1=>.BetaRealtime,2|3=>.Responses,4=>.Live,5=>.LiveFork {sessionId:"fake-value"},_=>.LiveSideband {sessionId:"fake-value"}}
+}
+priv fn SocketRedirectMatrix(endpoint:u64)->bool fails {SocketRedirectFixtureIssue}{
+    try{
+        let locations:Vec<Option<str>>=[.None,.Some("/final"),.Some("wss://ORIGIN.test:443/final"),.Some("wss://other.test/final"),.Some("//other.test/final"),.Some("wss://origin.test:444/final"),.Some("ws://origin.test/final")]
+        for i in 0..locations.len(){
+            provide {std.sim.SimClockStore,std.sim.SimClock,SocketRedirectFixture([locations[i].clone(),.None],"Bearer fake-entra-token",0)}{
+                let config=SdkConfig {apiKey:"fake-entra-token",baseUrl:"https://origin.test",allowCustomHeaders:true}
+                let result=try ConnectAdaptedSocketSameOriginRedirects(config,SocketRedirectEndpoint(endpoint),[],SocketSameOriginRedirectPolicy{},[QueryParam {name:"X-Custom",value:"fake-private-header"}])
+                if i<3{
+                    {
+                        let .Ok(socket)=move result else{fail SocketRedirectFixtureIssue.Unexpected}
+                        defer socket.Close() ?? ()
+                        assert socket.SendEvent(std.json.Value.parse(r#"{"type":"future.event"}"#)?,1000000u64)?==.Written
+                        assert socket.ReceiveEvent(1000000u64)? is .Event {data} && data.get("type")?.as_str()==.Some("future.event")
+                    }
+                    assert SocketRedirectFixtureCtrl.Writes()==1 && SocketRedirectFixtureCtrl.Closes()==1 && !SocketRedirectFixtureCtrl.Active() && SocketRedirectFixtureCtrl.Attempts().len()==(if i==0{1u64}else{2u64})
+                }else{
+                    match move result{.Err(error)=>assert error is .RedirectRejected,.Ok(socket)=>{socket.Abort();fail SocketRedirectFixtureIssue.Unexpected}}
+                    assert SocketRedirectFixtureCtrl.Attempts().len()==1 && SocketRedirectFixtureCtrl.Writes()==0 && !SocketRedirectFixtureCtrl.Active()
+                }
+                for url in SocketRedirectFixtureCtrl.Attempts(){assert CanonicalSdkOrigin(SocketHttpsEquivalent(url)?)?=="https://origin.test"}
+                assert SocketRedirectFixtureCtrl.GoodHeaders()
+            }
+        }
+        provide {std.sim.SimClockStore,std.sim.SimClock,SocketRedirectFixture([.Some("wss://origin.test/final"),.None],"Bearer fake-entra-token",0)}{
+            // Native explicit adapter forbids the source's plaintext initial case
+            // before any provider call; never weaken one-auth or TLS safeguards.
+            assert (try BuildSocketAdapterUpgrade("ws://origin.test",[("authorization","Bearer fake-entra-token"),("x-custom","fake-private-header")])) is .Err(.InvalidUpgrade)
+            assert SocketRedirectFixtureCtrl.Attempts().is_empty()
+        }
+        true
+    }catch{_=>fail SocketRedirectFixtureIssue.Unexpected}
+}
+test "Pinned WSS same-origin redirect location matrix explicit trusted handshake across seven logical resources direct and task" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{for i in 0..7u64{assert SocketRedirectMatrix(i)?};let r=std.tasks.for_n_bounded<Result<bool,SocketRedirectFixtureIssue>>(7,2,|i:u64|try SocketRedirectMatrix(i));assert r.len()==7;for v in r{assert v is .Ok(true)}}
+}
+priv fn SocketRedirectLaterCase()->bool fails {SocketRedirectFixtureIssue}{
+    try{
+        let plan=BuildSocketAdapterUpgrade("wss://origin.test/initial",[("authorization","Bearer fake-entra-token"),("x-custom","fake-private-header")])?
+        let cases:Vec<(Vec<Option<str>>,SocketSameOriginRedirectPolicy,str)>=[([.Some("/intermediate"),.Some("wss://other.test/final"),.None],SocketSameOriginRedirectPolicy{},"foreign"),([.Some("/next"),.Some("/initial"),.None],SocketSameOriginRedirectPolicy{},"loop"),([.Some("/valid"),.Some("/more"),.None],SocketSameOriginRedirectPolicy {maxHops:1},"limit")]
+        for (locations,policy,expected) in cases{
+            provide {std.sim.SimClockStore,std.sim.SimClock,SocketRedirectFixture(locations.clone(),"Bearer fake-entra-token",0)}{
+                let result=try OpenSocketAdapterSameOriginRedirects(plan,policy)
+                match move result{
+                    .Err(error)=>if expected=="foreign"{assert error is .RedirectRejected}else if expected=="loop"{assert error is .Loop}else{assert error is .TooManyHops},
+                    .Ok(socket)=>{socket.Abort();fail SocketRedirectFixtureIssue.Unexpected},
+                }
+                assert SocketRedirectFixtureCtrl.Attempts().len()==2 && SocketRedirectFixtureCtrl.Writes()==0 && !SocketRedirectFixtureCtrl.Active() && SocketRedirectFixtureCtrl.GoodHeaders()
+            }
+        }
+        true
+    }catch{_=>fail SocketRedirectFixtureIssue.Unexpected}
+}
+test "Pinned later cross-origin redirect and explicit loop or hop cap never admit foreign handshake or queued frame" {assert SocketRedirectLaterCase()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,SocketRedirectFixtureIssue>>(1,1,|_i:u64|try SocketRedirectLaterCase());assert r.len()==1 && r[0] is .Ok(true)}}
+test "Explicit WSS redirect deadline bounds actual attempt and aborts a late returned handle before writes" {
+    provide {std.sim.SimClockStore,std.sim.SimClock,SocketRedirectFixture([.None],"Bearer fake-entra-token",2_000_000_000u64)}{
+        let plan=BuildSocketAdapterUpgrade("wss://origin.test/initial",[("authorization","Bearer fake-entra-token"),("x-custom","fake-private-header")])?
+        let result=try OpenSocketAdapterSameOriginRedirects(plan,SocketSameOriginRedirectPolicy {maxElapsedMs:1000})
+        match move result{.Err(error)=>assert error is .Timeout,.Ok(socket)=>{socket.Abort();assert false}}
+        assert SocketRedirectFixtureCtrl.Attempts().len()==1 && SocketRedirectFixtureCtrl.Timeouts()==[1000u64] && SocketRedirectFixtureCtrl.Aborts()==1 && !SocketRedirectFixtureCtrl.Active() && SocketRedirectFixtureCtrl.Writes()==0
+    }
+}
+test "Explicit Azure single api-key same origin WSS redirect retains credential only at confirmed origin" {
+    for same in [false,true]{
+        let location=if same{"/final"}else{"wss://other.test/final"}
+        provide {std.sim.SimClockStore,std.sim.SimClock,SocketRedirectFixture([.Some(location),.None],"fake-key",0)}{
+            let plan=BuildSocketAdapterUpgrade("wss://origin.test/realtime?api-version=2024-01-01",[("api-key","fake-key"),("x-custom","fake-private-header")])?
+            let tried=try OpenSocketAdapterSameOriginRedirects(plan,SocketSameOriginRedirectPolicy{})
+            if same{let .Ok(socket)=move tried else{assert false;return};socket.Close()?;assert SocketRedirectFixtureCtrl.Attempts().len()==2 && SocketRedirectFixtureCtrl.Closes()==1}else{
+                match move tried{.Err(error)=>assert error is .RedirectRejected,.Ok(socket)=>{socket.Abort();assert false}}
+                assert SocketRedirectFixtureCtrl.Attempts().len()==1
+            }
+            assert SocketRedirectFixtureCtrl.GoodHeaders() && SocketRedirectFixtureCtrl.Writes()==0 && !SocketRedirectFixtureCtrl.Active()
+        }
+    }
+}

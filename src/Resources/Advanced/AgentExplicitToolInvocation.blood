@@ -1,0 +1,101 @@
+namespace openai
+
+// Caller-owned, in-memory invocation ledger. No automatic tool registration,
+// external effect, HTTP dispatch, persistence or implicit repeat. A caller uses
+// the resulting typed submission explicitly with an appropriate Agent session.
+@derive(Copy,std.Eq)
+pub enum AgentExplicitInvokeState {Reserved,RejectedArguments,HandlerFailed,InvalidOutput,Succeeded}
+@derive(Copy,std.Eq)
+pub enum AgentExplicitInvokeError {InvalidLimit,InvalidIdentity,WrongTool,ConflictingCall,LimitExceeded}
+pub struct AgentExplicitInvocationReceipt {
+    pub callId:str
+    pub turnId:str
+    pub state:AgentExplicitInvokeState=.Reserved
+    pub attempted:bool=false
+    pub returned:bool=false
+    pub duplicate:bool=false
+    pub argumentProblem:Option<AgentFunctionToolError>=.None
+    pub submission:Option<AgentFunctionSubmission>=.None
+}
+impl std.Show for AgentExplicitInvocationReceipt {
+    fn show(_value:Self,mut out:str){out.push("Agent explicit invocation receipt ([redacted])")}
+}
+priv struct AgentExplicitInvocationRecord {
+    pub signature:[u8;32]
+    pub receipt:AgentExplicitInvocationReceipt
+}
+pub struct AgentExplicitInvocationLedger {
+    priv limit:u64
+    priv calls:Map<str,AgentExplicitInvocationRecord>=Map.new()
+}
+impl std.Show for AgentExplicitInvocationLedger {
+    fn show(value:Self,mut out:str){out.push("Agent invocation ledger (${value.calls.len()} entries; [redacted])")}
+}
+pub fn AgentExplicitInvocationLedger.New(maxCalls:u64=1024)->AgentExplicitInvocationLedger fails {AgentExplicitInvokeError}{
+    if maxCalls==0 || maxCalls>8192{fail .InvalidLimit}
+    AgentExplicitInvocationLedger {limit:maxCalls}
+}
+pub fn AgentExplicitInvocationLedger.Count(ledger:AgentExplicitInvocationLedger)->u64{ledger.calls.len()}
+priv fn AgentExplicitInvocationIdentity(call:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall,tool:AgentFunctionTool)->str fails {AgentExplicitInvokeError}{
+    if call.typeValue!="function_call" || call.callId.is_empty() || call.turnId.is_empty() || call.callId.len()>1024 || call.turnId.len()>1024{fail .InvalidIdentity}
+    if call.name!=tool.definition.name{fail .WrongTool}
+    // Length-prefixed/JSON-escaped tuple, not a delimiter-concatenated key.
+    let parts:Vec<str>=[call.turnId.clone(),call.callId.clone()]
+    std.json.encode(parts)
+}
+priv fn AgentExplicitInvocationSignature(call:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall,tool:AgentFunctionTool)->[u8;32] fails {AgentExplicitInvokeError}{
+    let budget:u64=100000
+    if (try WireTree(call.arguments,0,64,"",mut budget)) is .Err(_){fail .LimitExceeded}
+    let wire=std.json.encode(call)
+    // Escaped argument strings can be up to six bytes per source byte. Use
+    // a separate exact signature bound while the ordinary tool argument limit
+    // below still validates the decoded input and all finite number tokens.
+    if wire.len()>tool.options.maxArgumentBytes*6+8192{fail .LimitExceeded}
+    std.crypto.sha256(std.bytes.of_str(wire))
+}
+priv fn AgentExplicitInvocationSave(mut ledger:AgentExplicitInvocationLedger,key:str,signature:[u8;32],receipt:AgentExplicitInvocationReceipt)->AgentExplicitInvocationReceipt{
+    ledger.calls.insert(key.clone(),AgentExplicitInvocationRecord {signature,receipt:receipt.clone()});receipt.clone()
+}
+priv fn AgentExplicitInvocationReject(mut ledger:AgentExplicitInvocationLedger,key:str,signature:[u8;32],mut receipt:AgentExplicitInvocationReceipt,problem:AgentFunctionToolError)->AgentExplicitInvocationReceipt{
+    receipt.state=.RejectedArguments;receipt.argumentProblem=.Some(problem);receipt.submission=.Some(SafeAgentFunctionFailure(receipt.callId,receipt.turnId));AgentExplicitInvocationSave(mut ledger,key,signature,receipt)
+}
+// Explicit native argument codec and validator are caller-controlled. The raw
+// parsed object accompanies the decoded DTO so additional fields and constraints
+// can be checked before the pure/application callback. Typed callback output
+// is an optional owned DOM: None is a generic failure; Some(Null) is success.
+// A cache hit returns the same result receipt without invoking either callback.
+// A reserved receipt never claims a result or is invoked again automatically.
+pub fn AgentExplicitInvocationLedger.InvokeOnce<T:std.Json>(mut ledger:AgentExplicitInvocationLedger,tool:AgentFunctionTool,
+    call:AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall,
+    validate:|T,std.json.Value|->bool,handler:|T|->Option<std.json.Value>)->AgentExplicitInvocationReceipt fails {AgentExplicitInvokeError}{
+    let key=AgentExplicitInvocationIdentity(call,tool)?
+    let signature=AgentExplicitInvocationSignature(call,tool)?
+    if ledger.calls.lookup(key) is .Some(prior){
+        if prior.signature!=signature{fail .ConflictingCall}
+        let receipt=prior.receipt.clone();receipt.duplicate=true;return receipt
+    }
+    if ledger.calls.len()>=ledger.limit{fail .LimitExceeded}
+    let receipt=AgentExplicitInvocationReceipt {callId:call.callId.clone(),turnId:call.turnId.clone()}
+    let _=AgentExplicitInvocationSave(mut ledger,key,signature,receipt)
+    let admitted=try AgentToolArgumentDom(tool,call.name,call.callId,call.turnId,call.typeValue,call.arguments)
+    let raw=match admitted{.Ok(value)=>value.clone(),.Err(problem)=>return AgentExplicitInvocationReject(mut ledger,key,signature,mut receipt,problem)}
+    let decoded=try std.json.decode<T>(raw.encode())
+    let .Ok(args)=decoded else{return AgentExplicitInvocationReject(mut ledger,key,signature,mut receipt,.InvalidArguments)}
+    if !validate(args,raw.clone()){return AgentExplicitInvocationReject(mut ledger,key,signature,mut receipt,.InvalidArguments)}
+    receipt.attempted=true;let _=AgentExplicitInvocationSave(mut ledger,key,signature,receipt)
+    let .Some(output)=handler(args) else{
+        receipt.state=.HandlerFailed;receipt.submission=.Some(SafeAgentFunctionFailure(receipt.callId,receipt.turnId));return AgentExplicitInvocationSave(mut ledger,key,signature,receipt)
+    }
+    receipt.returned=true
+    // Refuse invalid manually assembled number/JSON DOM tokens as well as the
+    // ordinary bounded, finite-number output policy. Never turn invalid output
+    // into silent fabricated null or send a private error detail.
+    let checked=try AgentToolBounded(output,tool.options.maxOutputBytes,false)
+    if checked is .Err(_) || (try std.json.Value.parse(output.encode())) is .Err(_){
+        receipt.state=.InvalidOutput;receipt.submission=.Some(SafeAgentFunctionFailure(receipt.callId,receipt.turnId));return AgentExplicitInvocationSave(mut ledger,key,signature,receipt)
+    }
+    let converted=try tool.OutputFromValue(output)
+    let .Ok(value)=converted else{receipt.state=.InvalidOutput;receipt.submission=.Some(SafeAgentFunctionFailure(receipt.callId,receipt.turnId));return AgentExplicitInvocationSave(mut ledger,key,signature,receipt)}
+    receipt.state=.Succeeded;receipt.submission=.Some(AgentFunctionSubmission {callId:receipt.callId.clone(),turnId:receipt.turnId.clone(),completion:.Succeeded {output:value}})
+    AgentExplicitInvocationSave(mut ledger,key,signature,receipt)
+}

@@ -16,20 +16,20 @@ names, matching type names or passing a different set of native tests.
 - [x] Complete the current pinned generated-resource test-definition evidence stratum: 3,793/3,793 whole native-alternate definitions; zero partial. This does not settle all runtime behavior.
 - [ ] All applicable behaviors verified equivalent or explicitly evidenced native alternative.
 - [ ] Review every unreviewed declaration individually; no invented N/A.
-- [ ] Resolve separately identified source-only capabilities (78 total, 60 fully verified, 11 partial, 4 missing, 3 unverified).
+- [ ] Resolve separately identified source-only capabilities (84 total, 66 fully verified, 11 partial, 4 missing, 3 unverified).
 
-The v0.27 tested-source [evidence ledger](BehaviorEvidence.json) and
-[scope audit](BehaviorScopes.md) track 4,182/6,051 SDK-facing applicable or
-unknown definitions (69.112543% conservative whole-definition floor):
-6 strict equivalent, 4,176 explicit native alternate; 870 partial, 484 missing, 156 reviewed unverified, 359 not reviewed.
-Entire pinned repository: 4,182/6,395 (65.394840%), 5,845/6,422 reviewed;
-27 individually justified Python-only N/A, unchanged v0.26 eligibility.
+The v0.28 tested-source [evidence ledger](BehaviorEvidence.json) and
+[scope audit](BehaviorScopes.md) track 4,228/6,051 SDK-facing applicable or
+unknown definitions (69.872748% conservative whole-definition floor):
+6 strict equivalent, 4,222 explicit native alternate; 917 partial, 502 missing, 154 reviewed unverified, 250 not reviewed.
+Entire pinned repository: 4,228/6,395 (66.114152%), 5,954/6,422 reviewed;
+27 individually justified Python-only N/A, unchanged v0.27 eligibility.
 All3,793 generated definitions remain verified native alternate; example (236)
 and repository workflow (108) separate. Full applicable Goal remains open.
 
-**Release gate:** exact v0.27.0 9,170/9,170 fresh native SDK,100/100 independent
-public consumers,6/6 actual synthetic local transport,52 combined focused, full
-check/lint; 299 prior runtime fingerprints unchanged,306 in 96 source groups.
+**Release gate:** exact v0.28.0 9,220/9,220 fresh native SDK,108/108 independent
+public consumers,6/6 actual synthetic local transport,50 exact focused, full
+check/lint; 306 prior runtime fingerprints unchanged,309 in 104 source groups.
 No full native Windows or production/live interoperability claim.
 
 ## Remaining ordered work
@@ -59,7 +59,7 @@ No full native Windows or production/live interoperability claim.
    Responses queues, compaction/history, stateless Responses, and Beta
    Agents native lifecycle. Exact Agent budget/private SSE and checked nullable
    wire replay/default environment tested; 54 tool/file definitions reviewed,
-   still require complete evidence. Bounded foreground Decisions with explicit
+   still require complete evidence. Explicit Agent typed raw output, source schema oracle, partial read observation and single-owner invocation ledger now tested. Automatic stream tool submission and late pull/collection still missing. Complete foreground Responses structural preflight before sibling effects is tested. Bounded foreground Decisions with explicit
    caller-owned pure/synthetic callbacks, raw validation and receipt diagnostics
    tested; reusable concurrent admission/close and remaining cancellation lanes open. Hosted or external tool effects require
    separate explicit caller authority; reproduce the observable contracts

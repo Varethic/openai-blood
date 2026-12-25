@@ -1,0 +1,175 @@
+namespace openai
+
+@derive(std.Json)
+priv struct AgentOutputFixtureReport {pub summary:str,pub findings:Vec<str>}
+impl OpenAIJsonSchema for AgentOutputFixtureReport {
+    fn Schema()->std.json.Value fails {SdkError}{OpenAIJsonObject([OpenAIJsonFieldOf<str>("summary")?,OpenAIJsonFieldOf<Vec<str>>("findings")?])?}
+}
+@derive(std.Json)
+priv struct AgentOutputFixtureURL {pub url:str}
+@derive(Copy)
+priv enum AgentOutputFixtureError {Unexpected}
+priv fn AgentOutputConfig()->SdkConfig{SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}}
+priv fn AgentOutputRoutes(body:str)->http.ClientStubConfig fails {http.InvalidHeader}{
+    let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+    http.ClientStubConfig.empty().with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers.clone(),std.bytes.of_str(body))).with_route(http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,std.bytes.of_str(body))).with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/session_test"},200,PinnedAgentBudgetSession())).with_route(http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions/session_test/events"},204,http.ClientHeaders.new(),[]))
+}
+priv fn AgentOutputFollow(body:str)->AgentBudgetObservation fails {AgentOutputFixtureError}{
+    try{
+        let routes=AgentOutputRoutes(body)?
+        provide {http.Client.Stub(move routes)}{
+            let report=ObserveAgentBudgetTurn(AgentOutputConfig(),"session_test",.Text {text:"Question"},"fixture-output",|_event:AdvBetaAgentSessionEvent|->bool{true})?
+            assert http.ClientStubCtrl.request_count()==3 && http.ClientStubCtrl.open_body_count()==0
+            let requests=http.ClientStubCtrl.requests()
+            for request in requests{
+                assert request.headers.get("OpenAI-Beta")==.Some("agents=v1")
+                if request.method==.Post{
+                    let .Json {data}=request.body else{fail AgentOutputFixtureError.Unexpected}
+                    let json=std.json.Value.parse(data)?;assert json.get_view("output_type").is_none() && json.get_view("agent").is_none()
+                    let events=json.get("events")?;let event=events.at_view(0) ?? fail AgentOutputFixtureError.Unexpected
+                    assert event.get_view("type").is_some()
+                }
+            }
+            return report
+        }
+    }catch{_=>fail AgentOutputFixtureError.Unexpected}
+}
+priv fn AgentOutputTypedCase(creation:bool,progress:bool)->bool fails {AgentOutputFixtureError}{
+    try{
+        let routes=AgentOutputRoutes(PinnedAgentOutputTypedBody())?
+        provide {http.Client.Stub(move routes)}{
+            let original=r#"{"agent":{"model":"test-model","text":{"verbosity":"low"}},"environment":{"type":"none"},"input":"Question","stream":true}"#
+            let request=std.json.decode<BetaAgentsSessionsCreateRequest>(original)?
+            let initial=std.json.encode(request);let expectedSchema=NormalizeStrictJsonSchema(OpenAIJsonSchemaOf<AgentOutputFixtureReport>()?)?
+            let observed:u64=0
+            let report=if creation{
+                let typed=WithStrictAgentOutputType<AgentOutputFixtureReport>(request)?
+                ObserveCreatedAgentBudget(AgentOutputConfig(),typed,"fixture-output",|_event:AdvBetaAgentSessionEvent|->bool{if progress{observed+=1};true})?
+            }else{ObserveAgentBudgetTurn(AgentOutputConfig(),"session_test",.Text {text:"Question"},"fixture-output",|_event:AdvBetaAgentSessionEvent|->bool{if progress{observed+=1};true})?}
+            assert CommonPinnedValueEqual(std.json.Value.parse(std.json.encode(request))?,std.json.Value.parse(initial)?)
+            let projected=report.ParseRetainingObservation<AgentOutputFixtureReport>()
+            let .Ok(value)=projected.parsed else{fail AgentOutputFixtureError.Unexpected}
+            let .Ok(result)=projected.observation.result else{fail AgentOutputFixtureError.Unexpected}
+            assert value.summary=="done" && value.findings==["one"] && result.OutputText()?==PinnedAgentOutputTypedText() && result.turn.id=="turn_root" && result.messages.len()==1
+            assert report.delivered==4 && observed==(if progress{4u64}else{0u64}) && http.ClientStubCtrl.open_body_count()==0
+            let repeated=report.ParseRetainingObservation<AgentOutputFixtureReport>();assert repeated.parsed is .Ok(again) && again.summary==value.summary && again.findings==value.findings
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==(if creation{1u64}else{3u64})
+            for req in requests{
+                if req.method==.Post{
+                    let .Json {data}=req.body else{fail AgentOutputFixtureError.Unexpected};let wire=std.json.Value.parse(data)?
+                    assert wire.get_view("output_type").is_none()
+                    if creation{
+                        let text=wire.get("agent")?.get("text")?;assert text.get("verbosity")?.as_str()==.Some("low")
+                        let format=text.get("format")?;assert format.get("type")?.as_str()==.Some("json_schema") && format.get_view("name").is_none() && format.get_view("strict").is_none() && CommonPinnedValueEqual(format.get("schema")?,expectedSchema)
+                    }else{assert wire.get_view("agent").is_none()}
+                }
+            }
+        }
+        true
+    }catch{_=>fail AgentOutputFixtureError.Unexpected}
+}
+test "Pinned Agent typed result creation and followup progress and getter four exact native cases" {
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{
+        for i in 0..4u64{assert AgentOutputTypedCase(i>=2,i%2==1)?}
+        let outcomes=std.tasks.for_n_bounded<Result<bool,AgentOutputFixtureError>>(4,2,|i:u64|try AgentOutputTypedCase(i>=2,i%2==1));assert outcomes.len()==4;for value in outcomes{assert value is .Ok(true)}
+    }
+}
+priv fn AgentOutputParseErrorCases()->bool fails {AgentOutputFixtureError}{
+    try{
+        for (text,wire) in PinnedAgentOutputParseErrors(){
+            let output=AgentOutputFollow(wire)?.ParseRetainingObservation<AgentOutputFixtureReport>()
+            assert output.parsed is .Err(.InvalidOutput) && output.observation.result is .Ok(raw) && raw.turn.status=="completed" && raw.OutputText()?==text
+            assert !output.SafeDescription().contains(text) && !output.SafeDescription().contains("SYNTHETIC_RESPONSE_CANARY")
+        }
+        true
+    }catch{_=>fail AgentOutputFixtureError.Unexpected}
+}
+test "Pinned Agent completed raw result and redacted typed parse failure retained for both invalid final texts" {assert AgentOutputParseErrorCases()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let outcomes=std.tasks.for_n_bounded<Result<bool,AgentOutputFixtureError>>(1,1,|_i:u64|try AgentOutputParseErrorCases());assert outcomes.len()==1 && outcomes[0] is .Ok(true)}}
+priv fn AgentOutputHostedFailureCase()->bool fails {AgentOutputFixtureError}{
+    let output=AgentOutputFollow(PinnedAgentOutputFailedBody())?.ParseRetainingObservation<AgentOutputFixtureReport>()
+    assert output.parsed is .Err(.Failed) && output.observation.result is .Err(.Failed) && output.SafeDescription()=="Agent turn did not complete ([redacted])"
+    true
+}
+test "Pinned Agent hosted failed turn never becomes an output parse failure" {assert AgentOutputHostedFailureCase()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentOutputFixtureError>>(1,1,|_i:u64|try AgentOutputHostedFailureCase());assert r.len()==1 && r[0] is .Ok(true)}}
+test "Pinned Agent conflicting explicit text format and typed output preflight makes no request" {
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test","text":{"format":{"type":"text"}}},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+        assert (try WithStrictAgentOutputType<AgentOutputFixtureReport>(request)) is .Err(.InvalidRequest)
+        assert http.ClientStubCtrl.request_count()==0
+    }
+}
+priv fn AgentOutputFollowupLocalAndList()->bool fails {AgentOutputFixtureError}{
+    let url=AgentOutputFollow(PinnedAgentOutputURLBody())?.ParseRetainingObservation<AgentOutputFixtureURL>()
+    let list=AgentOutputFollow(PinnedAgentOutputListBody())?.ParseRetainingObservation<Vec<str>>()
+    assert url.parsed is .Ok(value) && value.url=="https://example.com/" && list.parsed is .Ok(values) && values==["one"]
+    true
+}
+test "Pinned Agent local followup URL and native list-root output use explicit typed parser only" {assert AgentOutputFollowupLocalAndList()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentOutputFixtureError>>(1,1,|_i:u64|try AgentOutputFollowupLocalAndList());assert r.len()==1 && r[0] is .Ok(true)}}
+priv fn AgentOutputPartCases(typed:bool)->bool fails {AgentOutputFixtureError}{
+    try{
+        for (_case,wire,joined,parts,valid) in PinnedAgentOutputPartCases(){
+            let report=AgentOutputFollow(wire)?;let .Ok(raw)=report.result else{fail AgentOutputFixtureError.Unexpected}
+            let parsed=if typed{report.ParseRetainingObservation<AgentOutputFixtureReport>().parsed}else{raw.ParseRetainingRaw<AgentOutputFixtureReport>().parsed}
+            if valid{assert parsed is .Ok(value) && value.summary=="first" && value.findings==["one"]}else{assert parsed is .Err(.InvalidOutput)}
+            assert raw.OutputText()?==joined && raw.messages.len()==parts.len()
+            for i in 0..raw.messages.len(){
+                let actual:Vec<str>=[];for part in raw.messages[i].content{if part.Kind()? is .OutputText {value}{actual.push(value.text.clone())}}
+                assert actual==parts[i]
+            }
+        }
+        true
+    }catch{_=>fail AgentOutputFixtureError.Unexpected}
+}
+test "Pinned Agent all six final-text layouts independently parsed or retained raw in both typed and local lanes" {
+    assert AgentOutputPartCases(false)? && AgentOutputPartCases(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentOutputFixtureError>>(2,2,|i:u64|try AgentOutputPartCases(i==1));assert r.len()==2;for one in r{assert one is .Ok(true)}}
+}
+
+priv fn AgentOutputSchemaNoticeCases(creation:bool)->bool fails {AgentOutputFixtureError}{
+    try{
+        for (valid,body) in PinnedAgentOutputSchemaCases(){
+            let report=if creation{
+                let routes=AgentOutputRoutes(body)?
+                provide {http.Client.Stub(move routes)}{
+                    let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+                    let result=ObserveCreatedAgentBudget(AgentOutputConfig(),request,"fixture-notice",|_event:AdvBetaAgentSessionEvent|->bool{true})?
+                    assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+                    result
+                }
+            }else{AgentOutputFollow(body)?}
+            let .Ok(raw)=report.result else{fail AgentOutputFixtureError.Unexpected}
+            let loose=raw.ReviewOutputSchema(.Report);let strict=raw.ReviewOutputSchema(.Reject)
+            if valid{assert loose.accepted && strict.accepted && loose.notices.is_empty() && strict.notices.is_empty() && raw.OutputText()?=="synthetic-answer"}
+            else{
+                assert loose.accepted && !strict.accepted && loose.notices.len()==1 && strict.notices.len()==1
+                assert loose.notices[0].Message()=="Unexpected response type at content[0].text: expected a string." && !"${loose.notices[0]}".contains("synthetic-answer")
+                let value=loose.raw.messages[0].content[0].value;assert value.get("type")?.as_str()==.Some("output_text") && CommonPinnedValueEqual(value.get("text")?,std.json.Value.parse(r#"["synthetic-answer"]"#)?)
+                assert CommonPinnedValueEqual(strict.raw.messages[0].content[0].value,value)
+            }
+        }
+        true
+    }catch{_=>fail AgentOutputFixtureError.Unexpected}
+}
+test "Pinned Agent loose output schema notice retains invalid raw text and explicit reject policy without leaking content" {
+    assert AgentOutputSchemaNoticeCases(false)? && AgentOutputSchemaNoticeCases(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentOutputFixtureError>>(2,2,|i:u64|try AgentOutputSchemaNoticeCases(i==1));assert r.len()==2;for value in r{assert value is .Ok(true)}}
+}
+
+@derive(std.Json)
+priv struct AgentOutputDataclassFixture {pub summary:str}
+impl OpenAIJsonSchema for AgentOutputDataclassFixture {
+    fn Schema()->std.json.Value fails {SdkError}{OpenAIJsonObject([OpenAIJsonFieldOf<str>("summary")?])?}
+}
+priv fn AgentOutputDataclassCase()->bool fails {AgentOutputFixtureError}{
+    try{
+        let schema=OpenAIStrictJsonSchemaOf<AgentOutputDataclassFixture>()?
+        assert schema.get("type")? is .Str {value:"object"}
+        let report=AgentOutputFollow(PinnedAgentOutputDataclassBody())?.ParseRetainingObservation<AgentOutputDataclassFixture>()
+        assert report.parsed is .Ok(value) && value.summary=="done" && report.observation.result is .Ok(raw) && raw.OutputText()?==r#"{"summary":"done"}"#
+        true
+    }catch{_=>fail AgentOutputFixtureError.Unexpected}
+}
+test "Pinned Agent dataclass source uses explicit native record schema and exact local output parsing" {
+    assert AgentOutputDataclassCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let results=std.tasks.for_n_bounded<Result<bool,AgentOutputFixtureError>>(1,1,|_i:u64|try AgentOutputDataclassCase());assert results.len()==1 && results[0] is .Ok(true)}
+}

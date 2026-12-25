@@ -4,6 +4,21 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.28.0] - 2026-12-25
+
+### Added
+- [Parsed Agent output](docs/AgentParsedOutput.md) with retained raw completed result and typed/redacted parse reasons; [partial observation](docs/AgentPartialObservation.md) preserves bounded prior root messages and actionable results after an actual read failure, without changing fail-fast defaults.
+- [Exact source-derived Agent and Responses strict schema parity](docs/AgentOutputSchemaParity.md): 26 canonical schema inputs across 18 pinned source definitions, independent pinned Pydantic 2 oracle, real typed native map/default/dataclass projections and three actual schema-rejection request/response cases. Explicit schema/trait APIs, not dynamic Pydantic runtime.
+- [Explicit bounded Agent function invocation](docs/AgentExplicitToolInvocation.md): caller-owned ledger, same call identity and receipt replay checks, typed arguments, callback effect retention, role/name/schema validation and redacted output conversion. No automatic tools or network effects.
+- [Explicit trusted same-origin WSS redirect](docs/SocketSameOriginRedirect.md), [owned Assistant observer](docs/AssistantOwnedObserver.md), [decimal read-timeout header mode](docs/ReadTimeoutHeaderFormat.md) and [detailed workload issuer/API failure origin](docs/WorkloadDetailedCalls.md). Default credential, redirect and transport restrictions unchanged.
+- [Complete function-runner structural preflight](docs/RunnerServerPreflight.md): incomplete output blocks sibling validation and effects; stateless hosted image generation refused before request or callback.
+- Reviewed 109 previously unreviewed pinned definitions and reassessed 14 earlier incomplete rows; 46 new whole verified native alternatives among 123 reviewed or updated definitions. No N/A or eligibility change. Automatic tool dispatch, Python VM/reflection and late collection, unsupported hosted tools, HTTPX2 runtime identity and broader provider/transport behaviors remain explicitly incomplete.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 native Linux: **9,220/9,220 fresh SDK** tests, **108/108 independent public consumers**, 50/50 exact focused tests; check/lint exit 0 (191 advice only), exact four locked dependencies, 6/6 actual synthetic localhost HTTPS/WSS with 16 valid application requests and no invalid-peer application dispatch.
+- All 306 prior runtime fingerprints unchanged; 309 compiler-resolved symbols in 104 source groups. 429 indexed HTTP names, 30 helper names, 1,252 indexed type references unchanged. Python audit7+6, native runner4 and three deterministic source-gate generators.
+- SDK-facing whole-definition floor **4,228/6,051 = 69.872748%** (6 strict,4,222 alternate; 917 partial, 502 missing, 154 reviewed unverified, 250 not reviewed). Overall 4,228/6,395 = 66.114152%; 5,954/6,422 reviewed. All 3,793 generated definitions complete native alternate. 84 separate source-only obligations. Full 1:1 Goal remains open.
+
 ## [0.27.0] - 2026-12-25
 
 ### Added

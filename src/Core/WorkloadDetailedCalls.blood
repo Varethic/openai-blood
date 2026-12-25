@@ -1,0 +1,48 @@
+namespace openai
+
+priv fn OpenDetailedWorkloadAttempt(client:SdkProviderClient,request:http.ClientRequest,policy:OpenAIRetryPolicy,
+    deadline:u64,automaticRetryCount:bool)->http.OpenedResponse
+    needs {http.Client,std.sys.Clock,WorkloadDetailedCredentialProvider} fails {PreparedFailure,WorkloadExchangeFailure}{
+    OpenProviderAttemptsResolved(client,request,policy,deadline,automaticRetryCount,.Bearer,
+        |origin:str,scope:SdkCredentialScope|->SdkProvidedCredential {
+            WorkloadDetailedCredentialProvider.ResolveDetailed(origin,scope)?
+        },
+        |origin:str,scope:SdkCredentialScope,generation:Option<str>|->(){
+            WorkloadDetailedCredentialProvider.InvalidateDetailed(origin,scope,generation)
+        })?
+}
+
+// Explicit opt-in typed authority lane. The actual API phase still uses
+// PreparedFailure; issuer timeout, transport and OAuth rejection stay
+// WorkloadExchangeFailure. Existing Send/Open and the legacy capability
+// preserve their previous coarse mapping. Bearer only, no admin authority.
+pub fn SdkProviderClient.SendRawWorkloadDetailed<T>(client:SdkProviderClient,op:PreparedRequest<T>,
+    options:SdkCallOptions=SdkCallOptions{})->http.ClientResponse
+    needs {http.Client,std.sys.Clock,WorkloadDetailedCredentialProvider} fails {PreparedFailure,WorkloadExchangeFailure}{
+    let (request,policy,deadline,automaticRetryCount)=PrepareProviderRetry(client,op,.Bearer,options)?
+    let opened=OpenDetailedWorkloadAttempt(client,request,policy,deadline,automaticRetryCount)?
+    let response=BufferRetryResponse(request,move opened,deadline)?
+    if !response.is_ok(){fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}}
+    response
+}
+pub fn SdkProviderClient.SendParsedWorkloadDetailed<T:std.Json>(client:SdkProviderClient,op:PreparedRequest<T>,
+    options:SdkCallOptions=SdkCallOptions{})->ParsedResponse<T>
+    needs {http.Client,std.sys.Clock,WorkloadDetailedCredentialProvider} fails {PreparedFailure,WorkloadExchangeFailure}{
+    ParseResponseWithMetadata<T>(client.SendRawWorkloadDetailed(op,options)?)?
+}
+pub fn SdkProviderClient.SendWorkloadDetailed<T:std.Json>(client:SdkProviderClient,op:PreparedRequest<T>,
+    options:SdkCallOptions=SdkCallOptions{})->T
+    needs {http.Client,std.sys.Clock,WorkloadDetailedCredentialProvider} fails {PreparedFailure,WorkloadExchangeFailure}{
+    let parsed=client.SendParsedWorkloadDetailed(op,options)?
+    parsed.value
+}
+pub fn SdkProviderClient.OpenWorkloadDetailed<T>(client:SdkProviderClient,op:PreparedRequest<T>,
+    options:SdkCallOptions=SdkCallOptions{})->http.OpenedResponse
+    needs {http.Client,std.sys.Clock,WorkloadDetailedCredentialProvider} fails {PreparedFailure,WorkloadExchangeFailure}{
+    let (request,policy,deadline,automaticRetryCount)=PrepareProviderRetry(client,op,.Bearer,options)?
+    let opened=OpenDetailedWorkloadAttempt(client,request,policy,deadline,automaticRetryCount)?
+    if opened.is_ok(){return move opened}
+    let limited=request.clone().with_max_response_bytes(std.num.min<u64>(request.max_response_bytes,65536))
+    let response=BufferRetryResponse(limited,move opened,deadline)?
+    fail PreparedFailure.Status {error:PreparedStatus(response.status,response.headers,response.body)}
+}

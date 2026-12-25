@@ -1,0 +1,149 @@
+namespace openai
+
+@derive(std.Json)
+priv struct ExplicitAgentItem {pub sku:str}
+@derive(std.Json)
+priv struct ExplicitAgentReserveArgs {pub item:ExplicitAgentItem,pub quantity:i64,pub product:str="notebook"}
+@derive(std.Json,Copy)
+priv struct ExplicitAgentAliasArgs {@std.Json(rename:"quantity_units") pub quantity:i64}
+@derive(std.Json)
+priv struct ExplicitAgentQueryArgs {pub query:str}
+@derive(Copy)
+priv enum ExplicitAgentToolFixtureIssue {Unexpected}
+priv fn ExplicitAgentCall(raw:std.json.Value,name:str="reserve",id:str="call_test",turn:str="turn_root")->AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall{
+    AdvBetaAgentSessionRequiredActionSessionRequiredActionResourceFunctionCall {arguments:raw.clone(),name:name.clone(),callId:id.clone(),turnId:turn.clone(),typeValue:"function_call"}
+}
+priv fn ExplicitReserveTool(name:str="reserve",defer:Option<bool>=.None)->AgentFunctionTool fails {AgentFunctionToolError,std.json.Bad}{
+    let schema=std.json.Value.parse(r#"{"type":"object","properties":{"item":{"type":"object","properties":{"sku":{"type":"string"}},"required":["sku"]},"quantity":{"type":"integer","exclusiveMinimum":0},"product":{"type":"string","default":"notebook"}},"required":["item","quantity"],"additionalProperties":false}"#)?
+    AgentFunctionTool.New(name,"Reserve an item from this catalog.",schema,AgentFunctionToolOptions {deferLoading:defer})?
+}
+priv fn ExplicitReserveValidate(args:ExplicitAgentReserveArgs,raw:std.json.Value)->bool{
+    if args.quantity<=0{return false}
+    let .Object {keys,..}=raw else{return false}
+    for i in 0..keys.len(){if keys[i]!="item" && keys[i]!="quantity" && keys[i]!="product"{return false}}
+    true
+}
+priv fn ExplicitReserveCases()->bool fails {ExplicitAgentToolFixtureIssue}{
+    try{
+        let tool=ExplicitReserveTool()?;let wire=tool.Wire()?.value;assert wire.get("name")?.as_str()==.Some("reserve") && wire.get("type")?.as_str()==.Some("function") && wire.get("description")?.as_str()==.Some("Reserve an item from this catalog.")
+        let properties=wire.get("parameters")?.get("properties")?;assert properties.get_view("self").is_none() && properties.get_view("item").is_some() && properties.get_view("quantity").is_some() && properties.get_view("product").is_some()
+        let .Object {keys,..}=properties else{fail ExplicitAgentToolFixtureIssue.Unexpected};assert keys.len()==3
+        let definition=tool.Definition();definition.name="changed";assert definition.name=="changed" && tool.Definition().name=="reserve"
+        let ledger=AgentExplicitInvocationLedger.New()?;let reservations:Vec<(str,i64)>=[]
+        let invalid=[r#"{}"#,r#"{"item":{},"quantity":1}"#,r#"{"item":{"sku":"a"},"quantity":1,"secret":"bad"}"#]
+        for i in 0..invalid.len(){
+            let args=std.json.Value.parse(invalid[i])?
+            let receipt=ledger.InvokeOnce<ExplicitAgentReserveArgs>(tool,ExplicitAgentCall(args,"reserve","invalid-$i"),ExplicitReserveValidate,|typed:ExplicitAgentReserveArgs|->Option<std.json.Value>{reservations.push((typed.item.sku.clone(),typed.quantity));.Some(.Null)})?
+            assert receipt.state==.RejectedArguments && !receipt.attempted && receipt.submission is .Some(submission) && submission.completion is .Failed {error:"Tool handler failed."}
+        }
+        assert reservations.is_empty()
+        let args=std.json.Value.parse(r#"{"item":{"sku":"test-sku"},"quantity":3}"#)?
+        let receipt=ledger.InvokeOnce<ExplicitAgentReserveArgs>(tool,ExplicitAgentCall(args),ExplicitReserveValidate,|typed:ExplicitAgentReserveArgs|->Option<std.json.Value>{
+            reservations.push((typed.item.sku.clone(),typed.quantity));assert typed.product=="notebook"
+            let b=std.json.object();b.push("receipt",.Str {value:"test-receipt"});b.push("product",.Str {value:typed.product.clone()});.Some(std.json.ObjectBuilder.finish(move b))
+        })?
+        assert receipt.state==.Succeeded && receipt.attempted && receipt.returned && reservations==[("test-sku",3)]
+        let .Some(submission)=receipt.submission else{fail ExplicitAgentToolFixtureIssue.Unexpected};let event=EncodeAgentFunctionSubmission(submission)?.value
+        assert event.get("success")?.as_bool()==.Some(true) && event.get("call_id")?.as_str()==.Some("call_test") && event.get("turn_id")?.as_str()==.Some("turn_root")
+        assert event.get("output")?.as_str()==.Some(r#"{"receipt":"test-receipt","product":"notebook"}"#)
+        true
+    }catch{_=>fail ExplicitAgentToolFixtureIssue.Unexpected}
+}
+test "Pinned Agent explicit reservation schema default nested typed arguments and all three invalid annotations never call handler" {assert ExplicitReserveCases()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ExplicitAgentToolFixtureIssue>>(1,1,|_i:u64|try ExplicitReserveCases());assert r.len()==1 && r[0] is .Ok(true)}}
+priv fn ExplicitAliasCase()->bool fails {ExplicitAgentToolFixtureIssue}{
+    try{
+        let tool=AgentFunctionTool.New("reserve","Reserve items",std.json.Value.parse(r#"{"type":"object","properties":{"quantity_units":{"type":"integer","exclusiveMinimum":0}},"required":["quantity_units"]}"#)?)?
+        assert tool.Wire()?.value.get("parameters")?.get("properties")?.get_view("quantity_units").is_some()
+        let ledger=AgentExplicitInvocationLedger.New()?;let seen:Vec<i64>=[]
+        for n in [2i64,0i64]{
+            let call=ExplicitAgentCall(std.json.Value.parse("{\"quantity_units\":$n}")?,"reserve","alias-$n")
+            let result=ledger.InvokeOnce<ExplicitAgentAliasArgs>(tool,call,|args:ExplicitAgentAliasArgs,_raw:std.json.Value|->bool{args.quantity>0},|args:ExplicitAgentAliasArgs|->Option<std.json.Value>{seen.push(args.quantity);.Some(.Str {value:"${args.quantity}"})})?
+            if n==0{assert result.state==.RejectedArguments}else{assert result.state==.Succeeded && result.submission is .Some(s) && s.completion is .Succeeded {output:.Text {text:"2"}}}
+        }
+        assert seen==[2i64]
+        true
+    }catch{_=>fail ExplicitAgentToolFixtureIssue.Unexpected}
+}
+test "Pinned Agent typed explicit argument alias quantity_units positive and invalid zero callback guard" {assert ExplicitAliasCase()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ExplicitAgentToolFixtureIssue>>(1,1,|_i:u64|try ExplicitAliasCase());assert r.len()==1 && r[0] is .Ok(true)}}
+priv fn ExplicitQueryTool()->AgentFunctionTool fails {AgentFunctionToolError,std.json.Bad}{AgentFunctionTool.New("search","fixture",std.json.Value.parse(r#"{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}"#)?)?}
+priv fn ExplicitDuplicateCases()->bool fails {ExplicitAgentToolFixtureIssue}{
+    try{
+        let tool=ExplicitQueryTool()?
+        for encoded in [false,true]{
+            for raw in [r#""found""#,r#"{"rows":[1]}"#,r#"[{"type":"input_text","text":"found"}]"#,"null"]{
+                let ledger=AgentExplicitInvocationLedger.New(2)?;let count:u64=0
+                let expected=std.json.Value.parse(raw)?;let args=if encoded{std.json.Value.Str {value:r#"{"query":"test"}"#}}else{std.json.Value.parse(r#"{"query":"test"}"#)?}
+                let call=ExplicitAgentCall(args,"search")
+                for attempt in 0..3u64{
+                    let report=ledger.InvokeOnce<ExplicitAgentQueryArgs>(tool,call,|args:ExplicitAgentQueryArgs,_v:std.json.Value|->bool{args.query=="test"},|_args:ExplicitAgentQueryArgs|->Option<std.json.Value>{count+=1;.Some(expected.clone())})?
+                    assert report.state==.Succeeded && report.attempted && report.returned && report.duplicate==(attempt>0) && count==1 && ledger.Count()==1
+                    let .Some(submission)=report.submission else{fail ExplicitAgentToolFixtureIssue.Unexpected};let event=EncodeAgentFunctionSubmission(submission)?.value
+                    assert event.get("type")?.as_str()==.Some("agent.session.input.tool_result") && event.get("call_id")?.as_str()==.Some("call_test") && event.get("turn_id")?.as_str()==.Some("turn_root") && event.get("success")?.as_bool()==.Some(true)
+                    let output=event.get("output")?
+                    if expected is .Object {..}{let .Some(text)=output.as_str() else{fail ExplicitAgentToolFixtureIssue.Unexpected};assert CommonPinnedValueEqual(std.json.Value.parse(text)?,expected)}else{assert CommonPinnedValueEqual(output,expected)}
+                }
+                let conflict=ExplicitAgentCall(std.json.Value.parse(r#"{"query":"changed"}"#)?,"search")
+                assert (try ledger.InvokeOnce<ExplicitAgentQueryArgs>(tool,conflict,|_args:ExplicitAgentQueryArgs,_v:std.json.Value|->bool{false},|_args:ExplicitAgentQueryArgs|->Option<std.json.Value>{count+=1;.None})) is .Err(.ConflictingCall)
+                assert count==1
+            }
+        }
+        true
+    }catch{_=>fail ExplicitAgentToolFixtureIssue.Unexpected}
+}
+test "Pinned Agent eight explicit tool output and argument combinations deduplicated caller invocation and exact submission wire" {assert ExplicitDuplicateCases()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ExplicitAgentToolFixtureIssue>>(1,1,|_i:u64|try ExplicitDuplicateCases());assert r.len()==1 && r[0] is .Ok(true)}}
+priv fn ExplicitBusinessRecordCases()->bool fails {ExplicitAgentToolFixtureIssue}{
+    try{
+        let tool=ExplicitQueryTool()?;let ledger=AgentExplicitInvocationLedger.New()?
+        let records=[r#"[{"type":"input_text","text":"paid","receipt_id":"r1"}]"#,r#"[{"type":"input_image","image_url":"https://example.com/receipt.png","receipt_id":"r1"}]"#]
+        for i in 0..records.len(){
+            let expected=std.json.Value.parse(records[i])?;let call=ExplicitAgentCall(std.json.Value.parse(r#"{"query":"test"}"#)?,"search","record-$i")
+            let result=ledger.InvokeOnce<ExplicitAgentQueryArgs>(tool,call,|_args:ExplicitAgentQueryArgs,_raw:std.json.Value|->bool{true},|_args:ExplicitAgentQueryArgs|->Option<std.json.Value>{.Some(expected.clone())})?
+            let .Some(submission)=result.submission else{fail ExplicitAgentToolFixtureIssue.Unexpected};let .Succeeded {output:.Text {text}}=submission.completion else{fail ExplicitAgentToolFixtureIssue.Unexpected}
+            assert CommonPinnedValueEqual(std.json.Value.parse(text)?,expected)
+        }
+        true
+    }catch{_=>fail ExplicitAgentToolFixtureIssue.Unexpected}
+}
+test "Pinned Agent content-shaped business records preserve both extra receipt_id fields instead of stripping them" {assert ExplicitBusinessRecordCases()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ExplicitAgentToolFixtureIssue>>(1,1,|_i:u64|try ExplicitBusinessRecordCases());assert r.len()==1 && r[0] is .Ok(true)}}
+priv fn ExplicitFiniteAndFailureCases()->bool fails {ExplicitAgentToolFixtureIssue}{
+    try{
+        let tool=AgentFunctionTool.New("search","fixture",std.json.Value.parse(r#"{"type":"object"}"#)?)?;let ledger=AgentExplicitInvocationLedger.New()?;let effects:u64=0
+        let raws=[r#"{"values":[NaN]}"#,r#"{"values":[-Infinity]}"#,r#"{"values":[1e999]}"#]
+        for i in 0..4u64{
+            let raw:std.json.Value=if i==3{std.json.Value.parse(r#"{"values":[1e999]}"#)?}else{.Str {value:raws[i].clone()}}
+            let receipt=ledger.InvokeOnce<std.json.Value>(tool,ExplicitAgentCall(raw,"search","finite-$i"),|_args:std.json.Value,_wire:std.json.Value|->bool{true},|_args:std.json.Value|->Option<std.json.Value>{effects+=1;.Some(.Null)})?
+            assert receipt.state==.RejectedArguments && !receipt.attempted && effects==0 && receipt.submission is .Some(sub) && sub.completion is .Failed {error:"Tool handler failed."}
+        }
+        let call=ExplicitAgentCall(std.json.Value.parse(r#"{"query":"test"}"#)?,"search","failure")
+        let failed=ledger.InvokeOnce<std.json.Value>(tool,call,|_args:std.json.Value,_wire:std.json.Value|->bool{true},|_args:std.json.Value|->Option<std.json.Value>{effects+=1;.None})?
+        let .Some(failSub)=failed.submission else{fail ExplicitAgentToolFixtureIssue.Unexpected}
+        assert failed.state==.HandlerFailed && failed.attempted && !failed.returned && effects==1 && failSub.completion is .Failed {error:"Tool handler failed."}
+        assert !"$failed".contains("synthetic-sensitive-value")
+        let encoded=EncodeAgentFunctionSubmission(failSub)?.value;assert encoded.get_view("output").is_none()
+        let invalid=std.json.Value.parse(r#"{"nested":{"quantity":-1e999}}"#)?
+        let invalidOut=ledger.InvokeOnce<std.json.Value>(tool,ExplicitAgentCall(std.json.Value.parse("{}")?,"search","invalid-output"),|_args:std.json.Value,_wire:std.json.Value|->bool{true},|_args:std.json.Value|->Option<std.json.Value>{effects+=1;.Some(invalid.clone())})?
+        assert invalidOut.state==.InvalidOutput && invalidOut.attempted && invalidOut.returned && invalidOut.submission is .Some(invalidSub) && invalidSub.completion is .Failed {error:"Tool handler failed."}
+        true
+    }catch{_=>fail ExplicitAgentToolFixtureIssue.Unexpected}
+}
+test "Pinned Agent nonfinite argument refusal generic callback failure and invalid output receipts preserve explicit effects" {assert ExplicitFiniteAndFailureCases()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ExplicitAgentToolFixtureIssue>>(1,1,|_i:u64|try ExplicitFiniteAndFailureCases());assert r.len()==1 && r[0] is .Ok(true)}}
+
+priv fn ExplicitAdmissionCases()->bool fails {ExplicitAgentToolFixtureIssue}{
+    try{
+        assert (try AgentExplicitInvocationLedger.New(0)) is .Err(.InvalidLimit)
+        let tool=ExplicitQueryTool()?;let ledger=AgentExplicitInvocationLedger.New(1)?;let effects:u64=0
+        let args=std.json.Value.parse(r#"{"query":"test"}"#)?
+        let wrong=ExplicitAgentCall(args,"missing")
+        assert (try ledger.InvokeOnce<ExplicitAgentQueryArgs>(tool,wrong,|_a:ExplicitAgentQueryArgs,_r:std.json.Value|->bool{true},|_a:ExplicitAgentQueryArgs|->Option<std.json.Value>{effects+=1;.Some(.Null)})) is .Err(.WrongTool)
+        assert effects==0 && ledger.Count()==0
+        let valid=ExplicitAgentCall(args,"search")
+        let first=ledger.InvokeOnce<ExplicitAgentQueryArgs>(tool,valid,|_a:ExplicitAgentQueryArgs,_r:std.json.Value|->bool{true},|_a:ExplicitAgentQueryArgs|->Option<std.json.Value>{effects+=1;.Some(.Null)})?
+        let duplicate=ledger.InvokeOnce<ExplicitAgentQueryArgs>(tool,valid,|_a:ExplicitAgentQueryArgs,_r:std.json.Value|->bool{false},|_a:ExplicitAgentQueryArgs|->Option<std.json.Value>{effects+=1;.None})?
+        assert first.state==.Succeeded && !first.duplicate && duplicate.state==.Succeeded && duplicate.duplicate && effects==1
+        let extra=ExplicitAgentCall(args,"search","second")
+        assert (try ledger.InvokeOnce<ExplicitAgentQueryArgs>(tool,extra,|_a:ExplicitAgentQueryArgs,_r:std.json.Value|->bool{true},|_a:ExplicitAgentQueryArgs|->Option<std.json.Value>{effects+=1;.None})) is .Err(.LimitExceeded)
+        assert effects==1 && ledger.Count()==1
+        true
+    }catch{_=>fail ExplicitAgentToolFixtureIssue.Unexpected}
+}
+test "Explicit Agent unknown handler and bounded admission do not dispatch or reexecute accepted callback" {assert ExplicitAdmissionCases()?;provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,ExplicitAgentToolFixtureIssue>>(1,1,|_i:u64|try ExplicitAdmissionCases());assert r.len()==1 && r[0] is .Ok(true)}}

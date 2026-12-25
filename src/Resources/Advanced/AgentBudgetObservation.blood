@@ -6,6 +6,9 @@ namespace openai
 pub struct AgentBudgetObservationOptions {
     pub managed:AgentManagedOptions=AgentManagedOptions {}
     pub collectResult:bool=true
+    // Preserve the original fail-fast reader behavior unless the caller opts
+    // into a detailed, redacted partial snapshot after a read/parse failure.
+    pub retainReadFailure:bool=false
 }
 pub struct AgentBudgetObservation {
     pub sessionId:Option<str>
@@ -14,6 +17,11 @@ pub struct AgentBudgetObservation {
     pub observed:u64
     pub delivered:u64
     pub stopped:bool
+    // Only unsuccessful observations retain this separate partial collection.
+    // A completed result already owns its messages; avoid retaining two lists.
+    pub partialMessages:Vec<AdvBetaAgentSessionMessage>=[]
+    pub requiredActions:Vec<AdvBetaAgentSessionRequiredAction>=[]
+    pub observationFailure:Option<AdvancedEventReaderError>=.None
 }
 impl std.Show for AgentBudgetObservation {
     fn show(value:Self,mut out:str){out.push("Agent budget observation (${value.observed} frames; [redacted])")}
@@ -42,9 +50,15 @@ priv fn ReadAgentBudgetObservation(move reader:AdvancedEventReader,knownSession:
     let collector=try{AgentResultCollector.New(knownSession ?? "unbound-session",options.managed.maxMessages,options.managed.maxOutputBytes)?}catch{error=>fail AgentManagedError.Collector {error}}
     let remembered:Map<str,[u8;32]>=Map.new()
     let observed:u64=0;let delivered:u64=0;let stopped=false
+    let readFailure:Option<AdvancedEventReaderError>=.None
     loop{
         if options.collectResult && collector.IsDone(){break}
-        let next=try{reader.Next()?}catch{error=>fail AgentManagedError.Reader {error}}
+        let read=try reader.Next()
+        if read is .Err(error){
+            if !options.retainReadFailure{fail AgentManagedError.Reader {error}}
+            readFailure=.Some(error);break
+        }
+        let .Ok(next)=read else{fail .InvalidFrame}
         let .Some(event)=next else{break}
         observed+=1
         let raw=event.data
@@ -73,8 +87,10 @@ priv fn ReadAgentBudgetObservation(move reader:AdvancedEventReader,knownSession:
         delivered+=1
         if !onEvent(AdvBetaAgentSessionEvent {value:raw.clone()}){stopped=true;break}
     }
-    let result=try collector.Finish()
-    AgentBudgetObservation {sessionId,turn:collector.turn.clone(),result,observed,delivered,stopped}
+    let result:Result<AgentCollectedResult,AgentResultError>=if readFailure.is_some(){.Err(.Incomplete)}else{try collector.Finish()}
+    let partial=if result is .Err(_){collector.Messages()}else{[]}
+    let actions=if result is .Err(_){collector.requiredActions.clone()}else{[]}
+    AgentBudgetObservation {sessionId,turn:collector.turn.clone(),result,observed,delivered,stopped,partialMessages:move partial,requiredActions:move actions,observationFailure:readFailure}
 }
 // Explicit caller-selected create operation. There is no automatic host action:
 // the existing typed resource request is sent once, with an opt-in observation.

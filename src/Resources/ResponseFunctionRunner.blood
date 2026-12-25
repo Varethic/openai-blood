@@ -554,7 +554,6 @@ priv fn RunnerBatch(run:ResponseFunctionRun,response:std.json.Value,validate:|Re
             let call=RunnerInvocation(item,run.selection,run.checkpoint.tools,run.limits)?
             if RunnerContains(calls,call.callId) {fail .DuplicateCall}
             calls.push(call.callId.clone())
-            if !validate(call) {fail .ArgumentRejected}
             invocations.push(call)
         } else if RunnerHostedTimingKind(kind) {continue}
         else {fail .InvalidResponse}
@@ -562,6 +561,11 @@ priv fn RunnerBatch(run:ResponseFunctionRun,response:std.json.Value,validate:|Re
     if invocations.is_empty() && !hasFinal && completeClock==priorClock {fail .InvalidResponse}
     if !invocations.is_empty() && run.checkpoint.consumedRequests>=run.checkpoint.maxSteps {fail .Limit}
     if run.checkpoint.history.len()+items.len()+invocations.len()>run.limits.maxItems {fail .Limit}
+    // Finish structural preflight for the entire response before invoking
+    // any application validator, including when a later message is not
+    // completed. Validators are intended to be pure, but do not grant them
+    // access to partially admitted sibling output.
+    for call in invocations {if !validate(call) {fail .ArgumentRejected}}
     (items,invocations)
 }
 
