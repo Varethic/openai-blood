@@ -1,0 +1,109 @@
+namespace openai
+
+// Explicit bounded compatibility observation of provider event snapshots. This
+// does not change strict AgentManagedStream.Follow/Start/Create semantics,
+// dispatch tools, replay a stream, or persist an ambient event subscription.
+pub struct AgentBudgetObservationOptions {
+    pub managed:AgentManagedOptions=AgentManagedOptions {}
+    pub collectResult:bool=true
+}
+pub struct AgentBudgetObservation {
+    pub sessionId:Option<str>
+    pub turn:Option<AdvBetaAgentsSessionsTurn>
+    pub result:Result<AgentCollectedResult,AgentResultError>
+    pub observed:u64
+    pub delivered:u64
+    pub stopped:bool
+}
+impl std.Show for AgentBudgetObservation {
+    fn show(value:Self,mut out:str){out.push("Agent budget observation (${value.observed} frames; [redacted])")}
+}
+priv fn AgentBudgetId(value:std.json.Value,key:str)->Option<str>{
+    let .Some(child)=value.get_view(key) else{return .None}
+    let .Some(id)=child.as_str() else{return .None}
+    if id.is_empty() || id.len()>1024{return .None}
+    .Some(id.clone())
+}
+// A private budget event may have a malformed/missing session snapshot. Such
+// a snapshot can be returned as raw data but can never bind or terminate a
+// collection. Non-budget typed identity conflicts remain errors.
+priv fn AgentBudgetSessionId(raw:std.json.Value,kind:str)->Option<str> fails {AgentManagedError}{
+    let outer=AgentBudgetId(raw,"session_id")
+    let inner:Option<str>=if raw.get_view("session") is .Some(session){AgentBudgetId(session,"id")}else{.None}
+    if kind=="agent.session.budget_reached"{if outer.is_some() && outer!=inner{return .None};return inner}
+    if outer is .Some(a) && inner is .Some(b) && a!=b{fail .InvalidFrame}
+    if raw.get_view("session_id").is_some() && outer.is_none(){fail .InvalidFrame}
+    if raw.get_view("session").is_some() && inner.is_none(){fail .InvalidFrame}
+    if inner.is_some(){inner}else{outer}
+}
+priv fn ReadAgentBudgetObservation(move reader:AdvancedEventReader,knownSession:Option<str>,creation:bool,options:AgentBudgetObservationOptions,onEvent:|AdvBetaAgentSessionEvent|->bool)->AgentBudgetObservation needs {http.Client} fails {AgentManagedError}{
+    defer reader.Close()
+    let sessionId=knownSession.clone()
+    let collector=try{AgentResultCollector.New(knownSession ?? "unbound-session",options.managed.maxMessages,options.managed.maxOutputBytes)?}catch{error=>fail AgentManagedError.Collector {error}}
+    let remembered:Map<str,[u8;32]>=Map.new()
+    let observed:u64=0;let delivered:u64=0;let stopped=false
+    loop{
+        if options.collectResult && collector.IsDone(){break}
+        let next=try{reader.Next()?}catch{error=>fail AgentManagedError.Reader {error}}
+        let .Some(event)=next else{break}
+        observed+=1
+        let raw=event.data
+        let kind=AgentManagedString(raw,"type")?
+        if kind.is_empty(){fail .InvalidFrame}
+        let id=AgentManagedString(raw,"event_id")?
+        if id.is_empty() || id.len()>1024{fail .InvalidFrame}
+        let identity=AgentBudgetSessionId(raw,kind)?
+        let signature=std.crypto.sha256(std.bytes.of_str(raw.encode()))
+        let duplicate=remembered.lookup(id).is_some()
+        if duplicate{
+            if remembered.lookup(id)!=.Some(signature){fail .ConflictingEvent}
+            if !creation{continue}
+        }else{
+            if remembered.len()>=options.managed.maxRememberedEvents{fail .LimitExceeded}
+            remembered.insert(id.clone(),signature)
+        }
+        if sessionId.is_none() && identity.is_some(){sessionId=identity.clone();collector.sessionId=(identity ?? fail AgentManagedError.InvalidFrame).clone()}
+        let belongs=sessionId.is_some() && (identity.is_none() || identity==sessionId)
+        // Unidentifiable malformed private budget and foreign-session frames do
+        // not compromise the result. Creation emits exact repeats, while an
+        // existing-session feed suppresses identical event IDs.
+        if options.collectResult && belongs && !duplicate && !(kind=="agent.session.budget_reached" && identity.is_none()){
+            try {collector.Accept(raw)?}catch{error=>fail AgentManagedError.Collector {error}}
+        }
+        delivered+=1
+        if !onEvent(AdvBetaAgentSessionEvent {value:raw.clone()}){stopped=true;break}
+    }
+    let result=try collector.Finish()
+    AgentBudgetObservation {sessionId,turn:collector.turn.clone(),result,observed,delivered,stopped}
+}
+// Explicit caller-selected create operation. There is no automatic host action:
+// the existing typed resource request is sent once, with an opt-in observation.
+pub fn ObserveCreatedAgentBudget(config:SdkConfig,request:BetaAgentsSessionsCreateRequest,idempotencyKey:str,onEvent:|AdvBetaAgentSessionEvent|->bool,options:AgentBudgetObservationOptions=AgentBudgetObservationOptions{})->AgentBudgetObservation needs {http.Client} fails {AgentManagedError}{
+    AgentManagedSettings(config,options.managed)?;AgentManagedKey(idempotencyKey)?
+    let updated=request.clone();updated.stream=.Some(true)
+    let opened=try{PrepareBetaAgentsSessionsCreate(config,updated)?.WithHeaders(options.managed.headers).WithHeaders([QueryParam {name:"Accept",value:"text/event-stream"},QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}]).Open()?}catch{error=>fail AgentManagedError.Request {error}}
+    let reader=try{AdvancedEventReader.Open(move opened,options.managed.reader)?}catch{error=>fail AgentManagedError.Reader {error}}
+    ReadAgentBudgetObservation(move reader,.None,true,options,onEvent)?
+}
+pub fn ObserveExistingAgentBudget(config:SdkConfig,sessionId:str,onEvent:|AdvBetaAgentSessionEvent|->bool,options:AgentBudgetObservationOptions=AgentBudgetObservationOptions{})->AgentBudgetObservation needs {http.Client} fails {AgentManagedError}{
+    AgentManagedSettings(config,options.managed)?
+    if sessionId.is_empty() || sessionId.len()>1024{fail .InvalidInput}
+    let reader=OpenManagedAgentFeed(config,sessionId,options.managed)?
+    ReadAgentBudgetObservation(move reader,.Some(sessionId.clone()),false,options,onEvent)?
+}
+// Preserve the existing safe idle preflight/open-then-send order and explicit
+// idempotency-key policy for a caller-authorized follow-up. No retry or tool
+// submission is added by this compatibility reader.
+pub fn ObserveAgentBudgetTurn(config:SdkConfig,sessionId:str,input:AgentTurnInput,idempotencyKey:str,onEvent:|AdvBetaAgentSessionEvent|->bool,options:AgentBudgetObservationOptions=AgentBudgetObservationOptions{})->AgentBudgetObservation needs {http.Client} fails {AgentManagedError}{
+    AgentManagedKey(idempotencyKey)?;AgentManagedSettings(config,options.managed)?
+    if sessionId.is_empty() || sessionId.len()>1024{fail .InvalidInput}
+    let event=try{EncodeAgentTurnInput(input)?}catch{_=>fail AgentManagedError.InvalidInput}
+    let post=try{PrepareBetaAgentsSessionsEventsCreate(config,sessionId,BetaAgentsSessionsEventsCreateRequest {events:[event]})?.WithHeaders(options.managed.headers).WithHeaders([QueryParam {name:"Idempotency-Key",value:idempotencyKey.clone()}])}catch{error=>fail AgentManagedError.Request {error}}
+    let preflight=try{PrepareBetaAgentsSessionsRetrieve(config,sessionId)?.WithHeaders(options.managed.headers).Decode<AgentTurnPreflight>()?}catch{error=>fail AgentManagedError.Request {error}}
+    if preflight.id!=sessionId{fail .InvalidFrame}
+    if preflight.status!="idle"{fail .NotIdle {status:preflight.status.clone()}}
+    let reader=OpenManagedAgentFeed(config,sessionId,options.managed)?
+    let problem:Option<SdkError>=try{let _=post.Raw()?;.None}catch{error=>.Some(error)}
+    if problem is .Some(error){reader.Close();fail .Request {error}}
+    ReadAgentBudgetObservation(move reader,.Some(sessionId.clone()),false,options,onEvent)?
+}

@@ -156,8 +156,10 @@ explicit individually reviewed N/A from 18 to 27 (six pure Python Generic/TypeVa
 reflection and three exclusively Python lazy import/optional-package/class identity).
 See [review rationale](BehaviorParity.md) and the exact ledger rows. Mixed
 portable assertions stay applicable; the prior 6,060 denominator is historical.
-New current evidence floor **4,153/6,051 = 68.633284%**, strict 0.099157%; 815 partial, 475 missing, 133 reviewed unverified, 475 not reviewed.
+v0.26 evidence floor **4,153/6,051 = 68.633284%**, strict 0.099157%; 815 partial, 475 missing, 133 reviewed unverified, 475 not reviewed.
 Overall 4,153/6,395 = 64.941360%, 5,729/6,422 reviewed; optimistic non-missing
 ceiling 92.150058% is not a functionality estimate. All3,793 generated definitions retained.
+
+The v0.27 audited snapshot retains the same pinned 6,078 SDK-facing definitions, 27 individually reviewed N/A (6,051 eligible or unknown), unchanged all3,793 generated whole native-alternate definitions. Added 116 source review rows: 29 whole verified,55 partial,nine missing,23 reviewed unverified. No eligibility change: **4,182/6,051 = 69.112543%**, strict 0.099157%; 870 partial, 484 missing, 156 reviewed unverified, 359 not reviewed. Whole inventory 4,182/6,395 = 65.394840%, 5,845/6,422 reviewed. Optimistic non-missing ceiling 92.001322%, not estimated SDK functionality. Earlier v0.25→v0.26 +27 verified and −9 eligibility is historical and fully auditable in the exact nine source IDs/rationale.
 
 Run the checker on the current committed ledger for the latest counts.

@@ -4,6 +4,20 @@ This file records noteworthy SDK changes. A version tag identifies a tested
 development milestone; it does not establish production readiness or official
 OpenAI SDK parity.
 
+## [0.27.0] - 2026-12-25
+
+### Added
+- [Agents budget observation](docs/AgentBudgetObservation.md): explicit bounded foreground create/follow/turn observation, exact private/named budget frames and stable warning IDs, typed outcomes, contradictory/foreign identity guards and actual owned early termination. Exact direct/task cases and one nonstreaming raw creation without event-version header.
+- [Checked Agent wire replay/default environments](docs/AgentDefaultEnvironmentFixture.md): strict pinned graph validation, exact omitted-versus-null request/response membership, native typed projection and raw preservation for retrieved Agent replay or default-environment clear. Blood 0.0.21's generic derived nullable decoder remains unchanged; explicit typed `Some(None)` or checked wire replay retains JSON null.
+- [Safe SDK diagnostics](docs/SdkSafeTrace.md): explicit metadata-only HTTP and retry observation, valid opt-in bounded request ID, forwarding and ordered native batch results. No arbitrary URL, body, custom header, credential or exception disclosure; no ambient log switch.
+- [Foreground Decisions runner](docs/DecisionForegroundRunner.md): bounded owned observation/answer validation, explicit caller choices and pure/synthetic callbacks, no default retry, exact metadata and raw extras, typed diagnostic stage/usage/timing, attempted/completed receipts and cancellation. No automatic external or hosted tool action or reusable concurrent admission claim.
+- Review 116 previously unreviewed pinned declarations: 29 complete verified native alternates, 55 partial, nine missing, 23 reviewed unverified. No new N/A or denominator change; 54 Agents tool/file declarations remain explicitly reviewed but not complete.
+
+### Verification
+- Blood 0.0.21 / Clang 19.1.7 native Linux: **9,170/9,170 fresh SDK** tests, **100/100 independent public consumers**, 52/52 combined focused validation; check/lint exit 0 (191 prior advice only), exact four locked dependencies, 6/6 actual synthetic localhost HTTPS/WSS (16 application requests; invalid peers never dispatched HTTP).
+- All 299 prior runtime fingerprints unchanged; 306 compiler-resolved symbols in 96 source groups. 429 indexed REST names,30 helper names,1,252 indexed type references unchanged. Python audit7+6 and native runner4, three deterministic source fixture generators.
+- SDK-facing whole-definition evidence floor **4,182/6,051 = 69.112543%** (6 strict,4,176 alternate; 870 partial, 484 missing, 156 reviewed unverified, 359 not reviewed). Overall 4,182/6,395 = 65.394840%; 5,845/6,422 reviewed. All3,793 generated definitions remain verified alternate. 78 source-only cases independent. The v0.25→v0.26 eligibility change remains historical; v0.27's +29 whole verified uses the same v0.26 denominator. Not a functionality estimate or full parity certification.
+
 ## [0.26.0] - 2026-12-25
 
 ### Added

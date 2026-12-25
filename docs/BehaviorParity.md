@@ -4,7 +4,7 @@ This is a bounded, reproducible audit, not an estimate of all possible SDK behav
 The reference is [openai-python at 3e432ed070623e8b2ea7e131d06b297ca0d36b73](https://github.com/openai/openai-python/tree/3e432ed070623e8b2ea7e131d06b297ca0d36b73),
 with an exact official source archive SHA-256 of
 `8835c08e1bc2499fbe74a81007f5397e16e669eecaf14c44a65d225e0cea8949`.
-Initial audit baseline: v0.16.0 (`727772013499f33b15fc2df909af7a979874c511`). Latest tested increment builds on published v0.25.0 (`7626a1a0d6bb8ce393af24a0cd6e64c9a323351c`).
+Initial audit baseline: v0.16.0 (`727772013499f33b15fc2df909af7a979874c511`). Latest tested increment builds on published v0.26.0 (`f9dede7c95912a92862114161a525a20496bc880`).
 
 ## A denominator distinct from declarations
 
@@ -90,12 +90,30 @@ The [machine ledger](BehaviorEvidence.json) tracks 74 separate source cases
 the declaration denominator; 222 fixture files are byte-fingerprinted.
 See the [durable goal checklist](ParityGoal.md).
 
+## Accepted-source audit snapshot for v0.27.0
+
+Reviewed 116 previously unreviewed definitions: 29 complete native alternates, 55 partial, nine missing and 23 reviewed unverified. The 14 pinned Agent budget/default-environment definitions are complete explicit native alternatives. Added 15 verified trace/Decisions definitions, not claiming Python global log handlers, arbitrary streamed request input, WebSocket queue diagnostics or reusable concurrent Decisions admission. The remaining 54 reviewed Agents tool/file obligations have related fixture or source review only. No N/A addition: original SDK-facing 6,078, 27 individually justified N/A, unchanged 6,051 denominator. Prior v0.25→v0.26 +27 verified/−9 eligible is preserved in the historical snapshot above; current +29 whole verified is entirely numerator progress.
+
+Reviewed 5,845/6,422 (91.02% review). Overall six equivalent +4,176 explicit alternate = **4,182/6,395 = 65.394840%**; strict 0.093823%. [SDK-facing](BehaviorScopes.md): **4,182/6,051 = 69.112543%**, strict 0.099157%; 870 partial, 484 missing, 156 reviewed unverified, 359 not reviewed. Optimistic non-missing ceiling 92.001322% is not estimated functionality. All3,793 generated-resource definitions retained.
+
+| Scope | Total | Equivalent | Alternate | Partial | Missing | Unverified | N/A | Not reviewed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Generated SDK resources | 3,793 | 0 | 3,793 | 0 | 0 | 0 | 0 | 0 |
+| Specialized SDK library candidates | 1,351 | 0 | 207 | 385 | 397 | 120 | 8 | 234 |
+| Cross-cutting SDK candidates | 934 | 6 | 176 | 485 | 87 | 36 | 19 | 125 |
+| SDK-facing candidate subtotal | 6,078 | 6 | 4,176 | 870 | 484 | 156 | 27 | 359 |
+| Example-app tests (separate scope) | 236 | 0 | 0 | 5 | 101 | 20 | 0 | 110 |
+| Python repository workflow (separate scope) | 108 | 0 | 0 | 0 | 0 | 0 | 0 | 108 |
+| All test definitions | 6,422 | 6 | 4,176 | 875 | 585 | 176 | 27 | 577 |
+
+All 875 partial rows reference named related native fixtures. The machine ledger tracks 78 separate source cases (1 equivalent, 59 alternate, 11 partial, 4 missing, 3 unverified), excluded from the declaration denominator; 229 fixture files byte-fingerprinted. See the [durable goal checklist](ParityGoal.md).
+
 ## Other measured dimensions
 
 At v0.16.0 the independent declaration audits identify 429/429 named HTTP methods
 (427 distinct verb/path pairs), 30/30 named helpers, and 1,252/1,252 indexed public
-type references (1,216 direct and 36 evidenced alternate). The v0.26.0 joint native Blood 0.0.21 gate passed
-9,139/9,139 fresh offline SDK fixtures and 96/96 independent native consumers. These are separate denominators; do not combine, average,
+type references (1,216 direct and 36 evidenced alternate). The v0.27.0 joint native Blood 0.0.21 gate passed
+9,170/9,170 fresh offline SDK fixtures and 100/100 independent native consumers. These are separate denominators; do not combine, average,
 or equate them to behavior parity. Source-derived field names, discriminant,
 required/nullable/default and nested schema audits, request construction, raw
 response and streaming lifecycles, transport and retry behavior, authentication

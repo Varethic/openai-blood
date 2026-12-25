@@ -1,0 +1,141 @@
+namespace openai
+
+// Real stub-recorded requests with a mint-scoped fixture body. Each read
+// returns exactly one pinned SSE frame, so an early budget boundary can be
+// measured without pretending a coalesced transport read equals an event.
+priv layer AgentBudgetOneFrameBody(frames:Vec<str>,move reads:std.sync.Shared<std.sync.Mutex<u64>>,move closes:std.sync.Shared<std.sync.Mutex<u64>>):http.Client needs {http.Client}{
+    let cap:http.BodyMintCap=http.next_client_issuer()
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let stream=(req.method==.Post && req.url.ends_with("/agents/sessions")) || (req.method==.Get && req.url.ends_with("/agents/sessions/session_test/events"))
+        let opened=http.Client.open(req)?
+        if !stream{return move opened}
+        let (status,headers,body)=http.OpenedResponse.into_parts(move opened)
+        http.Client.close_body(move body)?
+        assert status==200 && headers.get("Content-Type")==.Some("text/event-stream")
+        http.OpenedResponse.new(status,move headers,http.BodyHandle.mint(cap,0u32,1u32))
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{
+        if http.BodyHandle.parts(cap,handle).is_none(){return http.Client.read_body(mut handle,max_bytes)?}
+        assert http.BodyHandle.parts(cap,handle)==.Some((0u32,1u32)) && closes.with_mutex(|count|count)==0
+        let count=reads.with_mutex(|count|count)
+        if count==frames.len(){return http.ClientBodyChunk {data:[],done:true}}
+        let bytes=std.bytes.of_str(frames[count]);assert bytes.len()<=max_bytes
+        reads.with_mutex(|mut n:u64|{n+=1})
+        http.ClientBodyChunk {data:move bytes,done:false}
+    }
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{
+        if http.BodyHandle.parts(cap,handle).is_none(){http.Client.close_body(move handle)?;return}
+        assert http.BodyHandle.unpack(cap,move handle)==.Some((0u32,1u32)) && closes.with_mutex(|n|n)==0
+        closes.with_mutex(|mut n:u64|{n+=1})
+    }
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+@derive(Copy)
+priv enum AgentBudgetFixtureError {Unexpected}
+priv fn AgentBudgetConfig()->SdkConfig{SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}}
+priv fn AgentBudgetFixtureCase(value:(bool,bool,Vec<str>,str,u64,u64),warnings:bool=false)->bool fails {AgentBudgetFixtureError}{
+    try{
+        let (creation,rawOnly,frames,status,expectedReads,expectedDelivered)=value
+        let reads=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move reads)
+        let closes=std.sync.Shared.new_mutex(0u64);defer std.sync.Shared.release_mutex(move closes)
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let create=http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers.clone(),[])
+        let feed=http.StubRoute.ok(.Get,.Target {target:"/v1/agents/sessions/session_test/events"},200,headers,[])
+        let preflight=http.StubRoute.text(.Get,.Target {target:"/v1/agents/sessions/session_test"},200,PinnedAgentBudgetSession())
+        let post=http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions/session_test/events"},200,"{}")
+        let stub=http.ClientStubConfig.empty().with_route(create).with_route(feed).with_route(preflight).with_route(post)
+        provide {http.Client.Stub(move stub),AgentBudgetOneFrameBody(frames,reads.share(),closes.share())}{
+            let options=AgentBudgetObservationOptions {collectResult:!rawOnly}
+            let received:Vec<std.json.Value>=[]
+            let report=if creation{
+                let request=std.json.decode<BetaAgentsSessionsCreateRequest>(r#"{"agent":{"model":"test-model"},"environment":{"type":"none"},"input":"Question","stream":true}"#)?
+                ObserveCreatedAgentBudget(AgentBudgetConfig(),request,"fixture-input",|event:AdvBetaAgentSessionEvent|->bool{received.push(event.value.clone());true},options)?
+            }else if rawOnly{
+                ObserveExistingAgentBudget(AgentBudgetConfig(),"session_test",|event:AdvBetaAgentSessionEvent|->bool{received.push(event.value.clone());true},options)?
+            }else{
+                ObserveAgentBudgetTurn(AgentBudgetConfig(),"session_test",.Text {text:"Question"},"fixture-input",|event:AdvBetaAgentSessionEvent|->bool{received.push(event.value.clone());true},options)?
+            }
+            assert report.sessionId==.Some("session_test") && report.observed==expectedReads && report.delivered==expectedDelivered && !report.stopped && received.len()==expectedDelivered
+            assert reads.with_mutex(|n|n)==expectedReads && closes.with_mutex(|n|n)==1 && http.ClientStubCtrl.open_body_count()==0
+            if status=="completed"{
+                let .Ok(result)=report.result else{fail AgentBudgetFixtureError.Unexpected}
+                assert result.turn.status=="completed" && result.turn.sessionId=="session_test" && result.OutputText()?=="answer"
+            }else if status=="failed"{assert report.result is .Err(.Failed)}
+            else if status=="cancelled"{assert report.result is .Err(.Cancelled)}
+            else{assert report.result is .Err(.Incomplete) && report.turn.is_none()}
+            if warnings{
+                let seen:Vec<std.json.Value>=[]
+                for item in received{
+                    if item.get("type")?.as_str()==.Some("agent.session.budget_consumed_percentage"){
+                        let event=AdvBetaAgentSessionEvent {value:item.clone()}
+                        let .AgentSessionBudgetConsumedPercentage {value:warning}=event.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+                        assert warning.sessionId=="session_test" && warning.spendControl.currency=="usd" && warning.spendControl.limit==12345
+                        if seen.is_empty(){assert warning.thresholdPercentage==83 && warning.eventId=="event_budget_83"}
+                        else{assert warning.thresholdPercentage==90 && warning.eventId=="event_budget_90"}
+                        seen.push(item.clone())
+                    }
+                }
+                let low=std.json.Value.parse(PinnedAgentBudgetLowWarning())?;let high=std.json.Value.parse(PinnedAgentBudgetHighWarning())?
+                assert seen.len()==(if creation{3u64}else{2u64}) && CommonPinnedValueEqual(seen[0],low) && CommonPinnedValueEqual(seen[1],high)
+                if creation{assert CommonPinnedValueEqual(seen[2],high)}
+                assert received[received.len()-1].get("type")?.as_str()==.Some("agent.session.budget_reached")
+            }
+            if rawOnly{
+                assert received[received.len()-1].get("type")?.as_str()==.Some("agent.session.budget_reached") && received[received.len()-1].get("session")?.get("id")?.as_str()==.Some("session_test")
+                for i in 0..received.len(){assert received[i].get("event_id")?.as_str()==.Some("$i")}
+                if received.len()==2{
+                    let event=AdvBetaAgentSessionEvent {value:received[0].clone()}
+                    let .Error {value:error}=event.Kind()? else{fail AgentBudgetFixtureError.Unexpected}
+                    assert error.typeValue=="error" && error.sessionId=="session_test" && error.eventId=="0"
+                    assert error.error.typeValue=="server_error" && error.error.code==.Some("internal_error") && error.error.message=="Synthetic domain failure" && error.error.param==.Some("input")
+                    assert CommonPinnedValueEqual(received[0].get("error")?,std.json.Value.parse(PinnedAgentBudgetError())?)
+                }
+            }
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==(if creation || rawOnly{1u64}else{3u64})
+            for req in requests{assert req.headers.get("OpenAI-Beta")==.Some("agents=v1") && req.headers.get("OpenAI-Agents-Event-Version").is_none() && req.headers.get("Authorization")==.Some("Bearer fixture")}
+        }
+        true
+    }catch{_=>fail AgentBudgetFixtureError.Unexpected}
+}
+priv fn AgentBudgetRunCases(cases:Vec<(bool,bool,Vec<str>,str,u64,u64)>,warnings:bool=false)->bool needs {std.tasks.Tasks} fails {AgentBudgetFixtureError}{
+    for value in cases{assert AgentBudgetFixtureCase(value,warnings)?}
+    let result=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(cases.len(),2,|i:u64|try AgentBudgetFixtureCase(cases[i],warnings))
+    assert result.len()==cases.len();for outcome in result{assert outcome is .Ok(true)}
+    true
+}
+test "Pinned agent budget warning duplicate stable IDs and exact raw fields creation versus existing results direct and task" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentBudgetRunCases(PinnedAgentBudgetWarning(),true)?}}
+test "Pinned agent private named unnamed budget and preceding error exact raw frames on creation and follow direct and task" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentBudgetRunCases(PinnedAgentBudgetPrivate())?}}
+test "Pinned agent budget boundary preserves completed failed cancelled turn and unread subsequent failure direct and task" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentBudgetRunCases(PinnedAgentBudgetBoundary())?}}
+test "Pinned foreign budget cannot terminate root result collection direct and task" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentBudgetRunCases(PinnedAgentBudgetForeign())?}}
+test "Pinned early budget snapshot before root outcome keeps collecting until boundary direct and task" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentBudgetRunCases(PinnedAgentBudgetBeforeOutcome())?}}
+test "Pinned budget before root turn returns incomplete with correct identity and unread later failure direct and task" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentBudgetRunCases(PinnedAgentBudgetBeforeRoot())?}}
+test "Pinned all five malformed budget snapshots ignored as boundary then actual failed session direct and task" {provide {std.tasks.Tasks=std.tasks.PoolTasks}{assert AgentBudgetRunCases(PinnedAgentBudgetMalformed())?}}
+
+test "Explicit contradictory private budget session identifiers cannot falsely terminate the root turn" {
+    let source=PinnedAgentBudgetForeign();let (creation,raw,frames,status,reads,delivered)=source[0].clone()
+    let changed=frames.clone()
+    let prior=changed[3].clone()
+    changed[3]=prior.replace(r#""session":{"id":"session_other""#,r#""session_id":"session_other","session":{"id":"session_test""#)
+    assert changed[3]!=prior
+    assert AgentBudgetFixtureCase((creation,raw,changed,status.clone(),reads,delivered))?
+}
+
+priv fn AgentBudgetRawCreateCase()->bool fails {AgentBudgetFixtureError}{
+    try{
+        let body=PinnedAgentBudgetNonstreamingCreateBody();let route=http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions"},200,PinnedAgentBudgetSession())
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let response=PrepareBetaAgentsSessionsCreate(AgentBudgetConfig(),std.json.decode<BetaAgentsSessionsCreateRequest>(body)?)?.Raw()?
+            assert response.status==200 && std.json.decode<BetaAgentsSessionsCreateResult>(std.text.from_utf8_slice(response.body)?)?.id=="session_test"
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+            let request=requests[0];assert request.method==.Post && request.url=="https://example.test/v1/agents/sessions"
+            assert request.headers.get("OpenAI-Beta")==.Some("agents=v1") && request.headers.get("OpenAI-Agents-Event-Version").is_none()
+            let .Json {data}=request.body else{fail AgentBudgetFixtureError.Unexpected}
+            assert CommonPinnedValueEqual(std.json.Value.parse(data)?,std.json.Value.parse(body)?)
+        }
+        true
+    }catch{_=>fail AgentBudgetFixtureError.Unexpected}
+}
+test "Pinned nonstreaming raw Agent create exact environment and no event version header direct and task" {
+    assert AgentBudgetRawCreateCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentBudgetFixtureError>>(1,1,|_i:u64|try AgentBudgetRawCreateCase());assert r.len()==1 && r[0] is .Ok(true)}
+}

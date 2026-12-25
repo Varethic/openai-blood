@@ -1,0 +1,232 @@
+namespace openai
+
+priv layer DecisionFixtureSequence(replies:Vec<(u16,str)>):http.Client needs {http.Client,http.ClientStubCtrl}{
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        let i=http.ClientStubCtrl.request_count()
+        if i>=replies.len() || http.ClientStubCtrl.open_body_count()!=0{fail http.ClientError.Request {method:req.method,url:req.url.clone(),kind:.Transport {detail:"unexpected fixture"}}}
+        let (status,body)=replies[i]
+        http.ClientStubCtrl.clear_routes();http.ClientStubCtrl.on(.Post,.Target {target:"/v1/decisions"},status,body)
+        http.Client.open(req)?
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{http.Client.execute_all(reqs,max_in_flight)}
+}
+priv fn DecisionFixtureConfig()->SdkConfig{SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}}
+priv fn DecisionFixtureParams()->DecisionRunParams{DecisionRunParams {model:"",input:"Complete the fixture.",safetyIdentifier:.Some(.Some("fixture_user"))}}
+priv fn DecisionFixtureDone()->DecisionRunCandidate{DecisionRunCandidate {id:"finish",description:"Task is complete",done:true}}
+priv fn DecisionFixtureCandidates()->Vec<DecisionRunCandidate>{[DecisionFixtureDone(),DecisionRunCandidate {id:"act",description:"set"}]}
+priv fn DecisionFixtureObservation()->Option<std.json.Value>{.Some(.Str {value:"fixture"})}
+priv fn DecisionFixtureDiagnostic(_event:DecisionRunDiagnostic){}
+priv fn DecisionFixtureNoVerify(_raw:std.json.Value)->Option<bool>{.None}
+priv fn DecisionFixtureNeverCancel()->bool{false}
+priv fn DecisionFixtureWireCheck()->bool needs {http.ClientStubCtrl} fails {SdkError}{
+    let requests=http.ClientStubCtrl.requests()
+    assert requests.len()>0 && http.ClientStubCtrl.open_body_count()==0
+    for i in 0..requests.len(){
+        let request=requests[i];assert request.method==.Post && PinnedAdvancedPositiveTarget("https://example.test/v1/decisions",request.url) && request.headers.get("Authorization")==.Some("Bearer fixture") && request.headers.get("Idempotency-Key")==.Some("fixture-run-$i")
+        assert request.max_response_bytes==4194304
+        let .Json {data}=request.body else{fail .InvalidResponse}
+        let raw=std.json.Value.parse(data) ?? fail SdkError.InvalidResponse
+        let parsed=std.json.decode<DecisionsCreateRequest>(raw.encode()) ?? fail SdkError.InvalidResponse
+        assert parsed.model=="" && parsed.safetyIdentifier==.Some(.Some("fixture_user")) && parsed.questions.len()==1
+        let question=parsed.questions[0].value
+        assert (question.get("name") ?? .Null).as_str()==.Some("next_action") && (question.get("type") ?? .Null).as_str()==.Some("choice")
+        assert (question.get("instructions") ?? .Null).as_str()==.Some("Select the supplied action that best advances the task, or done if the task is complete.")
+        let .Some(first)=parsed.input.at_view(0) else{fail .InvalidResponse}
+        assert (first.get("role") ?? .Null).as_str()==.Some("user") && (first.get("content") ?? .Null).as_str()==.Some("Complete the fixture.")
+    }
+    true
+}
+priv fn DecisionInvalidCases()->bool needs {std.sys.Clock} fails {SdkError}{
+    for raw in PinnedDecisionInvalid(){
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/decisions"},200,raw)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let effects:u64=0
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",DecisionFixtureObservation,|_v:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some(DecisionFixtureCandidates())},|_c:DecisionRunCandidate|->bool{effects+=1;true},false,DecisionFixtureNoVerify,DecisionFixtureDiagnostic,DecisionFixtureNeverCancel)
+            assert report.status==.Failed && report.reason==.Some(.InvalidAnswer) && effects==0 && report.attemptedCandidateIds.is_empty() && report.completedCandidateIds.is_empty() && report.requests==1 && http.ClientStubCtrl.request_count()==1
+            assert DecisionFixtureWireCheck()?
+        }
+    }
+    true
+}
+test "Pinned Decisions all nineteen incomplete metadata choice and probability variants before any caller action direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionInvalidCases()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionInvalidCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionExtrasCases()->bool needs {std.sys.Clock} fails {SdkError}{
+    for raw in PinnedDecisionExtras(){
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/decisions"},200,raw)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let effects:u64=0
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",DecisionFixtureObservation,|_v:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some(DecisionFixtureCandidates())},|_c:DecisionRunCandidate|->bool{effects+=1;true},false,DecisionFixtureNoVerify,DecisionFixtureDiagnostic,DecisionFixtureNeverCancel)
+            let expected=std.json.Value.parse(raw) ?? fail SdkError.InvalidResponse
+            assert report.status==.Unverified && report.reason.is_none() && report.decisions.len()==1 && CommonPinnedValueEqual(report.decisions[0],expected) && effects==0 && report.requests==1 && DecisionFixtureWireCheck()?
+        }
+    }
+    true
+}
+test "Pinned Decisions raw exact numeric metadata probability bool negative extras retained without invented ranges direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionExtrasCases()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionExtrasCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionVerificationRepeat()->bool needs {std.sys.Clock} fails {SdkError}{
+    let replies:Vec<(u16,str)>=[(200u16,PinnedDecisionDone()),(200u16,PinnedDecisionAct()),(200u16,PinnedDecisionDone())]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),DecisionFixtureSequence(replies)}{
+        let effects:std.sync.Shared<std.sync.Mutex<Vec<str>>>=std.sync.Shared.new_mutex<Vec<str>>([]);defer std.sync.Shared.release_mutex(move effects);let observations:Vec<u64>=[]
+        let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",||->Option<std.json.Value>{let n=effects.with_mutex(|mut items:Vec<str>|items.len());observations.push(n);.Some(.Str {value:"$n"})},|_v:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some([DecisionRunCandidate {id:"act",description:"Change state"},DecisionFixtureDone()])},|c:DecisionRunCandidate|->bool{assert c.id=="act";effects.with_mutex(|mut items:Vec<str>|{items.push("done")});true},true,|v:std.json.Value|->Option<bool>{.Some(v.as_str()==.Some("1"))},DecisionFixtureDiagnostic,DecisionFixtureNeverCancel,DecisionRunLimits {maxSteps:3})
+        assert report.status==.Verified && report.attemptedCandidateIds==["act"] && report.completedCandidateIds==["act"] && effects.with_mutex(|mut items:Vec<str>|items.clone())==["done"] && observations==[0,0,0,1,1] && report.decisions.len()==3 && report.requests==3 && http.ClientStubCtrl.request_count()==3 && DecisionFixtureWireCheck()?
+    }
+    true
+}
+test "Pinned Decisions failed verification chooses again after fresh owned observation and exact single completed action direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionVerificationRepeat()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionVerificationRepeat());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionDoneOnlyCases()->bool needs {std.sys.Clock}{
+    for i in 0..4u64{
+        provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+            let observations:u64=0;let effects:u64=0
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",||->Option<std.json.Value>{observations+=1;.Some(.Str {value:"already done"})},|_v:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some([DecisionFixtureDone()])},|_c:DecisionRunCandidate|->bool{effects+=1;true},i!=0,|_v:std.json.Value|->Option<bool>{if i==1{.Some(true)}else if i==2{.Some(false)}else{.None}},DecisionFixtureDiagnostic,DecisionFixtureNeverCancel)
+            if i==0{assert report.status==.Unverified && report.reason.is_none()}else if i==1{assert report.status==.Verified && report.reason.is_none()}else if i==2{assert report.reason==.Some(.VerificationFailed)}else{assert report.reason==.Some(.InvalidVerification)}
+            assert observations==(if i==0{1u64}else{2u64}) && effects==0 && report.requests==0 && report.decisions.is_empty() && report.attemptedCandidateIds.is_empty() && http.ClientStubCtrl.request_count()==0
+        }
+    }
+    true
+}
+test "Pinned Decisions done-only zero HTTP absent true false invalid verification direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionDoneOnlyCases();let r=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|DecisionDoneOnlyCases());assert r==[true]}
+}
+priv fn DecisionAfterEffectCases()->bool needs {std.sys.Clock} fails {SdkError}{
+    for (refused,raw) in PinnedDecisionAfterEffect(){
+        let replies:Vec<(u16,str)>=[(200u16,PinnedDecisionAct()),(200u16,raw.clone())]
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),DecisionFixtureSequence(replies)}{
+            let effects:u64=0
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",DecisionFixtureObservation,|_v:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some(DecisionFixtureCandidates())},|c:DecisionRunCandidate|->bool{assert c.id=="act";effects+=1;true},false,DecisionFixtureNoVerify,DecisionFixtureDiagnostic,DecisionFixtureNeverCancel)
+            assert report.attemptedCandidateIds==["act"] && report.completedCandidateIds==["act"] && effects==1 && report.requests==2 && http.ClientStubCtrl.request_count()==2 && DecisionFixtureWireCheck()?
+            if refused{assert report.status==.Refused && report.decisions.len()==2}else{assert report.status==.Failed && report.reason==.Some(.InvalidAnswer)}
+        }
+    }
+    true
+}
+test "Pinned Decisions seven non-action answers after one completed callback retain receipts without repeating direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionAfterEffectCases()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionAfterEffectCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionInterruptedCases()->bool needs {std.sys.Clock} fails {SdkError}{
+    for scenario in 0..4u64{
+        let replies:Vec<(u16,str)>=[(200u16,PinnedDecisionAct()),(if scenario==3{403u16}else{200u16},if scenario==3{r#"{"error":{"message":"private body","type":"blocked"}}"#}else{PinnedDecisionAct()})]
+        provide {http.Client.Stub(http.ClientStubConfig.empty()),DecisionFixtureSequence(replies)}{
+            let effects:u64=0;let cancel=std.sync.Shared.new_mutex(false);defer std.sync.Shared.release_mutex(move cancel)
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",DecisionFixtureObservation,|_v:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some(DecisionFixtureCandidates())},|_c:DecisionRunCandidate|->bool{effects+=1;if scenario==2{cancel.with_mutex(|mut value:bool|{value=true})};scenario!=1},false,DecisionFixtureNoVerify,DecisionFixtureDiagnostic,||->bool{cancel.with_mutex(|mut value:bool|value)},DecisionRunLimits {maxSteps:if scenario==0{1u64}else{2u64}})
+            assert report.status==.Failed && report.requests==(if scenario==3{2u64}else{1u64}) && report.attemptedCandidateIds==(if scenario==0{[]}else{["act"]}) && report.completedCandidateIds==(if scenario<=1{[]}else{["act"]}) && effects==(if scenario==0{0u64}else{1u64}) && !"$report".contains("private") && DecisionFixtureWireCheck()?
+            if scenario==0{assert report.reason==.Some(.StepLimit)}else if scenario==2{assert report.reason==.Some(.Cancelled)}else{assert report.reason==.Some(.Failed)}
+        }
+    }
+    true
+}
+test "Pinned Decisions step limit action failure cancellation and API failure preserve only actually attempted completed receipts direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionInterruptedCases()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionInterruptedCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionCapacityCases()->bool needs {std.sys.Clock} fails {SdkError}{
+    for scenario in 0..6u64{
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/decisions"},200,PinnedDecisionDone())
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let entries:Vec<DecisionRunCandidate>=[]
+            if scenario==0 || scenario==2{}
+            else if scenario==1 || scenario==5{for i in 0..(if scenario==1{255u64}else{254u64}){entries.push(DecisionRunCandidate {id:"$i",description:"perform"})};entries.push(DecisionFixtureDone())}
+            if scenario==2{entries.push(DecisionFixtureDone());entries.push(DecisionFixtureDone())}
+            if scenario==3{entries.push(DecisionRunCandidate {id:"act",description:"do"})}
+            if scenario==4{entries.push(DecisionFixtureDone());entries.push(DecisionRunCandidate {id:"end",description:"end",done:true})}
+            let effects:u64=0
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",DecisionFixtureObservation,|_v:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some(entries.clone())},|_c:DecisionRunCandidate|->bool{effects+=1;true},true,|_v:std.json.Value|->Option<bool>{.Some(true)},DecisionFixtureDiagnostic,DecisionFixtureNeverCancel,DecisionRunLimits {maxSteps:1})
+            assert effects==0
+            if scenario==5{
+                assert report.status==.Verified && report.requests==1 && http.ClientStubCtrl.request_count()==1 && DecisionFixtureWireCheck()?
+                let .Json {data}=http.ClientStubCtrl.requests()[0].body else{fail SdkError.InvalidResponse}
+                let request=std.json.Value.parse(data) ?? fail SdkError.InvalidResponse;let questions=request.get("questions") ?? fail SdkError.InvalidResponse;let question=questions.at_view(0) ?? fail SdkError.InvalidResponse
+                let choices=question.get("choices") ?? fail SdkError.InvalidResponse;let .List {items}=choices else{fail SdkError.InvalidResponse};assert items.len()==255 && (items[0].get("value") ?? .Null).as_str()==.Some("0") && (items[254].get("value") ?? .Null).as_str()==.Some("finish")
+            }else{assert report.reason==.Some(.InvalidCandidates) && report.requests==0 && http.ClientStubCtrl.request_count()==0}
+        }
+    }
+    true
+}
+test "Pinned Decisions native representable candidate registry invalid five cases and final exact 255 choice completion direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionCapacityCases()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionCapacityCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+
+priv fn DecisionInvalidObservationCases()->bool needs {std.sys.Clock} fails {SdkError}{
+    let malformed=std.json.Value.parse(r#"[{"type":"input_text","text":"present"},null]"#) ?? fail SdkError.InvalidResponse
+    for atVerification in [false,true]{
+        provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+            let calls=std.sync.Shared.new_mutex<Vec<str>>([]);defer std.sync.Shared.release_mutex(move calls)
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",
+                ||->Option<std.json.Value>{let first=calls.with_mutex(|mut log:Vec<str>|->bool{let first=log.is_empty();log.push("observe");first});.Some(if atVerification && first{.Str {value:"done"}}else{malformed.clone()})},
+                |_value:std.json.Value|->Option<Vec<DecisionRunCandidate>>{calls.with_mutex(|mut log:Vec<str>|{log.push("candidates")});.Some(if atVerification{[DecisionFixtureDone()]}else{DecisionFixtureCandidates()})},
+                |_choice:DecisionRunCandidate|->bool{calls.with_mutex(|mut log:Vec<str>|{log.push("execute")});true},true,
+                |_value:std.json.Value|->Option<bool>{calls.with_mutex(|mut log:Vec<str>|{log.push("verify")});.Some(true)},DecisionFixtureDiagnostic,DecisionFixtureNeverCancel)
+            let log=calls.with_mutex(|mut values:Vec<str>|values.clone())
+            assert log==(if atVerification{["observe","candidates","observe"]}else{["observe"]}) && report.status==.Failed && report.reason==.Some(.Failed)
+            assert report.attemptedCandidateIds.is_empty() && report.completedCandidateIds.is_empty() && report.requests==0 && http.ClientStubCtrl.request_count()==0
+        }
+    }
+    true
+}
+test "Pinned Decisions missing observation part refuses before candidates and final verification in both lanes" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionInvalidObservationCases()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionInvalidObservationCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionOwnedImageCase()->bool needs {std.sys.Clock} fails {SdkError}{
+    let raw=std.json.Value.parse(r#"[{"type":"input_text","text":"safe page"},{"type":"input_image","image_url":"data:image/png;base64,aW1hZ2U="}]"#) ?? fail SdkError.InvalidResponse
+    let replies:Vec<(u16,str)>=[(200u16,PinnedDecisionAct()),(200u16,PinnedDecisionDone())]
+    provide {http.Client.Stub(http.ClientStubConfig.empty()),DecisionFixtureSequence(replies)}{
+        let effects=std.sync.Shared.new_mutex<Vec<str>>([]);defer std.sync.Shared.release_mutex(move effects)
+        let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",||->Option<std.json.Value>{.Some(raw.clone())},
+            |observation:std.json.Value|->Option<Vec<DecisionRunCandidate>>{
+                let local=observation.clone();let .List {items}=local else{return .None};assert items.len()==2 && (items[0].get("type") ?? .Null).as_str()==.Some("input_text")
+                let changed=try{std.json.Value.parse(r#"{"type":"input_text","text":"changed by provider"}"#)?}catch{std.json.Bad {..}=>return .None}
+                let owned=std.buf.new<std.json.Value>();std.buf.push(mut owned,move changed);let retained=items[1].clone();std.buf.push(mut owned,move retained);assert !CommonPinnedValueEqual(.List {items:move owned},observation)
+                .Some([DecisionRunCandidate {id:"act",description:"Perform action"},DecisionFixtureDone()])
+            },|choice:DecisionRunCandidate|->bool{assert choice.id=="act";effects.with_mutex(|mut log:Vec<str>|{log.push("act")});true},true,
+            |_value:std.json.Value|->Option<bool>{.Some(effects.with_mutex(|mut log:Vec<str>|log==["act"]))},DecisionFixtureDiagnostic,DecisionFixtureNeverCancel)
+        assert report.status==.Verified && report.attemptedCandidateIds==["act"] && report.completedCandidateIds==["act"] && report.decisions.len()==2 && report.requests==2 && DecisionFixtureWireCheck()?
+        let requests=http.ClientStubCtrl.requests();assert requests.len()==2
+        for request in requests{
+            let .Json {data}=request.body else{fail SdkError.InvalidResponse}
+            let sent=std.json.Value.parse(data) ?? fail SdkError.InvalidResponse
+            let expected=std.json.Value.parse(r#"[{"role":"user","content":"Complete the fixture."},{"role":"user","content":[{"type":"input_text","text":"safe page"},{"type":"input_image","image_url":"data:image/png;base64,aW1hZ2U="}]}]"#) ?? fail SdkError.InvalidResponse
+            assert CommonPinnedValueEqual(sent.get("input") ?? fail SdkError.InvalidResponse,expected)
+            let questions=sent.get("questions") ?? fail SdkError.InvalidResponse;let question=questions.at_view(0) ?? fail SdkError.InvalidResponse
+            let expectedChoices=std.json.Value.parse(r#"[{"value":"act","description":"Perform action"},{"value":"finish","description":"Task is complete"}]"#) ?? fail SdkError.InvalidResponse
+            assert CommonPinnedValueEqual(question.get("choices") ?? fail SdkError.InvalidResponse,expectedChoices)
+        }
+    }
+    true
+}
+test "Pinned Decisions inline owned observation parts and candidate-local edits do not mutate exact two HTTP requests direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionOwnedImageCase()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionOwnedImageCase());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionStepDiagnosticCases()->bool needs {std.sys.Clock} fails {SdkError}{
+    for selected in ["act","finish"]{
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/decisions"},200,if selected=="act"{PinnedDecisionAct()}else{PinnedDecisionDone()})
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let events:Vec<DecisionRunDiagnostic>=[];let effects:u64=0
+            let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",||->Option<std.json.Value>{.Some(.Str {value:"Synthetic fixture"})},|_value:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some(DecisionFixtureCandidates())},|_choice:DecisionRunCandidate|->bool{effects+=1;true},true,|_value:std.json.Value|->Option<bool>{.Some(false)},|event:DecisionRunDiagnostic|->(){events.push(event.clone())},DecisionFixtureNeverCancel,DecisionRunLimits {maxSteps:1})
+            assert report.status==.Failed && report.reason==.Some(.StepLimit) && effects==0 && report.attemptedCandidateIds.is_empty() && report.completedCandidateIds.is_empty() && report.requests==1
+            assert events.len()==(if selected=="act"{3u64}else{4u64}) && events[events.len()-1].stage==.Run && events[events.len()-1].kind==.StepLimit
+            let .Some(usage)=events[0].usage else{fail SdkError.InvalidResponse}
+            assert usage.inputTokens=="2" && usage.outputTokens=="1" && usage.totalTokens=="3"
+            for event in events{assert !"$event".contains("Synthetic fixture")}
+        }
+    }
+    true
+}
+test "Pinned Decisions final typed diagnostic step limit for action and failed done verification and numeric usage only direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionStepDiagnosticCases()?;let r=std.tasks.for_n_bounded<Result<bool,SdkError>>(1,1,|_i:u64|try DecisionStepDiagnosticCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn DecisionMalformedDuplicateCase()->bool needs {std.sys.Clock}{
+    let original=PinnedDecisionAct();let duplicate=original.replace(r#""choice":"act""#,r#""choice":"finish","choice":"act""#);assert duplicate!=original
+    let route=http.StubRoute.text(.Post,.Target {target:"/v1/decisions"},200,duplicate)
+    provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+        let effects:u64=0
+        let report=RunDecisionForeground(DecisionFixtureConfig(),DecisionFixtureParams(),"fixture-run",DecisionFixtureObservation,|_value:std.json.Value|->Option<Vec<DecisionRunCandidate>>{.Some(DecisionFixtureCandidates())},|_choice:DecisionRunCandidate|->bool{effects+=1;true},false,DecisionFixtureNoVerify,DecisionFixtureDiagnostic,DecisionFixtureNeverCancel)
+        assert report.status==.Failed && report.reason==.Some(.InvalidAnswer) && effects==0 && report.requests==1 && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+    }
+    true
+}
+test "Explicit Decisions duplicate raw choice cannot select any callback" {provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{assert DecisionMalformedDuplicateCase();let r=std.tasks.for_n_bounded<bool>(1,1,|_i:u64|DecisionMalformedDuplicateCase());assert r==[true]}}

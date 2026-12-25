@@ -87,7 +87,9 @@ fixtures for provider selection, scoped regional WebSocket routing, explicit
 static Bedrock, recovery receipt, Translation lifecycle and deferred audio.
 Adds four independent v0.26 public fixtures for administrator provider projection,
 explicit hosted timing, platform metadata and owned Chat accepted-body timeout.
-All 96 executed freshly with
+Adds four independent v0.27 public fixtures for checked Agent nullable replay,
+explicit budget observation, safe metadata trace, and done-only verified
+foreground Decisions. All 100 executed freshly with
 Blood 0.0.21 native Linux, in eight-choice exact disjoint shards.
 
 ```sh

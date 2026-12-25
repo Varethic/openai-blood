@@ -1,0 +1,241 @@
+namespace openai
+
+// Explicit bounded caller-owned decision runner. A provider can only choose
+// among a previously snapshotted, application-declared candidate ID. No
+// browser, computer, shell, remote tool, or untrusted instruction is executed
+// by the SDK. The application explicitly supplies its own authorized callback.
+@derive(Copy,std.Eq)
+pub enum DecisionRunStatus {Verified,Unverified,Refused,Failed}
+@derive(Copy,std.Eq)
+pub enum DecisionRunReason {InvalidParams,InvalidCandidates,InvalidAnswer,InvalidVerification,VerificationFailed,StepLimit,Failed,Cancelled}
+@derive(Copy,std.Eq)
+pub enum DecisionRunStage {Request,Selection,Action,Verification,Run}
+@derive(Copy,std.Eq)
+pub enum DecisionRunDiagnosticKind {Completed,Refused,DriverFailed,ApiFailed,StepLimit}
+// Exact integer tokens are emitted only from already validated response usage;
+// arbitrary response fields, observations and error payloads never cross.
+pub struct DecisionRunTokenUsage {pub inputTokens:str,pub outputTokens:str,pub totalTokens:str}
+pub struct DecisionRunDiagnostic {
+    pub stage:DecisionRunStage
+    pub kind:DecisionRunDiagnosticKind
+    pub candidateId:Option<str>=.None
+    pub usage:Option<DecisionRunTokenUsage>=.None
+    pub elapsedMs:u64=0
+}
+impl std.Show for DecisionRunDiagnostic {
+    fn show(_record:Self,mut out:str){out.push("Decision runner diagnostic ([redacted])")}
+}
+pub struct DecisionRunParams {
+    pub model:str
+    pub input:str
+    pub safetyIdentifier:Option<Option<str>>=.None
+}
+pub struct DecisionRunCandidate {
+    pub id:str
+    pub description:str
+    pub done:bool=false
+}
+@derive(Copy)
+pub struct DecisionRunLimits {
+    pub maxSteps:u64=20
+    pub maxObservationBytes:u64=4194304
+    pub maxResponseBytes:u64=4194304
+    pub maxRequestBytes:u64=4194304
+    pub maxParts:u64=1024
+}
+pub struct DecisionRunReport {
+    pub status:DecisionRunStatus=.Failed
+    pub reason:Option<DecisionRunReason>=.None
+    pub decisions:Vec<std.json.Value>=[]
+    pub attemptedCandidateIds:Vec<str>=[]
+    pub completedCandidateIds:Vec<str>=[]
+    pub requests:u64=0
+}
+impl std.Show for DecisionRunReport {
+    fn show(record:Self,mut out:str){out.push("Decision runner report (${record.requests} requests, ${record.attemptedCandidateIds.len()} attempted; [redacted])")}
+}
+priv fn DecisionRunLimitsValid(limits:DecisionRunLimits)->bool {
+    limits.maxSteps>0 && limits.maxSteps<=10000 && limits.maxObservationBytes>0 && limits.maxObservationBytes<=67108864 && limits.maxResponseBytes>0 && limits.maxResponseBytes<=67108864 && limits.maxRequestBytes>0 && limits.maxRequestBytes<=67108864 && limits.maxParts>0 && limits.maxParts<=8192
+}
+priv fn DecisionRunBounded(text:str,limit:u64)->bool{text.len()<=limit}
+priv fn DecisionRunOwn(value:std.json.Value,limits:DecisionRunLimits)->bool {
+    let budget:u64=100000
+    if (try WireTree(value,0,64,"",mut budget)) is .Err(_){return false}
+    if value.encode().len()>limits.maxObservationBytes{return false}
+    if value is .Str {..}{return true}
+    let .List {items}=value else{return false}
+    if items.len()>limits.maxParts{return false}
+    for i in 0..items.len(){
+        let part=items[i];let kind:std.json.Value=part.get("type") ?? .Null
+        if kind.as_str()==.Some("input_text"){
+            if (part.get("text") ?? std.json.Value.Null).as_str().is_none(){return false}
+        }else if kind.as_str()==.Some("input_image"){
+            if (part.get("image_url") ?? std.json.Value.Null).as_str().is_none(){return false}
+            let detail:std.json.Value=part.get("detail") ?? .Null
+            if !(detail is .Null) && !RunnerContains(["low","high","auto","original"],detail.as_str() ?? ""){return false}
+        }else{return false}
+    }
+    true
+}
+priv fn DecisionRunCandidatesValid(candidates:Vec<DecisionRunCandidate>)->bool{
+    if candidates.is_empty() || candidates.len()>255{return false}
+    let ids:Set<str>=Set.new();let done:u64=0
+    for value in candidates{
+        if value.id.trim().is_empty() || value.id.len()>1024 || value.description.trim().is_empty() || value.description.len()>65536 || !ids.insert(value.id.clone()){return false}
+        if value.done{done+=1}
+    }
+    done==1
+}
+priv fn DecisionRunKey(key:str)->bool{
+    if key.is_empty() || key.len()>200{return false}
+    for i in 0..key.len(){let b=key.byte(i);if b<33 || b>126{return false}}
+    true
+}
+@derive(std.Json)
+priv struct DecisionRunnerMessage {pub role:str="user",pub content:std.json.Value}
+@derive(std.Json)
+priv struct DecisionRunnerChoice {pub value:str,pub description:str}
+@derive(std.Json)
+priv struct DecisionRunnerQuestion {
+    @std.Json(rename:"type") pub typeValue:str="choice"
+    pub name:str="next_action"
+    pub instructions:str="Select the supplied action that best advances the task, or done if the task is complete."
+    pub choices:Vec<DecisionRunnerChoice>
+}
+priv fn DecisionBuildRequest(params:DecisionRunParams,observation:std.json.Value,candidates:Vec<DecisionRunCandidate>)->DecisionsCreateRequest fails {DecisionRunReason}{
+    let messages:Vec<DecisionRunnerMessage>=[DecisionRunnerMessage {content:.Str {value:params.input.clone()}},DecisionRunnerMessage {content:observation.clone()}]
+    let choices:Vec<DecisionRunnerChoice>=[];for item in candidates{choices.push(DecisionRunnerChoice {value:item.id.clone(),description:item.description.clone()})}
+    let question=DecisionRunnerQuestion {choices}
+    let input=std.json.Value.parse(std.json.encode(messages)) ?? fail DecisionRunReason.InvalidParams
+    let raw=std.json.Value.parse(std.json.encode(question)) ?? fail DecisionRunReason.InvalidCandidates
+    DecisionsCreateRequest {model:params.model.clone(),input,questions:[AdvDecisionCreateParamsQuestion {value:raw}],safetyIdentifier:params.safetyIdentifier.clone()}
+}
+// Preserve raw JSON number tokens and all response metadata/extensions. Do not
+// invent a counter range or coerce bool/string/fractional tokens to integers.
+priv fn DecisionInteger(value:std.json.Value)->bool{
+    let .Number {value:number}=value else{return false}
+    let token=number.text
+    !token.contains(".") && !token.contains("e") && !token.contains("E")
+}
+priv fn DecisionFinite(value:std.json.Value)->bool{
+    let .Number {value:number}=value else{return false}
+    let parsed=try{std.num.parse_f64(number.text)?}catch{std.Malformed {..}=>return false}
+    std.f64.is_finite(parsed)
+}
+priv fn DecisionRequired(value:std.json.Value,key:str)->std.json.Value fails {DecisionRunReason}{value.get(key) ?? fail DecisionRunReason.InvalidAnswer}
+priv fn DecisionText(value:std.json.Value,key:str)->str fails {DecisionRunReason}{let raw=DecisionRequired(value,key)?;let result=raw.as_str() ?? fail DecisionRunReason.InvalidAnswer;result.clone()}
+priv fn DecisionArray(value:std.json.Value)->Vec<std.json.Value> fails {DecisionRunReason}{let .List {items}=value else{fail .InvalidAnswer};let out:Vec<std.json.Value>=[];for i in 0..items.len(){out.push(items[i].clone())};out}
+priv fn DecisionIntegerToken(value:std.json.Value)->str fails {DecisionRunReason}{
+    if !DecisionInteger(value){fail .InvalidAnswer}
+    let .Number {value:number}=value else{fail .InvalidAnswer}
+    number.text.clone()
+}
+priv fn DecisionValidateMetadata(raw:std.json.Value)->(std.json.Value,DecisionRunTokenUsage) fails {DecisionRunReason}{
+    let answers=DecisionArray(DecisionRequired(raw,"answers")?)?;if answers.len()!=1{fail .InvalidAnswer}
+    let answer=answers[0];if DecisionText(answer,"name")?!="next_action"{fail .InvalidAnswer}
+    let _=DecisionText(answer,"type")?;let _=DecisionText(raw,"model")?
+    let usage=DecisionRequired(raw,"usage")?
+    let input=DecisionRequired(usage,"input_tokens_details")?;let output=DecisionRequired(usage,"output_tokens_details")?
+    let tokens=DecisionRunTokenUsage {inputTokens:DecisionIntegerToken(DecisionRequired(usage,"input_tokens")?)?,outputTokens:DecisionIntegerToken(DecisionRequired(usage,"output_tokens")?)?,totalTokens:DecisionIntegerToken(DecisionRequired(usage,"total_tokens")?)?}
+    for key in ["cache_write_tokens","cached_tokens"]{if !DecisionInteger(DecisionRequired(input,key)?){fail .InvalidAnswer}}
+    if !DecisionInteger(DecisionRequired(output,"reasoning_tokens")?){fail .InvalidAnswer}
+    (answer.clone(),tokens)
+}
+priv fn DecisionSelect(answer:std.json.Value,candidates:Vec<DecisionRunCandidate>)->Option<DecisionRunCandidate> fails {DecisionRunReason}{
+    let kind=DecisionText(answer,"type")?
+    if kind=="refusal"{return .None}
+    if kind!="choice"{fail .InvalidAnswer}
+    let choice=DecisionText(answer,"choice")?
+    if !DecisionFinite(DecisionRequired(answer,"confidence")?){fail .InvalidAnswer}
+    for chance in DecisionArray(DecisionRequired(answer,"probabilities")?)?{
+        let value=DecisionRequired(chance,"value")?
+        if !(value is .Bool {..}) && value.as_str().is_none(){fail .InvalidAnswer}
+        if !DecisionFinite(DecisionRequired(chance,"probability")?){fail .InvalidAnswer}
+    }
+    for value in candidates{if value.id==choice{return .Some(value.clone())}}
+    fail .InvalidAnswer
+}
+priv fn DecisionRunElapsed(started:u64)->u64 needs {std.sys.Clock}{std.u64.saturating_sub(std.sys.Clock.now(),started)/1000000u64}
+priv fn DecisionRunCancelled(cancelled:||->bool,mut report:DecisionRunReport)->bool {if cancelled() || std.tasks.scope_cancelled(){report.reason=.Some(.Cancelled);true}else{false}}
+priv fn DecisionRunStop(mut report:DecisionRunReport,reason:DecisionRunReason)->DecisionRunReport{report.reason=.Some(reason);report.clone()}
+// One foreground invocation; application owns pure/synthetic callbacks and
+// cooperative cancellation. Returned attempted/completed IDs distinguish
+// uncertain callback interruption from observed success; no automatic retry.
+// 'verifyEnabled' keeps absent verification distinct from false/invalid.
+pub fn RunDecisionForeground(config:SdkConfig,params:DecisionRunParams,keyPrefix:str,
+    observe:||->Option<std.json.Value>,candidates:|std.json.Value|->Option<Vec<DecisionRunCandidate>>,
+    execute:|DecisionRunCandidate|->bool,verifyEnabled:bool,verify:|std.json.Value|->Option<bool>,
+    diagnostic:|DecisionRunDiagnostic|->(),cancelled:||->bool,limits:DecisionRunLimits=DecisionRunLimits{})->DecisionRunReport needs {http.Client,std.sys.Clock}{
+    let report=DecisionRunReport {}
+    let runStarted=std.sys.Clock.now()
+    if !DecisionRunLimitsValid(limits) || !DecisionRunKey(keyPrefix) || !DecisionRunBounded(params.model,65536) || !DecisionRunBounded(params.input,limits.maxObservationBytes){return DecisionRunStop(mut report,.InvalidParams)}
+    for header in config.defaultHeaders{if std.text.ascii_lower_str(header.name).replace("_","-")=="idempotency-key"{return DecisionRunStop(mut report,.InvalidParams)}}
+    for step in 0..limits.maxSteps{
+        if DecisionRunCancelled(cancelled,mut report){return report}
+        let .Some(observed)=observe() else{return DecisionRunStop(mut report,.Failed)}
+        if !DecisionRunOwn(observed,limits){return DecisionRunStop(mut report,.Failed)}
+        if DecisionRunCancelled(cancelled,mut report){return report}
+        let .Some(source)=candidates(observed.clone()) else{return DecisionRunStop(mut report,.InvalidCandidates)}
+        let registered=source.clone()
+        if !DecisionRunCandidatesValid(registered){return DecisionRunStop(mut report,.InvalidCandidates)}
+        if DecisionRunCancelled(cancelled,mut report){return report}
+        let onlyDone=registered.len()==1
+        let selectionStarted=std.sys.Clock.now()
+        let selected:Option<DecisionRunCandidate>=if onlyDone{.Some(registered[0].clone())}else{
+            let requestStarted=std.sys.Clock.now()
+            let request=try{DecisionBuildRequest(params,observed,registered)?}catch{reason=>return DecisionRunStop(mut report,reason)}
+            let prepared=try PrepareDecisionsCreate(config,request)
+            let .Ok(call)=prepared else{diagnostic(DecisionRunDiagnostic {stage:.Request,kind:.ApiFailed,elapsedMs:DecisionRunElapsed(requestStarted)});return DecisionRunStop(mut report,.Failed)}
+            let plan=call.WithHeaders([QueryParam {name:"Idempotency-Key",value:"${keyPrefix}-$step"}]).Prepared<std.json.Value>()
+            if plan.body.len()>limits.maxRequestBytes{return DecisionRunStop(mut report,.InvalidParams)}
+            plan.maxResponseBytes=.Some(limits.maxResponseBytes)
+            let built=try BuildPreparedRequest(plan,config)
+            let .Ok(wire)=built else{diagnostic(DecisionRunDiagnostic {stage:.Request,kind:.ApiFailed,elapsedMs:DecisionRunElapsed(requestStarted)});return DecisionRunStop(mut report,.Failed)}
+            report.requests+=1;let sent=try http.Client.execute(wire)
+            let .Ok(result)=sent else{diagnostic(DecisionRunDiagnostic {stage:.Request,kind:.ApiFailed,elapsedMs:DecisionRunElapsed(requestStarted)});return DecisionRunStop(mut report,.Failed)}
+            if !result.is_ok(){diagnostic(DecisionRunDiagnostic {stage:.Request,kind:.ApiFailed,elapsedMs:DecisionRunElapsed(requestStarted)});return DecisionRunStop(mut report,.Failed)}
+            if DecisionRunCancelled(cancelled,mut report){return report}
+            if result.body.len()>limits.maxResponseBytes{return DecisionRunStop(mut report,.InvalidAnswer)}
+            let utf8=try std.text.from_utf8_slice(result.body)
+            let .Ok(text)=utf8 else{return DecisionRunStop(mut report,.InvalidAnswer)}
+            if (try WireTextBounds(text,limits.maxResponseBytes,64)) is .Err(_){return DecisionRunStop(mut report,.InvalidAnswer)}
+            let decoded=try std.json.Value.parse(text)
+            let .Ok(raw)=decoded else{return DecisionRunStop(mut report,.InvalidAnswer)}
+            let budget:u64=100000
+            if (try WireTree(raw,0,64,"",mut budget)) is .Err(_){return DecisionRunStop(mut report,.InvalidAnswer)}
+            let (answer,usage)=try{DecisionValidateMetadata(raw)?}catch{reason=>return DecisionRunStop(mut report,reason)}
+            report.decisions.push(raw.clone())
+            let choice=try{DecisionSelect(answer,registered)?}catch{reason=>return DecisionRunStop(mut report,reason)}
+            diagnostic(DecisionRunDiagnostic {stage:.Request,kind:.Completed,usage:.Some(usage),elapsedMs:DecisionRunElapsed(requestStarted)})
+            if DecisionRunCancelled(cancelled,mut report){return report}
+            choice
+        }
+        diagnostic(DecisionRunDiagnostic {stage:.Selection,kind:if selected.is_some(){.Completed}else{.Refused},candidateId:if selected is .Some(item){.Some(item.id.clone())}else{.None},elapsedMs:DecisionRunElapsed(selectionStarted)})
+        if DecisionRunCancelled(cancelled,mut report){return report}
+        let .Some(choice)=selected else{report.status=.Refused;return report}
+        if choice.done{
+            if !verifyEnabled{report.status=.Unverified;return report}
+            let .Some(fresh)=observe() else{return DecisionRunStop(mut report,.Failed)}
+            if !DecisionRunOwn(fresh,limits){return DecisionRunStop(mut report,.Failed)}
+            if DecisionRunCancelled(cancelled,mut report){return report}
+            let verificationStarted=std.sys.Clock.now()
+            let confirmation=verify(fresh.clone())
+            diagnostic(DecisionRunDiagnostic {stage:.Verification,kind:if confirmation==.Some(true){.Completed}else{.Refused},candidateId:.Some(choice.id.clone()),elapsedMs:DecisionRunElapsed(verificationStarted)})
+            if DecisionRunCancelled(cancelled,mut report){return report}
+            if confirmation==.Some(true){report.status=.Verified;return report}
+            if confirmation.is_none(){return DecisionRunStop(mut report,.InvalidVerification)}
+            if onlyDone{return DecisionRunStop(mut report,.VerificationFailed)}
+            if step==limits.maxSteps-1{diagnostic(DecisionRunDiagnostic {stage:.Run,kind:.StepLimit,elapsedMs:DecisionRunElapsed(runStarted)});return DecisionRunStop(mut report,.StepLimit)}
+            continue
+        }
+        if step==limits.maxSteps-1{diagnostic(DecisionRunDiagnostic {stage:.Run,kind:.StepLimit,elapsedMs:DecisionRunElapsed(runStarted)});return DecisionRunStop(mut report,.StepLimit)}
+        if DecisionRunCancelled(cancelled,mut report){return report}
+        report.attemptedCandidateIds.push(choice.id.clone())
+        let actionStarted=std.sys.Clock.now()
+        let completed=execute(choice.clone())
+        diagnostic(DecisionRunDiagnostic {stage:.Action,kind:if completed{.Completed}else{.DriverFailed},candidateId:.Some(choice.id.clone()),elapsedMs:DecisionRunElapsed(actionStarted)})
+        if completed{report.completedCandidateIds.push(choice.id.clone())}else{return DecisionRunStop(mut report,.Failed)}
+        if DecisionRunCancelled(cancelled,mut report){return report}
+    }
+    DecisionRunStop(mut report,.StepLimit)
+}

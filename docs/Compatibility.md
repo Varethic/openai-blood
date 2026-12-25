@@ -22,7 +22,7 @@ This SDK targets Blood 0.0.21. The workspace pins the compiler; package.lock pin
 
 ## Verified baseline
 
-Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,139/9,139 native SDK tests (all fresh, exact-name discovery/execution shards), 96/96 independent consumer tests, and type checking passed. Lint exited 0 with 191 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
+Blood 0.0.21 and Clang 19.1.7 on Linux x86-64: 9,170/9,170 native SDK tests (all fresh, exact-name discovery/execution shards), 100/100 independent consumer tests, and type checking passed. Lint exited 0 with 191 advice items (SDK and fetched dependencies); no warnings/errors. The portable Windows compiler passed a minimal offline typecheck, 1/1 VM and 1/1 native smoke using checksum-verified archive-local Clang/lld 21.1.8 and existing MSVC/Windows SDK; the isolated SDK source typecheck and two native external Responses codec/HTTP-stub tests passed. The complete native Windows SDK regression gate remains unverified. Use mocks only while Blood's own pre-alpha TLS is unaudited; do not use this SDK with production API keys.
 
 [Blood releases](https://github.com/anomalyco/blood/releases) · [Pinned developer skill](https://github.com/anomalyco/blood/blob/v0.0.21/skills/blood/SKILL.md) · [Windows guide](https://github.com/anomalyco/blood/blob/dev/docs/windows-bootstrap.md)
 
@@ -318,3 +318,7 @@ Linux exact 9,119 native + 92 independent public consumers, 27 focused; full che
 ### v0.26.0 external protection, hosted timing and accepted-body ownership
 
 Linux exact 9,139 fresh SDK +96 independent public native, 95 focused; full check/lint, synthetic localhost HTTPS/WSS 6/6. All 298 prior compiler runtime fingerprints unchanged, 299 symbols/92 source groups. Explicit admin wire, receipt timing, caller-owned platform and injected read faults are offline bounded behavior. No full Windows, real storage/key/clock service or production TLS guarantee.
+
+### v0.27.0 explicit Agent, safe trace and Decisions contracts
+
+Linux exact 9,170 fresh SDK +100 independent public native, 52 combined focused; full check/lint and synthetic localhost HTTPS/WSS 6/6. All 299 prior runtime fingerprints unchanged; 306 symbols/96 source groups. Blood 0.0.21 nullable-derived decoder limits are retained and checked raw replay explicitly preserves nullable fields. Explicit diagnostics and caller-owned foreground Decisions are bounded offline verification, not Python global logger or reusable async runner identity. No full Windows/native production TLS/live provider claim.

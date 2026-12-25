@@ -1,0 +1,119 @@
+namespace safetrace
+
+priv shareable service TraceFixtureCtrl {fn messages()->Vec<str>;}
+priv layer TraceFixture:openai.SdkSafeTraceSink,TraceFixtureCtrl {
+    let captured:std.sync.Shared<std.sync.Mutex<Vec<str>>>=std.sync.Shared.new_mutex<Vec<str>>([])
+    fn record(value:openai.SdkSafeTraceRecord){captured.with_mutex(|mut messages:Vec<str>|{messages.push("$value")})}
+    fn messages()->Vec<str>{captured.with_mutex(|mut messages:Vec<str>|->Vec<str>{messages.clone()})}
+}
+@derive(Copy)
+priv enum TraceFixtureError {Unexpected}
+priv fn TraceSecret()->str{"fake-private-value-for-logging-tests"}
+priv fn TraceClient()->openai.SdkClient fails {openai.SdkError}{openai.NewSdkClient(openai.SdkConfig {apiKey:TraceSecret(),baseUrl:"https://example.test/v1",allowCustomHeaders:true})?}
+priv fn TraceAllSafe()->bool needs {TraceFixtureCtrl}{let records=TraceFixtureCtrl.messages();assert !records.is_empty();for line in records{assert !line.contains(TraceSecret()) && !line.contains("example.test") && !line.contains("X-Custom")};true}
+priv fn TraceBufferedPlan(case:u64)->openai.PreparedRequest<std.json.Value> fails {openai.SdkError}{
+    let secret=TraceSecret()
+    let plan=openai.PreparedRequest<std.json.Value> {method:.Post,path:"/logging-test",query:[openai.QueryParam {name:"private",value:secret.clone()}],headers:[openai.QueryParam {name:"X-Custom",value:secret.clone()},openai.QueryParam {name:"Idempotency-Key",value:secret.clone()}]}
+    if case==0{plan.body=.Json {data:r#"{"input":"fake-private-value-for-logging-tests","tools":[{"authorization":"fake-private-value-for-logging-tests"}],"nested":{"headers":{"X-Custom":"fake-private-value-for-logging-tests"}}}"#}}
+    else if case==1 || case==2{plan.body=.Bytes {data:std.bytes.of_str(secret)};plan.contentType=.Some(if case==1{"application/json"}else{"application/octet-stream"})}
+    else{
+        let mp=openai.EncodeMediaMultipart([openai.MediaPart.Field {name:"purpose",value:secret.clone()},.File {name:"file",file:openai.MediaFile {filename:"$secret.txt",data:std.bytes.of_str(secret)}}])?
+        plan.body=.Bytes {data:mp.data.clone()};plan.contentType=.Some(mp.contentType.clone())
+    }
+    plan
+}
+priv fn TraceBufferedCase(case:u64)->bool needs {std.sys.Clock} fails {TraceFixtureError}{
+    try{
+        let headers=http.ClientHeaders.new();headers.set("x-private",TraceSecret())?;headers.set("x-request-id","req_fake_logging")?
+        let response=r#"{"result":"fake-private-value-for-logging-tests"}"#
+        let route=http.StubRoute.ok(.Post,.Url {url:"https://example.test/v1/logging-test?private=${TraceSecret()}"},200,headers,std.bytes.of_str(response))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),TraceFixture,openai.SdkSafeHttpTrace(openai.SdkSafeTraceOptions {discloseRequestId:true})}{
+            let raw=TraceClient()?.SendRaw(TraceBufferedPlan(case)?)?
+            assert raw.status==200 && std.json.Value.parse(std.text.from_utf8_slice(raw.body)?)?.get("result")?.as_str()==.Some(TraceSecret())
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+            let bytes=match requests[0].body{.Json {data}=>data.clone(),.Bytes {data}=>std.text.from_utf8_slice(data)?,.Text {data}=>data.clone(),.Empty=>""}
+            assert bytes.contains(TraceSecret()) && requests[0].headers.get("X-Custom")==.Some(TraceSecret()) && requests[0].headers.get("Authorization")==.Some("Bearer ${TraceSecret()}")
+            let logs=TraceFixtureCtrl.messages()
+            assert logs==["Building HTTP request: method=POST retries_taken=0","Sending HTTP Request: POST","HTTP Response: POST 200","request_id: req_fake_logging"] && TraceAllSafe()
+        }
+        true
+    }catch{_=>fail TraceFixtureError.Unexpected}
+}
+test "Pinned safe metadata four actual buffered body modes preserve private wire but exclude sink direct and task" {
+    provide {std.sys.Clock.Live,std.tasks.Tasks=std.tasks.PoolTasks}{
+        for i in 0..4u64{assert TraceBufferedCase(i)?}
+        let r=std.tasks.for_n_bounded<Result<bool,TraceFixtureError>>(4,2,|i:u64|try TraceBufferedCase(i));assert r.len()==4;for item in r{assert item is .Ok(true)}
+    }
+}
+priv fn TraceMcpCase()->bool fails {TraceFixtureError}{
+    try{
+        let body=r#"{"model":"fake-model","input":"fake-private-value-for-logging-tests","tools":[{"type":"mcp","server_label":"fake","server_url":"https://example.test/mcp","authorization":"fake-private-value-for-logging-tests","headers":{"X-Custom":"fake-private-value-for-logging-tests"}}]}"#
+        let route=http.StubRoute.text(.Post,.Target {target:"/v1/responses"},200,r#"{"id":"resp_fake_logging","object":"response","output":[]}"#)
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),TraceFixture,openai.SdkSafeHttpTrace(openai.SdkSafeTraceOptions{})}{
+            let raw=openai.CreateResponseRaw(openai.SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"},body)?
+            assert raw.get("id")?.as_str()==.Some("resp_fake_logging") && TraceAllSafe()
+            let requests=http.ClientStubCtrl.requests();assert requests.len()==1 && http.ClientStubCtrl.open_body_count()==0
+            let .Json {data}=requests[0].body else{fail TraceFixtureError.Unexpected}
+            let parsed=std.json.Value.parse(data)?;let tool=parsed.get("tools")?.at_view(0) ?? fail TraceFixtureError.Unexpected
+            assert parsed.get("input")?.as_str()==.Some(TraceSecret()) && tool.get("authorization")?.as_str()==.Some(TraceSecret()) && tool.get("headers")?.get("X-Custom")?.as_str()==.Some(TraceSecret())
+        }
+        true
+    }catch{_=>fail TraceFixtureError.Unexpected}
+}
+test "Pinned public Responses MCP declaration private input and auth reach stub but never the diagnostic sink direct and task" {
+    assert TraceMcpCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,TraceFixtureError>>(1,1,|_i:u64|try TraceMcpCase());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn TraceRetryCase(case:u64)->bool fails {TraceFixtureError}{
+    try{
+        let matcher=http.StubMatch.Url {url:"https://example.test/v1/logging-test?private=${TraceSecret()}"}
+        let headers=http.ClientHeaders.new();headers.set("x-private",TraceSecret())?;headers.set("retry-after-ms","1")?
+        let route=if case==0{http.StubRoute.ok(.Get,matcher,500,headers,std.bytes.of_str(r#"{"error":{"message":"fake-private-value-for-logging-tests"}}"#))}else if case==1{http.StubRoute.err(.Get,matcher,.Timeout {phase:.Idle})}else{http.StubRoute.err(.Get,matcher,.Transport {detail:TraceSecret()})}
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),TraceFixture,openai.SdkSafeHttpTrace(openai.SdkSafeTraceOptions{}),openai.SdkSafeRetryTrace,std.sim.SimClockStore,std.sim.SimClock,std.tasks.Tasks=std.tasks.Tasks.Deterministic}{
+            let client=TraceClient()?.WithOptions(openai.SdkClientOptions {maxRetries:.Some(1)})?
+            let operation=openai.PreparedRequest<std.json.Value> {method:.Get,path:"/logging-test",query:[openai.QueryParam {name:"private",value:TraceSecret()}]}
+            let response=try client.SendRawObserved(operation,openai.SdkObservationOptions {callId:"trace-fixture"})
+            if case==0{
+                let .Err(.Failure(.Status {error}))=response else{fail TraceFixtureError.Unexpected}
+                assert error.statusCode==500 && error.message==.Some(TraceSecret()) && error.responseHeaders.get("x-private")==.Some(TraceSecret())
+                let .Json {value}=error.body else{fail TraceFixtureError.Unexpected}
+                assert value.get("error")?.get("message")?.as_str()==.Some(TraceSecret())
+            }
+            else if case==1{assert response is .Err(.Failure(.Timeout {phase:.Idle}))}
+            else{assert response is .Err(.Failure(.Connection))}
+            assert http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0 && TraceAllSafe()
+            let count:u64=0;for message in TraceFixtureCtrl.messages(){if message.starts_with("Retrying request in"){count+=1}}
+            assert count==1
+        }
+        true
+    }catch{_=>fail TraceFixtureError.Unexpected}
+}
+test "Pinned debug retry status timeout and connection diagnostic metadata no exception projection two requests direct and task" {
+    for i in 0..3u64{assert TraceRetryCase(i)?}
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,TraceFixtureError>>(3,2,|i:u64|try TraceRetryCase(i));assert r.len()==3;for item in r{assert item is .Ok(true)}}
+}
+test "Explicit diagnostic sink default excludes request ID and refuses untrusted opaque values even when enabled" {
+    for case in 0..3u64{
+        let disclose=case==2
+        let headers=http.ClientHeaders.new();headers.set("x-request-id",if case==0{"req_safe_but_private_default"}else{TraceSecret()})?
+        let route=http.StubRoute.ok(.Get,.Target {target:"/v1/models"},200,headers,std.bytes.of_str(r#"{"object":"list","data":[]}"#))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route)),TraceFixture,openai.SdkSafeHttpTrace(openai.SdkSafeTraceOptions {discloseRequestId:disclose}),std.sys.Clock.Live}{
+            assert TraceClient()?.SendRaw(openai.PrepareListModels())?.status==200 && TraceAllSafe()
+            let logs=TraceFixtureCtrl.messages();assert logs.len()==3
+            for message in logs{assert !message.starts_with("request_id:")}
+        }
+    }
+}
+
+// Actual HTTP capability batch dispatch: forwarding preserves original order,
+// one native result per input, and no handle or private request data in the sink.
+test "Explicit safe trace transparent native execute_all preserves two ordered outcomes and redacted metadata" {
+    let routes=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/a"},200,TraceSecret())).with_route(http.StubRoute.err(.Post,.Target {target:"/b"},.Connect {detail:TraceSecret()}))
+    provide {http.Client.Stub(routes),TraceFixture,openai.SdkSafeHttpTrace(openai.SdkSafeTraceOptions{})}{
+        let first=http.ClientRequest.get("https://example.test/a").with_bearer(TraceSecret())?
+        let second=http.ClientRequest.post("https://example.test/b").with_bearer(TraceSecret())?.with_text_body(TraceSecret())
+        let outputs=http.Client.execute_all([first,second],2);assert outputs.len()==2 && outputs[0] is .Ok(result) && result.status==200 && result.text()?==TraceSecret()
+        assert outputs[1] is .Err(.Request {..}) && http.ClientStubCtrl.request_count()==2 && http.ClientStubCtrl.open_body_count()==0
+        let logs=TraceFixtureCtrl.messages();assert logs==["Building HTTP request: method=GET retries_taken=0","Sending HTTP Request: GET","Building HTTP request: method=POST retries_taken=0","Sending HTTP Request: POST","HTTP Response: GET 200","HTTP transport failed"] && TraceAllSafe()
+    }
+}

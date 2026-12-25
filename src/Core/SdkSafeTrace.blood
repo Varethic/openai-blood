@@ -1,0 +1,88 @@
+namespace openai
+
+// Explicit metadata-only diagnostic capability. No request URL, query, body,
+// arbitrary header, transport exception, socket payload or callback arguments
+// cross the sink boundary. Request IDs are opt-in and bounded lexical metadata.
+@derive(Copy)
+pub struct SdkSafeTraceOptions {pub discloseRequestId:bool=false}
+pub enum SdkSafeTraceRecord {
+    Building {method:http.Method,retriesTaken:u64},
+    Sending {method:http.Method},
+    Response {method:http.Method,status:u16},
+    RequestId {value:str},
+    RetryDelay {seconds:f64},
+    TransportFailure,
+}
+impl std.Show for SdkSafeTraceRecord {
+    fn show(record:Self,mut out:str){
+        match record{
+            .Building {method,retriesTaken}=>out.push("Building HTTP request: method=${http.method_name(method)} retries_taken=$retriesTaken"),
+            .Sending {method}=>out.push("Sending HTTP Request: ${http.method_name(method)}"),
+            .Response {method,status}=>out.push("HTTP Response: ${http.method_name(method)} $status"),
+            .RequestId {value}=>out.push("request_id: $value"),
+            .RetryDelay {seconds}=>out.push("Retrying request in $seconds seconds"),
+            .TransportFailure=>out.push("HTTP transport failed"),
+        }
+    }
+}
+// Caller explicitly supplies a sink. There is no ambient logging singleton,
+// global environment change, implicit file output, or transport logger switch.
+pub shareable service SdkSafeTraceSink {fn record(value:SdkSafeTraceRecord);}
+priv fn SafeTraceRetryCount(headers:http.ClientHeaders)->u64{
+    let text=headers.get("X-Stainless-Retry-Count") ?? ""
+    if text.is_empty() || text.len()>4{return 0}
+    let number:u64=0
+    for i in 0..text.len(){let b=text.byte(i);if b<48 || b>57{return 0};number=number*10+b.to_u64()-48}
+    number
+}
+priv fn SafeTraceIdentifier(headers:http.ClientHeaders)->Option<str>{
+    let .Some(text)=headers.get("x-request-id") else{return .None}
+    if !text.starts_with("req_") || text.len()<5 || text.len()>128{return .None}
+    for i in 0..text.len(){let b=text.byte(i);if !((b>=48&&b<=57)||(b>=65&&b<=90)||(b>=97&&b<=122)||b==45||b==95){return .None}}
+    .Some(text.clone())
+}
+priv fn SafeTraceBefore(request:http.ClientRequest) needs {SdkSafeTraceSink}{
+    SdkSafeTraceSink.record(.Building {method:request.method,retriesTaken:SafeTraceRetryCount(request.headers)})
+    SdkSafeTraceSink.record(.Sending {method:request.method})
+}
+priv fn SafeTraceResponse(method:http.Method,status:u16,headers:http.ClientHeaders,options:SdkSafeTraceOptions) needs {SdkSafeTraceSink}{
+    SdkSafeTraceSink.record(.Response {method,status})
+    if options.discloseRequestId && SafeTraceIdentifier(headers) is .Some(id){SdkSafeTraceSink.record(.RequestId {value:id.clone()})}
+}
+priv fn SafeTraceFailure(method:http.Method,error:http.ClientError,options:SdkSafeTraceOptions) needs {SdkSafeTraceSink}{
+    if error is .Response {status,headers,..}{SafeTraceResponse(method,status,headers,options)}else{SdkSafeTraceSink.record(.TransportFailure)}
+}
+// Transparent forwarding. Emit actual admitted method/response status and an
+// effective bounded retry-count header; this is not a claim of hidden retry
+// history if the caller explicitly overrode that header. Own/close exactly as
+// the underlying provider does; do not inspect or retain body handles/data.
+pub layer SdkSafeHttpTrace(options:SdkSafeTraceOptions):http.Client needs {http.Client,SdkSafeTraceSink}{
+    fn open(req:http.ClientRequest)->http.OpenedResponse fails {http.ClientError}{
+        SafeTraceBefore(req);let method=req.method
+        let opened=try{http.Client.open(req)?}catch{error=>{SafeTraceFailure(method,error,options);fail error}}
+        SafeTraceResponse(method,opened.status,opened.headers,options)
+        move opened
+    }
+    fn read_body(mut handle:http.BodyHandle,max_bytes:u64)->http.ClientBodyChunk fails {http.ClientError}{http.Client.read_body(mut handle,max_bytes)?}
+    fn close_body(move handle:http.BodyHandle) fails {http.ClientError}{http.Client.close_body(move handle)?}
+    fn execute_all(reqs:[http.ClientRequest],max_in_flight:u64)->Vec<Result<http.ClientResponse,http.ClientError>>{
+        for req in reqs{SafeTraceBefore(req)}
+        let results=http.Client.execute_all(reqs,max_in_flight)
+        for i in 0..results.len(){
+            if i>=reqs.len(){break}
+            match results[i]{.Ok(response)=>SafeTraceResponse(reqs[i].method,response.status,response.headers,options),.Err(error)=>SafeTraceFailure(reqs[i].method,error,options)}
+        }
+        results
+    }
+}
+// Use only when the caller deliberately chooses a diagnostics-only observer;
+// existing observation cancellation callbacks are not overwritten implicitly.
+// No raw retry event, call ID, request ID, exception, or body reaches the sink.
+pub layer SdkSafeRetryTrace:SdkCallObserver needs {SdkSafeTraceSink}{
+    fn onRetry(event:RetryEvent)->RetryObservationDecision{
+        let seconds=event.plannedDelay
+        if std.f64.is_finite(seconds) && seconds>=0.0 && seconds<=3600.0{SdkSafeTraceSink.record(.RetryDelay {seconds})}
+        .Continue
+    }
+    fn onFinished(_event:CallFinishedEvent){}
+}

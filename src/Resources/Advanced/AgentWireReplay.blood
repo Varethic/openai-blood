@@ -1,0 +1,27 @@
+namespace openai
+
+// The Blood 0.0.21 derived decoder collapses explicit JSON null to the outer
+// None of Option<Option<T>>. Explicitly constructed Some(None) does encode
+// null correctly. For a retrieved raw agent snapshot, validate the pinned
+// request graph and preserve its original JSON rather than decoding/re-encoding
+// away nulls. Existing typed helpers, paths and protected headers stay intact.
+pub enum AgentWireReplayError {Wire {error:AdvancedWireError},Request {error:SdkError}}
+impl std.Show for AgentWireReplayError {
+    fn show(_error:Self,mut out:str){out.push("Agent request wire replay rejected ([redacted])")}
+}
+pub fn PrepareBetaAgentsSessionsCreateWire(config:SdkConfig,wire:str,registry:AdvancedWireRegistry,
+    options:AdvancedWireOptions=AdvancedWireOptions {rejectUnknownFields:true})->AdvancedCall fails {AgentWireReplayError}{
+    let checked=try{registry.Decode("BetaAgentsSessionsCreate.request",wire,options)?}catch{error=>fail AgentWireReplayError.Wire {error}}
+    let typed=try{checked.Project<BetaAgentsSessionsCreateRequest>()?}catch{error=>fail AgentWireReplayError.Wire {error}}
+    let call=try{PrepareBetaAgentsSessionsCreate(config,typed)?}catch{error=>fail AgentWireReplayError.Request {error}}
+    call.payload=.Json {data:wire.clone()}
+    call
+}
+pub fn PrepareBetaAgentsUpdateWire(config:SdkConfig,agentId:str,wire:str,registry:AdvancedWireRegistry,
+    options:AdvancedWireOptions=AdvancedWireOptions {rejectUnknownFields:true})->AdvancedCall fails {AgentWireReplayError}{
+    let checked=try{registry.Decode("BetaAgentsUpdate.request",wire,options)?}catch{error=>fail AgentWireReplayError.Wire {error}}
+    let typed=try{checked.Project<BetaAgentsUpdateRequest>()?}catch{error=>fail AgentWireReplayError.Wire {error}}
+    let call=try{PrepareBetaAgentsUpdate(config,agentId,typed)?}catch{error=>fail AgentWireReplayError.Request {error}}
+    call.payload=.Json {data:wire.clone()}
+    call
+}

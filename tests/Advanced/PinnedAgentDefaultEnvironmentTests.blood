@@ -1,0 +1,160 @@
+namespace openai
+
+@derive(Copy)
+priv enum AgentEnvFixtureIssue {Unexpected}
+priv fn AgentEnvConfig()->SdkConfig{SdkConfig {apiKey:"fixture",baseUrl:"https://example.test/v1"}}
+priv fn AgentEnvRequest(req:http.ClientRequest,method:http.Method,path:str,body:Option<str>=.None)->bool fails {AgentEnvFixtureIssue}{
+    try{
+        assert req.method==method && PinnedAdvancedPositiveTarget("https://example.test/v1$path",req.url)
+        assert req.headers.get("OpenAI-Beta")==.Some("agents=v1") && req.headers.get("OpenAI-Agents-Event-Version").is_none() && req.headers.get("Authorization")==.Some("Bearer fixture")
+        if body is .Some(expected){let .Json {data}=req.body else{fail AgentEnvFixtureIssue.Unexpected};assert CommonPinnedValueEqual(std.json.Value.parse(expected)?,std.json.Value.parse(data)?)}else{assert req.body is .Empty}
+        true
+    }catch{_=>fail AgentEnvFixtureIssue.Unexpected}
+}
+priv fn AgentEnvCreateCases()->bool fails {AgentEnvFixtureIssue}{
+    try{
+        for (body,response) in PinnedAgentEnvironmentCreateCases(){
+            let route=http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions"},200,response)
+            provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+                let params=std.json.decode<BetaAgentsSessionsCreateRequest>(body)?
+                let result=BetaAgentsSessionsCreate(AgentEnvConfig(),params)?
+                assert result.id=="session_test" && http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+                assert AgentEnvRequest(http.ClientStubCtrl.requests()[0],.Post,"/agents/sessions",.Some(body.clone()))?
+            }
+        }
+        true
+    }catch{_=>fail AgentEnvFixtureIssue.Unexpected}
+}
+test "Pinned agent default environment inherited and explicit none session create body direct and task" {
+    assert AgentEnvCreateCases()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentEnvFixtureIssue>>(1,1,|_i:u64|try AgentEnvCreateCases());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn AgentEnvHostedCases(strict:bool)->bool fails {AgentEnvFixtureIssue}{
+    try{
+        let schemas=PinnedAgentEnvironmentRegistry()?
+        let index:u64=0
+        for (hosted,response) in PinnedAgentEnvironmentHostedCases(){
+            let route=http.StubRoute.text(.Get,.Target {target:"/v1/agents/agent_test"},200,response)
+            provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+                let call=PrepareBetaAgentsRetrieve(AgentEnvConfig(),"agent_test")?
+                let result=if strict{call.DecodeChecked(schemas,"BetaAgentsRetrieve.response")?.Project<BetaAgentsRetrieveResult>()?}else{call.Decode<BetaAgentsRetrieveResult>()?}
+                let .Some(env)=result.defaultEnvironment else{fail AgentEnvFixtureIssue.Unexpected}
+                assert CommonPinnedValueEqual(env.value,std.json.Value.parse(hosted)?)
+                let .OpenaiHosted {value}=env.Kind()? else{fail AgentEnvFixtureIssue.Unexpected}
+                assert value.typeValue=="openai_hosted" && value.packages.npm.is_empty() && value.packages.python.is_empty() && value.packages.system.is_empty()
+                if index==0{
+                    assert value.containerSize==.Some("large") && value.desktop is .Some(desktop) && desktop.enabled
+                    assert value.network is .Some(network) && network.access=="restricted" && network.allowedDomains==["reports.example.test"]
+                    let .Some(skills)=value.skills else{fail AgentEnvFixtureIssue.Unexpected}
+                    let .Some(commands)=value.setupCommands else{fail AgentEnvFixtureIssue.Unexpected}
+                    assert skills.len()==2 && skills[0].version==.Some("7") && skills[1].version.is_none()
+                    assert commands.len()==2 && commands[0].cwd==.Some("/workspace/reports") && commands[1].cwd.is_none()
+                }else{
+                    assert value.containerSize.is_none() && value.desktop.is_none() && value.network.is_none() && value.skills.is_none() && value.setupCommands.is_none()
+                    if index==1{assert env.value.get_view("skills") is .Some(.Null)}else{assert env.value.get_view("skills").is_none()}
+                }
+                assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0
+                assert AgentEnvRequest(http.ClientStubCtrl.requests()[0],.Get,"/agents/agent_test")?
+            }
+            index+=1
+        }
+        true
+    }catch{_=>fail AgentEnvFixtureIssue.Unexpected}
+}
+test "Pinned agent hosted default environment configured null and omitted skills raw exact typed projection direct and task" {
+    assert AgentEnvHostedCases(false)? && AgentEnvHostedCases(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentEnvFixtureIssue>>(2,2,|i:u64|try AgentEnvHostedCases(i==1));assert r.len()==2;for one in r{assert one is .Ok(true)}}
+}
+priv fn AgentEnvReplayCases(strict:bool)->bool fails {AgentEnvFixtureIssue}{
+    try{
+        let schemas=PinnedAgentEnvironmentRegistry()?
+        let index:u64=0
+        for (resource,expected,created) in PinnedAgentEnvironmentReplayCases(){
+            let route=http.ClientStubConfig.empty().with_route(http.StubRoute.text(.Get,.Target {target:"/v1/agents/agent_test"},200,resource)).with_route(http.StubRoute.text(.Post,.Target {target:"/v1/agents/sessions"},200,created))
+            provide {http.Client.Stub(move route)}{
+                let raw=PrepareBetaAgentsRetrieve(AgentEnvConfig(),"agent_test")?.Raw()?
+                let wire=std.json.Value.parse(std.text.from_utf8_slice(raw.body)?)?
+                let saved=if strict{schemas.Decode("BetaAgentsRetrieve.response",wire.encode())?.Project<BetaAgentsRetrieveResult>()?}else{std.json.decode<BetaAgentsRetrieveResult>(wire.encode())?}
+                assert saved.id=="agent_test" && saved.tools.is_empty() && saved.defaultEnvironment is .Some(env) && env.Kind()? is .None {..}
+                if index==0{assert saved.text.format.Kind()? is .Text {..}}
+                else{let .JsonSchema {value:format}=saved.text.format.Kind()? else{fail AgentEnvFixtureIssue.Unexpected};assert CommonPinnedValueEqual(std.json.Value.parse(std.json.encode(format.schema))?,std.json.Value.parse(resource)?.get("text")?.get("format")?.get("schema")?)}
+                let builder=std.json.object();builder.push("agent",wire);builder.push("input",.Str {value:"Hello"});let body=std.json.ObjectBuilder.finish(move builder)
+                // The pinned JSON-schema replay requires original null membership. The
+                // explicit wire plan validates and sends the original snapshot unchanged.
+                let call=PrepareBetaAgentsSessionsCreateWire(AgentEnvConfig(),body.encode(),schemas)?
+                let _=call.CheckJsonBody(schemas,"BetaAgentsSessionsCreate.request")?
+                if strict{assert call.DecodeChecked(schemas,"BetaAgentsSessionsCreate.response")?.Project<BetaAgentsSessionsCreateResult>()?.id=="session_test"}else{assert call.Decode<BetaAgentsSessionsCreateResult>()?.id=="session_test"}
+                let requests=http.ClientStubCtrl.requests();assert requests.len()==2 && http.ClientStubCtrl.open_body_count()==0
+                assert AgentEnvRequest(requests[0],.Get,"/agents/agent_test")? && AgentEnvRequest(requests[1],.Post,"/agents/sessions",.Some(expected.clone()))?
+            }
+            index+=1
+        }
+        true
+    }catch{_=>fail AgentEnvFixtureIssue.Unexpected}
+}
+test "Pinned agent retrieved wire exact none and JSON schema replay preserves explicit nulls input and typed create direct and task" {
+    assert AgentEnvReplayCases(false)? && AgentEnvReplayCases(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentEnvFixtureIssue>>(2,2,|i:u64|try AgentEnvReplayCases(i==1));assert r.len()==2;for one in r{assert one is .Ok(true)}}
+}
+priv fn AgentEnvStreamCase()->bool fails {AgentEnvFixtureIssue}{
+    try{
+        let headers=http.ClientHeaders.new();headers.set("Content-Type","text/event-stream")?
+        let route=http.StubRoute.ok(.Post,.Target {target:"/v1/agents/sessions"},200,headers,std.bytes.of_str("data: ${PinnedAgentEnvironmentStreamEvent()}\n\n"))
+        provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+            let body=PinnedAgentEnvironmentStreamRequest()
+            let params=std.json.decode<BetaAgentsSessionsCreateRequest>(body)?
+            let opened=PrepareBetaAgentsSessionsCreate(AgentEnvConfig(),params)?.Open()?
+            {let reader=AdvancedEventReader.Open(move opened)?;defer reader.Close()
+            let .Some(event)=reader.Next()? else{fail AgentEnvFixtureIssue.Unexpected}
+            assert event.data.get("event_id")?.as_str()==.Some("event_test") && reader.Next()?.is_none()}
+            assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0 && AgentEnvRequest(http.ClientStubCtrl.requests()[0],.Post,"/agents/sessions",.Some(body.clone()))?
+        }
+        true
+    }catch{_=>fail AgentEnvFixtureIssue.Unexpected}
+}
+test "Pinned agent stream create omits environment and retains exact first event ID direct and task" {
+    assert AgentEnvStreamCase()?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentEnvFixtureIssue>>(1,1,|_i:u64|try AgentEnvStreamCase());assert r.len()==1 && r[0] is .Ok(true)}
+}
+priv fn AgentEnvUpdateCases(strict:bool)->bool fails {AgentEnvFixtureIssue}{
+    try{
+        let schemas=PinnedAgentEnvironmentRegistry()?
+        let index:u64=0
+        for (body,response) in PinnedAgentEnvironmentUpdateCases(){
+            let route=http.StubRoute.text(.Post,.Target {target:"/v1/agents/agent_test"},200,response)
+            provide {http.Client.Stub(http.ClientStubConfig.empty().with_route(route))}{
+                // Exact explicit null and omitted wire forms must reach the server.
+                let call=PrepareBetaAgentsUpdateWire(AgentEnvConfig(),"agent_test",body,schemas)?
+                let raw=call.Raw()?
+                let wire=std.json.Value.parse(std.text.from_utf8_slice(raw.body)?)?
+                let typed=if strict{schemas.Decode("BetaAgentsUpdate.response",wire.encode())?.Project<BetaAgentsUpdateResult>()?}else{std.json.decode<BetaAgentsUpdateResult>(wire.encode())?}
+                if index==0{assert wire.get_view("default_environment").is_none() && typed.defaultEnvironment.is_none()}
+                else if index==1{assert wire.get_view("default_environment").is_some() && typed.defaultEnvironment is .Some(env) && env.Kind()? is .None {..}}
+                else{assert wire.get_view("default_environment") is .Some(.Null) && typed.defaultEnvironment.is_none()}
+                assert http.ClientStubCtrl.request_count()==1 && http.ClientStubCtrl.open_body_count()==0 && AgentEnvRequest(http.ClientStubCtrl.requests()[0],.Post,"/agents/agent_test",.Some(body.clone()))?
+            }
+            index+=1
+        }
+        true
+    }catch{_=>fail AgentEnvFixtureIssue.Unexpected}
+}
+test "Pinned agent update absent keep and explicitly clear distinguishes response wire presence direct and task" {
+    assert AgentEnvUpdateCases(false)? && AgentEnvUpdateCases(true)?
+    provide {std.tasks.Tasks=std.tasks.PoolTasks}{let r=std.tasks.for_n_bounded<Result<bool,AgentEnvFixtureIssue>>(2,2,|i:u64|try AgentEnvUpdateCases(i==1));assert r.len()==2;for one in r{assert one is .Ok(true)}}
+}
+
+test "Explicit typed Agent nullable constructor emits null and checked wire replay rejects invalid duplicate request fields before HTTP" {
+    let registry=PinnedAgentEnvironmentRegistry()?
+    provide {http.Client.Stub(http.ClientStubConfig.empty())}{
+        let typed=BetaAgentsUpdateRequest {defaultEnvironment:.Some(.None)}
+        assert CommonPinnedValueEqual(std.json.Value.parse(std.json.encode(typed))?,std.json.Value.parse(r#"{"default_environment":null}"#)?)
+        let nested=AdvBetaAgentsSessionCreateParamsAgent {name:.Some(.None)}
+        let raw=std.json.Value.parse(std.json.encode(nested))?
+        assert raw.get_view("name") is .Some(.Null)
+        assert (try PrepareBetaAgentsUpdateWire(AgentEnvConfig(),"agent_test",r#"{"default_environment":null,"default_environment":{"type":"none"}}"#,registry)) is .Err(.Wire {..})
+        assert (try PrepareBetaAgentsUpdateWire(AgentEnvConfig(),"agent_test",r#"{"model":null}"#,registry)) is .Err(.Wire {..})
+        assert (try PrepareBetaAgentsSessionsCreateWire(AgentEnvConfig(),r#"{"agent":123}"#,registry)) is .Err(.Wire {..})
+        assert (try PrepareBetaAgentsSessionsCreateWire(AgentEnvConfig(),r#"{"unknown_field":true}"#,registry)) is .Err(.Wire {..})
+        assert http.ClientStubCtrl.request_count()==0 && http.ClientStubCtrl.open_body_count()==0
+    }
+}
